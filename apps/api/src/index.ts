@@ -2,15 +2,30 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
+import { loadDataConfig } from "./config.js";
+import { openAppDatabase } from "./db/index.js";
+import { ensureVaultRoot } from "./vault.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 3000);
 const hostname = process.env.HOST ?? "0.0.0.0";
 const version = process.env.APP_VERSION ?? "0.1.0";
 const webRoot = process.env.WEB_DIST ?? path.resolve(currentDir, "../../web/dist");
+const data = loadDataConfig();
+
+const database = openAppDatabase({ databasePath: data.databasePath });
+await ensureVaultRoot(data.vaultRoot);
 
 const app = createApp({ version, webRoot });
 
-serve({ fetch: app.fetch, port, hostname }, (info) => {
+const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`Refrisson listening on http://${hostname}:${info.port}`);
 });
+
+function shutdown(): void {
+  server.close();
+  database.close();
+}
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);

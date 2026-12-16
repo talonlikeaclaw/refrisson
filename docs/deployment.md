@@ -51,6 +51,10 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 - `GET /api/version` returns the app name and `APP_VERSION`.
 - The Compose healthcheck calls `/api/health` every 30 seconds.
 
+## Data files
+
+`DATA_DIR` holds `refrisson.sqlite` with its WAL sidecar files and the `vaults/` directory. `DATABASE_PATH` and `VAULT_ROOT` can override those paths. Keep both paths on local disk.
+
 ## Backups
 
 Backups are not implemented in M0. Before production use, add a backup and restore drill in M5.

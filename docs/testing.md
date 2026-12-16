@@ -13,6 +13,7 @@ Run commands from the repository root with Node 24:
 | `pnpm build`                  | Build shared, web, and API                              |
 | `pnpm e2e`                    | Playwright WebKit smoke tests against the built web app |
 | `pnpm check`                  | Lint, typecheck, test, and build                        |
+| `pnpm db:generate`            | Generate a Drizzle SQL migration from the API schema    |
 | `node apps/api/dist/index.js` | Run built server on port 3000                           |
 
 `pnpm e2e` needs a prior `pnpm build` and installed Playwright WebKit browsers. It starts the API and Vite preview servers on ports 3000 and 4173.
@@ -38,7 +39,10 @@ Run commands from the repository root with Node 24:
 - Run each named edge case.
 - Report the exact commands and results.
 
-## Current bootstrap tests
+## Current tests
+
+- `apps/api/src/db/db.test.ts` — SQLite pragmas, migration idempotency, foreign keys, nullable space ownership, provider-key uniqueness.
+- `apps/api/src/vault.test.ts` — account vault layout, account ID validation, atomic writes, traversal and symlink rejection.
 
 - `packages/shared/src/index.test.ts` — fixture parsing, search default, demo event stream shapes.
 - `apps/api/src/app.test.ts` — health, version, invalid input, SSE output, API 404, static assets, SPA fallback, `no-store`.

@@ -22,6 +22,7 @@ RUN pnpm install --prod --frozen-lockfile --filter @refrisson/api... \
 
 COPY --from=build /app/packages/shared/dist packages/shared/dist
 COPY --from=build /app/apps/api/dist apps/api/dist
+COPY --from=build /app/apps/api/migrations apps/api/migrations
 COPY --from=build /app/apps/web/dist apps/web/dist
 
 USER node

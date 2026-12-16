@@ -3,7 +3,7 @@
 ## Current state
 
 **M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
-Spikes S1 and S2 and the SQLite driver ADR are complete. Remaining M0 work: spike S3, real-device checks, and any fixes they require.
+Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 
@@ -62,7 +62,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 | Milestone | Goal                                                                | Status      |
 | --------- | ------------------------------------------------------------------- | ----------- |
 | M0        | Foundation, docs, CI, PWA shell, and platform spikes                | In progress |
-| M1        | Working vertical slice over HTTPS                                   | Not started |
+| M1        | Working vertical slice over HTTPS                                   | In progress |
 | M2        | Complete memory and notes behavior with evals                       | Not started |
 | M3        | Credential lifecycle, provider adapter, usage, and settings         | Not started |
 | M4        | Notifications, install onboarding, visual polish, and accessibility | Not started |

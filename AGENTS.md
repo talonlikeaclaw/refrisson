@@ -6,7 +6,7 @@ Read this file before you start any task.
 ## 1. Project summary
 
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** M0 bootstrap in progress. The workspace, PWA shell, demo API, tests, CI, and container exist. Auth, SQLite, Pi SDK, and real memory are not wired yet.
+- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, tests, CI, container, SQLite schema/migrations, and vault storage foundation exist. Auth, Pi SDK, and memory APIs are not wired yet.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
@@ -89,6 +89,7 @@ Do not list a command before it exists.
 | `pnpm lint`            | Run Biome format and lint check                                             |
 | `pnpm format`          | Write Biome formatting                                                      |
 | `pnpm test`            | Run unit and integration tests                                              |
+| `pnpm db:generate`     | Generate a Drizzle SQL migration from the API schema                        |
 | `pnpm e2e`             | Run Playwright WebKit smoke tests. Run `pnpm build` first.                  |
 | `pnpm check`           | Run lint, typecheck, test, and build                                        |
 | `pnpm container:build` | Build the local Docker image                                                |

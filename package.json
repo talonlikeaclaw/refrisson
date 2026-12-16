@@ -18,7 +18,8 @@
     "test": "pnpm build:shared && pnpm -r test",
     "e2e": "pnpm --filter @refrisson/web e2e",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "container:build": "docker build -t refrisson:local ."
+    "container:build": "docker build -t refrisson:local .",
+    "db:generate": "pnpm --filter @refrisson/api db:generate"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

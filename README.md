@@ -2,7 +2,7 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** M0 bootstrap in progress. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, and container exist. Auth, SQLite, the Pi SDK, and real memory are next.
+**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, and vault storage foundation exist. Auth, the Pi SDK, and memory APIs are next.
 **Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
@@ -71,6 +71,7 @@ Use Node 24 and pnpm 10.29.3.
 pnpm install
 pnpm dev        # API on http://localhost:3000, Vite on http://localhost:5173
 pnpm check      # lint, typecheck, unit/integration tests, build
+pnpm db:generate # generate a Drizzle SQL migration from the API schema
 pnpm build
 pnpm e2e        # Playwright WebKit smoke tests, after build
 ```

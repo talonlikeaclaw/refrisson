@@ -1,0 +1,241 @@
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+const timestamps = {
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+};
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: integer("email_verified", { mode: "boolean" }).notNull().default(false),
+  image: text("image"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+});
+
+export const invites = sqliteTable(
+  "invites",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull().unique(),
+    email: text("email"),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    usedAt: integer("used_at", { mode: "timestamp" }),
+    usedByUserId: text("used_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [index("invites_expires_at_idx").on(table.expiresAt)],
+);
+
+export const conversations = sqliteTable(
+  "conversations",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    title: text("title"),
+    incognito: integer("incognito", { mode: "boolean" }).notNull().default(false),
+    pinnedAt: integer("pinned_at", { mode: "timestamp" }),
+    archivedAt: integer("archived_at", { mode: "timestamp" }),
+    ...timestamps,
+  },
+  (table) => [
+    index("conversations_user_updated_idx").on(table.userId, table.updatedAt),
+    index("conversations_space_updated_idx").on(table.spaceId, table.updatedAt),
+  ],
+);
+
+export const messages = sqliteTable(
+  "messages",
+  {
+    id: text("id").primaryKey(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    role: text("role").notNull(),
+    content: text("content").notNull().default(""),
+    status: text("status").notNull().default("complete"),
+    model: text("model"),
+    ...timestamps,
+  },
+  (table) => [
+    index("messages_conversation_created_idx").on(table.conversationId, table.createdAt),
+    index("messages_user_created_idx").on(table.userId, table.createdAt),
+  ],
+);
+
+export const messageSources = sqliteTable(
+  "message_sources",
+  {
+    id: text("id").primaryKey(),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    position: integer("position").notNull().default(1),
+    kind: text("kind").notNull(),
+    refId: text("ref_id"),
+    title: text("title").notNull(),
+    meta: text("meta"),
+    snippet: text("snippet"),
+    quote: text("quote"),
+    url: text("url"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [index("message_sources_message_idx").on(table.messageId, table.position)],
+);
+
+export const notes = sqliteTable(
+  "notes",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    sourceUrl: text("source_url"),
+    ...timestamps,
+  },
+  (table) => [
+    index("notes_user_updated_idx").on(table.userId, table.updatedAt),
+    index("notes_space_updated_idx").on(table.spaceId, table.updatedAt),
+  ],
+);
+
+export const memoryIndex = sqliteTable(
+  "memory_index",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    scope: text("scope").notNull().default("private"),
+    text: text("text").notNull(),
+    sourceConversationId: text("source_conversation_id").references(() => conversations.id, {
+      onDelete: "set null",
+    }),
+    sourceMessageId: text("source_message_id").references(() => messages.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").notNull().default("active"),
+    confidence: real("confidence").notNull().default(0.5),
+    reviewBy: integer("review_by", { mode: "timestamp" }),
+    privacy: text("privacy").notNull().default("private"),
+    epistemic: text("epistemic"),
+    filePath: text("file_path").notNull(),
+    ...timestamps,
+  },
+  (table) => [
+    index("memory_index_user_status_idx").on(table.userId, table.status),
+    index("memory_index_space_status_idx").on(table.spaceId, table.status),
+    index("memory_index_review_idx").on(table.reviewBy),
+  ],
+);
+
+export const memoryReviews = sqliteTable(
+  "memory_reviews",
+  {
+    id: text("id").primaryKey(),
+    memoryId: text("memory_id")
+      .notNull()
+      .references(() => memoryIndex.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("open"),
+    note: text("note"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    index("memory_reviews_user_status_idx").on(table.userId, table.status),
+    index("memory_reviews_memory_idx").on(table.memoryId),
+  ],
+);
+
+export const providerKeys = sqliteTable(
+  "provider_keys",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    ciphertext: text("ciphertext").notNull(),
+    nonce: text("nonce").notNull(),
+    algorithm: text("algorithm").notNull(),
+    keyVersion: integer("key_version").notNull().default(1),
+    lastFour: text("last_four").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp" }),
+  },
+  (table) => [uniqueIndex("provider_keys_user_provider_idx").on(table.userId, table.provider)],
+);
+
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    deviceLabel: text("device_label"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp" }),
+  },
+  (table) => [index("push_subscriptions_user_idx").on(table.userId)],
+);
+
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    kind: text("kind").notNull(),
+    status: text("status").notNull().default("pending"),
+    payloadJson: text("payload_json").notNull().default("{}"),
+    runAt: integer("run_at", { mode: "timestamp" }).notNull(),
+    startedAt: integer("started_at", { mode: "timestamp" }),
+    finishedAt: integer("finished_at", { mode: "timestamp" }),
+    error: text("error"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [index("jobs_status_run_at_idx").on(table.status, table.runAt)],
+);
+
+export const auditEvents = sqliteTable(
+  "audit_events",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    spaceId: text("space_id"),
+    action: text("action").notNull(),
+    targetType: text("target_type"),
+    targetId: text("target_id"),
+    metadataJson: text("metadata_json").notNull().default("{}"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [index("audit_events_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+export const evals = sqliteTable("evals", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  status: text("status").notNull(),
+  summaryJson: text("summary_json"),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+});
