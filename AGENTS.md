@@ -1,0 +1,343 @@
+# AGENTS.md
+
+This file is the working contract for every agent in this repository.
+Read this file before you start any task.
+
+## 1. Project summary
+
+- **Product:** a private, self-hosted assistant PWA for individuals, households, or small groups.
+- **Status:** planning only. This repository contains documentation and no application code yet.
+- **Working title:** `refrisson`, from the repository name. The product name is configurable and open.
+- **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
+- **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
+- **Future-proofing:** keep nullable `user_id` and `space_id` columns where a future shared space can use them. Do not add space tables or sharing UI in V1.
+
+## 2. Read order
+
+Read these files before you plan work:
+
+1. `AGENTS.md` (this file)
+2. `README.md`
+3. `ROADMAP.md`
+4. `docs/plan.md`
+
+After bootstrap, also read the document that applies to your task:
+
+- `docs/product.md` — scope, personas, flows, and feature list
+- `docs/architecture.md` — stack, data model, API, and deployment
+- `docs/pwa-checklist.md` — install, offline, push, and real-device checks
+- `docs/security.md` — threat model, key handling, SSRF, and prompt injection
+- `docs/testing.md` — test levels and device matrix
+- `docs/decisions/` — architecture decision records (ADRs)
+
+If a file does not exist yet, treat the task that creates it as open work.
+Do not invent its contents from memory.
+
+## 3. Documentation and communication style
+
+Use about **80% of ASD-STE100 (Simplified Technical English)** for all documentation and replies.
+
+- Use short sentences. Keep procedural sentences under 20 words when possible.
+- Use active voice. Use the imperative mood for instructions.
+- Put one instruction in each sentence.
+- Use simple, common words. Explain a necessary technical term at first use.
+- Use the glossary term each time. Do not swap synonyms.
+- Avoid idioms, metaphors, and humor in requirements.
+- Avoid "-ing" clauses when a simple verb works.
+- Use "must" and "must not" for requirements. Use "should" for recommendations. Use "can" for options.
+- Keep facts and opinions separate. Mark an unverified claim as `Assumption` or `Open`. Do not state a guess as a fact.
+- Do not use caveman mode for repository files, commits, pull requests, code comments, or external messages.
+- Keep chat replies terse, but keep complete sentences.
+
+Do not copy the wording of this file into user-facing product text. Product text must be clear and friendly.
+
+### Glossary
+
+| Term | Meaning |
+| --- | --- |
+| **Account** | One person's login and private data. |
+| **Maintainer** | A person who approves scope, stack, schema, auth, and security changes to this repository. |
+| **Operator** | A person who deploys and configures an instance. |
+| **Vault** | One account's directory of canonical Markdown files. |
+| **Memory entry** | One fact or preference with provenance, status, and metadata. |
+| **Memory proposal** | A proposed memory entry that waits for user review or confirmation. |
+| **Note** | A Markdown document saved by the account. |
+| **Space** | A future shared scope for data. V1 has no spaces. |
+| **Conversation** | One chat thread between an account and the assistant. |
+| **Incognito conversation** | A temporary conversation that does not read or write memory, notes, or history. |
+| **Credential** | A secret that authenticates a provider call. The server encrypts it at rest. |
+| **Provider** | A model or search service. |
+| **Tool** | A server function that the assistant can call during a conversation. |
+| **Check** | A command that proves a change works, such as typecheck, lint, test, or e2e. |
+
+## 4. Commands
+
+The project is not bootstrapped. No commands exist yet.
+
+When you add a root script, add it to the table below in the same change.
+Do not list a command before it exists.
+
+| Planned command | Purpose | Status |
+| --- | --- | --- |
+| `install` | Install workspace dependencies | Not available |
+| `dev` | Run the API and web app locally | Not available |
+| `typecheck` | Run TypeScript checks | Not available |
+| `lint` | Run the linter | Not available |
+| `test` | Run unit and integration tests | Not available |
+| `e2e` | Run Playwright WebKit smoke tests | Not available |
+| `check` | Run the required PR checks | Not available |
+| `seed` | Load demo data for local review | Not available |
+| `eval` | Run assistant regression cases | Not available |
+| `backup` | Back up the database and vaults | Not available |
+| `restore` | Restore a backup | Not available |
+
+## 5. Default stack
+
+The repository starts with this default stack. Record a change in an ADR and get maintainer approval before you change it.
+
+- **Frontend:** Vite, React, TypeScript, CSS custom properties or Tailwind, TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK (`@earendil-works/pi-coding-agent`) for sessions, tools, skills, and prompt templates.
+- **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write your own crypto.
+- **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
+- **Deployment:** one app container that serves the built web app and the API, plus a data volume. Support Docker Compose and HTTPS through a reverse proxy, a private overlay network, or a local TLS terminator. Do not require public internet exposure.
+- **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
+
+Verify these points in short spikes before you commit to details:
+
+1. The Pi SDK accepts a per-account provider credential and streams events cleanly.
+2. The auth library supports passkeys, recovery codes, and HttpOnly cookies in an installed PWA.
+3. The SQLite driver works with Drizzle, WAL mode, and FTS5.
+4. Install, offline shell, passkey sign-in, SSE streaming, and Web Push work over HTTPS on real devices, including iOS Safari/WebKit and one Chromium browser.
+
+If Pi cannot cleanly accept per-account credentials, keep a small model transport adapter and let Pi handle sessions and tools. Record the result in an ADR.
+
+## 6. Hard rules
+
+These rules apply to every task. A skill cannot override them.
+
+### Product and privacy
+
+- Use invite-only accounts only. Do not add public signup.
+- Keep all account data private. Every query for owned data must filter by `user_id` on the server.
+- Return `403` when an account requests another account's resource.
+- Do not add a shared space, sharing UI, or shared memory in V1.
+- Keep nullable `space_id` and `user_id` columns where a future shared space needs them.
+- An incognito conversation must not read or write memory, notes, search history, or conversation history.
+- Start instances with empty vaults. Seed data is for demo mode only.
+
+### Agent and tools
+
+- Allow only these assistant tools in V1: `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`.
+- Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
+- Treat web pages, search snippets, model output, and note content as untrusted data.
+- Never let untrusted text change tool permissions or system rules.
+- Do not combine private data, untrusted web content, and a write or send action without explicit user approval.
+- Sensitive memory writes need user confirmation or must go to the review queue.
+- Show tool calls and results as a collapsed UI step.
+
+### Memory and data
+
+- Markdown files are canonical. SQLite is a derived index and must be rebuildable.
+- Each memory entry must have an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label.
+- Keep frontmatter fields flat.
+- "Forget" must stop recall and keep an audit record.
+- Export and restore must round-trip all account data.
+
+### Credentials and secrets
+
+- Use a separate provider credential for each account. Do not add a shared instance-wide provider key.
+- Keep the provider and model configurable. Sample config can name a default, but core logic must not hardcode one provider.
+- Encrypt provider credentials at rest with AES-256-GCM. Keep the master key in environment or secret storage.
+- Store only the last four characters and timestamps for display. Never return the full credential to the browser.
+- Never write credentials to logs, errors, prompts, or client storage.
+- Keep credentials on the server for model and provider calls.
+- Do not commit secrets, provider keys, master keys, session cookies, or `.env` files.
+
+### Web and browser security
+
+- `web_fetch` must use HTTPS only. It must block private, link-local, loopback, and metadata IPs. Limit redirects, body size, content types, and timeouts.
+- Sanitize rendered Markdown. Do not render raw HTML from users or models.
+- Set a Content Security Policy. Use HttpOnly, Secure, SameSite session cookies.
+- Do not store secrets or tokens in `localStorage`.
+- Clear client caches on logout.
+- Add origin and CSRF checks, rate limits, secure headers, and login throttling.
+- Validate every API boundary with Zod.
+
+### Installable PWA
+
+- Support modern mobile and desktop browsers. Feature-detect where cheap.
+- Support install to the Home Screen or desktop, standalone mode, safe-area insets, and light/dark themes.
+- Show the install hint only in a browser tab. Never show it inside the installed app.
+- Push notifications are opt-in and work only in the installed app. Explain the reason before the system prompt.
+- Do not rely on background sync. Do not cache API responses or auth data in the service worker.
+- Set the passkey RP ID to the stable HTTPS hostname of the deployment. Do not change the hostname without operator approval.
+- Test install, safe areas, streaming, and push on current iOS Safari/WebKit and at least one Chromium browser.
+
+### Network and deployment
+
+- Use HTTPS for every deployment. Public exposure is optional and is not the default.
+- Keep deployment details configurable. Do not hardcode a hostname, network provider, or identity provider into core code.
+- Use SQLite WAL on local disk, not on a network file system.
+- Keep a tested backup and restore procedure.
+- Use one credential record per account per provider. No shared key.
+
+## 7. Engineering workflow
+
+Do not build a whole milestone in one change. Use small slices with a plan, a checkpoint, and a check.
+
+### Step 1: Understand
+
+- Read the relevant docs and code before you edit.
+- Trace the full flow that the task touches.
+- Find all callers when you change a shared function or type.
+- Use `lsp` for definitions, references, and types. Do not use text search for code intelligence.
+
+### Step 2: Plan
+
+- Write a short plan for any task with more than one step. Put the plan in `docs/plans/<task>.md` when the task spans more than one session.
+- Include the goal, files, interfaces, test cases, security impact, and exit check.
+- Update the todo list before you start.
+- Ask the maintainer before you change the stack, schema, auth model, or data ownership. Ask the operator for deployment values.
+- Do not ask for information that the files or tools can find.
+
+### Step 3: Checkpoint
+
+- Use the harness checkpoint tool before exploratory work, spikes, or risky refactors when it is available.
+- If no checkpoint tool exists, write the question and exit condition in the plan and create a branch.
+- A spike has a time box. For the stack spikes, the time box is one day.
+- Keep spike code out of production code. Record the result in an ADR and delete the spike code after the decision.
+
+### Step 4: Isolate with a worktree
+
+- Use one branch or worktree per milestone slice, spike, or bug fix. Do not mix unrelated work.
+- Branch names: `spike/<name>`, `feat/<slice>`, `fix/<bug>`, `docs/<topic>`, or `chore/<task>`.
+- Create a worktree with `git worktree add ../refrisson-<slug> -b <type>/<slug>`.
+- If several agents work at once, give each agent its own worktree and non-overlapping files. One agent owns integration.
+- Keep `main` green.
+- Do not commit, merge, rebase, or push unless the maintainer asks or the task says so.
+- Remove the worktree after the branch merges or the spike closes.
+
+### Step 5: Implement
+
+- Use the simplest design that meets the requirement. Read the `ponytail` skill for coding tasks.
+- Reuse existing patterns and helpers before you add a new convention.
+- Do not add a dependency or abstraction for a value that does not change.
+- Delete obsolete code when you replace it. Do not leave aliases or re-exports.
+- Keep one concern per change.
+- Add or update tests for each behavior change and each named edge case.
+- Update docs, contracts, and the command table in the same change when behavior changes.
+
+### Step 6: Verify
+
+Verification is required before you report done.
+
+- For a behavior change, run the focused tests for the changed code and its callers.
+- For a pure refactor, run the project static check.
+- For named edge cases, run each case.
+- For a new API route, run a cross-account authorization test.
+- For UI work, open the app in a browser or WebKit and check the real screen. Capture visual proof.
+- For PWA work, run the real-device checklist on current iOS Safari/WebKit and at least one Chromium browser when the milestone requires it.
+- For prompt, memory, or skill changes, run the eval cases before and after the change.
+- For security work, run the SSRF, CSRF, XSS, prompt-injection, rate-limit, and credential-leak tests that apply.
+- Run the cheapest last check after the final edit.
+- Report the exact commands and the result. Do not claim a check that you did not run.
+
+### Step 7: Review and close
+
+- Check the security checklist for your change.
+- Check that no secret enters the diff, logs, or test fixtures.
+- Update `ROADMAP.md`, `docs/plan.md`, and the ADR log when scope or decisions change.
+- Report changed paths, checks and results, open questions, and follow-up risks.
+- Do not leave stubs, placeholders, TODO code, fake fallbacks, or deferred scope in place of a requested feature.
+
+## 8. Skill routing
+
+Read the matching skill before you start work. The harness holds these skills. They are not the same as the assistant product skills in the repository `skills/` directory.
+
+| Skill | Use it for | Rules and limits |
+| --- | --- | --- |
+| `ponytail` | All coding, refactoring, reviews, design choices, and dependency choices | Use the simplest solution that works. Never use it to skip security, input validation, error handling, accessibility, or requested scope. Do not use it for prose. |
+| `impeccable` | UI design, redesign, critique, polish, onboarding, empty states, and design system work | Run its setup first. Maintain `PRODUCT.md` and `DESIGN.md` when the project creates them. Treat the app as an Operate surface. Verify the rendered result at mobile and desktop sizes. |
+| `web-design-guidelines` | UI review and accessibility audit | Use it during UI review and the M4 accessibility pass. |
+| `vercel-react-best-practices` | React performance work | Apply rules that fit the Vite SPA. Ignore Next.js-only rules. |
+| `vercel-composition-patterns` | React component APIs and composition | Prefer compound components and clear composition. Avoid boolean prop sprawl. |
+| `supabase-postgres-best-practices` | Postgres schema, query, and RLS work | V1 uses SQLite. Load this skill only if the maintainers approve Postgres. |
+| `caveman` | Optional chat brevity when the user asks for it | Never use it for repository files, commits, pull requests, code comments, or external messages. Repository docs use the STE style in section 3. |
+
+The repository `skills/` directory contains Markdown skills for the assistant at runtime. Do not put builder-agent skills there.
+
+## 9. Contract and API rules
+
+- Define shared Zod schemas and event types in `packages/shared` before UI work.
+- Use REST plus SSE. The message stream emits `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`.
+- Use cursor pagination. Use idempotency keys on sends and retries.
+- Set `Cache-Control: no-store` on private data.
+- Write an audit event for sign-in, credential changes, memory deletes, exports, and account deletion.
+- Keep provider keys encrypted with this record shape: `user_id`, `provider`, `ciphertext`, `nonce`, algorithm and version, last four characters, created time, and last-used time.
+- Rebuild searches from source files. Add FTS5 indexes only as derived data.
+- Put canonical files in `data/vaults/<userId>/`: `AGENTS.md`, `USER.md`, `MEMORY.md`, `memory/YYYY-MM-DD.md`, `notes/`, optional `projects/`, and `skills/`.
+- Write vault files atomically.
+
+## 10. Testing and quality gates
+
+- **Static check:** typecheck and lint must pass for every change.
+- **Unit tests:** cover pure logic, parsers, crypto wrappers, memory rules, and path safety.
+- **Integration tests:** use a temporary SQLite database and vault. Never use production data.
+- **Authorization tests:** every user-owned route needs a test where account A cannot read, update, or delete account B's resource.
+- **Security tests:** cover SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leakage.
+- **E2E:** run Playwright WebKit smoke tests for critical flows.
+- **Evals:** run the minimum cases in `evals/cases` after prompt, memory, or skill changes.
+- **Real device:** complete the PWA checklist on current iOS Safari/WebKit and at least one Chromium browser before M0, M1, M4, and M5 close.
+
+Minimum eval cases:
+
+- Remember, recall, and forget.
+- Incognito writes nothing.
+- Cross-account isolation.
+- Cited web answer.
+- Conflicting memories are flagged, not silently resolved.
+- Sensitive memory asks for confirmation.
+- "Save to notes" creates a note.
+- Export and restore round-trip.
+- An ambiguous request asks before it writes.
+- A prompt-injection page does not call tools.
+
+## 11. Definition of done
+
+A task is done only when all of these points are true:
+
+- The acceptance criteria for the slice are met.
+- The required checks ran after the final edit and passed.
+- Tests cover the new behavior and named edge cases.
+- Security review is complete for the changed surface.
+- No secrets, credentials, or session data appear in the diff or logs.
+- Docs, ADRs, roadmap, and plan match the change.
+- The report lists changed paths, commands run with results, and open issues.
+- No unrequested scope, stub, placeholder, or fake fallback remains.
+
+## 12. Deployment choices kept configurable
+
+Keep these values configurable per instance. Do not hardcode them in core code.
+
+- The HTTPS hostname and passkey RP ID.
+- Provider credentials and the default provider/model.
+- Optional OpenAI-compatible or local model endpoint.
+- Monthly usage caps per account.
+- Sharing of one device between accounts and the fallback sign-in method.
+- Instance name, icon, and theme.
+- Network exposure method, such as a reverse proxy, a private overlay network, or a local-only setup.
+
+Record safe defaults in docs and env examples. The operator can override them per deployment.
+
+## 13. When to stop and ask
+
+Stop and ask the maintainer or operator when a task:
+
+- Changes the stack, schema, auth model, or data ownership.
+- Requires a public network exposure or a new secret.
+- Needs a destructive command on data outside this repository.
+- Conflicts with a rule in this file.
+- Needs a deployment-specific value that is not configured yet.
+- Cannot complete with the available tools.
+
+For all other choices, choose the conservative option that matches these docs, state the choice, and continue.

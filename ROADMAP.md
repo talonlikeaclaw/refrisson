@@ -1,0 +1,209 @@
+# Roadmap
+
+## Current state
+
+**M0 is not started.** The repository contains planning docs only.
+This roadmap defines the scope bands, milestones, and exit criteria.
+The detailed task order is in [`docs/plan.md`](docs/plan.md).
+
+## Product goal
+
+Give people a private, installable assistant that is quick to use and honest about what it knows. The app combines three core functions:
+
+1. Fast chat with streaming replies.
+2. Cited web search.
+3. Inspectable Markdown memory with source links, review, and export.
+
+The differentiator is control. Memory stays readable and reversible. Every answer can show which memories, notes, and web sources it used. Skill changes stay proposals until they pass evals and a user review.
+
+## Scope bands
+
+### P0 — first useful version
+
+- Invite-only accounts with secure isolation between accounts.
+- Passkey sign-in with recovery codes, session management, and rate limits.
+- Installable PWA with an offline shell and standalone controls.
+- Chat with streaming replies, stop, retry, edit, regenerate, copy, and conversation management.
+- Incognito conversations.
+- Quick web search with inline citations and source cards.
+- Markdown memory with proposals, review, conflicts, forget, audit, and export.
+- Notes with search, URL/text capture, and "Save to notes".
+- Per-account encrypted provider credential with configurable provider and model.
+- Optional Web Push after install, with quiet hours and a test button.
+- Settings, appearance, reduced transparency, data export, account deletion, and audit log.
+- Mobile-first accessibility and safe-area layout.
+- Single-container deployment with SQLite WAL, HTTPS, backups, and migrations.
+- CI with typecheck, lint, unit tests, Playwright WebKit smoke tests, and secret scan.
+
+### P1 — after the first trial
+
+- Personal projects with instructions, files, and project-only or layered memory.
+- Deep Research mode with a visible plan, progress, and cancel.
+- Voice input and optional read-aloud.
+- Richer notes: backlinks, graph view, PDF/URL ingest, chunked retrieval.
+- Memory maintenance: duplicate merge, contradiction register, stale review, consolidated summaries with review.
+- Self-improvement loop: correction log, weekly lint, skill proposal drafts, eval gate, and admin review.
+- Scheduled opt-in briefs and reminders with read-only output.
+- Usage dashboard, provider fallback, local embeddings, image input, and artifacts.
+- Shared spaces only if a real need appears: shared notes, memory, comments, expiring links, and per-item permissions.
+
+### P2 — later or never in V1
+
+- Native mobile apps or wrapper shells.
+- Widgets, Live Activities, Siri, App Intents, Share Extension, and native notification actions.
+- Messaging channels, email or calendar connectors, MCP connectors, billing, and public multi-tenant signup.
+- On-device models.
+
+Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous outbound messages, browser automation, connector sprawl, and public federation.
+
+## Milestones
+
+| Milestone | Goal | Status |
+| --- | --- | --- |
+| M0 | Foundation, docs, CI, PWA shell, and platform spikes | Not started |
+| M1 | Working vertical slice over HTTPS | Not started |
+| M2 | Complete memory and notes behavior with evals | Not started |
+| M3 | Credential lifecycle, provider adapter, usage, and settings | Not started |
+| M4 | Notifications, install onboarding, visual polish, and accessibility | Not started |
+| M5 | Hardening, backup drill, full security matrix, and signoff | Not started |
+
+### M0 — Foundation and platform spikes
+
+**Deliverables**
+
+- Product, architecture, PWA checklist, security, and testing docs in `docs/`.
+- ADRs for the workspace tooling, SQLite driver, auth library, and spike results.
+- Repository workspace with strict TypeScript, lint, format, unit test, and CI checks.
+- Vite React PWA shell: manifest, icons, splash images, safe areas, standalone detection, offline shell, route fallback, and contextual install hint.
+- Mock API and demo/seed mode for local UI review.
+- Docker Compose file, HTTPS runbook, healthcheck, and env example.
+- Three time-boxed spikes:
+  - **S1:** Pi SDK per-account provider credential and event streaming.
+  - **S2:** auth library passkey registration, sign-in, recovery codes, and cookie sessions.
+  - **S3:** real-device install, offline shell, SSE stream, and push over HTTPS on current iOS Safari/WebKit and one Chromium browser.
+
+**Exit criteria**
+
+- The app installs on a real mobile device and opens in standalone mode.
+- The app shell loads offline. The offline state is visible.
+- CI runs typecheck, lint, unit tests, Playwright WebKit smoke test, and secret scan.
+- Each spike has a recorded decision and no open stack blocker.
+- The auth and Pi spike results confirm the architecture or trigger an ADR change.
+
+### M1 — Vertical slice
+
+**Deliverables**
+
+- Passkey auth, recovery codes, invite onboarding, session list, revoke, and sign-out everywhere.
+- Server-side authorization with cross-account tests for every route.
+- Conversation storage with streaming SSE replies from the configured provider/model using each account's encrypted credential.
+- Basic credential add, test, and delete path for onboarding.
+- One memory save and recall flow with a proposal card and source message.
+- Cited quick web search through a search provider and an SSRF-safe fetcher.
+- Deployment over HTTPS on the chosen host.
+
+**Exit criteria**
+
+- Users can sign in, chat, search, save one memory, and recall it on mobile without help.
+- Wrong-account API calls return `403`.
+- Stop cancels generation. Reload restores conversation history.
+- SSRF baseline tests pass. Provider failure shows a clear error with no fabricated citation.
+- Real-device check passes for passkey sign-in and SSE streaming over HTTPS.
+
+### M2 — Memory and notes
+
+**Deliverables**
+
+- Memory manager with search, filters, edit, delete, forget, history, restore, and Markdown/JSON export and import.
+- Memory review queue and weekly review digest for stale entries, duplicates, and conflicts.
+- Answer provenance panel with memory and note sources and feedback actions.
+- Incognito conversations with a persistent marker and no memory, note, or history reads or writes.
+- Notes list, editor, tags, search, URL/text ingest, and "Save to notes" from chat.
+- Note results as chat citations.
+
+**Exit criteria**
+
+- The memory eval cases pass.
+- Cross-account isolation tests pass for conversations, messages, notes, memories, search, and citations.
+- Export and restore round-trip all account data.
+- Incognito leaves no stored memory, note, search history, or conversation row.
+
+### M3 — Credentials and settings
+
+**Deliverables**
+
+- Full encrypted credential lifecycle with AES-256-GCM, key rotation path, last-four display, test, and delete.
+- Provider adapter boundary for OpenAI-compatible or local endpoints.
+- Per-account usage view and optional monthly cap.
+- Settings: profile name, timezone, appearance, reduced transparency, notification settings, credential screen, install guide, privacy page.
+- Audit log for sign-in, credential changes, memory deletes, exports, and account deletion.
+- Account export and delete flow with confirmation.
+
+**Exit criteria**
+
+- Credential round-trip works.
+- Database dump, logs, and browser storage contain no plaintext credentials.
+- An account with no credential cannot start a model call and gets a clear message.
+- The configured provider and model work, and no provider is hardcoded in core logic.
+- Credential security tests pass.
+
+### M4 — Notifications and polish
+
+**Deliverables**
+
+- VAPID key setup, subscription storage, unsubscribe, test notification, and stale subscription cleanup.
+- Declarative Web Push JSON with a root-scoped service worker fallback handler.
+- Notification categories, quiet hours, badge support, and route-aware tap handling.
+- Install onboarding and install hint shown only in a browser tab.
+- Translucent material design tokens with solid fallbacks and reduced transparency.
+- Empty, offline, reconnecting, error, and failed-tool states.
+- Accessibility pass with the `web-design-guidelines` skill and rendered checks at phone and desktop sizes.
+
+**Exit criteria**
+
+- The installed app receives a test notification. A browser tab shows install guidance instead.
+- A notification tap opens the correct in-app route.
+- Unsubscribe removes delivery. Notifications arrive when the network is off, and a tap opens the app when it is on.
+- Touch targets are at least 44pt. Inputs are at least 16px. Keyboard and screen-reader checks pass.
+- UI review confirms light, dark, rotation, safe-area, and reduced-motion behavior.
+
+### M5 — Hardening and signoff
+
+**Deliverables**
+
+- Backup and restore drill with a documented backup tool and a written runbook.
+- Security test suite for SSRF, CSRF, XSS, path traversal, prompt injection, cross-account access, key leakage, and rate limits.
+- Prompt-injection page tests confirm that untrusted content cannot call tools or change rules.
+- Full Playwright WebKit matrix for critical flows.
+- Completed eval suite and recorded run summaries.
+- Seed/demo mode, docs, and a signed real-device checklist.
+- Final review of open design choices and V1 scope.
+
+**Exit criteria**
+
+- Restore from backup succeeds in a clean host.
+- All required security tests and evals pass.
+- The real-device checklist is signed off for current iOS Safari/WebKit and one Chromium browser.
+- Docs match the deployed system. No critical open risk remains without a maintainer decision.
+
+## Quality gates
+
+| Gate | Required before |
+| --- | --- |
+| Typecheck, lint, focused unit tests, secret scan | Each merge |
+| Cross-account auth tests for new routes | Any user-owned route |
+| Browser or WebKit proof for changed UI | Any UI change |
+| Eval run before and after prompt, memory, or skill changes | Any assistant behavior change |
+| Real-device PWA check | M0, M1, M4, M5 close |
+| Backup restore drill | M5 close |
+
+## Deployment choices
+
+Keep these points configurable. Do not hardcode them for one deployment.
+
+- The stable HTTPS hostname and passkey RP ID.
+- The provider authentication method and default provider/model. Resolve the SDK wiring in spike S1.
+- Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
+- Optional monthly usage cap per account: default and hard values.
+- Whether a local OpenAI-compatible endpoint is included.
+- Instance name, icon, and theme intensity.
