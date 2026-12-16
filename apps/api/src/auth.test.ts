@@ -1,255 +1,26 @@
-import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import os from "node:os";
+import { stat } from "node:fs/promises";
 import path from "node:path";
-import { type CBORType, encodeCBOR } from "@levischuck/tiny-cbor";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { createApp } from "./app.js";
-import { createAuth } from "./auth.js";
-import { type AuthConfig, loadAuthConfig } from "./config.js";
-import { type OpenedDatabase, openAppDatabase } from "./db/index.js";
+import { loadAuthConfig } from "./config.js";
 import { invites, passkeys, recoveryAttempts, recoveryCodes, users } from "./db/schema.js";
 import { createInvite, resolveInvite } from "./invites.js";
+import {
+  authRequest,
+  cleanupHarnesses,
+  createHarness,
+  createVirtualAuthenticator,
+  type Harness,
+  mergeCookies,
+  type PasskeyRegistrationOptions,
+  registerTestAccount,
+  registrationResponse,
+  signInWithPasskey,
+  TEST_ORIGIN,
+  TEST_SECRET,
+} from "./test/support.js";
 
-const TEST_ORIGIN = "https://refrisson.test";
-const TEST_SECRET = randomBytes(32).toString("hex");
-
-const tempDirs: string[] = [];
-const databases: OpenedDatabase[] = [];
-
-afterEach(async () => {
-  for (const database of databases.splice(0)) {
-    database.close();
-  }
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
-function testConfig(overrides: Partial<AuthConfig> = {}): AuthConfig {
-  return {
-    baseURL: TEST_ORIGIN,
-    origin: TEST_ORIGIN,
-    rpID: "refrisson.test",
-    rpName: "Refrisson",
-    secret: TEST_SECRET,
-    trustedOrigins: [TEST_ORIGIN],
-    useSecureCookies: true,
-    trustedProxyHeaders: false,
-    ...overrides,
-  };
-}
-
-interface Harness {
-  dir: string;
-  vaultRoot: string;
-  db: OpenedDatabase;
-  config: AuthConfig;
-  clock: { now: Date };
-  app: ReturnType<typeof createApp>;
-}
-
-async function createHarness(
-  options: { config?: AuthConfig; clock?: { now: Date } } = {},
-): Promise<Harness> {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "refrisson-auth-"));
-  tempDirs.push(dir);
-  const vaultRoot = path.join(dir, "vaults");
-  const db = openAppDatabase({ databasePath: path.join(dir, "auth.sqlite") });
-  databases.push(db);
-  const config = options.config ?? testConfig();
-  const clock = options.clock ?? { now: new Date() };
-  const auth = createAuth({ db: db.db, config, vaultRoot, now: () => clock.now });
-  const app = createApp({ version: "0.1.0", auth });
-  return { dir, vaultRoot, db, config, clock, app };
-}
-
-function cookiePairs(response: Response): string[] {
-  return response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .filter((value): value is string => Boolean(value));
-}
-
-function mergeCookies(current: string | undefined, response: Response): string {
-  const jar = new Map<string, string>();
-  for (const pair of (current ?? "").split("; ").filter(Boolean)) {
-    const index = pair.indexOf("=");
-    jar.set(pair.slice(0, index), pair.slice(index + 1));
-  }
-  for (const pair of cookiePairs(response)) {
-    const index = pair.indexOf("=");
-    jar.set(pair.slice(0, index), pair.slice(index + 1));
-  }
-  return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
-}
-
-interface AuthRequestOptions {
-  method?: string;
-  body?: unknown;
-  cookie?: string;
-  origin?: string | null;
-  rawBody?: string;
-}
-
-async function authRequest(
-  app: ReturnType<typeof createApp>,
-  pathname: string,
-  options: AuthRequestOptions = {},
-): Promise<Response> {
-  const headers = new Headers();
-  if (options.cookie) headers.set("cookie", options.cookie);
-  if (options.origin !== null) headers.set("origin", options.origin ?? TEST_ORIGIN);
-  if (options.body !== undefined || options.rawBody !== undefined) {
-    headers.set("content-type", "application/json");
-  }
-  return app.request(`/api/auth${pathname}`, {
-    method:
-      options.method ??
-      (options.body !== undefined || options.rawBody !== undefined ? "POST" : "GET"),
-    headers,
-    body:
-      options.rawBody ?? (options.body !== undefined ? JSON.stringify(options.body) : undefined),
-  });
-}
-
-async function signInWithPasskey(
-  center: Harness,
-  authenticator: VirtualAuthenticator,
-): Promise<string> {
-  const optionsResponse = await authRequest(center.app, "/passkey/generate-authenticate-options");
-  expect(optionsResponse.status).toBe(200);
-  const options = (await optionsResponse.json()) as PasskeyAuthenticationOptions;
-  const response = await authRequest(center.app, "/passkey/verify-authentication", {
-    method: "POST",
-    cookie: mergeCookies(undefined, optionsResponse),
-    body: { response: authenticationResponse(authenticator, options) },
-  });
-  expect(response.status).toBe(200);
-  return mergeCookies(undefined, response);
-}
-
-interface PasskeyRegistrationOptions {
-  challenge: string;
-  rp: { id: string; name?: string };
-  authenticatorSelection?: { residentKey?: string; userVerification?: string };
-}
-
-interface PasskeyAuthenticationOptions {
-  challenge: string;
-}
-
-interface VirtualAuthenticator {
-  credentialId: string;
-  privateKey: KeyObject;
-  publicKeyCose: Uint8Array;
-  counter: number;
-}
-
-function createVirtualAuthenticator(): VirtualAuthenticator {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const jwk = publicKey.export({ format: "jwk" });
-  const x = Buffer.from(jwk.x ?? "", "base64url");
-  const y = Buffer.from(jwk.y ?? "", "base64url");
-  const publicKeyCose = encodeCBOR(
-    new Map<number, CBORType>([
-      [1, 2],
-      [3, -7],
-      [-1, 1],
-      [-2, new Uint8Array(x)],
-      [-3, new Uint8Array(y)],
-    ]),
-  );
-  return {
-    credentialId: randomBytes(16).toString("base64url"),
-    privateKey,
-    publicKeyCose,
-    counter: 0,
-  };
-}
-
-function rpIdHash(rpID: string): Buffer {
-  return createHash("sha256").update(rpID).digest();
-}
-
-function registrationResponse(
-  authenticator: VirtualAuthenticator,
-  options: PasskeyRegistrationOptions,
-): Record<string, unknown> {
-  const clientDataJSON = Buffer.from(
-    JSON.stringify({
-      type: "webauthn.create",
-      challenge: options.challenge,
-      origin: TEST_ORIGIN,
-      crossOrigin: false,
-    }),
-    "utf8",
-  );
-  const credentialId = Buffer.from(authenticator.credentialId, "base64url");
-  const credentialLength = Buffer.alloc(2);
-  credentialLength.writeUInt16BE(credentialId.length, 0);
-  const authData = Buffer.concat([
-    rpIdHash(options.rp.id),
-    Buffer.from([0x45]),
-    Buffer.alloc(4),
-    Buffer.alloc(16),
-    credentialLength,
-    credentialId,
-    Buffer.from(authenticator.publicKeyCose),
-  ]);
-  const attestationObject = encodeCBOR(
-    new Map<string, CBORType>([
-      ["fmt", "none"],
-      ["attStmt", new Map<string | number, CBORType>()],
-      ["authData", new Uint8Array(authData)],
-    ]),
-  );
-  return {
-    id: authenticator.credentialId,
-    rawId: authenticator.credentialId,
-    type: "public-key",
-    response: {
-      clientDataJSON: clientDataJSON.toString("base64url"),
-      attestationObject: Buffer.from(attestationObject).toString("base64url"),
-      transports: ["internal"],
-    },
-    clientExtensionResults: {},
-  };
-}
-
-function authenticationResponse(
-  authenticator: VirtualAuthenticator,
-  options: PasskeyAuthenticationOptions,
-): Record<string, unknown> {
-  const clientDataJSON = Buffer.from(
-    JSON.stringify({
-      type: "webauthn.get",
-      challenge: options.challenge,
-      origin: TEST_ORIGIN,
-      crossOrigin: false,
-    }),
-    "utf8",
-  );
-  authenticator.counter += 1;
-  const signCount = Buffer.alloc(4);
-  signCount.writeUInt32BE(authenticator.counter, 0);
-  const authData = Buffer.concat([rpIdHash("refrisson.test"), Buffer.from([0x05]), signCount]);
-  const clientHash = createHash("sha256").update(clientDataJSON).digest();
-  const signature = sign("sha256", Buffer.concat([authData, clientHash]), {
-    key: authenticator.privateKey,
-    dsaEncoding: "der",
-  });
-  return {
-    id: authenticator.credentialId,
-    rawId: authenticator.credentialId,
-    type: "public-key",
-    response: {
-      clientDataJSON: clientDataJSON.toString("base64url"),
-      authenticatorData: authData.toString("base64url"),
-      signature: signature.toString("base64url"),
-    },
-    clientExtensionResults: {},
-  };
-}
+afterEach(cleanupHarnesses);
 
 describe("auth configuration", () => {
   it("derives origin, RP ID, secure cookies, and trusted origins", () => {
@@ -501,31 +272,8 @@ describe("passkey onboarding and sessions", () => {
 });
 
 describe("recovery codes", () => {
-  async function registerUser(
-    center: Harness,
-  ): Promise<{ cookie: string; email: string; authenticator: VirtualAuthenticator }> {
-    const invite = await createInvite(center.db.db, center.config.secret, {
-      email: "person@example.test",
-      name: "Person",
-      now: center.clock.now,
-    });
-    const authenticator = createVirtualAuthenticator();
-    const optionsResponse = await authRequest(
-      center.app,
-      `/passkey/generate-register-options?context=${encodeURIComponent(invite.token)}`,
-    );
-    const options = (await optionsResponse.json()) as PasskeyRegistrationOptions;
-    const verifyResponse = await authRequest(center.app, "/passkey/verify-registration", {
-      method: "POST",
-      cookie: mergeCookies(undefined, optionsResponse),
-      body: { response: registrationResponse(authenticator, options) },
-    });
-    expect(verifyResponse.status).toBe(200);
-    return {
-      cookie: mergeCookies(undefined, verifyResponse),
-      email: "person@example.test",
-      authenticator,
-    };
+  async function registerUser(center: Harness) {
+    return registerTestAccount(center, { email: "person@example.test", name: "Person" });
   }
 
   it("generates hashed one-time codes, signs in once, and rejects reuse", async () => {

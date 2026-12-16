@@ -24,7 +24,7 @@ Run commands from the repository root with Node 24:
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic; later memory rules, path safety, crypto wrapper, URL checks         |
 | Integration   | API health, version, validation, SSE stream, static files, SPA fallback, SQLite, vault writes, Better Auth passkey/recovery/session flows |
-| Authorization | Required for every account-owned route in M1+                                                                                             |
+| Authorization | Shared two-account fixture and cross-account helper; required for every account-owned route in M1+                                        |
 | Security      | Required for SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leaks in M1+ and M5                           |
 | Browser E2E   | Playwright WebKit: demo stream, settings persistence, route reload, service worker offline shell                                          |
 | Evals         | Required for prompt, memory, tool, or skill changes in M1+                                                                                |
@@ -44,6 +44,8 @@ Run commands from the repository root with Node 24:
 - `apps/api/src/db/db.test.ts` — SQLite pragmas, migration idempotency, foreign keys, nullable space ownership, provider-key uniqueness.
 - `apps/api/src/vault.test.ts` — account vault layout, account ID validation, atomic writes, traversal and symlink rejection.
 - `apps/api/src/auth.test.ts` — auth config, invite signature/expiry/single use, passkey onboarding and sign-in with a virtual WebAuthn authenticator, session revoke/sign-out, recovery-code hashing and reuse, origin checks, lockout, and rate limits.
+- `apps/api/src/authorization.test.ts` — two-account fixture, session and vault isolation, cross-account `403` check, and helper failure when a route lacks an ownership check.
+- `apps/api/src/test/support.ts` — shared auth test harness, virtual passkey authenticator, account fixture, authenticated request helper, and `expectCrossAccountForbidden`.
 
 - `packages/shared/src/index.test.ts` — fixture parsing, search default, demo event stream shapes.
 - `apps/api/src/app.test.ts` — health, version, invalid input, SSE output, API 404, static assets, SPA fallback, `no-store`.

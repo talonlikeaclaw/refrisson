@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. Provider credentials, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. Provider credentials, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -118,12 +118,15 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Recovery account lockout triggers after five failed attempts and expires.
 - Recovery verification rate limits return 429.
 - Session list, revoke one, revoke other sessions, revoke all sessions, and sign-out.
+- Two-account fixture creates distinct accounts, sessions, and vaults.
+- Cross-account helper confirms an owner request succeeds and another account gets `403`.
+- Cross-account helper fails when a route returns owner data to another account.
 
 ## Tests still required
 
 - SSRF fetcher tests.
 - XSS and Markdown sanitizer tests.
-- Cross-account authorization tests for every route (T1.3).
+- Cross-account authorization tests for each user-owned route as routes land. T1.3 provides the shared helper; no user-owned resource route exists yet.
 - Prompt-injection page tests.
 - Credential encryption, dump, and log tests.
 - Backup restore drill.
