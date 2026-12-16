@@ -2,7 +2,8 @@
 
 ## Current state
 
-**M0 is not started.** The repository contains planning docs only.
+**M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
+Remaining M0 work: spikes S1–S3, real-device checks, and any fixes they require.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 
@@ -58,14 +59,14 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 
 ## Milestones
 
-| Milestone | Goal | Status |
-| --- | --- | --- |
-| M0 | Foundation, docs, CI, PWA shell, and platform spikes | Not started |
-| M1 | Working vertical slice over HTTPS | Not started |
-| M2 | Complete memory and notes behavior with evals | Not started |
-| M3 | Credential lifecycle, provider adapter, usage, and settings | Not started |
-| M4 | Notifications, install onboarding, visual polish, and accessibility | Not started |
-| M5 | Hardening, backup drill, full security matrix, and signoff | Not started |
+| Milestone | Goal                                                                | Status      |
+| --------- | ------------------------------------------------------------------- | ----------- |
+| M0        | Foundation, docs, CI, PWA shell, and platform spikes                | In progress |
+| M1        | Working vertical slice over HTTPS                                   | Not started |
+| M2        | Complete memory and notes behavior with evals                       | Not started |
+| M3        | Credential lifecycle, provider adapter, usage, and settings         | Not started |
+| M4        | Notifications, install onboarding, visual polish, and accessibility | Not started |
+| M5        | Hardening, backup drill, full security matrix, and signoff          | Not started |
 
 ### M0 — Foundation and platform spikes
 
@@ -188,14 +189,14 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 
 ## Quality gates
 
-| Gate | Required before |
-| --- | --- |
-| Typecheck, lint, focused unit tests, secret scan | Each merge |
-| Cross-account auth tests for new routes | Any user-owned route |
-| Browser or WebKit proof for changed UI | Any UI change |
+| Gate                                                       | Required before               |
+| ---------------------------------------------------------- | ----------------------------- |
+| Typecheck, lint, focused unit tests, secret scan           | Each merge                    |
+| Cross-account auth tests for new routes                    | Any user-owned route          |
+| Browser or WebKit proof for changed UI                     | Any UI change                 |
 | Eval run before and after prompt, memory, or skill changes | Any assistant behavior change |
-| Real-device PWA check | M0, M1, M4, M5 close |
-| Backup restore drill | M5 close |
+| Real-device PWA check                                      | M0, M1, M4, M5 close          |
+| Backup restore drill                                       | M5 close                      |
 
 ## Deployment choices
 

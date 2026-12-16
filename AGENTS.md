@@ -5,9 +5,9 @@ Read this file before you start any task.
 
 ## 1. Project summary
 
-- **Product:** a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** planning only. This repository contains documentation and no application code yet.
-- **Working title:** `refrisson`, from the repository name. The product name is configurable and open.
+- **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
+- **Status:** M0 bootstrap in progress. The workspace, PWA shell, demo API, tests, CI, and container exist. Auth, SQLite, Pi SDK, and real memory are not wired yet.
+- **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
 - **Future-proofing:** keep nullable `user_id` and `space_id` columns where a future shared space can use them. Do not add space tables or sharing UI in V1.
@@ -21,17 +21,19 @@ Read these files before you plan work:
 3. `ROADMAP.md`
 4. `docs/plan.md`
 
-After bootstrap, also read the document that applies to your task:
+Also read the document that applies to your task:
 
-- `docs/product.md` — scope, personas, flows, and feature list
+- `PRODUCT.md` — product truth, scope, constraints, and open decisions
+- `DESIGN.md` — visual world, tokens, and design rules
+- `.impeccable/surfaces/` — surface briefs and direction contracts
 - `docs/architecture.md` — stack, data model, API, and deployment
+- `docs/deployment.md` — container, HTTPS, health, and update runbook
 - `docs/pwa-checklist.md` — install, offline, push, and real-device checks
 - `docs/security.md` — threat model, key handling, SSRF, and prompt injection
 - `docs/testing.md` — test levels and device matrix
 - `docs/decisions/` — architecture decision records (ADRs)
 
-If a file does not exist yet, treat the task that creates it as open work.
-Do not invent its contents from memory.
+Read `docs/plans/` for active task plans.
 
 ## 3. Documentation and communication style
 
@@ -53,49 +55,52 @@ Do not copy the wording of this file into user-facing product text. Product text
 
 ### Glossary
 
-| Term | Meaning |
-| --- | --- |
-| **Account** | One person's login and private data. |
-| **Maintainer** | A person who approves scope, stack, schema, auth, and security changes to this repository. |
-| **Operator** | A person who deploys and configures an instance. |
-| **Vault** | One account's directory of canonical Markdown files. |
-| **Memory entry** | One fact or preference with provenance, status, and metadata. |
-| **Memory proposal** | A proposed memory entry that waits for user review or confirmation. |
-| **Note** | A Markdown document saved by the account. |
-| **Space** | A future shared scope for data. V1 has no spaces. |
-| **Conversation** | One chat thread between an account and the assistant. |
-| **Incognito conversation** | A temporary conversation that does not read or write memory, notes, or history. |
-| **Credential** | A secret that authenticates a provider call. The server encrypts it at rest. |
-| **Provider** | A model or search service. |
-| **Tool** | A server function that the assistant can call during a conversation. |
-| **Check** | A command that proves a change works, such as typecheck, lint, test, or e2e. |
+| Term                       | Meaning                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------ |
+| **Account**                | One person's login and private data.                                                       |
+| **Maintainer**             | A person who approves scope, stack, schema, auth, and security changes to this repository. |
+| **Operator**               | A person who deploys and configures an instance.                                           |
+| **Vault**                  | One account's directory of canonical Markdown files.                                       |
+| **Memory entry**           | One fact or preference with provenance, status, and metadata.                              |
+| **Memory proposal**        | A proposed memory entry that waits for user review or confirmation.                        |
+| **Note**                   | A Markdown document saved by the account.                                                  |
+| **Space**                  | A future shared scope for data. V1 has no spaces.                                          |
+| **Conversation**           | One chat thread between an account and the assistant.                                      |
+| **Incognito conversation** | A temporary conversation that does not read or write memory, notes, or history.            |
+| **Credential**             | A secret that authenticates a provider call. The server encrypts it at rest.               |
+| **Provider**               | A model or search service.                                                                 |
+| **Tool**                   | A server function that the assistant can call during a conversation.                       |
+| **Check**                  | A command that proves a change works, such as typecheck, lint, test, or e2e.               |
 
 ## 4. Commands
 
-The project is not bootstrapped. No commands exist yet.
+Run commands from the repository root with Node 24. The lockfile uses pnpm 10.29.3.
 
 When you add a root script, add it to the table below in the same change.
 Do not list a command before it exists.
 
-| Planned command | Purpose | Status |
-| --- | --- | --- |
-| `install` | Install workspace dependencies | Not available |
-| `dev` | Run the API and web app locally | Not available |
-| `typecheck` | Run TypeScript checks | Not available |
-| `lint` | Run the linter | Not available |
-| `test` | Run unit and integration tests | Not available |
-| `e2e` | Run Playwright WebKit smoke tests | Not available |
-| `check` | Run the required PR checks | Not available |
-| `seed` | Load demo data for local review | Not available |
-| `eval` | Run assistant regression cases | Not available |
-| `backup` | Back up the database and vaults | Not available |
-| `restore` | Restore a backup | Not available |
+| Command                | Purpose                                                                     |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `pnpm install`         | Install workspace dependencies                                              |
+| `pnpm dev`             | Build shared contracts, then run API on port 3000 and Vite on port 5173     |
+| `pnpm build`           | Build shared contracts, web app, and API                                    |
+| `pnpm start`           | Run the built API. It serves the built web app when `apps/web/dist` exists. |
+| `pnpm typecheck`       | Build shared contracts and run TypeScript checks                            |
+| `pnpm lint`            | Run Biome format and lint check                                             |
+| `pnpm format`          | Write Biome formatting                                                      |
+| `pnpm test`            | Run unit and integration tests                                              |
+| `pnpm e2e`             | Run Playwright WebKit smoke tests. Run `pnpm build` first.                  |
+| `pnpm check`           | Run lint, typecheck, test, and build                                        |
+| `pnpm container:build` | Build the local Docker image                                                |
+
+`seed`, `eval`, `backup`, and `restore` scripts do not exist yet.
+Add them to this table when they exist.
 
 ## 5. Default stack
 
 The repository starts with this default stack. Record a change in an ADR and get maintainer approval before you change it.
 
-- **Frontend:** Vite, React, TypeScript, CSS custom properties or Tailwind, TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Frontend:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono, and `vite-plugin-pwa` (Workbox). Add TanStack Query, React Markdown with a syntax highlighter, and Motion when a slice needs them.
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK (`@earendil-works/pi-coding-agent`) for sessions, tools, skills, and prompt templates.
 - **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write your own crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
@@ -254,15 +259,15 @@ Verification is required before you report done.
 
 Read the matching skill before you start work. The harness holds these skills. They are not the same as the assistant product skills in the repository `skills/` directory.
 
-| Skill | Use it for | Rules and limits |
-| --- | --- | --- |
-| `ponytail` | All coding, refactoring, reviews, design choices, and dependency choices | Use the simplest solution that works. Never use it to skip security, input validation, error handling, accessibility, or requested scope. Do not use it for prose. |
-| `impeccable` | UI design, redesign, critique, polish, onboarding, empty states, and design system work | Run its setup first. Maintain `PRODUCT.md` and `DESIGN.md` when the project creates them. Treat the app as an Operate surface. Verify the rendered result at mobile and desktop sizes. |
-| `web-design-guidelines` | UI review and accessibility audit | Use it during UI review and the M4 accessibility pass. |
-| `vercel-react-best-practices` | React performance work | Apply rules that fit the Vite SPA. Ignore Next.js-only rules. |
-| `vercel-composition-patterns` | React component APIs and composition | Prefer compound components and clear composition. Avoid boolean prop sprawl. |
-| `supabase-postgres-best-practices` | Postgres schema, query, and RLS work | V1 uses SQLite. Load this skill only if the maintainers approve Postgres. |
-| `caveman` | Optional chat brevity when the user asks for it | Never use it for repository files, commits, pull requests, code comments, or external messages. Repository docs use the STE style in section 3. |
+| Skill                              | Use it for                                                                              | Rules and limits                                                                                                                                                                       |
+| ---------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ponytail`                         | All coding, refactoring, reviews, design choices, and dependency choices                | Use the simplest solution that works. Never use it to skip security, input validation, error handling, accessibility, or requested scope. Do not use it for prose.                     |
+| `impeccable`                       | UI design, redesign, critique, polish, onboarding, empty states, and design system work | Run its setup first. Maintain `PRODUCT.md` and `DESIGN.md` when the project creates them. Treat the app as an Operate surface. Verify the rendered result at mobile and desktop sizes. |
+| `web-design-guidelines`            | UI review and accessibility audit                                                       | Use it during UI review and the M4 accessibility pass.                                                                                                                                 |
+| `vercel-react-best-practices`      | React performance work                                                                  | Apply rules that fit the Vite SPA. Ignore Next.js-only rules.                                                                                                                          |
+| `vercel-composition-patterns`      | React component APIs and composition                                                    | Prefer compound components and clear composition. Avoid boolean prop sprawl.                                                                                                           |
+| `supabase-postgres-best-practices` | Postgres schema, query, and RLS work                                                    | V1 uses SQLite. Load this skill only if the maintainers approve Postgres.                                                                                                              |
+| `caveman`                          | Optional chat brevity when the user asks for it                                         | Never use it for repository files, commits, pull requests, code comments, or external messages. Repository docs use the STE style in section 3.                                        |
 
 The repository `skills/` directory contains Markdown skills for the assistant at runtime. Do not put builder-agent skills there.
 

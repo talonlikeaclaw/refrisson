@@ -1,0 +1,50 @@
+# Testing
+
+## Commands
+
+Run commands from the repository root with Node 24:
+
+| Command                       | Scope                                                   |
+| ----------------------------- | ------------------------------------------------------- |
+| `pnpm lint`                   | Biome format and lint check                             |
+| `pnpm format`                 | Write Biome formatting                                  |
+| `pnpm typecheck`              | Build shared contracts, then typecheck all packages     |
+| `pnpm test`                   | Vitest unit and integration tests in all packages       |
+| `pnpm build`                  | Build shared, web, and API                              |
+| `pnpm e2e`                    | Playwright WebKit smoke tests against the built web app |
+| `pnpm check`                  | Lint, typecheck, test, and build                        |
+| `node apps/api/dist/index.js` | Run built server on port 3000                           |
+
+`pnpm e2e` needs a prior `pnpm build` and installed Playwright WebKit browsers. It starts the API and Vite preview servers on ports 3000 and 4173.
+
+## Test levels
+
+| Level         | Current and planned coverage                                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic; later memory rules, path safety, crypto wrapper, URL checks |
+| Integration   | API health, version, validation, SSE stream, static files, SPA fallback; later SQLite, vault writes, auth, encryption             |
+| Authorization | Required for every account-owned route in M1+                                                                                     |
+| Security      | Required for SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leaks in M1+ and M5                   |
+| Browser E2E   | Playwright WebKit: demo stream, settings persistence, route reload, service worker offline shell                                  |
+| Evals         | Required for prompt, memory, tool, or skill changes in M1+                                                                        |
+| Device        | Real-device install, safe areas, passkey, streaming, offline, and push checks                                                     |
+
+## Rules
+
+- Use temporary SQLite files and temporary vaults in tests. Never use real data.
+- Keep tests deterministic. Do not call live providers in the default test suite.
+- Use the fake provider for stream, error, retry, and stop tests.
+- Run the changed code tests and caller tests for each behavior change.
+- Run each named edge case.
+- Report the exact commands and results.
+
+## Current bootstrap tests
+
+- `packages/shared/src/index.test.ts` — fixture parsing, search default, demo event stream shapes.
+- `apps/api/src/app.test.ts` — health, version, invalid input, SSE output, API 404, static assets, SPA fallback, `no-store`.
+- `apps/web/src/lib/lib.test.ts` — SSE chunk parser and install hint rules.
+- `apps/web/e2e/smoke.spec.ts` — chat preview stream, settings theme persistence and reload, offline shell after service worker ready.
+
+## Browser testing note
+
+CI runs Playwright WebKit on Ubuntu with installed system dependencies. On another host without those dependencies, use a Playwright container image that matches the installed Playwright version.

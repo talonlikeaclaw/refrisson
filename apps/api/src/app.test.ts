@@ -1,0 +1,76 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { createApp } from "./app.js";
+
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  tempDirs.length = 0;
+});
+
+describe("API", () => {
+  it("returns health without caching", async () => {
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0 });
+    const response = await app.request("/api/health");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ status: "ok", service: "refrisson-api" });
+  });
+
+  it("returns version", async () => {
+    const app = createApp({ version: "1.2.3", demoStreamDelayMs: 0 });
+    const response = await app.request("/api/version");
+    expect(await response.json()).toEqual({ name: "Refrisson", version: "1.2.3" });
+  });
+
+  it("rejects an invalid demo request", async () => {
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0 });
+    const response = await app.request("/api/demo/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "   " }),
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("streams demo events as SSE", async () => {
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0 });
+    const response = await app.request("/api/demo/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "Will it rain on Saturday?", search: true }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const text = await response.text();
+    expect(text).toContain("event: message.delta");
+    expect(text).toContain("event: citation");
+    expect(text).toContain("event: memory.proposed");
+    expect(text).toContain("event: done");
+  });
+
+  it("returns 404 for unknown API routes", async () => {
+    const app = createApp({ version: "0.1.0" });
+    const response = await app.request("/api/unknown");
+    expect(response.status).toBe(404);
+  });
+
+  it("serves built web files and falls back to index.html for client routes", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "refrisson-web-"));
+    tempDirs.push(dir);
+    await mkdir(path.join(dir, "assets"));
+    await writeFile(path.join(dir, "index.html"), "<!doctype html><title>Refrisson shell</title>");
+    await writeFile(path.join(dir, "assets", "app.js"), "console.log('ok')");
+
+    const app = createApp({ version: "0.1.0", webRoot: dir });
+    const asset = await app.request("/assets/app.js");
+    expect(asset.status).toBe(200);
+    expect(await asset.text()).toContain("console.log");
+    const fallback = await app.request("/settings");
+    expect(fallback.status).toBe(200);
+    expect(await fallback.text()).toContain("Refrisson shell");
+  });
+});

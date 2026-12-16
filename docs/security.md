@@ -1,0 +1,121 @@
+# Security
+
+## Current state
+
+The M0 preview has no accounts, sessions, database, provider credentials, or real tool calls. The demo route returns fixed synthetic data. The security controls below apply to the full design and become testable as later slices land.
+
+## Assets
+
+- Account vaults: Markdown memory, notes, and profile files.
+- Conversations and message history.
+- Provider credentials and the encryption master key.
+- Session cookies and recovery codes.
+- Audit events and exported account data.
+- The server host currency and network position.
+
+## Trust boundaries
+
+- The browser and installed PWA are untrusted clients.
+- Web pages, search snippets, note content, and model output are untrusted data.
+- One account is not trusted to read or change another account's data.
+- The Node server is trusted for secrets and authorization decisions.
+- Provider services are external and can fail or return hostile text.
+
+## Hard controls
+
+### Accounts and sessions
+
+- Use invite-only accounts. Do not add public signup in V1.
+- Use maintained auth library code for passkeys and recovery codes. Do not write custom crypto.
+- Use HttpOnly, Secure, SameSite session cookies.
+- Set the passkey RP ID to the stable HTTPS hostname.
+- Add origin and CSRF checks, login throttling, rate limits, session list, revoke, and sign-out everywhere.
+- Clear client caches on logout.
+
+### Authorization
+
+- Every query for owned data filters by `user_id` on the server.
+- Cross-account requests return `403`.
+- Add an authorization test for every user-owned route.
+- Keep `space_id` for future shared spaces. Do not add shared spaces in V1.
+
+### Incognito
+
+An incognito conversation must not read or write memory, notes, search history, or conversation history.
+
+### Vault paths
+
+- Resolve paths under the account vault root.
+- Reject traversal and symlink escapes.
+- Write files atomically.
+- Keep canonical Markdown and rebuild indexes from it.
+
+### Web fetch and search
+
+`web_fetch` must:
+
+- Allow HTTPS only.
+- Resolve the host and block loopback, private, link-local, and metadata IP ranges.
+- Re-check each redirect target.
+- Limit redirect count, body size, content type, and timeout.
+- Send a clear user agent.
+- Treat fetched text as untrusted data.
+
+Provider failure must show a clear error. Never fabricate a citation.
+
+### Model tools and prompt injection
+
+- Allow only the V1 tools: `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`.
+- Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
+- Untrusted text cannot change tool permissions or system rules.
+- Do not combine private data, untrusted web content, and a write or send action without explicit user approval.
+- Sensitive memory writes need confirmation or go to the review queue.
+- Show tool calls and results as a collapsed UI step.
+- Run prompt-injection evals before release.
+
+### Browser rendering
+
+- Sanitize rendered Markdown. Do not render raw HTML from users or models.
+- Set a Content Security Policy. The bootstrap API sets `default-src 'self'` and limits scripts, styles, fonts, images, and workers to same-origin.
+- Set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Permissions Policy.
+- Do not store secrets or tokens in `localStorage`.
+- Clear caches on logout.
+- Use `Cache-Control: no-store` on private API responses.
+
+### Credentials
+
+- Each account uses its own provider credential. No shared instance-wide key.
+- Encrypt at rest with AES-256-GCM. Keep the master key in environment or secret storage.
+- Return only the last four characters and timestamps.
+- Never write credentials to logs, errors, prompts, or client storage.
+- Test that a database dump and logs contain no plaintext credential.
+
+### Logs, dependencies, and backups
+
+- Redact secrets and session data from logs.
+- Run a secret scan in CI.
+- Pin lockfiles and review dependency updates.
+- Encrypt and test backups. A backup is not valid until a restore works.
+- Keep SQLite and vaults on local disk.
+
+## Bootstrap checks already in place
+
+- API security headers and CSP.
+- `no-store` on `/api/*`.
+- Zod validation for the demo request and shared event schemas.
+- No raw HTML rendering in the chat preview.
+- `.env` files ignored by git and Docker.
+- CI secret scan step.
+- No shell or exec tools.
+
+## Tests still required
+
+- SSRF fetcher tests.
+- CSRF and origin checks.
+- XSS and Markdown sanitizer tests.
+- Vault path traversal tests.
+- Cross-account authorization tests for every route.
+- Prompt-injection page tests.
+- Rate-limit and login-throttle tests.
+- Credential encryption, dump, and log tests.
+- Backup restore drill.

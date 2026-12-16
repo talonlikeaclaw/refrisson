@@ -2,8 +2,8 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** planning. This repository contains documentation only. No app code exists yet.
-**Working title:** `refrisson`. The product name is configurable and open.
+**Status:** M0 bootstrap in progress. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, and container exist. Auth, SQLite, the Pi SDK, and real memory are next.
+**Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
 
@@ -41,24 +41,112 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 ## Documentation
 
 - [`AGENTS.md`](AGENTS.md) — rules and workflow for building agents
+- [`PRODUCT.md`](PRODUCT.md) — product truth, scope, constraints, and open decisions
+- [`DESIGN.md`](DESIGN.md) — visual world, tokens, and design rules
 - [`ROADMAP.md`](ROADMAP.md) — scope bands, milestones, and exit criteria
 - [`docs/plan.md`](docs/plan.md) — execution plan, spikes, worktrees, testing, and risks
+- [`docs/architecture.md`](docs/architecture.md) — current architecture and target design
+- [`docs/deployment.md`](docs/deployment.md) — container and HTTPS runbook
+- [`docs/security.md`](docs/security.md) — security model and controls
+- [`docs/testing.md`](docs/testing.md) — test commands and levels
 
-## Planned layout
-
-The app is not scaffolded yet. The target layout is:
+## Repository layout
 
 ```text
-apps/web/          Vite React PWA
-apps/api/          Node API, Pi SDK runtime, SQLite migrations
-packages/shared/   Zod schemas, API types, SSE event types
-docs/              product, architecture, PWA, security, testing, ADRs
-skills/            Markdown skills for the assistant at runtime
-evals/             regression cases and run records
-scripts/           check, seed, eval, backup, restore
-deploy/            Docker Compose, env example, HTTPS runbook
+apps/web/          Vite React PWA shell and chat preview
+apps/api/          Hono API, demo SSE stream, and static server
+packages/shared/   Zod contracts, event types, and demo fixtures
+docs/              architecture, deployment, PWA, security, testing, plans, ADRs
+deploy/            Docker Compose and env example
+.github/           CI workflow
 ```
+
+Planned for later milestones: `skills/`, `evals/`, and runtime SQLite migrations.
 
 ## Getting started
 
-There are no install or run commands yet. Read [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md) to see the first milestone. Bootstrap commands will be added here when they exist.
+Use Node 24 and pnpm 10.29.3.
+
+```bash
+pnpm install
+pnpm dev        # API on http://localhost:3000, Vite on http://localhost:5173
+pnpm check      # lint, typecheck, unit/integration tests, build
+pnpm build
+pnpm e2e        # Playwright WebKit smoke tests, after build
+```
+
+Docker preview:
+
+```bash
+cp deploy/.env.example deploy/.env
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
+curl http://127.0.0.1:3000/api/health
+```
+
+The chat screen uses synthetic demo data. It calls no model and stores nothing. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+
+## Git workflow
+
+`main` is the stable branch. Do not develop on `main`.
+
+### Start a slice
+
+Use one branch and worktree for each slice, spike, or fix.
+
+```bash
+git switch main
+git worktree add ../refrisson-<slug> -b <type>/<slug>
+cd ../refrisson-<slug>
+pnpm install
+```
+
+Use these branch types:
+
+- `feat/<slug>` for a feature slice
+- `fix/<slug>` for a bug fix
+- `docs/<slug>` for documentation
+- `chore/<slug>` for tooling or maintenance
+- `spike/<slug>` for a time-boxed experiment
+
+Keep one concern per branch. If agents work at the same time, give each agent its own worktree and file set. One agent owns integration.
+
+### Use checkpoints and commits
+
+A harness checkpoint is a rewind point for exploration. Make a git commit at each stable checkpoint where the checks pass.
+
+1. Before a multi-step or risky task, write the plan in `docs/plans/<task>.md`. Commit it as `docs: add plan for <task>`.
+2. For a spike, record the question and exit condition first. After you decide, write an ADR, delete the spike code, and commit `docs: record <decision> in adr`.
+3. When a slice passes its checks, commit it. Use one line in this format: `<type>: <short lowercase summary>`. Do not add a period. Add a body only when the reason is not clear from the subject.
+
+Commit message types:
+
+| Type       | Use for                             | Example                                          |
+| ---------- | ----------------------------------- | ------------------------------------------------ |
+| `feat`     | New behavior                        | `feat: add passkey sign-in`                      |
+| `fix`      | Bug fix                             | `fix: stop streaming on logout`                  |
+| `docs`     | Plans, ADRs, or documentation       | `docs: record auth library choice in adr`        |
+| `chore`    | Tooling or maintenance              | `chore: add secret scan to ci`                   |
+| `test`     | Tests only                          | `test: cover cross-account note access`          |
+| `refactor` | Code change without behavior change | `refactor: move search query into shared schema` |
+
+Run `pnpm check` before each commit. Run `pnpm e2e` when UI or API behavior changes. Do not commit secrets, `.env` files, `node_modules`, or build output.
+
+### Integrate and clean up
+
+1. In the worktree, update the branch from `main` with `git rebase main`. Run the checks again.
+2. In the primary checkout on `main`, merge the branch:
+
+   ```bash
+   git switch main
+   git merge --ff-only <type>/<slug>
+   ```
+3. Push only when you want to publish: `git push origin main`.
+4. Remove the worktree and branch after the merge:
+
+   ```bash
+   git worktree remove ../refrisson-<slug>
+   git branch -d <type>/<slug>
+   ```
+5. List active worktrees with `git worktree list`.
+
+Agents must not commit, merge, rebase, or push unless the task or the maintainer asks. When the maintainer asks for a commit, use this workflow.

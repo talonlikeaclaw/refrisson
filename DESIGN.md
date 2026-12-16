@@ -1,9 +1,10 @@
 ---
+
 name: Refrisson
 description: A private, self-hosted household assistant with cited answers and readable, reversible memory.
 ---
 
-<!-- SEED: established with the user before implementation; re-run $impeccable document once there's code to capture the actual tokens and components. -->
+<!-- Resolved during the M0 bootstrap from the seeded world. Re-run $impeccable document as components grow. -->
 
 # Design System: Refrisson
 
@@ -40,7 +41,8 @@ Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pal
 ### Neutral
 
 - **Stone** (#F4F1EA): main working and reading ground; the counter under the glass.
-- **Ink** (#15201D): primary body text on Stone and light glass surfaces. `[to be resolved during implementation: exact contrast pairings and dark-theme neutrals.]`
+- **Ink** (#15201D): primary body text on Stone and light glass surfaces.
+- **Dark theme:** ground #0D1513, raised #111C18, surface #16231F, ink #F1F5F2, muted #B9C9C2, shell #0B241D. Source ink tokens lighten to #7FD3DC (memory), #F0C06C (web), and #EDA0B3 (note) for contrast. Muted text stays #475851 on light stone and #B9C9C2 on dark surfaces.
 
 **The Signal-Only Colour Rule.** Aqua, amber, and rose appear only where they carry meaning: a source kind, active state, review status, conflict, or focus. Chrome, headings, and message text stay Bottle Green or Ink.
 
@@ -48,7 +50,9 @@ Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pal
 
 ## Typography
 
-Type character: a clear humanist grotesk for conversation and controls; a tabular monospaced voice for citation numbers, dates, review windows, and source metadata. The pairing should feel like clean appliance lettering and measured counter labels: calm, precise, and readable at phone size. `[to be resolved during implementation: font pairing.]`
+Type character: a clear humanist grotesk for conversation and controls; a tabular monospaced voice for citation numbers, dates, review windows, and source metadata. The pairing should feel like clean appliance lettering and measured counter labels: calm, precise, and readable at phone size.
+
+Resolved pairing: **Work Sans Variable** for conversation and controls, **JetBrains Mono Variable** for citation numbers, dates, labels, model chips, and source metadata. Both load from Fontsource as self-hosted `woff2` files.
 
 ### Hierarchy
 
@@ -60,7 +64,9 @@ Type character: a clear humanist grotesk for conversation and controls; a tabula
 
 ## Layout
 
-Mobile-first, one primary column: app bar, scrolling conversation, composer, then bottom dock with Chat, Memory, Notes, and Settings. The bottle-green header and dock frame the conversation; work areas remain conventional. Desktop widens the conversation column and moves primary navigation to a side rail. Source rows and the memory manager use extra width for metadata, never for multi-column prose. `[to be resolved during implementation: exact breakpoints and spacing scale.]`
+Mobile-first, one primary column: app bar, scrolling conversation, composer, then bottom dock with Chat, Memory, Notes, and Settings. The bottle-green header and dock frame the conversation; work areas remain conventional. Desktop widens the conversation column and moves primary navigation to a side rail. Source rows and the memory manager use extra width for metadata, never for multi-column prose.
+
+Resolved layout: spacing scale 4, 8, 12, 16, 24, and 32px. Conversation column max width 760px. The side rail appears at 900px and is 232px wide. The bottom dock uses a 64px content height plus the safe-area inset. The composer keeps 48px controls and 16px input text.
 
 **The One-Hand Rule.** Primary actions — composer, send, stop, citation open, memory confirm — sit within thumb reach on phones. Navigation keeps a 44pt target floor and inputs stay at 16px.
 
@@ -72,7 +78,9 @@ Depth is glass over stone. Translucent panels sit a step above the ground with a
 
 ## Shapes
 
-Soft, rounded glass forms: generous corner radii on panels and composer, pill-shaped citation beads and status tags, and ribbon paths that curve like light through water. The bottle-green shell reads as a structured container, not a rounded blob; source rows keep clear alignment so they scan quickly. Avoid ornamental refraction patterns on controls. `[to be resolved during implementation: exact radii.]`
+Soft, rounded glass forms: generous corner radii on panels and composer, pill-shaped citation beads and status tags, and ribbon paths that curve like light through water. The bottle-green shell reads as a structured container, not a rounded blob; source rows keep clear alignment so they scan quickly. Avoid ornamental refraction patterns on controls.
+
+Resolved radii: panels and source shelves 16px, controls and source rows 12px, composer 18px, send button 14px, beads and status tags pill-shaped. Panels use an opaque surface plus a 1px rim and soft depth, so body text never sits on unbacked blur. Feedback badges and fields share the same rim language.
 
 ## Do's and Don'ts
 

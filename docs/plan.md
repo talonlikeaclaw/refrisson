@@ -61,14 +61,14 @@ Write an ADR for stack changes, schema ownership rules, auth changes, credential
 
 ## 3. Workstreams
 
-| ID | Workstream | Main outputs | Primary checks |
-| --- | --- | --- | --- |
-| W1 | Docs and decisions | Product, architecture, PWA, security, testing docs, plans, ADRs | Link check, maintainer review |
-| W2 | Web PWA | Vite React shell, design tokens, chat UI, notes, memory, settings, service worker | Playwright WebKit, rendered checks, accessibility audit |
-| W3 | API and data | Hono routes, Drizzle schema, migrations, SQLite indexes, vault storage | Integration tests, migration tests, authorization tests |
-| W4 | Assistant runtime | Pi SDK sessions, provider adapter, tool allowlist, SSE stream, evals | Unit tests, contract tests, eval runs |
-| W5 | Search and memory | Search provider client, SSRF-safe fetch, memory extraction, review, forget, notes capture | SSRF tests, eval cases, isolation tests |
-| W6 | Security and ops | Threat model, crypto, rate limits, audit log, Docker Compose, HTTPS runbook, backup and restore | Security tests, restore drill, secret scan |
+| ID  | Workstream         | Main outputs                                                                                    | Primary checks                                          |
+| --- | ------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| W1  | Docs and decisions | Product, architecture, PWA, security, testing docs, plans, ADRs                                 | Link check, maintainer review                           |
+| W2  | Web PWA            | Vite React shell, design tokens, chat UI, notes, memory, settings, service worker               | Playwright WebKit, rendered checks, accessibility audit |
+| W3  | API and data       | Hono routes, Drizzle schema, migrations, SQLite indexes, vault storage                          | Integration tests, migration tests, authorization tests |
+| W4  | Assistant runtime  | Pi SDK sessions, provider adapter, tool allowlist, SSE stream, evals                            | Unit tests, contract tests, eval runs                   |
+| W5  | Search and memory  | Search provider client, SSRF-safe fetch, memory extraction, review, forget, notes capture       | SSRF tests, eval cases, isolation tests                 |
+| W6  | Security and ops   | Threat model, crypto, rate limits, audit log, Docker Compose, HTTPS runbook, backup and restore | Security tests, restore drill, secret scan              |
 
 ## 4. Spikes before M1
 
@@ -123,105 +123,105 @@ Tasks are ordered. Later tasks can start only when their dependency check passes
 
 ### M0 — Foundation
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T0.1 | Write `docs/product.md` from the product brief and baseline decisions | — | Maintainer review |
-| T0.2 | Write `docs/architecture.md` with stack, data model, API, SSE events, vault layout | T0.1 | Maintainer review |
-| T0.3 | Write `docs/pwa-checklist.md` for install, offline, push, and device tests | T0.1 | Maintainer review |
-| T0.4 | Write `docs/security.md` threat model and key, SSRF, prompt-injection rules | T0.2 | Maintainer review |
-| T0.5 | Write `docs/testing.md` test levels and device matrix | T0.2, T0.4 | Maintainer review |
-| T0.6 | Bootstrap workspace: pnpm workspace, strict TypeScript, lint, format, Vitest, root scripts | T0.2 | `check` passes |
-| T0.7 | Add CI: typecheck, lint, unit tests, Playwright WebKit smoke, secret scan | T0.6 | CI green |
-| T0.8 | Build Vite React PWA shell with manifest, icons, splash, safe areas, offline shell, route fallback, standalone controls, install hint | T0.5 | Install on a real device, offline load, WebKit smoke |
-| T0.9 | Add mock API and seed/demo mode for UI review | T0.6 | Demo flow in browser |
-| T0.10 | Add Docker Compose, env example, healthcheck, HTTPS runbook | T0.6 | Container serves shell and health route |
-| T0.11 | Run spike S1 and record ADR | T0.2 | ADR |
-| T0.12 | Run spike S2 and record ADR | T0.2 | ADR |
-| T0.13 | Run spike S3 and record ADR and checklist | T0.8, T0.10 | Real-device result |
-| T0.14 | Create `PRODUCT.md` and `DESIGN.md` with the `impeccable` skill before broad UI work | T0.1, T0.8 | Design context review |
-| T0.15 | Record ADR for SQLite driver, Drizzle, FTS5, and WAL setup | T0.6, T0.11 | ADR |
+| ID    | Task                                                                                                                                  | Depends     | Check                                                |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------------- |
+| T0.1  | Keep `PRODUCT.md` product truth and baseline decisions current (created during bootstrap)                                             | —           | Maintainer review                                    |
+| T0.2  | Write `docs/architecture.md` with stack, data model, API, SSE events, vault layout                                                    | T0.1        | Maintainer review                                    |
+| T0.3  | Write `docs/pwa-checklist.md` for install, offline, push, and device tests                                                            | T0.1        | Maintainer review                                    |
+| T0.4  | Write `docs/security.md` threat model and key, SSRF, prompt-injection rules                                                           | T0.2        | Maintainer review                                    |
+| T0.5  | Write `docs/testing.md` test levels and device matrix                                                                                 | T0.2, T0.4  | Maintainer review                                    |
+| T0.6  | Bootstrap workspace: pnpm workspace, strict TypeScript, lint, format, Vitest, root scripts                                            | T0.2        | `check` passes                                       |
+| T0.7  | Add CI: typecheck, lint, unit tests, Playwright WebKit smoke, secret scan                                                             | T0.6        | CI green                                             |
+| T0.8  | Build Vite React PWA shell with manifest, icons, splash, safe areas, offline shell, route fallback, standalone controls, install hint | T0.5        | Install on a real device, offline load, WebKit smoke |
+| T0.9  | Add mock API and seed/demo mode for UI review                                                                                         | T0.6        | Demo flow in browser                                 |
+| T0.10 | Add Docker Compose, env example, healthcheck, HTTPS runbook                                                                           | T0.6        | Container serves shell and health route              |
+| T0.11 | Run spike S1 and record ADR                                                                                                           | T0.2        | ADR                                                  |
+| T0.12 | Run spike S2 and record ADR                                                                                                           | T0.2        | ADR                                                  |
+| T0.13 | Run spike S3 and record ADR and checklist                                                                                             | T0.8, T0.10 | Real-device result                                   |
+| T0.14 | Create `PRODUCT.md` and `DESIGN.md` with the `impeccable` skill before broad UI work                                                  | T0.1, T0.8  | Design context review                                |
+| T0.15 | Record ADR for SQLite driver, Drizzle, FTS5, and WAL setup                                                                            | T0.6, T0.11 | ADR                                                  |
 
 ### M1 — Vertical slice
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T1.1 | Implement SQLite schema, migrations, vault root, and atomic file writer | T0.15 | Integration tests |
-| T1.2 | Implement auth, passkey onboarding, recovery codes, invite restriction, sessions, revoke | T0.12 | Auth integration tests |
-| T1.3 | Add second account fixture and cross-account authorization test helper | T1.2 | Isolation tests fail before route checks |
-| T1.4 | Implement encrypted credential add, test, and delete path | T1.1 | Credential crypto tests, no plaintext in DB or logs |
-| T1.5 | Implement provider call path and Pi session adapter | T0.11, T1.4 | Contract tests with fake provider |
-| T1.6 | Implement conversations, message persistence, SSE stream, stop, retry, and idempotency | T1.5 | API tests and stream tests |
-| T1.7 | Implement chat UI with streaming Markdown, model chip, stop, retry, edit, regenerate, copy, and history list | T1.6 | WebKit smoke and rendered check |
-| T1.8 | Implement memory file format, index, explicit "Remember this" proposal, recall, and source link | T1.1 | Memory tests and eval baseline |
-| T1.9 | Implement search provider client and SSRF-safe fetcher | T1.1 | SSRF unit tests |
-| T1.10 | Implement search toggle, citation rendering, source cards, and failure state | T1.9 | WebKit smoke and API tests |
-| T1.11 | Deploy the slice over HTTPS and run the mobile flow on real devices | T1.7, T1.8, T1.10 | Real-device check for two accounts |
+| ID    | Task                                                                                                         | Depends           | Check                                               |
+| ----- | ------------------------------------------------------------------------------------------------------------ | ----------------- | --------------------------------------------------- |
+| T1.1  | Implement SQLite schema, migrations, vault root, and atomic file writer                                      | T0.15             | Integration tests                                   |
+| T1.2  | Implement auth, passkey onboarding, recovery codes, invite restriction, sessions, revoke                     | T0.12             | Auth integration tests                              |
+| T1.3  | Add second account fixture and cross-account authorization test helper                                       | T1.2              | Isolation tests fail before route checks            |
+| T1.4  | Implement encrypted credential add, test, and delete path                                                    | T1.1              | Credential crypto tests, no plaintext in DB or logs |
+| T1.5  | Implement provider call path and Pi session adapter                                                          | T0.11, T1.4       | Contract tests with fake provider                   |
+| T1.6  | Implement conversations, message persistence, SSE stream, stop, retry, and idempotency                       | T1.5              | API tests and stream tests                          |
+| T1.7  | Implement chat UI with streaming Markdown, model chip, stop, retry, edit, regenerate, copy, and history list | T1.6              | WebKit smoke and rendered check                     |
+| T1.8  | Implement memory file format, index, explicit "Remember this" proposal, recall, and source link              | T1.1              | Memory tests and eval baseline                      |
+| T1.9  | Implement search provider client and SSRF-safe fetcher                                                       | T1.1              | SSRF unit tests                                     |
+| T1.10 | Implement search toggle, citation rendering, source cards, and failure state                                 | T1.9              | WebKit smoke and API tests                          |
+| T1.11 | Deploy the slice over HTTPS and run the mobile flow on real devices                                          | T1.7, T1.8, T1.10 | Real-device check for two accounts                  |
 
 ### M2 — Memory and notes
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T2.1 | Build memory manager API and UI: search, filter, edit, delete, history, restore | T1.8 | Integration tests, WebKit smoke |
-| T2.2 | Add forget flow with audit record and recall stop | T2.1 | Remember/forget evals |
-| T2.3 | Add review queue, digest, stale date, duplicate and conflict detection | T2.1 | Conflict and stale evals |
-| T2.4 | Add answer provenance panel with memory and note sources and feedback actions | T1.6, T1.8 | WebKit smoke, citation tests |
-| T2.5 | Add incognito mode with no memory, note, or history reads or writes | T1.6 | Incognito eval and isolation tests |
-| T2.6 | Build notes API and UI with Markdown editor, tags, search, and delete | T1.1 | Integration tests, WebKit smoke |
-| T2.7 | Add URL/text ingest and "Save to notes" from chat | T2.6, T1.9 | Ingest tests, eval |
-| T2.8 | Add chat citations for notes | T2.6 | Citation tests |
-| T2.9 | Add Markdown/JSON export, import, and full account export | T2.1, T2.6 | Round-trip test |
-| T2.10 | Add all M2 eval cases and record baseline and result runs | T2.2–T2.9 | Eval report |
+| ID    | Task                                                                            | Depends    | Check                              |
+| ----- | ------------------------------------------------------------------------------- | ---------- | ---------------------------------- |
+| T2.1  | Build memory manager API and UI: search, filter, edit, delete, history, restore | T1.8       | Integration tests, WebKit smoke    |
+| T2.2  | Add forget flow with audit record and recall stop                               | T2.1       | Remember/forget evals              |
+| T2.3  | Add review queue, digest, stale date, duplicate and conflict detection          | T2.1       | Conflict and stale evals           |
+| T2.4  | Add answer provenance panel with memory and note sources and feedback actions   | T1.6, T1.8 | WebKit smoke, citation tests       |
+| T2.5  | Add incognito mode with no memory, note, or history reads or writes             | T1.6       | Incognito eval and isolation tests |
+| T2.6  | Build notes API and UI with Markdown editor, tags, search, and delete           | T1.1       | Integration tests, WebKit smoke    |
+| T2.7  | Add URL/text ingest and "Save to notes" from chat                               | T2.6, T1.9 | Ingest tests, eval                 |
+| T2.8  | Add chat citations for notes                                                    | T2.6       | Citation tests                     |
+| T2.9  | Add Markdown/JSON export, import, and full account export                       | T2.1, T2.6 | Round-trip test                    |
+| T2.10 | Add all M2 eval cases and record baseline and result runs                       | T2.2–T2.9  | Eval report                        |
 
 ### M3 — Credentials and settings
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T3.1 | Harden credential lifecycle: test, delete, last-used time, key version, rotation path | T1.4 | Crypto and dump tests |
-| T3.2 | Add provider adapter boundary for OpenAI-compatible and local endpoints without schema change | T1.5 | Contract tests |
-| T3.3 | Track per-account usage and add optional monthly cap | T1.6 | Usage tests, cap blocks call |
-| T3.4 | Add settings API and UI: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy | T0.8 | WebKit smoke, rendered check, settings tests |
-| T3.5 | Add audit log for sign-in, credential changes, memory deletes, exports, account deletion | T1.2, T2.1 | Audit tests |
-| T3.6 | Add account export and delete flow with confirmation | T2.9 | Delete and export tests |
+| ID   | Task                                                                                                              | Depends    | Check                                        |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- |
+| T3.1 | Harden credential lifecycle: test, delete, last-used time, key version, rotation path                             | T1.4       | Crypto and dump tests                        |
+| T3.2 | Add provider adapter boundary for OpenAI-compatible and local endpoints without schema change                     | T1.5       | Contract tests                               |
+| T3.3 | Track per-account usage and add optional monthly cap                                                              | T1.6       | Usage tests, cap blocks call                 |
+| T3.4 | Add settings API and UI: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy | T0.8       | WebKit smoke, rendered check, settings tests |
+| T3.5 | Add audit log for sign-in, credential changes, memory deletes, exports, account deletion                          | T1.2, T2.1 | Audit tests                                  |
+| T3.6 | Add account export and delete flow with confirmation                                                              | T2.9       | Delete and export tests                      |
 
 ### M4 — Notifications and polish
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T4.1 | Add VAPID setup, subscription store, unsubscribe, test send, and 404/410 cleanup | T1.2 | API tests |
-| T4.2 | Send declarative Web Push JSON and add a root-scoped service worker fallback handler | T4.1 | Real-device push test |
-| T4.3 | Add notification categories, quiet hours, badge, and route-aware tap handling | T4.2 | API tests, device check |
-| T4.4 | Add opt-in notification UI with a reason before the system prompt and a test button | T4.1 | WebKit smoke, device check |
-| T4.5 | Complete install onboarding and keep the install hint out of the installed app | T0.8 | Device check |
-| T4.6 | Build translucent material tokens with solid fallbacks and reduced transparency | T0.14 | Rendered checks light/dark |
-| T4.7 | Fill empty, offline, reconnecting, error, and failed-tool states | T0.8 | State matrix review |
-| T4.8 | Run accessibility and UI review with `web-design-guidelines` and `impeccable` | T4.6 | Audit report, fixed findings |
+| ID   | Task                                                                                 | Depends | Check                        |
+| ---- | ------------------------------------------------------------------------------------ | ------- | ---------------------------- |
+| T4.1 | Add VAPID setup, subscription store, unsubscribe, test send, and 404/410 cleanup     | T1.2    | API tests                    |
+| T4.2 | Send declarative Web Push JSON and add a root-scoped service worker fallback handler | T4.1    | Real-device push test        |
+| T4.3 | Add notification categories, quiet hours, badge, and route-aware tap handling        | T4.2    | API tests, device check      |
+| T4.4 | Add opt-in notification UI with a reason before the system prompt and a test button  | T4.1    | WebKit smoke, device check   |
+| T4.5 | Complete install onboarding and keep the install hint out of the installed app       | T0.8    | Device check                 |
+| T4.6 | Build translucent material tokens with solid fallbacks and reduced transparency      | T0.14   | Rendered checks light/dark   |
+| T4.7 | Fill empty, offline, reconnecting, error, and failed-tool states                     | T0.8    | State matrix review          |
+| T4.8 | Run accessibility and UI review with `web-design-guidelines` and `impeccable`        | T4.6    | Audit report, fixed findings |
 
 ### M5 — Hardening and signoff
 
-| ID | Task | Depends | Check |
-| --- | --- | --- | --- |
-| T5.1 | Write and test backup and restore scripts | T0.10 | Clean-host restore drill |
-| T5.2 | Build the security test suite: SSRF, CSRF, XSS, path traversal, prompt injection, authz, key leakage, rate limits | M4 | Security suite passes |
-| T5.3 | Add prompt-injection page fixtures and confirm no tool call or rule change | T5.2 | Injection tests |
-| T5.4 | Add the full Playwright WebKit matrix for critical flows | M4 | e2e suite passes |
-| T5.5 | Finalize eval cases and record run summaries for the release candidate | M2 | Eval suite passes |
-| T5.6 | Run the full real-device PWA checklist | T5.1–T5.5 | Signed checklist |
-| T5.7 | Update docs, ADRs, roadmap, and open design choices | T5.1–T5.6 | Doc review, no stale decisions |
-| T5.8 | Run a release review against V1 scope and non-goals | T5.7 | Maintainer signoff |
+| ID   | Task                                                                                                              | Depends   | Check                          |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------ |
+| T5.1 | Write and test backup and restore scripts                                                                         | T0.10     | Clean-host restore drill       |
+| T5.2 | Build the security test suite: SSRF, CSRF, XSS, path traversal, prompt injection, authz, key leakage, rate limits | M4        | Security suite passes          |
+| T5.3 | Add prompt-injection page fixtures and confirm no tool call or rule change                                        | T5.2      | Injection tests                |
+| T5.4 | Add the full Playwright WebKit matrix for critical flows                                                          | M4        | e2e suite passes               |
+| T5.5 | Finalize eval cases and record run summaries for the release candidate                                            | M2        | Eval suite passes              |
+| T5.6 | Run the full real-device PWA checklist                                                                            | T5.1–T5.5 | Signed checklist               |
+| T5.7 | Update docs, ADRs, roadmap, and open design choices                                                               | T5.1–T5.6 | Doc review, no stale decisions |
+| T5.8 | Run a release review against V1 scope and non-goals                                                               | T5.7      | Maintainer signoff             |
 
 ## 6. Testing strategy
 
-| Level | Scope | Tools | When |
-| --- | --- | --- | --- |
-| Static | Types, lint, format, secret scan | Project check and scanner | Every change |
-| Unit | Pure logic, parsers, path safety, crypto wrapper, memory rules, URL checks | Vitest | Every change |
-| Integration | API routes, SQLite migrations, vault writes, SSE stream, encryption at rest | Vitest with temp SQLite and temp vault | Route and data changes |
-| Authorization | Account A cannot read, update, or delete account B's resources | Shared test helper plus route tests | Every user-owned route |
-| Contract | Zod schemas and SSE event types shared by API and web | Vitest | Shared contract change |
-| Security | SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, credential leakage | Vitest plus fixtures | Every security surface change and M5 |
-| E2E | Critical user flows in a browser | Playwright WebKit | UI flow changes and milestone gates |
-| Evals | Memory, notes, citations, incognito, isolation, characterization behavior | `evals/` runner | Prompt, memory, tool, or skill change |
-| Device | Install, passkey, SSE, safe areas, push, network on/off | Current iOS Safari/WebKit and one Chromium browser | M0, M1, M4, M5 |
+| Level         | Scope                                                                              | Tools                                              | When                                  |
+| ------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------- | ------------------------------------- |
+| Static        | Types, lint, format, secret scan                                                   | Project check and scanner                          | Every change                          |
+| Unit          | Pure logic, parsers, path safety, crypto wrapper, memory rules, URL checks         | Vitest                                             | Every change                          |
+| Integration   | API routes, SQLite migrations, vault writes, SSE stream, encryption at rest        | Vitest with temp SQLite and temp vault             | Route and data changes                |
+| Authorization | Account A cannot read, update, or delete account B's resources                     | Shared test helper plus route tests                | Every user-owned route                |
+| Contract      | Zod schemas and SSE event types shared by API and web                              | Vitest                                             | Shared contract change                |
+| Security      | SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, credential leakage | Vitest plus fixtures                               | Every security surface change and M5  |
+| E2E           | Critical user flows in a browser                                                   | Playwright WebKit                                  | UI flow changes and milestone gates   |
+| Evals         | Memory, notes, citations, incognito, isolation, characterization behavior          | `evals/` runner                                    | Prompt, memory, tool, or skill change |
+| Device        | Install, passkey, SSE, safe areas, push, network on/off                            | Current iOS Safari/WebKit and one Chromium browser | M0, M1, M4, M5                        |
 
 Test rules:
 
@@ -273,7 +273,7 @@ Security work starts in M0 and continues in every slice.
 
 The first work after this plan is:
 
-1. Maintainer reviews the `docs/product.md` draft and baseline decisions.
+1. Maintainer reviews `PRODUCT.md`, `DESIGN.md`, and the baseline decisions.
 2. Create ADR 0001 for the workspace and tooling choices.
 3. Bootstrap the workspace and root scripts. Update the command table in `AGENTS.md`.
 4. Add the CI workflow and secret scan.
@@ -286,19 +286,19 @@ Do not start the chat UI before the auth, storage, and stream contracts have tes
 
 ## 10. Risks and mitigations
 
-| Risk | Effect | Mitigation |
-| --- | --- | --- |
-| Pi SDK does not cleanly accept per-account credentials | Architecture change late in M1 | Run spike S1 in M0. Use a small transport adapter if needed. |
-| Auth library passkey support is incomplete for installed PWAs or cookies | Rework of sign-in and sessions | Run spike S2 in M0. Verify on real devices before UI work. |
-| HTTPS hostname changes after passkey registration | Users must register passkeys again | Choose a stable hostname before S2 and record it in the deployment docs. |
-| SSE streaming fails or drops in standalone browsers | Broken chat on mobile | Test early in S3. Add reconnect and error states. Keep a non-stream fallback decision ready. |
-| Web Push behavior differs across browser versions and installed modes | Unreliable notifications | Test both declarative push and service worker fallback in S3 and M4. |
-| Shared device mixes accounts or passkeys | Privacy risk and sign-in confusion | Test the shared device case in S3. Support a fallback sign-in method. |
-| Prompt injection from web pages or notes | Tool misuse or memory pollution | Treat all content as untrusted. Use a tool allowlist. Require confirmation for sensitive writes. Add injection evals. |
-| Credential leak through logs or errors | Provider account compromise | Encrypt at rest. Redact logs. Add dump and log tests. Never return full secrets. |
-| SQLite on a network share | Corruption and lock errors | Keep the database on local disk. Document the deployment rule. |
-| Scope creep into shared spaces or connectors | V1 slips | Enforce non-goals in `AGENTS.md`. Put new ideas in P1 or the maintainer backlog. |
-| Auto memory rewrites lose facts | Loss of trust | Store provenance, status, history, and review. Require review for conflicts and sensitive facts. |
+| Risk                                                                     | Effect                             | Mitigation                                                                                                            |
+| ------------------------------------------------------------------------ | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Pi SDK does not cleanly accept per-account credentials                   | Architecture change late in M1     | Run spike S1 in M0. Use a small transport adapter if needed.                                                          |
+| Auth library passkey support is incomplete for installed PWAs or cookies | Rework of sign-in and sessions     | Run spike S2 in M0. Verify on real devices before UI work.                                                            |
+| HTTPS hostname changes after passkey registration                        | Users must register passkeys again | Choose a stable hostname before S2 and record it in the deployment docs.                                              |
+| SSE streaming fails or drops in standalone browsers                      | Broken chat on mobile              | Test early in S3. Add reconnect and error states. Keep a non-stream fallback decision ready.                          |
+| Web Push behavior differs across browser versions and installed modes    | Unreliable notifications           | Test both declarative push and service worker fallback in S3 and M4.                                                  |
+| Shared device mixes accounts or passkeys                                 | Privacy risk and sign-in confusion | Test the shared device case in S3. Support a fallback sign-in method.                                                 |
+| Prompt injection from web pages or notes                                 | Tool misuse or memory pollution    | Treat all content as untrusted. Use a tool allowlist. Require confirmation for sensitive writes. Add injection evals. |
+| Credential leak through logs or errors                                   | Provider account compromise        | Encrypt at rest. Redact logs. Add dump and log tests. Never return full secrets.                                      |
+| SQLite on a network share                                                | Corruption and lock errors         | Keep the database on local disk. Document the deployment rule.                                                        |
+| Scope creep into shared spaces or connectors                             | V1 slips                           | Enforce non-goals in `AGENTS.md`. Put new ideas in P1 or the maintainer backlog.                                      |
+| Auto memory rewrites lose facts                                          | Loss of trust                      | Store provenance, status, history, and review. Require review for conflicts and sensitive facts.                      |
 
 ## 11. Decision log
 
@@ -324,11 +324,11 @@ Baseline product decisions:
 
 Update this table at milestone close and when a milestone starts.
 
-| Milestone | Status | Notes |
-| --- | --- | --- |
-| M0 | Not started | Docs written. Spikes, workspace, CI, and PWA shell are next. |
-| M1 | Not started | Waits for M0 spikes and maintainer review. |
-| M2 | Not started | Waits for M1 vertical slice. |
-| M3 | Not started | Waits for M2 memory APIs. |
-| M4 | Not started | Waits for M3 settings surfaces. |
-| M5 | Not started | Waits for M4 feature complete. |
+| Milestone | Status      | Notes                                                                                                                         |
+| --------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| M0        | In progress | Workspace, shared contracts, demo API, PWA shell, docs, CI, and container landed. Spikes S1–S3 and real-device checks remain. |
+| M1        | Not started | Waits for M0 spikes and maintainer review.                                                                                    |
+| M2        | Not started | Waits for M1 vertical slice.                                                                                                  |
+| M3        | Not started | Waits for M2 memory APIs.                                                                                                     |
+| M4        | Not started | Waits for M3 settings surfaces.                                                                                               |
+| M5        | Not started | Waits for M4 feature complete.                                                                                                |

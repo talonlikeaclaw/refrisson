@@ -1,0 +1,55 @@
+import { useState } from "react";
+import { isStandaloneDisplay, shouldShowInstallHint } from "../lib/pwa";
+import { CloseIcon } from "./Icons";
+
+const DISMISS_KEY = "refrisson.installHintDismissed";
+
+function readDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(DISMISS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function InstallHint() {
+  const [dismissed, setDismissed] = useState(readDismissed);
+
+  const show = shouldShowInstallHint({
+    userAgent: navigator.userAgent,
+    standalone: isStandaloneDisplay(),
+    dismissed,
+  });
+
+  if (!show) {
+    return null;
+  }
+
+  function handleDismiss() {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(DISMISS_KEY, "1");
+    } catch {
+      // Keep the in-memory dismissal if storage is unavailable.
+    }
+  }
+
+  return (
+    <aside className="install-hint" aria-label="Install Refrisson">
+      <div className="install-hint__head">
+        <h2>Install Refrisson</h2>
+        <button type="button" className="icon-button icon-button--light" onClick={handleDismiss}>
+          <CloseIcon />
+          <span className="sr-only">Dismiss install hint</span>
+        </button>
+      </div>
+      <p>Add Refrisson to your Home Screen for a full-screen app and offline shell.</p>
+      <ol>
+        <li>Tap Share.</li>
+        <li>Tap Add to Home Screen.</li>
+        <li>Keep Open as Web App on.</li>
+        <li>Tap Add.</li>
+      </ol>
+    </aside>
+  );
+}

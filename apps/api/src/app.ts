@@ -1,0 +1,116 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { serveStatic } from "@hono/node-server/serve-static";
+import {
+  APP_NAME,
+  buildDemoChatEvents,
+  demoChatRequestSchema,
+  healthResponseSchema,
+  versionResponseSchema,
+} from "@refrisson/shared";
+import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+
+export interface AppOptions {
+  version: string;
+  webRoot?: string;
+  demoStreamDelayMs?: number;
+}
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "style-src 'self'",
+  "script-src 'self'",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+].join("; ");
+
+export function createApp(options: AppOptions): Hono {
+  const app = new Hono();
+
+  app.use("*", async (c, next) => {
+    c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("X-Frame-Options", "DENY");
+    c.header("Referrer-Policy", "no-referrer");
+    c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    if (c.req.path.startsWith("/api/")) {
+      c.header("Cache-Control", "no-store");
+    }
+    await next();
+  });
+
+  app.get("/api/health", (c) => {
+    return c.json(healthResponseSchema.parse({ status: "ok", service: "refrisson-api" }));
+  });
+
+  app.get("/api/version", (c) => {
+    return c.json(versionResponseSchema.parse({ name: APP_NAME, version: options.version }));
+  });
+
+  app.post("/api/demo/chat", async (c) => {
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+
+    const parsed = demoChatRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    const delayMs = options.demoStreamDelayMs ?? 35;
+    return streamSSE(c, async (stream) => {
+      let aborted = false;
+      stream.onAbort(() => {
+        aborted = true;
+      });
+
+      for (const event of buildDemoChatEvents(parsed.data)) {
+        if (aborted) return;
+        if (delayMs > 0) {
+          await stream.sleep(delayMs);
+        }
+        if (aborted) return;
+        await stream.writeSSE({
+          event: event.type,
+          data: JSON.stringify(event),
+        });
+      }
+    });
+  });
+
+  app.all("/api/*", (c) => {
+    return c.json({ error: "Not found" }, 404);
+  });
+
+  if (options.webRoot) {
+    const webRoot = options.webRoot;
+    app.use("*", async (c, next) => {
+      if (c.req.method !== "GET" && c.req.method !== "HEAD") {
+        return next();
+      }
+      return serveStatic({ root: webRoot })(c, next);
+    });
+
+    app.get("*", async (c) => {
+      return c.html(await readFile(path.join(webRoot, "index.html"), "utf8"));
+    });
+  }
+
+  return app;
+}

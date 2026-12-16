@@ -1,0 +1,27 @@
+{
+  "name": "refrisson",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.29.3",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build:shared": "pnpm --filter @refrisson/shared build",
+    "dev": "pnpm build:shared && pnpm --parallel --filter @refrisson/api --filter @refrisson/web dev",
+    "build": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build",
+    "start": "pnpm --filter @refrisson/api start",
+    "typecheck": "pnpm build:shared && pnpm -r typecheck",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "pnpm build:shared && pnpm -r test",
+    "e2e": "pnpm --filter @refrisson/web e2e",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "container:build": "docker build -t refrisson:local ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "typescript": "^7.0.2"
+  }
+}

@@ -8,9 +8,9 @@ web
 
 ## Stack
 
-Confirmed: the default stack in `AGENTS.md` and `README.md`. The repository has no scaffold yet.
+Confirmed: the default stack in `AGENTS.md` and `README.md`. The M0 bootstrap scaffold exists in `apps/web`, `apps/api`, and `packages/shared`. ADR 0001 records the tooling choices.
 
-- **Frontend:** Vite, React, TypeScript, and an installable PWA. The CSS approach is a choice between CSS custom properties and Tailwind. Supporting libraries: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001). Self-hosted Work Sans and JetBrains Mono provide the type. Supporting libraries for later slices: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK for sessions, tools, skills, and prompt templates.
 - **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write custom crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
@@ -95,7 +95,7 @@ These are explicitly undecided and recorded in the repository. Do not treat them
 - Provider authentication method and default provider/model (resolved in spike S1).
 - Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
 - Auth library selection (resolved in spike S2).
-- CSS approach: CSS custom properties or Tailwind.
+- CSS approach: resolved to CSS custom properties in ADR 0001. Tailwind is not used.
 - Optional monthly usage cap per account: default and hard values.
 - Whether a local OpenAI-compatible endpoint is included.
 - Instance name, icon, and theme intensity.
@@ -114,7 +114,7 @@ Shared spaces, public signup, billing, shell or exec tools, browser automation, 
 
 ## Evidence on Hand
 
-The repository contains planning documents only: `README.md`, `ROADMAP.md`, `AGENTS.md`, and `docs/plan.md`. There is no application code, test suite, visual asset, user research, testimonial, case study, benchmark, or screenshot. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
+The repository contains the M0 bootstrap scaffold: a Vite React PWA shell, a Hono demo API, shared Zod contracts, unit and Playwright tests, CI, and container files. The chat preview uses synthetic demo data and calls no model. The app icons are provisional placeholders, not brand assets. There is no user research, testimonial, case study, benchmark, or real-device signoff yet. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
 
 ## Product Principles
 
