@@ -3,7 +3,7 @@
 ## Current state
 
 **M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
-Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation.
+Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation. M1 T1.2 adds invite-only Better Auth passkeys, recovery codes, sessions, session revoke, and rate limits.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 

@@ -1,6 +1,6 @@
 # Architecture
 
-## Current state (M0 bootstrap)
+## Current state (M1 in progress)
 
 The repository is a pnpm workspace:
 
@@ -12,20 +12,39 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions.
 
-The M0 API has these routes:
+The API has these routes:
 
 - `GET /api/health` — health response.
 - `GET /api/version` — app name and version.
 - `POST /api/demo/chat` — synthetic SSE reply for UI review. It calls no model, reads no vault, and writes no data.
+- `/api/auth/*` — Better Auth handler for passkeys, recovery codes, sessions, revoke, and sign-out.
 
-Auth, SQLite, Drizzle, the Pi SDK, memory, notes, and search are not wired yet. They belong to M0 spikes and M1.
+The Pi SDK, conversations, memory, notes, and search are not wired yet. They belong to M1 and later slices.
+
+## Auth (M1 T1.2)
+
+Better Auth 1.7.30 uses the Drizzle SQLite adapter and the passkey plugin. Configuration comes from `APP_ORIGIN`, `BETTER_AUTH_SECRET`, `PASSKEY_RP_ID`, `AUTH_TRUSTED_ORIGINS`, and `AUTH_TRUSTED_PROXY_HEADERS`. The passkey RP ID and origin are configuration values, not request headers.
+
+Account creation is invite-only. `createInvite` stores a token hash and signs a short-lived invite JWT. Passkey registration uses the passkey plugin pre-auth flow: `resolveUser` validates the invite token, `afterVerification` creates the account and consumes the invite, and the server forces `createSession: true` so registration creates a session. An invite link alone creates no account or session.
+
+Recovery codes live in `recovery_codes` as keyed hashes. The custom `/api/auth/recovery-codes/generate` and `/api/auth/recovery-codes/verify` endpoints check the request origin, store only hashes, consume a code once, create a normal Better Auth session, and enforce per-account lockout after five failed attempts. Better Auth rate limits use the `rate_limit` table.
+
+Session cookies are HttpOnly, Secure on HTTPS, SameSite=Lax, Path=/, and cookie cache is disabled. Better Auth owns `/api/auth/list-sessions`, `/api/auth/revoke-session`, `/api/auth/revoke-other-sessions`, `/api/auth/revoke-sessions`, and `/api/auth/sign-out`.
+
+Create an invite from the command line:
+
+```bash
+pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
+```
+
+The command prints a `/onboarding?invite=...` URL. The UI route is added later.
 
 ## Stack (from ADR 0001)
 
 - **Web:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono.
-- **API:** Node 24, Hono, Drizzle ORM (M1), SQLite WAL on local disk (M1), Pi SDK (spike S1).
+- **API:** Node 24, Hono, Drizzle ORM, SQLite WAL on local disk, Better Auth 1.7.30 with the passkey plugin, and Pi SDK (spike S1).
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Tests:** Vitest and Playwright WebKit.
 - **Container:** multi-stage Docker build with Node 24. The app serves on port 3000 on loopback by default.
@@ -42,7 +61,9 @@ Auth, SQLite, Drizzle, the Pi SDK, memory, notes, and search are not wired yet. 
 
 SQLite tables:
 
-- `users`, `auth_credentials`, `sessions`, `invites`
+- `users`, `invites`
+- `sessions`, `auth_accounts`, `verifications`, `passkeys`
+- `recovery_codes`, `recovery_attempts`, `rate_limit`
 - `conversations`, `messages`, `message_sources`
 - `notes`, `memory_index`, `memory_reviews`
 - `provider_keys`, `push_subscriptions`, `jobs`, `audit_events`, `evals`

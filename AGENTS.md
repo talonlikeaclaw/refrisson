@@ -6,7 +6,7 @@ Read this file before you start any task.
 ## 1. Project summary
 
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, tests, CI, container, SQLite schema/migrations, and vault storage foundation exist. Auth, Pi SDK, and memory APIs are not wired yet.
+- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, tests, CI, container, SQLite schema/migrations, vault storage foundation, and invite-only Better Auth API exist. The auth UI, Pi SDK, and memory APIs are not wired yet.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
@@ -79,20 +79,21 @@ Run commands from the repository root with Node 24. The lockfile uses pnpm 10.29
 When you add a root script, add it to the table below in the same change.
 Do not list a command before it exists.
 
-| Command                | Purpose                                                                     |
-| ---------------------- | --------------------------------------------------------------------------- |
-| `pnpm install`         | Install workspace dependencies                                              |
-| `pnpm dev`             | Build shared contracts, then run API on port 3000 and Vite on port 5173     |
-| `pnpm build`           | Build shared contracts, web app, and API                                    |
-| `pnpm start`           | Run the built API. It serves the built web app when `apps/web/dist` exists. |
-| `pnpm typecheck`       | Build shared contracts and run TypeScript checks                            |
-| `pnpm lint`            | Run Biome format and lint check                                             |
-| `pnpm format`          | Write Biome formatting                                                      |
-| `pnpm test`            | Run unit and integration tests                                              |
-| `pnpm db:generate`     | Generate a Drizzle SQL migration from the API schema                        |
-| `pnpm e2e`             | Run Playwright WebKit smoke tests. Run `pnpm build` first.                  |
-| `pnpm check`           | Run lint, typecheck, test, and build                                        |
-| `pnpm container:build` | Build the local Docker image                                                |
+| Command                                                           | Purpose                                                                     |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `pnpm install`                                                    | Install workspace dependencies                                              |
+| `pnpm dev`                                                        | Build shared contracts, then run API on port 3000 and Vite on port 5173     |
+| `pnpm build`                                                      | Build shared contracts, web app, and API                                    |
+| `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists. |
+| `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                            |
+| `pnpm lint`                                                       | Run Biome format and lint check                                             |
+| `pnpm format`                                                     | Write Biome formatting                                                      |
+| `pnpm test`                                                       | Run unit and integration tests                                              |
+| `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                        |
+| `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                               |
+| `pnpm e2e`                                                        | Run Playwright WebKit smoke tests. Run `pnpm build` first.                  |
+| `pnpm check`                                                      | Run lint, typecheck, test, and build                                        |
+| `pnpm container:build`                                            | Build the local Docker image                                                |
 
 `seed`, `eval`, `backup`, and `restore` scripts do not exist yet.
 Add them to this table when they exist.
@@ -103,7 +104,7 @@ The repository starts with this default stack. Record a change in an ADR and get
 
 - **Frontend:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono, and `vite-plugin-pwa` (Workbox). Add TanStack Query, React Markdown with a syntax highlighter, and Motion when a slice needs them.
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK (`@earendil-works/pi-coding-agent`) for sessions, tools, skills, and prompt templates.
-- **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write your own crypto.
+- **Auth:** Better Auth 1.7.30 with `@better-auth/passkey` 1.7.30, the Drizzle SQLite adapter, database sessions, invite-only passkey onboarding, and a small recovery-code plugin. Do not write your own crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Deployment:** one app container that serves the built web app and the API, plus a data volume. Support Docker Compose and HTTPS through a reverse proxy, a private overlay network, or a local TLS terminator. Do not require public internet exposure.
 - **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
@@ -254,6 +255,7 @@ Verification is required before you report done.
 - Check that no secret enters the diff, logs, or test fixtures.
 - Update `ROADMAP.md`, `docs/plan.md`, and the ADR log when scope or decisions change.
 - Report changed paths, checks and results, open questions, and follow-up risks.
+- End every checkpoint report with a `Manual test plan` section. Include exact setup, commands, steps, expected results, and what automated tests cover. If no manual check is useful, write `No manual test needed` and give the reason.
 - Do not leave stubs, placeholders, TODO code, fake fallbacks, or deferred scope in place of a requested feature.
 
 ## 8. Skill routing

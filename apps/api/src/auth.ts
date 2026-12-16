@@ -1,0 +1,158 @@
+import { randomUUID } from "node:crypto";
+import { passkey } from "@better-auth/passkey";
+import { type BetterAuthPlugin, betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import type { AuthConfig } from "./config.js";
+import type { AppDatabase } from "./db/index.js";
+import * as schema from "./db/schema.js";
+import { consumeInvite, resolveInvite, type ValidInvite } from "./invites.js";
+import { recoveryCodesPlugin } from "./recovery-codes.js";
+import { ensureAccountVault } from "./vault.js";
+
+export interface CreateAuthOptions {
+  db: AppDatabase;
+  config: AuthConfig;
+  vaultRoot: string;
+  now?: () => Date;
+}
+
+function invalidInvite(): APIError {
+  return APIError.from("BAD_REQUEST", {
+    code: "INVALID_INVITE",
+    message: "Invite is invalid or expired",
+  });
+}
+
+function registrationPolicyPlugin(): BetterAuthPlugin {
+  return {
+    id: "refrisson-auth-policy",
+    hooks: {
+      before: [
+        {
+          matcher: (context) => context.path === "/passkey/verify-registration",
+          handler: createAuthMiddleware(async (ctx) => {
+            if (ctx.body && typeof ctx.body === "object") {
+              (ctx.body as Record<string, unknown>).createSession = true;
+            }
+          }),
+        },
+      ],
+    },
+  };
+}
+
+export function createAuth(options: CreateAuthOptions) {
+  const { db, config, vaultRoot } = options;
+  const now = options.now ?? (() => new Date());
+
+  async function requireInvite(token: string | null | undefined): Promise<ValidInvite> {
+    const invite = await resolveInvite(db, config.secret, token, now());
+    if (!invite) throw invalidInvite();
+    return invite;
+  }
+
+  return betterAuth({
+    appName: config.rpName,
+    baseURL: config.baseURL,
+    basePath: "/api/auth",
+    secret: config.secret,
+    trustedOrigins: config.trustedOrigins,
+    emailAndPassword: { enabled: false },
+    database: drizzleAdapter(db, {
+      provider: "sqlite",
+      transaction: false,
+      schema: {
+        user: schema.users,
+        session: schema.sessions,
+        account: schema.authAccounts,
+        verification: schema.verifications,
+        passkey: schema.passkeys,
+        rateLimit: schema.rateLimit,
+      },
+    }),
+    session: {
+      expiresIn: 7 * 24 * 60 * 60,
+      cookieCache: { enabled: false },
+    },
+    advanced: {
+      useSecureCookies: config.useSecureCookies,
+      trustedProxyHeaders: config.trustedProxyHeaders,
+      defaultCookieAttributes: {
+        httpOnly: true,
+        secure: config.useSecureCookies,
+        sameSite: "lax",
+        path: "/",
+      },
+    },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      window: 10,
+      max: 100,
+      customRules: {
+        "/recovery-codes/verify": { window: 60, max: 10 },
+        "/recovery-codes/generate": { window: 60, max: 5 },
+        "/passkey/verify-authentication": { window: 60, max: 10 },
+        "/passkey/verify-registration": { window: 60, max: 10 },
+      },
+    },
+    telemetry: { enabled: false },
+    plugins: [
+      registrationPolicyPlugin(),
+      passkey({
+        rpID: config.rpID,
+        rpName: config.rpName,
+        origin: config.origin,
+        authenticatorSelection: {
+          userVerification: "required",
+          residentKey: "required",
+        },
+        registration: {
+          requireSession: false,
+          resolveUser: async ({ context }) => {
+            const invite = await requireInvite(context);
+            const displayName = invite.name?.trim() || invite.email;
+            return { id: invite.id, name: displayName, displayName };
+          },
+          afterVerification: async ({ ctx, context }) => {
+            const invite = await requireInvite(context);
+            const existing = await ctx.context.internalAdapter.findUserByEmail(invite.email);
+            if (existing) {
+              throw APIError.from("BAD_REQUEST", {
+                code: "ACCOUNT_EXISTS",
+                message: "An account already exists for this invite",
+              });
+            }
+
+            const createdAt = now();
+            const displayName = invite.name?.trim() || invite.email;
+            const user = await ctx.context.internalAdapter.createUser(
+              {
+                id: randomUUID(),
+                email: invite.email,
+                name: displayName,
+                emailVerified: true,
+                createdAt,
+                updatedAt: createdAt,
+              },
+              { method: "passkey" },
+            );
+            try {
+              await ensureAccountVault(vaultRoot, user.id);
+              const consumed = await consumeInvite(db, invite.id, user.id, createdAt);
+              if (!consumed) throw invalidInvite();
+            } catch (error) {
+              await ctx.context.internalAdapter.deleteUser(user.id).catch(() => {});
+              throw error;
+            }
+            return { userId: user.id };
+          },
+        },
+      }),
+      recoveryCodesPlugin({ db, secret: config.secret, now }),
+    ],
+  });
+}
+
+export type AppAuth = ReturnType<typeof createAuth>;

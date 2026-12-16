@@ -1,6 +1,6 @@
-# Deployment runbook (M0 preview)
+# Deployment runbook (M1 in progress)
 
-This runbook covers the bootstrap container. Auth, data storage, and push are not wired yet.
+This runbook covers the container, SQLite data volume, and invite-only Better Auth setup. Push, memory, and provider credentials are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -8,13 +8,24 @@ From the repository root:
 
 ```bash
 cp deploy/.env.example deploy/.env
+# Set APP_ORIGIN to the exact public HTTPS origin in deploy/.env.
+# Set BETTER_AUTH_SECRET to at least 32 characters, for example:
+openssl rand -base64 32
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
+Set these values in `deploy/.env` before you start the container:
+
+- `APP_ORIGIN`: exact public origin, such as `https://assistant.example.internal`. It must match the browser origin. Do not add a path.
+- `BETTER_AUTH_SECRET`: at least 32 characters for cookie signing, invite signing, and recovery-code hashes.
+- `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
+- `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
+- `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.
+
 The container serves the built PWA and the API on port `3000`.
 The Compose file binds the port to `127.0.0.1` by default.
-The `refrisson-data` volume is mounted at `/data`. The app does not write to it yet.
+The `refrisson-data` volume is mounted at `/data`. SQLite, migrations, and account vaults use it.
 
 Stop the service:
 
@@ -33,7 +44,8 @@ Pick one option and keep the hostname stable:
 - A local TLS terminator for a single machine or LAN.
 
 Do not expose port `3000` to the public internet directly. Terminate TLS in front of the container.
-Set `X-Forwarded-Proto: https` from the proxy when request scheme checks arrive with sessions.
+Set `X-Forwarded-Proto: https` from the proxy. Set `AUTH_TRUSTED_PROXY_HEADERS=true` only when the proxy is trusted and replaces client-supplied `X-Forwarded-*` headers.
+Set `APP_ORIGIN` to the same HTTPS origin that users open in the browser. Set `PASSKEY_RP_ID` to that hostname or a parent domain of it.
 
 Example Caddyfile for a host name:
 
@@ -55,10 +67,28 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 
 `DATA_DIR` holds `refrisson.sqlite` with its WAL sidecar files and the `vaults/` directory. `DATABASE_PATH` and `VAULT_ROOT` can override those paths. Keep both paths on local disk.
 
+## Create an invite
+
+Accounts are invite-only. Run the invite command from the repository root with the same environment values as the app:
+
+```bash
+DATA_DIR=./data APP_ORIGIN=https://assistant.example.internal BETTER_AUTH_SECRET=<secret> \
+  pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
+```
+
+In the container, run the built command:
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec app \
+  node apps/api/dist/invite-cli.js --email person@example.test --name Person
+```
+
+The command prints a one-time `/onboarding?invite=...` URL. Send it to the invited person over a private channel. The URL is single use and expires after 7 days by default.
+
 ## Backups
 
-Backups are not implemented in M0. Before production use, add a backup and restore drill in M5.
-Back up the full data volume and the future SQLite database file. Test a restore on a clean host.
+Backups are not implemented yet. Before production use, add a backup and restore drill in M5.
+Back up the full data volume, including `refrisson.sqlite` and `vaults/`. Test a restore on a clean host.
 
 ## Updates
 

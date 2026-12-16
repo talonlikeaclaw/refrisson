@@ -9,16 +9,21 @@
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "invite:create": "tsx src/invite-cli.ts"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.30",
     "@hono/node-server": "^2.1.13",
     "@refrisson/shared": "workspace:*",
+    "better-auth": "1.7.30",
     "better-sqlite3": "13.2.0",
     "drizzle-orm": "0.45.4",
-    "hono": "^5.0.3"
+    "hono": "^5.0.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@levischuck/tiny-cbor": "0.2.13",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^24.19.5",
     "drizzle-kit": "^0.31.11",

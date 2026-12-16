@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M0 preview has no accounts, sessions, database, provider credentials, or real tool calls. The demo route returns fixed synthetic data. The security controls below apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. Provider credentials, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -108,14 +108,22 @@ Provider failure must show a clear error. Never fabricate a citation.
 - CI secret scan step.
 - No shell or exec tools.
 
+## Current auth tests
+
+- Invite signature, expiry, single-use consumption, and tamper rejection.
+- Passkey registration requires a valid invite and creates no session from an invite link alone.
+- Passkey registration options use the configured RP ID, required resident key, and required user verification.
+- Recovery codes are stored only as hashes and are consumed once.
+- Recovery endpoints reject missing and untrusted origins.
+- Recovery account lockout triggers after five failed attempts and expires.
+- Recovery verification rate limits return 429.
+- Session list, revoke one, revoke other sessions, revoke all sessions, and sign-out.
+
 ## Tests still required
 
 - SSRF fetcher tests.
-- CSRF and origin checks.
 - XSS and Markdown sanitizer tests.
-- Vault path traversal tests.
-- Cross-account authorization tests for every route.
+- Cross-account authorization tests for every route (T1.3).
 - Prompt-injection page tests.
-- Rate-limit and login-throttle tests.
 - Credential encryption, dump, and log tests.
 - Backup restore drill.

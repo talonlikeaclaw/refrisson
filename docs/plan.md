@@ -324,11 +324,11 @@ Baseline product decisions:
 
 Update this table at milestone close and when a milestone starts.
 
-| Milestone | Status      | Notes                                                                                                                         |
-| --------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| M0        | In progress | Workspace, shared contracts, demo API, PWA shell, docs, CI, and container landed. Spikes S1–S3 and real-device checks remain. |
-| M1        | In progress | T1.1 SQLite schema, migrations, and vault storage foundation are in progress. S3 real-device checks remain open.              |
-| M2        | Not started | Waits for M1 vertical slice.                                                                                                  |
-| M3        | Not started | Waits for M2 memory APIs.                                                                                                     |
-| M4        | Not started | Waits for M3 settings surfaces.                                                                                               |
-| M5        | Not started | Waits for M4 feature complete.                                                                                                |
+| Milestone | Status      | Notes                                                                                                                                                   |
+| --------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M0        | In progress | Workspace, shared contracts, demo API, PWA shell, docs, CI, container, ADRs 0002–0004, and spikes S1–S2 landed. Spike S3 and real-device checks remain. |
+| M1        | In progress | T1.1 SQLite schema/migrations/vault and T1.2 Better Auth passkeys/recovery/sessions landed on slice branches. S3 real-device checks remain open.        |
+| M2        | Not started | Waits for M1 vertical slice.                                                                                                                            |
+| M3        | Not started | Waits for M2 memory APIs.                                                                                                                               |
+| M4        | Not started | Waits for M3 settings surfaces.                                                                                                                         |
+| M5        | Not started | Waits for M4 feature complete.                                                                                                                          |

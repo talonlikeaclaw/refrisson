@@ -2,7 +2,7 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, and vault storage foundation exist. Auth, the Pi SDK, and memory APIs are next.
+**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, and invite-only Better Auth API exist. The auth UI, Pi SDK, and memory APIs are next.
 **Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
@@ -34,7 +34,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 - **API:** Node 24 and Hono with Drizzle ORM and SQLite in WAL mode.
 - **Assistant runtime:** the Pi SDK runs sessions, tools, skills, and prompt templates. Custom tools are limited to notes, memory, and web search/fetch.
 - **Canonical data:** each account has a Markdown vault on disk. SQLite holds derived indexes and app state.
-- **Auth:** passkeys with recovery codes, HttpOnly session cookies, and server-side authorization.
+- **Auth:** Better Auth 1.7.30 with passkeys, one-time recovery codes, HttpOnly session cookies, session revoke, and invite-only onboarding.
 - **Credentials:** each account stores its own encrypted provider credential. Credentials never go to the browser or logs.
 - **Deployment:** one app container and a data volume. Serve it over HTTPS with Tailscale Serve, a reverse proxy, or another private setup. Set the passkey RP ID to the stable hostname.
 
@@ -54,14 +54,14 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 
 ```text
 apps/web/          Vite React PWA shell and chat preview
-apps/api/          Hono API, demo SSE stream, and static server
+apps/api/          Hono API, Better Auth routes, SQLite storage, and static server
 packages/shared/   Zod contracts, event types, and demo fixtures
 docs/              architecture, deployment, PWA, security, testing, plans, ADRs
 deploy/            Docker Compose and env example
 .github/           CI workflow
 ```
 
-Planned for later milestones: `skills/`, `evals/`, and runtime SQLite migrations.
+Planned for later milestones: `skills/` and `evals/`.
 
 ## Getting started
 
@@ -76,15 +76,24 @@ pnpm build
 pnpm e2e        # Playwright WebKit smoke tests, after build
 ```
 
+Create an invite for passkey onboarding:
+
+```bash
+pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
+```
+
+For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. See [`docs/deployment.md`](docs/deployment.md).
+
 Docker preview:
 
 ```bash
 cp deploy/.env.example deploy/.env
+# Set APP_ORIGIN and BETTER_AUTH_SECRET in deploy/.env.
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The chat screen uses synthetic demo data. It calls no model and stores nothing. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth API is live under `/api/auth/*`; the onboarding UI is not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 

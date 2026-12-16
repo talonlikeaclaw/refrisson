@@ -10,11 +10,13 @@ import {
 } from "@refrisson/shared";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
+import type { AppAuth } from "./auth.js";
 
 export interface AppOptions {
   version: string;
   webRoot?: string;
   demoStreamDelayMs?: number;
+  auth?: AppAuth;
 }
 
 const CONTENT_SECURITY_POLICY = [
@@ -93,6 +95,11 @@ export function createApp(options: AppOptions): Hono {
       }
     });
   });
+
+  if (options.auth) {
+    const auth = options.auth;
+    app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
+  }
 
   app.all("/api/*", (c) => {
     return c.json({ error: "Not found" }, 404);

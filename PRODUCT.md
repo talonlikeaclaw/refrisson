@@ -12,7 +12,7 @@ Confirmed: the default stack in `AGENTS.md` and `README.md`. The M0 bootstrap sc
 
 - **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001). Self-hosted Work Sans and JetBrains Mono provide the type. Supporting libraries for later slices: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK for sessions, tools, skills, and prompt templates.
-- **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write custom crypto.
+- **Auth:** Better Auth 1.7.30 with `@better-auth/passkey` 1.7.30, Drizzle SQLite tables, passkey sign-in, recovery codes, and HttpOnly cookie sessions. Do not write custom crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
 - **Deployment:** one app container that serves the built web app and the API, plus a data volume. HTTPS goes through a reverse proxy, a private overlay network, or a local TLS terminator. Public internet exposure is optional.
@@ -94,7 +94,7 @@ These are explicitly undecided and recorded in the repository. Do not treat them
 - Stable HTTPS hostname and passkey RP ID.
 - Provider authentication method and default provider/model (resolved in spike S1).
 - Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
-- Auth library selection (resolved in spike S2).
+- Auth library selection: resolved to Better Auth in ADR 0003.
 - CSS approach: resolved to CSS custom properties in ADR 0001. Tailwind is not used.
 - Optional monthly usage cap per account: default and hard values.
 - Whether a local OpenAI-compatible endpoint is included.
