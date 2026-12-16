@@ -1,0 +1,29 @@
+# 0003 — Auth library and passkey session model
+
+- **Status:** accepted (2026-12-16)
+- **Context:** Accounts are invite-only. Passkeys are the primary sign-in method. Accounts need one-time recovery codes, server-side sessions, session list, revoke, and sign-out everywhere. The app runs in a browser tab and in an installed PWA over HTTPS. The passkey RP ID must bind to the stable deployment hostname. Maintained library code must handle WebAuthn and sessions; do not write custom crypto.
+- **Decision:**
+  - Use `better-auth` 1.7.30 and `@better-auth/passkey` 1.7.30. Pin both versions.
+  - Use the Better Auth SQLite adapter with Drizzle. Mount the Better Auth handler at `/api/auth/*` in Hono.
+  - Set `appName` to the instance name, `baseURL` to the stable HTTPS origin, and `trustedOrigins` to exact deployment origins. Set passkey `rpID` to the stable hostname and `origin` to the exact HTTPS origin from configuration. Do not derive the RP ID from request headers.
+  - Set passkey `rpName` to the instance name. Use `authenticatorSelection` with `userVerification: "required"` and `residentKey: "required"` for platform passkeys.
+  - For invite onboarding, use the passkey plugin pre-auth flow: `registration.requireSession: false`, `resolveUser` validates a signed invite token, and `afterVerification` creates or loads the account. Set `createSession: true` so a successful registration creates a session. An invite link alone must not create a session.
+  - Use database-backed sessions. Configure cookies as `HttpOnly`, `Secure`, `SameSite=Lax`, and `Path=/`. Keep cookie cache disabled so revocation takes effect on the next request.
+  - Use Better Auth session endpoints for session list, revoke one session, revoke other sessions, and sign out everywhere. Clear browser caches after sign-out.
+  - Keep Better Auth origin and CSRF checks enabled. Use exact `trustedOrigins`. Set secure cookies and trusted proxy headers from deployment configuration.
+  - Do not use the built-in two-factor backup-code endpoints for passkey recovery. Spike S2 showed that they require a pending two-factor challenge. Passkey sign-in is not gated by two-factor auth, and a backup code without a challenge returns `401 INVALID_TWO_FACTOR_COOKIE`.
+  - Add a small Better Auth server plugin for one-time recovery codes in T1.2. Use Better Auth crypto helpers to generate, hash, and compare codes. Store only code hashes and metadata. Consume a code once and create a normal Better Auth session with the library adapter and cookie helper. Check `Origin` against `trustedOrigins` in the endpoint. Add rate limits and account lockout.
+- **Consequences:**
+  - Passkeys bind to the configured hostname. A hostname change invalidates registered passkeys and needs a new enrollment flow.
+  - The recovery-code plugin depends on Better Auth server internals for session creation. Pin the package version and add tests for code reuse, origin rejection, rate limits, and session creation. Replace the internal call if Better Auth adds a public recovery-code API.
+  - Custom Better Auth endpoints do not enforce origin checks automatically. Each custom endpoint must check the request origin with `ctx.context.isTrustedOrigin`.
+  - Auth schema and migrations come from Better Auth and Drizzle. Use library schema names or supported `modelName` mappings. Do not fork library crypto or session logic.
+  - Real-device passkey sign-in over HTTPS remains an S3 check.
+- **Evidence:**
+  - Spike test on 2026-12-16 with `better-auth` 1.7.30, `@better-auth/passkey` 1.7.30, and an in-memory adapter.
+  - Verified an ES256 platform passkey with `userVerification: "required"`: registration options returned `rp.id` equal to the configured hostname; registration and sign-in succeeded; wrong challenge or missing challenge failed.
+  - Verified the session cookie attributes: `__Secure-better-auth.session_token`, `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, `Max-Age=604800`.
+  - Verified session list returned two sessions, `revoke-session` returned `{"status":true}`, and the revoked cookie returned `null` from `get-session` and `401` from protected passkey endpoints.
+  - Verified a POST from an untrusted `Origin` returned `403 INVALID_ORIGIN`.
+  - Verified a passkey-only user could enable two-factor auth and receive ten backup codes. Passkey sign-in still returned a session. `verify-backup-code` without a two-factor challenge returned `401 INVALID_TWO_FACTOR_COOKIE`.
+  - Verified a custom Better Auth plugin can verify a single-use recovery code, create a session with the internal adapter, and set the session cookie. The spike also showed that a custom endpoint needs its own origin check; it returned `403` after the check was added.

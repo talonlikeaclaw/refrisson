@@ -92,3 +92,6 @@ SQLite must live on local disk, not a network file system. See [`deployment.md`]
 ## Related decisions
 
 - [`0001-workspace-and-tooling.md`](decisions/0001-workspace-and-tooling.md)
+- [`0002-sqlite-driver-drizzle-fts5-wal.md`](decisions/0002-sqlite-driver-drizzle-fts5-wal.md)
+- [`0003-auth-library-passkey-session-model.md`](decisions/0003-auth-library-passkey-session-model.md)
+- [`0004-pi-sdk-credentials-streaming.md`](decisions/0004-pi-sdk-credentials-streaming.md)

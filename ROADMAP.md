@@ -3,7 +3,7 @@
 ## Current state
 
 **M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
-Remaining M0 work: spikes S1–S3, real-device checks, and any fixes they require.
+Spikes S1 and S2 and the SQLite driver ADR are complete. Remaining M0 work: spike S3, real-device checks, and any fixes they require.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 

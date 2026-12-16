@@ -1,0 +1,22 @@
+# 0002 — SQLite driver, Drizzle, FTS5, and WAL
+
+- **Status:** accepted (2026-12-16)
+- **Context:** The server needs a local SQLite database for auth, conversations, messages, and derived search indexes. Markdown files are canonical. The database must run on local disk with WAL mode. Queries and migrations must stay simple and typed. The server targets Node 24 and runs in one container.
+- **Decision:**
+  - Use `better-sqlite3` 13.2.0 as the SQLite driver.
+  - Use `drizzle-orm` 0.45.4 with `drizzle-orm/better-sqlite3`.
+  - Open one connection per server process. Set `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, and `PRAGMA busy_timeout = 5000` on each connection.
+  - Keep the default SQLite `synchronous` mode until a benchmark proves that it is safe to relax.
+  - Use FTS5 virtual tables only as derived indexes for notes, messages, and memory entries. Update FTS5 rows in the same transaction as the source change. Provide a rebuild path from canonical files and source rows.
+  - Store SQL migrations under `apps/api/migrations`. Use Drizzle Kit to generate migration files and `drizzle-orm/better-sqlite3/migrator` to apply them at startup. Do not auto-sync the schema at runtime.
+  - Keep the database file on local disk. Do not support network file systems such as NFS or CIFS.
+- **Consequences:**
+  - `better-sqlite3` is a native module. Prebuilt binaries are verified for Node 24 and Node 26 on this host. Pin the package version and test the container build with Node 24.
+  - Synchronous queries block the event loop. Keep queries short and indexed. Do not run large scans in a request handler.
+  - `node:sqlite` is not selected. `drizzle-orm` 0.45.x has no `node:sqlite` driver. Revisit this choice if Drizzle adds a stable `node:sqlite` driver and the project drops Node 24.
+  - FTS5 content can be rebuilt. If an FTS5 table is corrupt or out of date, rebuild it from the source rows or vault files.
+  - Startup migrations need backups on deployed instances. The backup and restore drill belongs to M5.
+- **Evidence:**
+  - Spike test on 2026-12-16 with `better-sqlite3` 13.2.0, `drizzle-orm` 0.45.4, and SQLite 3.54.1.
+  - Verified WAL mode on a file database, `foreign_keys`, `busy_timeout`, FTS5 table creation and `MATCH` query, and a Drizzle query.
+  - Verified `better-sqlite3` install and query on Node 24.24.0 and Node 26.15.0.

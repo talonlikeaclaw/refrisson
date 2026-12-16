@@ -1,0 +1,33 @@
+# 0004 — Pi SDK credential and streaming model
+
+- **Status:** accepted (2026-12-16)
+- **Context:** The assistant needs in-process agent sessions, a small tool allowlist, prompt and resource loading from one account vault, and streaming events to SSE. Each account has its own encrypted provider credential. Credentials must not reach the browser, logs, events, prompts, or disk in plaintext. The default provider is `opencode-go` with model `deepseek-v4.1-flash`.
+- **Decision:**
+  - Use `@earendil-works/pi-coding-agent` 1.10.0 in-process. Pin the version.
+  - The `opencode-go` provider uses API-key auth through an OpenAI-compatible endpoint. Resolve the account credential on the server, decrypt it for the request, and pass it to Pi with `runtime.setRuntimeApiKey(provider, key)`.
+  - Create a separate `ModelRuntime` for each account request or active session. Point `authPath` at an empty runtime file outside the vault. Never write decrypted credentials to that file. Keep the key in process memory only.
+  - Set `allowModelNetwork: false` unless a configured provider needs network model discovery. Use configuration or a test override for provider base URL and model. Do not hardcode one provider in core logic.
+  - Create one Pi agent session per conversation with `SessionManager.inMemory(vault)`. Persist normalized conversation messages in SQLite. Do not store Pi session files in the vault.
+  - Map Pi events to the shared SSE contract:
+    - `message_update` with `assistantMessageEvent.type === "text_delta"` becomes `message.delta`.
+    - `tool_execution_start` and `tool_execution_end` become `tool.start` and `tool.result`.
+    - `session.abort()` stops generation and produces an aborted `message_end`.
+    - Provider and tool errors become `error` events. Do not send credentials or raw secret-bearing errors.
+    - `agent_end` or stream completion becomes `done`.
+  - Use `noTools: "all"` and pass only the V1 allowlist in `tools` and `customTools`. Custom tools use the allowlist names: `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`.
+  - Do not use the default Pi resource loader behavior for vaults. `DefaultResourceLoader` loads `AGENTS.md` from parent directories, which can include the repository root. Set `noContextFiles: true` and pass explicit `agentsFilesOverride` files from the account vault. Disable extensions, themes, and unrelated resources. Load only vault files for that account.
+  - Keep tool execution server-side and account-scoped. Validate tool parameters and URLs at the boundary. Keep tool calls visible as collapsed UI steps.
+- **Consequences:**
+  - Pi handles agent turns, tool loops, prompt assembly, and provider transport. A small adapter is only needed if a future provider cannot use Pi model runtime credentials.
+  - The Pi event names and runtime APIs are version-specific. Add contract tests and verify on package upgrades.
+  - Tests must use a local mock OpenAI-compatible SSE server. The default test suite must not call a live provider.
+  - Resource isolation needs an explicit test. A vault under a repository or parent with `AGENTS.md` must not load parent files.
+  - Missing credentials fail before a network call with a clear error. The error must not contain the credential value.
+- **Evidence:**
+  - Spike test on 2026-12-16 with `@earendil-works/pi-coding-agent` 1.10.0 and a local mock OpenAI-compatible SSE server.
+  - Verified two runtimes with distinct `setRuntimeApiKey` values sent distinct `Authorization` headers. The runtime `authPath` file stayed `{}` and contained no key.
+  - Verified text streaming produced `message_update` events with `assistantMessageEvent.type === "text_delta"`. Event JSON contained no key.
+  - Verified `session.abort()` ended the prompt and produced a `message_end` with `stopReason === "aborted"`. Aborted event JSON contained no key.
+  - Verified the tool allowlist: `tools: ["memory_search"]`, `noTools: "all"`, and one custom tool exposed only `memory_search`. The session had no `bash` or `read` tool. Tool execution emitted `tool_execution_start` and `tool_execution_end`.
+  - Verified `DefaultResourceLoader` with `cwd` set to a vault loaded both the repository root `AGENTS.md` and the vault `AGENTS.md`. With `noContextFiles: true` and `agentsFilesOverride`, it loaded only the vault file.
+  - Verified a runtime without a key failed before a request with `No API key found for opencode-go`.
