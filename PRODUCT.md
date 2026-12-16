@@ -1,0 +1,134 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Stack
+
+Confirmed: the default stack in `AGENTS.md` and `README.md`. The repository has no scaffold yet.
+
+- **Frontend:** Vite, React, TypeScript, and an installable PWA. The CSS approach is a choice between CSS custom properties and Tailwind. Supporting libraries: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK for sessions, tools, skills, and prompt templates.
+- **Auth:** a maintained TypeScript auth library with passkey/WebAuthn and cookie support. Better Auth is a candidate after verification. Do not write custom crypto.
+- **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
+- **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
+- **Deployment:** one app container that serves the built web app and the API, plus a data volume. HTTPS goes through a reverse proxy, a private overlay network, or a local TLS terminator. Public internet exposure is optional.
+
+Changes to the stack need an ADR and maintainer approval. Spikes S1–S3 verify the Pi SDK per-account credential, the auth library, and the PWA install, offline, SSE, and push behavior on real devices.
+
+## Users
+
+Primary V1 audience: **households**. People who run a private, self-hosted instance for their home. The repository also names individuals and small groups as possible users.
+
+Each account has one private vault and private data. Accounts are invite-only. V1 has no shared space.
+
+## Product Purpose
+
+Give people a private, installable assistant that is quick to use and honest about what it knows. It combines three core functions:
+
+1. Fast chat with streaming replies.
+2. Cited web search.
+3. Inspectable Markdown memory with source links, review, and export.
+
+Success means control: memory stays readable and reversible. Every answer can show which memories, notes, and web sources it used. Skill changes stay proposals until they pass evals and a user review.
+
+## Positioning
+
+A private, self-hosted assistant whose differentiator is control.
+
+- Canonical data is Markdown in each account's vault on disk. SQLite is a derived index and must be rebuildable.
+- Memory is readable, reviewable, reversible, and exportable.
+- Answers can show provenance: which memories, notes, and web sources they used.
+- Each account stores its own encrypted provider credential. There is no shared instance-wide key.
+- Public signup, public exposure, and shared spaces are not part of V1.
+
+## Operating Context
+
+- **Deployment:** one container and a data volume on the operator's own server. HTTPS is required. Public exposure is optional. SQLite runs on local disk, not on a network file system.
+- **Install:** the app installs on mobile and desktop as a PWA. Mobile is the primary form factor, with safe-area support.
+- **Accounts:** invite-only onboarding. Passkey sign-in is primary, with one-time recovery codes. Each account configures its own provider and model in settings.
+- **Shared devices:** the house may share a device. The sign-in approach for shared devices is an open decision (see below).
+- **Provider:** each account brings its own provider credential. The provider and model are configurable.
+- **Notifications:** optional Web Push after install, with quiet hours and a test button.
+- **Browsers:** modern mobile and desktop browsers. Verification targets current iOS Safari/WebKit and at least one Chromium browser.
+- **Backup:** operators back up and restore the database and vaults.
+
+## Capabilities and Constraints
+
+### V1 capabilities
+
+- Invite-only accounts with secure isolation between accounts.
+- Passkey sign-in with recovery codes, session management, session revoke, and rate limits.
+- Installable PWA with an offline app shell, standalone controls, route fallback, and a contextual install hint shown only in a browser tab.
+- Chat with streaming replies: stop, retry, edit, regenerate, copy, and readable Markdown. Conversation history supports search, rename, pin, archive, delete, and an incognito toggle.
+- Quick web search with a toggle, inline numbered citations, source cards, and failure states.
+- Markdown memory with proposals, source links, status, confidence, review dates, conflict flags, edit, forget, audit, and export.
+- Memory proposals after chat and explicit "Remember this" actions.
+- Notes with search, tags, Markdown editor, URL/text capture, and "Save to notes" from chat. Notes can be chat citations.
+- A separate encrypted provider credential for each account, with configurable provider and model. Display shows only the last four characters and timestamps.
+- Optional Web Push with categories, quiet hours, badge, route-aware tap handling, and a test button.
+- Settings: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy, data export, account deletion, and audit log.
+- Mobile-first accessibility and safe-area layout.
+
+### Hard constraints
+
+- **Data ownership:** all account data is private. Server queries for owned data must filter by `user_id`. Cross-account requests return `403`. V1 has no shared spaces or sharing UI. Keep nullable `user_id` and `space_id` columns where a future space needs them.
+- **Incognito:** an incognito conversation must not read or write memory, notes, search history, or conversation history.
+- **Tools:** the V1 assistant tool allowlist is `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`. V1 has no shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging.
+- **Untrusted content:** web pages, search snippets, model output, and note content are untrusted data. Untrusted text must not change tool permissions or system rules. Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Sensitive memory writes need user confirmation or go to the review queue. Show tool calls and results as a collapsed UI step.
+- **Memory data:** Markdown files are canonical. Each memory entry has an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label. Frontmatter fields stay flat. "Forget" stops recall and keeps an audit record. Conflicts are flagged, not silently resolved. Export and restore round-trip all account data. Instances start with empty vaults.
+- **Vault layout:** `data/vaults/<userId>/` holds `AGENTS.md`, `USER.md`, `MEMORY.md`, `memory/YYYY-MM-DD.md`, `notes/`, optional `projects/`, and `skills/`. Vault writes are atomic.
+- **Credentials:** each account has one credential record per provider. Encryption is AES-256-GCM with the master key in environment or secret storage. Credentials never go to the browser, logs, errors, prompts, or client storage. Sample config can name a default provider, but core logic must not hardcode one provider.
+- **Web security:** `web_fetch` uses HTTPS only and blocks private, link-local, loopback, and metadata IPs. Limit redirects, body size, content types, and timeouts. Sanitize rendered Markdown; never render raw HTML from users or models. Set a Content Security Policy. Use HttpOnly, Secure, SameSite session cookies. Keep secrets out of `localStorage`. Clear client caches on logout. Use origin and CSRF checks, rate limits, secure headers, and login throttling. Validate every API boundary with Zod.
+- **API contracts:** REST plus SSE. The message stream emits `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`. Use cursor pagination and idempotency keys on sends and retries. Set `Cache-Control: no-store` on private data. Write audit events for sign-in, credential changes, memory deletes, exports, and account deletion.
+- **PWA:** support install to Home Screen or desktop, standalone mode, safe-area insets, and light/dark themes. Show the install hint only in a browser tab. Push is opt-in and works only in the installed app; explain the reason before the system prompt. Do not rely on background sync. Do not cache API responses or auth data in the service worker. The passkey RP ID binds to the stable HTTPS hostname.
+- **Deployment:** keep deployment details configurable. Do not hardcode a hostname, network provider, or identity provider in core code. Keep a tested backup and restore procedure.
+
+### Open decisions
+
+These are explicitly undecided and recorded in the repository. Do not treat them as settled.
+
+- Stable HTTPS hostname and passkey RP ID.
+- Provider authentication method and default provider/model (resolved in spike S1).
+- Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
+- Auth library selection (resolved in spike S2).
+- CSS approach: CSS custom properties or Tailwind.
+- Optional monthly usage cap per account: default and hard values.
+- Whether a local OpenAI-compatible endpoint is included.
+- Instance name, icon, and theme intensity.
+- No external accessibility standard (such as a WCAG level) is recorded; the listed accessibility checks are the confirmed requirements.
+
+### V1 non-goals
+
+Shared spaces, public signup, billing, shell or exec tools, browser automation, arbitrary MCP servers, connectors, autonomous tasks, outbound messaging, native mobile apps, native-only features, on-device models, and public federation.
+
+## Brand Commitments
+
+- **Name:** Refrisson is confirmed as the product name. The name combines the words "refraction" and "frisson".
+- **Instance name:** configurable per deployment (see Open decisions).
+- **Voice:** user-facing product text must be clear and friendly. Repository documentation uses Simplified Technical English (about 80% ASD-STE100).
+- **Assets:** no logo, icon set, visual identity, or other brand assets exist yet. Do not fabricate them.
+
+## Evidence on Hand
+
+The repository contains planning documents only: `README.md`, `ROADMAP.md`, `AGENTS.md`, and `docs/plan.md`. There is no application code, test suite, visual asset, user research, testimonial, case study, benchmark, or screenshot. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
+
+## Product Principles
+
+1. **Control over the data.** Markdown vaults are canonical. Memory stays readable, reviewable, reversible, and exportable.
+2. **Privacy by account.** Each account owns a private vault and private credentials. The server enforces isolation. V1 has no shared space.
+3. **Honest answers.** Cite sources, show memory and note provenance, never fabricate a citation, and flag conflicts instead of resolving them silently.
+4. **Small, safe tool surface.** Allow only listed tools. Untrusted content cannot change rules or permissions. Sensitive writes wait for confirmation.
+5. **Self-hosted and installable.** One container, configurable deployment, installable PWA on phone and desktop, and no required public exposure.
+
+## Accessibility & Inclusion
+
+- Mobile-first layout with safe-area support.
+- Touch targets are at least 44pt. Inputs are at least 16px.
+- Keyboard and screen-reader checks must pass.
+- Support light and dark themes, reduced motion, and reduced transparency.
+- Translucent material tokens need solid fallbacks.
+- No external accessibility standard is recorded; the checks above are the confirmed requirements.
