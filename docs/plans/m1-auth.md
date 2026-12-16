@@ -68,7 +68,7 @@ This slice has no browser onboarding UI. Manual checks cover startup, configurat
    export TEST_DATA_DIR=$(mktemp -d)
    echo "$TEST_DATA_DIR"
    DATA_DIR="$TEST_DATA_DIR" APP_ORIGIN=http://localhost:5173 \
-     BETTER_AUTH_SECRET=test-secret-123456789012345678901234567890 \
+     BETTER_AUTH_SECRET=refrisson-refrisson-refrisson-refrisson \
      pnpm --filter @refrisson/api dev
    ```
 
@@ -87,7 +87,7 @@ This slice has no browser onboarding UI. Manual checks cover startup, configurat
 
    ```bash
    DATA_DIR="$TEST_DATA_DIR" APP_ORIGIN=http://localhost:5173 \
-     BETTER_AUTH_SECRET=test-secret-123456789012345678901234567890 \
+     BETTER_AUTH_SECRET=refrisson-refrisson-refrisson-refrisson \
      pnpm --filter @refrisson/api invite:create -- \
      --email person@example.test --name Person
    ```

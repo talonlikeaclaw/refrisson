@@ -13,7 +13,7 @@ import { invites, passkeys, recoveryAttempts, recoveryCodes, users } from "./db/
 import { createInvite, resolveInvite } from "./invites.js";
 
 const TEST_ORIGIN = "https://refrisson.test";
-const TEST_SECRET = "test-secret-123456789012345678901234567890";
+const TEST_SECRET = randomBytes(32).toString("hex");
 
 const tempDirs: string[] = [];
 const databases: OpenedDatabase[] = [];

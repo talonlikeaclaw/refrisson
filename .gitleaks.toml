@@ -1,0 +1,10 @@
+title = "Refrisson gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known fake test secret used before the auth test fixture fix"
+regexes = [
+  '''test-secret-123456789012345678901234567890''',
+]
