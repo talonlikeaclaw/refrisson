@@ -124,6 +124,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
 - Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
 - Incognito conversation sessions omit `MEMORY.md` from vault context.
+- Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
+- The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
 - No shell or exec tools.

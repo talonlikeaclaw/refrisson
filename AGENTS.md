@@ -79,21 +79,22 @@ Run commands from the repository root with Node 24. The lockfile uses pnpm 10.29
 When you add a root script, add it to the table below in the same change.
 Do not list a command before it exists.
 
-| Command                                                           | Purpose                                                                     |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `pnpm install`                                                    | Install workspace dependencies                                              |
-| `pnpm dev`                                                        | Build shared contracts, then run API on port 3000 and Vite on port 5173     |
-| `pnpm build`                                                      | Build shared contracts, web app, and API                                    |
-| `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists. |
-| `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                            |
-| `pnpm lint`                                                       | Run Biome format and lint check                                             |
-| `pnpm format`                                                     | Write Biome formatting                                                      |
-| `pnpm test`                                                       | Run unit and integration tests                                              |
-| `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                        |
-| `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                               |
-| `pnpm e2e`                                                        | Run Playwright WebKit smoke tests. Run `pnpm build` first.                  |
-| `pnpm check`                                                      | Run lint, typecheck, test, and build                                        |
-| `pnpm container:build`                                            | Build the local Docker image                                                |
+| Command                                                           | Purpose                                                                                  |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `pnpm install`                                                    | Install workspace dependencies                                                           |
+| `pnpm dev`                                                        | Build shared contracts, then watch shared and run API on port 3000 and Vite on port 5173 |
+| `pnpm build`                                                      | Build shared contracts, web app, and API                                                 |
+| `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists.              |
+| `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                                         |
+| `pnpm lint`                                                       | Run Biome format and lint check                                                          |
+| `pnpm format`                                                     | Write Biome formatting                                                                   |
+| `pnpm test`                                                       | Run unit and integration tests                                                           |
+| `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                                     |
+| `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                                            |
+| `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests                       |
+| `pnpm check`                                                      | Run lint, typecheck, test, and build                                                     |
+| `pnpm verify`                                                     | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`                           |
+| `pnpm container:build`                                            | Build the local Docker image                                                             |
 
 `seed`, `eval`, `backup`, and `restore` scripts do not exist yet.
 Add them to this table when they exist.
@@ -201,8 +202,8 @@ Do not build a whole milestone in one change. Use small slices with a plan, a ch
 
 ### Step 2: Plan
 
-- Write a short plan for any task with more than one step. Put the plan in `docs/plans/<task>.md` when the task spans more than one session.
-- Include the goal, files, interfaces, test cases, security impact, and exit check.
+- Write a short plan for any task with more than one step. Put the plan in `docs/plans/<task>.md` when the task spans more than one session. Start from `docs/plans/_template.md`.
+- Include the goal, files, interfaces, test cases, security impact, exit check, and a `Manual test plan` section. The manual section must contain exact runnable commands, request bodies, environment values, URLs, expected results, and cleanup. If no manual check is useful, write `No manual test needed` and give the reason.
 - Update the todo list before you start.
 - Ask the maintainer before you change the stack, schema, auth model, or data ownership. Ask the operator for deployment values.
 - Do not ask for information that the files or tools can find.
@@ -223,6 +224,8 @@ Do not build a whole milestone in one change. Use small slices with a plan, a ch
 - Keep `main` green.
 - Do not commit, merge, rebase, or push unless the maintainer asks or the task says so.
 - Remove the worktree after the branch merges or the spike closes.
+- After a merge into the primary checkout, run `pnpm verify` in that checkout before you remove the worktree. Each worktree has its own `node_modules` and build output. A feature-worktree check does not verify `main`.
+- If `git worktree remove` rejects ignored local files, stop any server in that worktree and use `git worktree remove --force`. Keep `apps/api/data` first when you need the local database or vault.
 
 ### Step 5: Implement
 
@@ -255,7 +258,7 @@ Verification is required before you report done.
 - Check that no secret enters the diff, logs, or test fixtures.
 - Update `ROADMAP.md`, `docs/plan.md`, and the ADR log when scope or decisions change.
 - Report changed paths, checks and results, open questions, and follow-up risks.
-- End every checkpoint report with a `Manual test plan` section. Include exact setup, commands, steps, expected results, and what automated tests cover. If no manual check is useful, write `No manual test needed` and give the reason.
+- End every checkpoint report with a `Manual test plan` section. Include exact setup, commands, steps, expected results, and what automated tests cover. Every command must be runnable as written, with request bodies, environment values, and URLs included. Do not write placeholder instructions such as "store one with fetch" or "use the API". If no manual check is useful, write `No manual test needed` and give the reason.
 - Do not leave stubs, placeholders, TODO code, fake fallbacks, or deferred scope in place of a requested feature.
 
 ## 8. Skill routing

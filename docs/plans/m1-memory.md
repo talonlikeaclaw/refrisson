@@ -97,4 +97,77 @@ pnpm check
 pnpm e2e
 ```
 
+## Manual test plan
+
+1. In one terminal, create a temporary data directory and shared environment file, then start the app:
+
+   ```bash
+   export TEST_DATA_DIR=/tmp/refrisson-memory-manual
+   rm -rf "$TEST_DATA_DIR" /tmp/refrisson-memory-manual.env
+   mkdir -p "$TEST_DATA_DIR"
+   export BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+   export CREDENTIAL_MASTER_KEY=$(openssl rand -base64 32)
+   cat > /tmp/refrisson-memory-manual.env <<EOF
+   export TEST_DATA_DIR=$TEST_DATA_DIR
+   export BETTER_AUTH_SECRET=$BETTER_AUTH_SECRET
+   export CREDENTIAL_MASTER_KEY=$CREDENTIAL_MASTER_KEY
+   EOF
+   DATA_DIR="$TEST_DATA_DIR" pnpm dev
+   ```
+
+   Expected: shared contracts watch, the API listens on `http://localhost:3000`, and Vite listens on `http://localhost:5173`.
+
+2. In a second terminal, create an invite:
+
+   ```bash
+   source /tmp/refrisson-memory-manual.env
+   DATA_DIR="$TEST_DATA_DIR" pnpm --filter @refrisson/api invite:create -- \
+     --email person@example.test --name Person
+   ```
+
+   Open the printed `/onboarding?invite=...` URL in the browser. Create a passkey and save the recovery codes.
+
+3. While signed in on `http://localhost:5173`, open the browser console and store a provider credential. Replace the key with your own OpenCode Go key:
+
+   ```js
+   await fetch("/api/providers/credentials", {
+     method: "POST",
+     credentials: "same-origin",
+     headers: { "content-type": "application/json" },
+     body: JSON.stringify({
+       provider: "opencode-go",
+       apiKey: "PASTE_YOUR_OPENCODE_GO_KEY_HERE",
+     }),
+   }).then(async (response) => ({
+     status: response.status,
+     body: await response.json(),
+   }));
+   ```
+
+   Expected: status `201` for a new credential or `200` for a replacement. The response includes `id`, `provider`, `lastFour`, `algorithm`, `keyVersion`, `createdAt`, and `lastUsedAt`. It does not include the full key.
+
+4. Start a chat and send `The garden fence paint is sage green.` Select `Remember this` on the reply. Edit the proposal text to `The garden fence paint is sage green.` and select `Save memory`.
+
+   Expected: `Saved to memory` appears. Check the file:
+
+   ```bash
+   find "$TEST_DATA_DIR/vaults" -name MEMORY.md -print
+   ```
+
+   Open the printed `MEMORY.md`. Expected: one table row contains the saved text, source conversation ID, source message ID, `active` status, and review date.
+
+5. Open the Memory screen. Expected: the saved text, `ACTIVE`, saved date, review date, and `Open source message` appear.
+
+6. Select `Open source message`. Expected: the source conversation opens, scrolls to the message, and marks it.
+
+7. Start a new chat and ask about the saved fact. Expected: the assistant session receives the saved memory text.
+
+8. Stop the dev server and remove the temporary files:
+
+   ```bash
+   rm -rf "$TEST_DATA_DIR" /tmp/refrisson-memory-manual.env
+   ```
+
+Automated coverage: the WebKit suite checks the proposal card, save, Memory list, and source link. API tests check file escaping, index updates, duplicate saves, source ownership, rebuild behavior, later-session recall, and incognito exclusion.
+
 Docs, roadmap, plan, architecture, security, and testing docs must match the behavior.

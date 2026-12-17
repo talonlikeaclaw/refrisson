@@ -4,31 +4,32 @@
 
 Run commands from the repository root with Node 24:
 
-| Command                       | Scope                                                   |
-| ----------------------------- | ------------------------------------------------------- |
-| `pnpm lint`                   | Biome format and lint check                             |
-| `pnpm format`                 | Write Biome formatting                                  |
-| `pnpm typecheck`              | Build shared contracts, then typecheck all packages     |
-| `pnpm test`                   | Vitest unit and integration tests in all packages       |
-| `pnpm build`                  | Build shared, web, and API                              |
-| `pnpm e2e`                    | Playwright WebKit smoke tests against the built web app |
-| `pnpm check`                  | Lint, typecheck, test, and build                        |
-| `pnpm db:generate`            | Generate a Drizzle SQL migration from the API schema    |
-| `node apps/api/dist/index.js` | Run built server on port 3000                           |
+| Command                       | Scope                                                              |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `pnpm lint`                   | Biome format and lint check                                        |
+| `pnpm format`                 | Write Biome formatting                                             |
+| `pnpm typecheck`              | Build shared contracts, then typecheck all packages                |
+| `pnpm test`                   | Vitest unit and integration tests in all packages                  |
+| `pnpm build`                  | Build shared, web, and API                                         |
+| `pnpm e2e`                    | Build shared, web, and API, then run Playwright WebKit smoke tests |
+| `pnpm check`                  | Lint, typecheck, test, and build                                   |
+| `pnpm verify`                 | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`     |
+| `pnpm db:generate`            | Generate a Drizzle SQL migration from the API schema               |
+| `node apps/api/dist/index.js` | Run built server on port 3000                                      |
 
-`pnpm e2e` needs a prior `pnpm build` and installed Playwright WebKit browsers. It starts the API and Vite preview servers on ports 3000 and 4173. The signed-in chat UI tests mock API responses with Playwright route handlers because browser passkey automation is not available in WebKit. API integration tests cover the real conversation routes.
+`pnpm e2e` builds shared contracts, the web app, and the API, then starts the built API server on `127.0.0.1:3100`. The server uses a temporary `DATA_DIR` and serves the built web app directly, so browser tests exercise the same static path and Content Security Policy headers as production. Playwright does not reuse an existing server. Global teardown removes the temporary data directory. The run needs installed Playwright WebKit browsers. The signed-in chat UI tests mock API responses with Playwright route handlers because browser passkey automation is not available in WebKit. API integration tests cover the real conversation routes.
 
 ## Test levels
 
-| Level         | Current and planned coverage                                                                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic, chat helpers, Markdown URL and citation helpers; credential crypto; memory format parser and escape rules                                                 |
-| Integration   | API health, version, validation, SSE stream, static files, SPA fallback, SQLite, vault writes, auth flows, credential API, provider test, Pi session adapter, conversation API with fake provider, memory API and index rebuild |
-| Authorization | Shared two-account fixture and cross-account helper; required for every account-owned route in M1+                                                                                                                              |
-| Security      | Required for SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leaks in M1+ and M5                                                                                                                 |
-| Browser E2E   | Playwright WebKit: auth gate, onboarding entry, streamed Markdown and code copy, provenance sources, edit, regenerate, stop, history actions, settings, sign-out cache clear, offline shell                                     |
-| Evals         | Required for prompt, memory, tool, or skill changes in M1+                                                                                                                                                                      |
-| Device        | Real-device install, safe areas, passkey, streaming, offline, and push checks                                                                                                                                                   |
+| Level         | Current and planned coverage                                                                                                                                                                                                                                             |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic, chat helpers, Markdown URL and citation helpers; credential crypto; memory format parser and escape rules                                                                                          |
+| Integration   | API health, version, validation, SSE stream, static files, SPA fallback, SQLite, vault writes, auth flows, credential API, provider test, Pi session adapter, conversation API with fake provider, memory API and index rebuild                                          |
+| Authorization | Shared two-account fixture and cross-account helper; required for every account-owned route in M1+                                                                                                                                                                       |
+| Security      | Required for SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leaks in M1+ and M5                                                                                                                                                          |
+| Browser E2E   | Playwright WebKit: auth gate, strict CSP with no violations and fonts loaded, onboarding entry, streamed Markdown and code copy, provenance sources, memory save and source link, edit, regenerate, stop, history actions, settings, sign-out cache clear, offline shell |
+| Evals         | Required for prompt, memory, tool, or skill changes in M1+                                                                                                                                                                                                               |
+| Device        | Real-device install, safe areas, passkey, streaming, offline, and push checks                                                                                                                                                                                            |
 
 ## Rules
 
@@ -57,7 +58,7 @@ Run commands from the repository root with Node 24:
 - `apps/api/src/app.test.ts` — health, version, invalid input, SSE output, API 404, static assets, SPA fallback, `no-store`.
 - `apps/web/src/lib/lib.test.ts` — SSE chunk parser, install hint rules, chat helpers, memory proposal text, Markdown citation expansion, and safe URL filtering.
 - `apps/web/e2e/mockApi.ts` — stateful Playwright route mock for auth, conversation, and memory APIs, with optional citation events for provenance tests.
-- `apps/web/e2e/smoke.spec.ts` — auth gate, onboarding entry, streamed Markdown and code copy, memory proposal save and source link, provenance shelf with one active source, edit, regenerate, stop, history actions, settings sign-out, and offline shell after service worker ready.
+- `apps/web/e2e/smoke.spec.ts` — auth gate, strict CSP and font check on the built server, onboarding entry, streamed Markdown and code copy, memory proposal save and source link, provenance shelf with one active source, edit, regenerate, stop, history actions, settings sign-out, and offline shell after service worker ready.
 
 ## Browser testing note
 

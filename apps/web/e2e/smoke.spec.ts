@@ -26,6 +26,37 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("button", { name: "Create a passkey" })).toBeVisible();
   });
 
+  test("serves the built app with a strict CSP and no violations", async ({ page }) => {
+    const state = createMockApiState({ signedIn: false });
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      const target = window as unknown as { __cspViolations?: string[] };
+      target.__cspViolations = [];
+      window.addEventListener("securitypolicyviolation", (event) => {
+        target.__cspViolations?.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+      });
+    });
+
+    const response = await page.goto("/sign-in");
+    expect(response?.headers()["content-security-policy"]).toContain("script-src 'self'");
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    const violations = () =>
+      page.evaluate(
+        () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [],
+      );
+    await expect.poll(violations).toEqual([]);
+
+    await page.getByRole("button", { name: "Use a recovery code" }).click();
+    await page.getByLabel("Email").fill("person@example.test");
+    await page.getByLabel("Recovery code").fill("TEST-CODE");
+    await page.getByRole("button", { name: "Sign in with recovery code" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect.poll(violations).toEqual([]);
+  });
+
   test("streams Markdown, copies code, edits, and regenerates a reply", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Plan:\n\n```ts\nconst answer = 42;\n```\n\nDone.",

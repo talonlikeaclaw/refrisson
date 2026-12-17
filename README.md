@@ -70,11 +70,12 @@ Use Node 24 and pnpm 10.29.3.
 ```bash
 pnpm install
 export CREDENTIAL_MASTER_KEY=$(openssl rand -base64 32)
-pnpm dev        # API on http://localhost:3000, Vite on http://localhost:5173
+pnpm dev        # shared watcher, API on http://localhost:3000, Vite on http://localhost:5173
 pnpm check      # lint, typecheck, unit/integration tests, build
 pnpm db:generate # generate a Drizzle SQL migration from the API schema
 pnpm build
-pnpm e2e        # Playwright WebKit smoke tests, after build
+pnpm e2e        # build shared, web, and API, then run WebKit smoke tests
+pnpm verify     # install frozen lockfile, run check, then run e2e
 ```
 
 Save the `CREDENTIAL_MASTER_KEY` value if you want stored development credentials to remain readable across restarts. Each new value makes existing credentials unreadable.
@@ -149,12 +150,15 @@ Run `pnpm check` before each commit. Run `pnpm e2e` when UI or API behavior chan
 ### Integrate and clean up
 
 1. In the worktree, update the branch from `main` with `git rebase main`. Run the checks again.
-2. In the primary checkout on `main`, merge the branch:
+2. In the primary checkout on `main`, merge the branch, install the merged dependencies, and run the checks:
 
    ```bash
    git switch main
    git merge --ff-only <type>/<slug>
+   pnpm verify
    ```
+
+   Each worktree has its own `node_modules` and build output. A check in the feature worktree does not verify the primary checkout. Run `pnpm verify` on `main` before you remove the worktree.
 3. Push only when you want to publish: `git push origin main`.
 4. Remove the worktree and branch after the merge:
 
@@ -162,6 +166,8 @@ Run `pnpm check` before each commit. Run `pnpm e2e` when UI or API behavior chan
    git worktree remove ../refrisson-<slug>
    git branch -d <type>/<slug>
    ```
+
+   If `git worktree remove` reports local ignored files from dev data, `.vite`, or `test-results`, stop any server in that worktree and use `git worktree remove --force ../refrisson-<slug>`. Keep `apps/api/data` first when you need its local database or vault.
 5. List active worktrees with `git worktree list`.
 
 Agents must not commit, merge, rebase, or push unless the task or the maintainer asks. When the maintainer asks for a commit, use this workflow.

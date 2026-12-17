@@ -1,58 +1,15 @@
 import type { Page, Route } from "@playwright/test";
+import type { Citation, Conversation, ConversationMessage, MemoryEntry } from "@refrisson/shared";
 
-export interface MockConversation {
-  id: string;
-  title: string | null;
-  incognito: boolean;
-  pinnedAt: string | null;
-  archivedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface MockMessage {
-  id: string;
-  conversationId: string;
-  role: "user" | "assistant";
-  content: string;
-  status: "streaming" | "complete" | "stopped" | "error";
-  model: string | null;
-  sequence: number;
-  createdAt: string;
-  updatedAt: string;
-}
+export type MockConversation = Conversation;
+export type MockMessage = ConversationMessage;
+export type MockCitation = Citation;
+export type MockMemory = MemoryEntry;
 
 export interface PendingStream {
   conversationId: string;
   assistantId: string;
   release: () => void;
-}
-
-export interface MockCitation {
-  id: string;
-  index: number;
-  kind: "memory" | "web" | "note";
-  title: string;
-  meta?: string;
-  snippet?: string;
-  quote?: string;
-  url?: string;
-}
-
-export interface MockMemory {
-  id: string;
-  scope: "private";
-  text: string;
-  sourceConversationId: string | null;
-  sourceMessageId: string | null;
-  status: "active";
-  confidence: number;
-  reviewBy: string | null;
-  privacy: "private";
-  epistemic: null;
-  filePath: string;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface MockApiState {

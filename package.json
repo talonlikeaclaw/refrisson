@@ -9,15 +9,16 @@
   },
   "scripts": {
     "build:shared": "pnpm --filter @refrisson/shared build",
-    "dev": "pnpm build:shared && pnpm --parallel --filter @refrisson/api --filter @refrisson/web dev",
+    "dev": "pnpm build:shared && pnpm --parallel --filter @refrisson/shared --filter @refrisson/api --filter @refrisson/web dev",
     "build": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build",
     "start": "pnpm --filter @refrisson/api start",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",
     "lint": "biome check .",
     "format": "biome format --write .",
     "test": "pnpm build:shared && pnpm -r test",
-    "e2e": "pnpm --filter @refrisson/web e2e",
+    "e2e": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build && pnpm --filter @refrisson/web e2e",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "verify": "pnpm install --frozen-lockfile && pnpm check && pnpm e2e",
     "container:build": "docker build -t refrisson:local .",
     "db:generate": "pnpm --filter @refrisson/api db:generate"
   },

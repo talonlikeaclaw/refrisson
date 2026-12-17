@@ -62,13 +62,16 @@ pnpm --filter @refrisson/api typecheck
 
 This slice has no browser onboarding UI. Manual checks cover startup, configuration, health, and invite creation. Automated tests cover the WebAuthn passkey ceremony, recovery codes, sessions, revoke, lockout, and rate limits with a virtual authenticator.
 
-1. In one terminal, create a temporary data directory and start the API:
+1. In one terminal, create a temporary data directory and a generated test secret, then start the API:
 
    ```bash
-   export TEST_DATA_DIR=$(mktemp -d)
-   echo "$TEST_DATA_DIR"
+   export TEST_DATA_DIR=/tmp/refrisson-auth-manual
+   rm -rf "$TEST_DATA_DIR" /tmp/refrisson-auth-manual.secret
+   mkdir -p "$TEST_DATA_DIR"
+   export BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+   printf '%s\n' "$BETTER_AUTH_SECRET" > /tmp/refrisson-auth-manual.secret
    DATA_DIR="$TEST_DATA_DIR" APP_ORIGIN=http://localhost:5173 \
-     BETTER_AUTH_SECRET=refrisson-refrisson-refrisson-refrisson \
+     BETTER_AUTH_SECRET="$BETTER_AUTH_SECRET" \
      pnpm --filter @refrisson/api dev
    ```
 
@@ -86,8 +89,10 @@ This slice has no browser onboarding UI. Manual checks cover startup, configurat
 3. Create an invite in a second terminal with the same `TEST_DATA_DIR` and auth settings:
 
    ```bash
+   export TEST_DATA_DIR=/tmp/refrisson-auth-manual
+   export BETTER_AUTH_SECRET=$(cat /tmp/refrisson-auth-manual.secret)
    DATA_DIR="$TEST_DATA_DIR" APP_ORIGIN=http://localhost:5173 \
-     BETTER_AUTH_SECRET=refrisson-refrisson-refrisson-refrisson \
+     BETTER_AUTH_SECRET="$BETTER_AUTH_SECRET" \
      pnpm --filter @refrisson/api invite:create -- \
      --email person@example.test --name Person
    ```
@@ -102,6 +107,10 @@ This slice has no browser onboarding UI. Manual checks cover startup, configurat
 
    Expected: HTTP 200 with `rp.id` equal to `localhost` and `authenticatorSelection` containing `userVerification: "required"` and `residentKey: "required"`. Use a bad token and expect HTTP 400.
 
-5. Stop the API server and remove the temporary data directory.
+5. Stop the API server and remove the temporary data directory and secret file:
+
+   ```bash
+   rm -rf "$TEST_DATA_DIR" /tmp/refrisson-auth-manual.secret
+   ```
 
 Not manually testable yet: passkey sign-in and recovery-code sign-in from a browser need the onboarding UI (T1.7). Use the automated tests until then. Run real-device passkey checks in M0 S3 and M1 T1.11.
