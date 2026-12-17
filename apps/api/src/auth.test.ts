@@ -38,6 +38,17 @@ describe("auth configuration", () => {
     expect(config.useSecureCookies).toBe(true);
   });
 
+  it("parses client IP headers and trusted proxies", () => {
+    const config = loadAuthConfig({
+      APP_ORIGIN: TEST_ORIGIN,
+      BETTER_AUTH_SECRET: TEST_SECRET,
+      AUTH_IP_ADDRESS_HEADERS: "x-forwarded-for, x-real-ip",
+      AUTH_TRUSTED_PROXIES: "127.0.0.1, 10.0.0.0/8",
+    });
+    expect(config.ipAddressHeaders).toEqual(["x-forwarded-for", "x-real-ip"]);
+    expect(config.trustedProxies).toEqual(["127.0.0.1", "10.0.0.0/8"]);
+  });
+
   it("requires a production origin and a strong secret", () => {
     expect(() =>
       loadAuthConfig({ NODE_ENV: "production", BETTER_AUTH_SECRET: TEST_SECRET }),

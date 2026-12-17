@@ -78,6 +78,10 @@ export function createAuth(options: CreateAuthOptions) {
     advanced: {
       useSecureCookies: config.useSecureCookies,
       trustedProxyHeaders: config.trustedProxyHeaders,
+      ipAddress: {
+        ipAddressHeaders: config.ipAddressHeaders,
+        ...(config.trustedProxies.length > 0 ? { trustedProxies: config.trustedProxies } : {}),
+      },
       defaultCookieAttributes: {
         httpOnly: true,
         secure: config.useSecureCookies,

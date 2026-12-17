@@ -29,6 +29,8 @@ Set these values in `deploy/.env` before you start the container:
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
 - `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
 - `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.
+- `AUTH_IP_ADDRESS_HEADERS`: optional comma-separated client IP headers in priority order. Defaults to `x-forwarded-for`.
+- `AUTH_TRUSTED_PROXIES`: optional comma-separated proxy IPs or CIDRs for a multi-hop `X-Forwarded-For` chain. Use the actual proxy address visible to the app. A single-value header works without this value.
 
 The container serves the built PWA and the API on port `3000`.
 The Compose file binds the port to `127.0.0.1` by default.
@@ -51,7 +53,7 @@ Pick one option and keep the hostname stable:
 - A local TLS terminator for a single machine or LAN.
 
 Do not expose port `3000` to the public internet directly. Terminate TLS in front of the container.
-Set `X-Forwarded-Proto: https` from the proxy. Set `AUTH_TRUSTED_PROXY_HEADERS=true` only when the proxy is trusted and replaces client-supplied `X-Forwarded-*` headers.
+Set `X-Forwarded-Proto: https` from the proxy. Set `X-Forwarded-For` to the client IP. Set `AUTH_TRUSTED_PROXY_HEADERS=true` only when the proxy is trusted and replaces client-supplied `X-Forwarded-*` headers. If the proxy appends a multi-hop `X-Forwarded-For` chain, set `AUTH_TRUSTED_PROXIES` to the proxy address or CIDR that the app sees. Without a trustworthy client IP, Better Auth rate limiting uses one shared per-path bucket.
 Set `APP_ORIGIN` to the same HTTPS origin that users open in the browser. Set `PASSKEY_RP_ID` to that hostname or a parent domain of it.
 
 Example Caddyfile for a host name:

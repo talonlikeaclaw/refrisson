@@ -15,6 +15,8 @@ export interface AuthConfig {
   trustedOrigins: string[];
   useSecureCookies: boolean;
   trustedProxyHeaders: boolean;
+  ipAddressHeaders: string[];
+  trustedProxies: string[];
 }
 
 export interface CredentialConfig {
@@ -167,6 +169,15 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     throw new Error("PASSKEY_RP_ID must match APP_ORIGIN host or a parent domain");
   }
 
+  const configuredIpAddressHeaders = (env.AUTH_IP_ADDRESS_HEADERS ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+  const trustedProxies = (env.AUTH_TRUSTED_PROXIES ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+
   return {
     baseURL,
     origin,
@@ -176,5 +187,8 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     trustedOrigins,
     useSecureCookies: originURL.protocol === "https:",
     trustedProxyHeaders: env.AUTH_TRUSTED_PROXY_HEADERS === "true",
+    ipAddressHeaders:
+      configuredIpAddressHeaders.length > 0 ? configuredIpAddressHeaders : ["x-forwarded-for"],
+    trustedProxies,
   };
 }

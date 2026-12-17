@@ -34,6 +34,8 @@ export function testConfig(overrides: Partial<AuthConfig> = {}): AuthConfig {
     trustedOrigins: [TEST_ORIGIN],
     useSecureCookies: true,
     trustedProxyHeaders: false,
+    ipAddressHeaders: ["x-forwarded-for"],
+    trustedProxies: [],
     ...overrides,
   };
 }
