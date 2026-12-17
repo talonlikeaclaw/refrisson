@@ -1,20 +1,20 @@
 ---
 version: 1
-slug: "chat"
-primary_target: "chat"
+slug: "src-pages-chatpage-tsx"
+primary_target: "src/pages/ChatPage.tsx"
 related_targets: []
 ---
 
 # Chat surface
 
-- **Scope:** `/chat` — the conversation screen for Refrisson's first vertical slice.
+- **Scope:** `/` — the conversation screen for Refrisson's first vertical slice.
 - **Visitor mode:** Operate.
 - **Audience:** A household member using the private, self-hosted assistant on a phone or desktop.
 - **Job and task:** Ask a question, read the streaming answer, inspect the sources it used, and handle a pending memory proposal. The primary action is writing and sending a message; the secondary action is opening a citation to verify its source.
 - **Proof and content:** A live answer with inline numbered citations, a Memory source with review metadata, a Web source with quote and link, and a pending memory proposal with Confirm, Edit, and Forget.
 - **Constraints:** Standard web/PWA controls and navigation; mobile-first; private account data; incognito leaves no traces; no shared spaces in V1; accessibility floor from PRODUCT.md (44pt targets, 16px inputs, keyboard and screen-reader support, light/dark, reduced motion, reduced transparency).
 - **Chosen direction and memorable moment:** Sunlit Carafe — Bottle Green shell over pale Stone, Aqua, Sun Amber, and Rose signal light, and provenance drawn as caustic ribbons flowing from citation beads into source rows. The memorable moment: tapping a citation brightens its ribbon and opens the source row.
-- **Unresolved decisions:** type pairing, radii, spacing scale, dark-theme neutrals, and how the caustic ribbons are implemented within the phone performance budget.
+- **Resolved decisions:** Work Sans Variable and JetBrains Mono Variable; 16px panels, 12px controls, 18px composer, 14px send; provenance uses an SVG caustic ribbon overlay with one active trace.
 
 ## Direction contract
 
