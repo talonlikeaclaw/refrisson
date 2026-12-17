@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, search turn integration, web citation streaming and persistence, source cards after reload, and search failure state.
 
 The API has these routes:
 
@@ -33,7 +33,7 @@ The API has these routes:
 - `GET /api/memories` — list canonical memory entries for the current account, with optional text search.
 - `POST /api/memories` — save one confirmed memory entry with optional conversation and message source IDs.
 
-The conversation API uses the Pi session adapter. Search client and fetcher primitives exist, but search turn wiring, notes, and assistant tools belong to later slices.
+The conversation API uses the Pi session adapter. Search turns stream and persist web citations. Notes and assistant tools belong to later slices.
 
 ## Auth (M1 T1.2)
 
@@ -57,7 +57,7 @@ The command prints a `/onboarding?invite=...` URL. The onboarding UI at `/onboar
 
 The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account and a sign-out action. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
 
-The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, regenerate, and `Remember this`. `Remember this` opens an editable proposal card and saves the text with the conversation and message IDs. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar and scrolls to a linked source message from `?message=`.
+The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, regenerate, and `Remember this`. `Remember this` opens an editable proposal card and saves the text with the conversation and message IDs. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar and scrolls to a linked source message from `?message=`. The composer has a `Web search` toggle with `aria-pressed`. It is off by default and applies to send, retry, edit, and retry of a failed send. Search failures appear in the chat error state with Try again and Dismiss. Web source cards render from streamed citations and remain after a conversation reload.
 
 The Memory page loads `/api/memories` and lists active entries. Each entry shows its text, status, created date, review date, and a link to the source conversation message.
 
@@ -73,7 +73,7 @@ The `memory_index` table is derived from the file. Create and rebuild operations
 
 The Pi resource loader reads `MEMORY.md` into later sessions. An incognito conversation sets `includeVaultMemory: false` so its session receives no `MEMORY.md` context. Tool-backed memory search and answer citations belong to T2.1 and T2.4.
 
-## Search and web fetch (M1 T1.9)
+## Search and web fetch (M1 T1.9 and T1.10)
 
 `loadSearchConfig` reads `SEARCH_PROVIDER` and `SEARCH_BASE_URL`. `brave` is the default provider and uses `https://api.search.brave.com/res/v1`. `searxng` requires `SEARCH_BASE_URL`. Both base URLs must use HTTP or HTTPS and must not include credentials, a query, or a hash.
 
@@ -81,7 +81,9 @@ The Pi resource loader reads `MEMORY.md` into later sessions. An incognito conve
 
 `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address against loopback, private, carrier-grade NAT, link-local, metadata, multicast, documentation, and reserved IPv4 and IPv6 ranges. A blocked or mixed answer fails before any request. The fetcher pins the validated address in the request lookup and repeats URL and DNS checks on each redirect. Redirects are limited. Responses must be `text/html`, `text/plain`, `text/markdown`, or `application/xhtml+xml`. Header and streamed body sizes are limited, the whole fetch has a timeout, and the request sends a fixed user agent with no cookies or authorization headers.
 
-Routes, turn integration, citations, and assistant tools belong to T1.10 and later slices.
+`apps/api/src/turn-search.ts` resolves the account credential for the configured search provider, runs one search with the user message as the query, converts results to web citations, and builds an untrusted-data prompt with numbered results and citation instructions. Brave requires a stored account credential. SearXNG can run without one. Search failures return a clear JSON error before any message, request row, or citation is stored.
+
+Conversation send, retry, and edit bodies accept an optional `search` boolean that defaults to `false`. When enabled, the turn emits `citation` events before reply deltas and persists source rows in `message_sources` with the assistant message and account ID. Retry replaces old source rows. Edit removes later message sources. Message list responses include citations from `message_sources`, filtered by account ID. Idempotent replays emit the stored citations without another search or provider call. Assistant tools belong to later slices.
 
 ## Provider credentials (M1 T1.4)
 

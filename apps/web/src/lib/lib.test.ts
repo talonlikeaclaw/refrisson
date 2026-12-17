@@ -74,11 +74,21 @@ describe("chat helpers", () => {
       status: "complete",
       model: "opencode-go/deepseek-v4.1-flash",
       sequence: 2,
+      citations: [
+        {
+          id: "web-1",
+          index: 1,
+          kind: "web",
+          title: "Example",
+          url: "https://example.com/",
+        },
+      ],
       createdAt: "2026-12-16T10:00:00.000Z",
       updatedAt: "2026-12-16T10:00:00.000Z",
     });
     expect(message.content).toBe("Hello");
-    expect(message.citations).toEqual([]);
+    expect(message.citations).toHaveLength(1);
+    expect(message.citations[0]?.kind).toBe("web");
   });
 
   it("sorts pinned conversations first and then by update time", () => {

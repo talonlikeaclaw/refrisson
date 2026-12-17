@@ -76,7 +76,7 @@ export interface CreateAssistantSessionOptions {
   includeVaultMemory?: boolean;
 }
 
-function resolveProviderCredential(
+export function resolveProviderCredential(
   db: AppDatabase,
   config: CredentialConfig,
   userId: string,

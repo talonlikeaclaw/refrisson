@@ -162,6 +162,10 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    const searchToggle = page.getByRole("button", { name: "Web search" });
+    await expect(searchToggle).toHaveAttribute("aria-pressed", "false");
+    await searchToggle.click();
+    await expect(searchToggle).toHaveAttribute("aria-pressed", "true");
     await page
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("Can I paint the fence?");
@@ -181,6 +185,96 @@ test.describe("chat UI", () => {
     await expect(webRow).not.toHaveClass(/is-active/);
     await expect(memoryBead).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".ribbon--memory.is-active")).toHaveCount(1);
+  });
+
+  test("toggles web search and keeps source cards after reload", async ({ page }) => {
+    const citation = {
+      id: "web-1",
+      index: 1,
+      kind: "web" as const,
+      title: "Example Weather — Saturday",
+      meta: "example.com",
+      snippet: "Dry morning with light rain later.",
+      url: "https://example.com/weather/saturday",
+    };
+    const state = createMockApiState({
+      replyText: "Forecast ready [1].",
+      citations: [citation],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const toggle = page.getByRole("button", { name: "Web search" });
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Will it rain on Saturday?");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const shelf = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelf).toBeVisible({ timeout: 10_000 });
+    await expect(shelf.locator(".source-row--web")).toContainText("Example Weather — Saturday");
+    await expect(shelf.getByText("Dry morning with light rain later.")).toBeVisible();
+    await expect(shelf.getByRole("link", { name: "Open source" })).toHaveAttribute(
+      "href",
+      "https://example.com/weather/saturday",
+    );
+    expect(state.searchRequests.at(-1)).toEqual({
+      path: "/api/conversations/conversation-1/messages",
+      search: true,
+    });
+    await expect(page).toHaveURL(/conversation=conversation-1/);
+
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toBeVisible();
+    await expect(page.getByText("Example Weather — Saturday")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Open source 1:/ })).toBeVisible();
+  });
+
+  test("shows search failure state and retries with search enabled", async ({ page }) => {
+    const state = createMockApiState({
+      searchFailure: {
+        status: 502,
+        error: "Search provider request failed",
+        code: "SEARCH_UNAVAILABLE",
+      },
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const toggle = page.getByRole("button", { name: "Web search" });
+    await toggle.click();
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Will it rain on Saturday?");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    await expect(page.getByRole("alert")).toContainText("Search provider request failed");
+    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
+    await expect(composer).toHaveValue("Will it rain on Saturday?");
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(state.searchRequests).toHaveLength(1);
+    expect(state.searchRequests[0]?.search).toBe(true);
+
+    state.searchFailure = null;
+    state.replyText = "Forecast ready [1].";
+    state.citations = [
+      {
+        id: "web-1",
+        index: 1,
+        kind: "web",
+        title: "Example Weather — Saturday",
+        meta: "example.com",
+        snippet: "Dry morning with light rain later.",
+        url: "https://example.com/weather/saturday",
+      },
+    ];
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toBeVisible();
+    expect(state.searchRequests).toHaveLength(2);
+    expect(state.searchRequests.every((request) => request.search)).toBe(true);
   });
 
   test("stops an active reply and shows the stopped state", async ({ page }) => {
@@ -214,6 +308,7 @@ test.describe("chat UI", () => {
         status: "complete",
         model: null,
         sequence: 1,
+        citations: [],
         createdAt: "2026-12-16T10:00:00.000Z",
         updatedAt: "2026-12-16T10:00:00.000Z",
       },
@@ -225,6 +320,7 @@ test.describe("chat UI", () => {
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
         sequence: 2,
+        citations: [],
         createdAt: "2026-12-16T10:00:00.000Z",
         updatedAt: "2026-12-16T10:00:00.000Z",
       } satisfies MockMessage,

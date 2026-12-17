@@ -1,5 +1,10 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 
 export interface JsonBody {
   model?: string;
@@ -11,6 +16,7 @@ export interface JsonBody {
 export interface RecordedRequest {
   method?: string;
   url?: string;
+  headers: IncomingHttpHeaders;
   authorization?: string;
   body?: JsonBody;
 }
@@ -106,6 +112,7 @@ export async function startMockProvider(handler: MockHandler): Promise<MockProvi
     const recorded: RecordedRequest = {
       method: request.method,
       url: request.url,
+      headers: request.headers,
       authorization: request.headers.authorization,
       body,
     };

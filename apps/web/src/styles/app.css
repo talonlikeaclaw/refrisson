@@ -1535,6 +1535,69 @@
   gap: 8px;
 }
 
+.composer__tools {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 2px;
+}
+
+.search-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-ground-raised);
+  color: var(--color-ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.search-toggle svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-muted);
+}
+
+.search-toggle:hover:not(:disabled) {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+}
+
+.search-toggle__state {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.search-toggle.is-active {
+  border-color: var(--color-aqua);
+  background: color-mix(in srgb, var(--color-aqua) 18%, var(--color-surface));
+}
+
+.search-toggle.is-active svg,
+.search-toggle.is-active .search-toggle__state {
+  color: var(--source-memory-ink);
+}
+
+.search-toggle:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .composer__input {
   flex: 1;
   min-width: 0;

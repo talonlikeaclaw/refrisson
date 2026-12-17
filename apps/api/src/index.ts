@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createAuth } from "./auth.js";
-import { loadAuthConfig, loadCredentialConfig, loadDataConfig } from "./config.js";
+import {
+  loadAuthConfig,
+  loadCredentialConfig,
+  loadDataConfig,
+  loadSearchConfig,
+} from "./config.js";
 import { openAppDatabase } from "./db/index.js";
 import { ensureVaultRoot } from "./vault.js";
 
@@ -15,6 +20,7 @@ const webRoot = process.env.WEB_DIST ?? path.resolve(currentDir, "../../web/dist
 const data = loadDataConfig();
 const authConfig = loadAuthConfig();
 const credentialConfig = loadCredentialConfig();
+const searchConfig = loadSearchConfig();
 
 const database = openAppDatabase({ databasePath: data.databasePath });
 await ensureVaultRoot(data.vaultRoot);
@@ -36,6 +42,7 @@ const app = createApp({
   conversations: {
     db: database.db,
     credentialConfig,
+    searchConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },

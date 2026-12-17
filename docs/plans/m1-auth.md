@@ -113,4 +113,4 @@ This slice has no browser onboarding UI. Manual checks cover startup, configurat
    rm -rf "$TEST_DATA_DIR" /tmp/refrisson-auth-manual.secret
    ```
 
-Not manually testable yet: passkey sign-in and recovery-code sign-in from a browser need the onboarding UI (T1.7). Use the automated tests until then. Run real-device passkey checks in M0 S3 and M1 T1.11.
+Not manually testable yet: passkey sign-in and recovery-code sign-in from a browser need the onboarding UI (T1.7). Use the automated tests until then. Run real-device passkey checks in M0 S3 and M1 T1.12.

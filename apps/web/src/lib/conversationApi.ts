@@ -148,6 +148,7 @@ export interface StreamAccepted {
 export interface StreamRequestOptions {
   signal?: AbortSignal;
   idempotencyKey?: string;
+  search?: boolean;
   onAccepted?: (accepted: StreamAccepted) => void;
   onEvent: (event: ChatStreamEvent) => void;
 }
@@ -223,7 +224,7 @@ export async function sendMessage(
       headers: jsonHeaders({
         "idempotency-key": options.idempotencyKey ?? createIdempotencyKey(),
       }),
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, search: options.search ?? false }),
       signal: options.signal,
     },
   );
@@ -240,9 +241,10 @@ export async function retryMessage(
     {
       method: "POST",
       credentials: "same-origin",
-      headers: {
+      headers: jsonHeaders({
         "idempotency-key": options.idempotencyKey ?? createIdempotencyKey(),
-      },
+      }),
+      body: JSON.stringify({ search: options.search ?? false }),
       signal: options.signal,
     },
   );
@@ -263,7 +265,7 @@ export async function editMessage(
       headers: jsonHeaders({
         "idempotency-key": options.idempotencyKey ?? createIdempotencyKey(),
       }),
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content, search: options.search ?? false }),
       signal: options.signal,
     },
   );

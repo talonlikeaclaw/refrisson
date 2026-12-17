@@ -254,6 +254,7 @@ export const conversationMessageSchema = z.object({
   status: messageStatusSchema,
   model: z.string().nullable(),
   sequence: z.number().int().min(0),
+  citations: z.array(citationSchema).default([]),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -275,13 +276,20 @@ const messageContentSchema = z.string().trim().min(1).max(20000);
 
 export const messageSendInputSchema = z.object({
   content: messageContentSchema,
+  search: z.boolean().default(false),
 });
 export type MessageSendInput = z.infer<typeof messageSendInputSchema>;
 
 export const messageEditInputSchema = z.object({
   content: messageContentSchema,
+  search: z.boolean().default(false),
 });
 export type MessageEditInput = z.infer<typeof messageEditInputSchema>;
+
+export const messageRetryInputSchema = z.object({
+  search: z.boolean().default(false),
+});
+export type MessageRetryInput = z.infer<typeof messageRetryInputSchema>;
 
 export const idempotencyKeySchema = z
   .string()

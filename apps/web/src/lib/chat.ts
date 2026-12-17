@@ -26,7 +26,7 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     status: message.status,
     model: message.model,
     sequence: message.sequence,
-    citations: [],
+    citations: message.citations,
   };
 }
 

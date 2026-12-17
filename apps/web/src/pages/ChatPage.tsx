@@ -12,6 +12,7 @@ import {
   EditIcon,
   HistoryIcon,
   PlusIcon,
+  SearchIcon,
   SendIcon,
   StopIcon,
 } from "../components/Icons";
@@ -42,6 +43,7 @@ interface PendingSend {
   conversationId: string;
   content: string;
   idempotencyKey: string;
+  search: boolean;
 }
 
 interface TurnRequest {
@@ -49,6 +51,7 @@ interface TurnRequest {
   conversationId: string;
   idempotencyKey: string;
   assistantId: string;
+  search: boolean;
   userId?: string;
   content?: string;
   messageId?: string;
@@ -86,6 +89,7 @@ export function ChatPage() {
   const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  const [searchEnabled, setSearchEnabled] = useState(false);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -295,10 +299,13 @@ export function ChatPage() {
       }
       setMessages((current) => {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
-        return page.messages.map(toUiMessage).map((message) => ({
-          ...message,
-          citations: citations.get(message.id) ?? [],
-        }));
+        return page.messages.map(toUiMessage).map((message) => {
+          const live = citations.get(message.id);
+          return {
+            ...message,
+            citations: live && live.length > 0 ? live : message.citations,
+          };
+        });
       });
       setMessageCursor(page.nextCursor);
       if (conversation) setActiveConversation(conversation);
@@ -331,6 +338,7 @@ export function ChatPage() {
     const callbacks: StreamRequestOptions = {
       signal: controller.signal,
       idempotencyKey: request.idempotencyKey,
+      search: request.search,
       onAccepted: (info) => {
         accepted = true;
         if (request.userId && info.userMessageId && info.userMessageId !== request.userId) {
@@ -450,6 +458,7 @@ export function ChatPage() {
             conversationId: request.conversationId,
             content: request.content ?? "",
             idempotencyKey: request.idempotencyKey,
+            search: request.search,
           });
         } else {
           await reloadMessages(request.conversationId);
@@ -469,6 +478,7 @@ export function ChatPage() {
     content: string,
     existingConversationId?: string,
     idempotencyKey: string = createIdempotencyKey(),
+    search: boolean = searchEnabled,
   ) {
     const text = content.trim();
     if (!text || status === "streaming") return;
@@ -537,6 +547,7 @@ export function ChatPage() {
       conversationId,
       content: text,
       idempotencyKey,
+      search,
       userId,
       assistantId,
     });
@@ -547,14 +558,19 @@ export function ChatPage() {
     const text = input.trim();
     if (!text || status === "streaming" || !online) return;
     setInput("");
-    void submitSend(text);
+    void submitSend(text, undefined, undefined, searchEnabled);
   }
 
   function handleRetryFailedSend() {
     const pending = pendingSend;
     if (!pending || status === "streaming" || !online) return;
     setInput("");
-    void submitSend(pending.content, pending.conversationId, pending.idempotencyKey);
+    void submitSend(
+      pending.content,
+      pending.conversationId,
+      pending.idempotencyKey,
+      pending.search,
+    );
   }
 
   async function handleStop() {
@@ -593,6 +609,7 @@ export function ChatPage() {
       conversationId: selectedId,
       messageId: message.id,
       idempotencyKey: createIdempotencyKey(),
+      search: searchEnabled,
       assistantId: message.id,
     });
   }
@@ -633,6 +650,7 @@ export function ChatPage() {
       messageId: message.id,
       content: text,
       idempotencyKey: createIdempotencyKey(),
+      search: searchEnabled,
       assistantId,
     });
   }
@@ -985,6 +1003,22 @@ export function ChatPage() {
                 <SendIcon />
               </button>
             )}
+          </div>
+          <div className="composer__tools">
+            <button
+              type="button"
+              className={`search-toggle${searchEnabled ? " is-active" : ""}`}
+              aria-pressed={searchEnabled}
+              aria-label="Web search"
+              onClick={() => setSearchEnabled((current) => !current)}
+              disabled={composerDisabled}
+            >
+              <SearchIcon />
+              <span>Web search</span>
+              <span className="search-toggle__state" aria-hidden="true">
+                {searchEnabled ? "On" : "Off"}
+              </span>
+            </button>
           </div>
         </form>
       </div>

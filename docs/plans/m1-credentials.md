@@ -7,7 +7,7 @@ Add the server-side credential lifecycle for M1. Each account can store one prov
 ## Non-goals
 
 - Provider chat streaming, Pi SDK session wiring, and model calls (T1.5).
-- Settings UI and onboarding credential screens (T3.4).
+- Settings UI and onboarding credential screens (T1.11, pulled forward from T3.4).
 - Credential key rotation, last-used tracking, and lifecycle hardening (T3.1).
 - Shared instance-wide provider keys.
 - Live provider calls in the default test suite.

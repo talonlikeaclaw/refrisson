@@ -21,6 +21,8 @@ export interface MockApiState {
   editReplyText: string;
   retryReplyText: string;
   citations: MockCitation[];
+  searchFailure: { status: number; error: string; code: string } | null;
+  searchRequests: Array<{ path: string; search: boolean }>;
   gateNextSend: boolean;
   pendingStream: PendingStream | null;
   clock: number;
@@ -36,6 +38,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
     citations: [],
+    searchFailure: null,
+    searchRequests: [],
     gateNextSend: false,
     pendingStream: null,
     clock: 0,
@@ -293,10 +297,20 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       if (method === "POST") {
-        const body = (request.postDataJSON() ?? {}) as { content?: string };
+        const body = (request.postDataJSON() ?? {}) as { content?: string; search?: boolean };
         const content = (body.content ?? "").trim();
+        const search = body.search === true;
+        state.searchRequests.push({ path, search });
         if (!content) {
           await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        if (search && state.searchFailure) {
+          await json(
+            route,
+            { error: state.searchFailure.error, code: state.searchFailure.code },
+            state.searchFailure.status,
+          );
           return;
         }
         const timestamp = tick(state);
@@ -312,6 +326,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           status: "complete",
           model: null,
           sequence,
+          citations: [],
           createdAt: tick(state),
           updatedAt: tick(state),
         };
@@ -323,6 +338,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           status: "streaming",
           model: "opencode-go/deepseek-v4.1-flash",
           sequence: sequence + 1,
+          citations: search ? state.citations : [],
           createdAt: tick(state),
           updatedAt: tick(state),
         };
@@ -345,7 +361,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         }
         assistantMessage.updatedAt = tick(state);
         conversation.updatedAt = tick(state);
-        await sse(route, [...citationEvents(state), ...deltaEvents(reply)], {
+        await sse(route, [...(search ? citationEvents(state) : []), ...deltaEvents(reply)], {
           "x-user-message-id": userId,
           "x-assistant-message-id": assistantId,
           "x-model": "opencode-go/deepseek-v4.1-flash",
@@ -364,15 +380,32 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Message not found" }, 404);
         return;
       }
+      let search = false;
+      try {
+        const body = (request.postDataJSON() ?? {}) as { search?: boolean };
+        search = body.search === true;
+      } catch {
+        search = false;
+      }
+      state.searchRequests.push({ path, search });
+      if (search && state.searchFailure) {
+        await json(
+          route,
+          { error: state.searchFailure.error, code: state.searchFailure.code },
+          state.searchFailure.status,
+        );
+        return;
+      }
       const reply = state.retryReplyText;
       target.content = reply;
       target.status = "complete";
+      target.citations = search ? state.citations : [];
       target.updatedAt = tick(state);
       conversation.updatedAt = tick(state);
       const preceding = [...(state.messages[id] ?? [])]
         .filter((message) => message.sequence < target.sequence && message.role === "user")
         .sort((left, right) => right.sequence - left.sequence)[0];
-      await sse(route, [...citationEvents(state), ...deltaEvents(reply)], {
+      await sse(route, [...(search ? citationEvents(state) : []), ...deltaEvents(reply)], {
         "x-user-message-id": preceding?.id ?? "",
         "x-assistant-message-id": target.id,
         "x-model": "opencode-go/deepseek-v4.1-flash",
@@ -391,10 +424,21 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Message not found" }, 404);
         return;
       }
-      const body = (request.postDataJSON() ?? {}) as { content?: string };
+      const body = (request.postDataJSON() ?? {}) as { content?: string; search?: boolean };
       const content = (body.content ?? "").trim();
+      const search = body.search === true;
+      state.searchRequests.push({ path, search });
+      if (search && state.searchFailure) {
+        await json(
+          route,
+          { error: state.searchFailure.error, code: state.searchFailure.code },
+          state.searchFailure.status,
+        );
+        return;
+      }
       const timestamp = tick(state);
       target.content = content;
+      target.citations = [];
       target.status = "complete";
       target.updatedAt = timestamp;
       const kept = existing.filter((message) => message.sequence <= target.sequence);
@@ -407,17 +451,22 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
         sequence: target.sequence + 1,
+        citations: search ? state.citations : [],
         createdAt: timestamp,
         updatedAt: timestamp,
       };
       state.messages[id] = [...kept, assistantMessage];
       if (target.sequence === 1) conversation.title = content.slice(0, 80);
       conversation.updatedAt = timestamp;
-      await sse(route, [...citationEvents(state), ...deltaEvents(state.editReplyText)], {
-        "x-user-message-id": target.id,
-        "x-assistant-message-id": assistantId,
-        "x-model": "opencode-go/deepseek-v4.1-flash",
-      });
+      await sse(
+        route,
+        [...(search ? citationEvents(state) : []), ...deltaEvents(state.editReplyText)],
+        {
+          "x-user-message-id": target.id,
+          "x-assistant-message-id": assistantId,
+          "x-model": "opencode-go/deepseek-v4.1-flash",
+        },
+      );
       return;
     }
 

@@ -26,7 +26,7 @@ and sign out. Keep the chat screen usable on mobile and desktop.
   toggle until then so the UI cannot claim a privacy behavior it does not have.
 - Search toggle and citations. T1.10 owns web search UI.
 - Memory proposals and note capture. T1.8 and M2 own these behaviors.
-- Credential settings UI. T3.4 owns it.
+- Credential settings UI. T1.11 owns it now; pulled forward from T3.4.
 - Session list and revoke UI.
 
 ## Interfaces

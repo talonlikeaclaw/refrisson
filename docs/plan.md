@@ -143,45 +143,47 @@ Tasks are ordered. Later tasks can start only when their dependency check passes
 
 ### M1 — Vertical slice
 
-| ID    | Task                                                                                                                          | Depends           | Check                                               |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------- |
-| T1.1  | Implement SQLite schema, migrations, vault root, and atomic file writer                                                       | T0.15             | Integration tests                                   |
-| T1.2  | Implement auth, passkey onboarding, recovery codes, invite restriction, sessions, revoke                                      | T0.12             | Auth integration tests                              |
-| T1.3  | Add second account fixture and cross-account authorization test helper                                                        | T1.2              | Isolation tests fail before route checks            |
-| T1.4  | Implement encrypted credential add, test, and delete path                                                                     | T1.1              | Credential crypto tests, no plaintext in DB or logs |
-| T1.5  | Implement provider call path and Pi session adapter                                                                           | T0.11, T1.4       | Contract tests with fake provider                   |
-| T1.6  | Implement conversations, message persistence, SSE stream, stop, retry, and idempotency                                        | T1.5              | API tests and stream tests                          |
-| T1.7  | Implement auth screens and chat UI with streaming Markdown, model chip, stop, retry, edit, regenerate, copy, and history list | T1.6              | WebKit smoke and rendered check                     |
-| T1.8  | Implement memory file format, index, explicit "Remember this" proposal, recall, and source link                               | T1.1              | Memory tests and eval baseline                      |
-| T1.9  | Implement search provider client and SSRF-safe fetcher                                                                        | T1.1              | SSRF unit tests                                     |
-| T1.10 | Implement search toggle, citation rendering, source cards, and failure state                                                  | T1.9              | WebKit smoke and API tests                          |
-| T1.11 | Deploy the slice over HTTPS and run the mobile flow on real devices                                                           | T1.7, T1.8, T1.10 | Real-device check for two accounts                  |
+| ID    | Task                                                                                                                          | Depends                  | Check                                                 |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------- |
+| T1.1  | Implement SQLite schema, migrations, vault root, and atomic file writer                                                       | T0.15                    | Integration tests                                     |
+| T1.2  | Implement auth, passkey onboarding, recovery codes, invite restriction, sessions, revoke                                      | T0.12                    | Auth integration tests                                |
+| T1.3  | Add second account fixture and cross-account authorization test helper                                                        | T1.2                     | Isolation tests fail before route checks              |
+| T1.4  | Implement encrypted credential add, test, and delete path                                                                     | T1.1                     | Credential crypto tests, no plaintext in DB or logs   |
+| T1.5  | Implement provider call path and Pi session adapter                                                                           | T0.11, T1.4              | Contract tests with fake provider                     |
+| T1.6  | Implement conversations, message persistence, SSE stream, stop, retry, and idempotency                                        | T1.5                     | API tests and stream tests                            |
+| T1.7  | Implement auth screens and chat UI with streaming Markdown, model chip, stop, retry, edit, regenerate, copy, and history list | T1.6                     | WebKit smoke and rendered check                       |
+| T1.8  | Implement memory file format, index, explicit "Remember this" proposal, recall, and source link                               | T1.1                     | Memory tests and eval baseline                        |
+| T1.9  | Implement search provider client and SSRF-safe fetcher                                                                        | T1.1                     | SSRF unit tests                                       |
+| T1.10 | Implement search toggle, citation rendering, source cards, and failure state                                                  | T1.9                     | WebKit smoke and API tests                            |
+| T1.11 | Add settings provider credential and passkey/session UI, plus guarded first-run setup for fresh data dirs                     | T1.2, T1.4               | WebKit smoke, rendered check, settings and auth tests |
+| T1.12 | Deploy the slice over HTTPS and run the mobile flow on real devices                                                           | T1.7, T1.8, T1.10, T1.11 | Real-device check for two accounts                    |
 
 ### M2 — Memory and notes
 
-| ID    | Task                                                                            | Depends    | Check                              |
-| ----- | ------------------------------------------------------------------------------- | ---------- | ---------------------------------- |
-| T2.1  | Build memory manager API and UI: search, filter, edit, delete, history, restore | T1.8       | Integration tests, WebKit smoke    |
-| T2.2  | Add forget flow with audit record and recall stop                               | T2.1       | Remember/forget evals              |
-| T2.3  | Add review queue, digest, stale date, duplicate and conflict detection          | T2.1       | Conflict and stale evals           |
-| T2.4  | Add answer provenance panel with memory and note sources and feedback actions   | T1.6, T1.8 | WebKit smoke, citation tests       |
-| T2.5  | Add incognito mode with no memory, note, or history reads or writes             | T1.6       | Incognito eval and isolation tests |
-| T2.6  | Build notes API and UI with Markdown editor, tags, search, and delete           | T1.1       | Integration tests, WebKit smoke    |
-| T2.7  | Add URL/text ingest and "Save to notes" from chat                               | T2.6, T1.9 | Ingest tests, eval                 |
-| T2.8  | Add chat citations for notes                                                    | T2.6       | Citation tests                     |
-| T2.9  | Add Markdown/JSON export, import, and full account export                       | T2.1, T2.6 | Round-trip test                    |
-| T2.10 | Add all M2 eval cases and record baseline and result runs                       | T2.2–T2.9  | Eval report                        |
+| ID    | Task                                                                                                   | Depends     | Check                                                  |
+| ----- | ------------------------------------------------------------------------------------------------------ | ----------- | ------------------------------------------------------ |
+| T2.1  | Build memory manager API and UI: search, filter, edit, delete, history, restore                        | T1.8        | Integration tests, WebKit smoke                        |
+| T2.2  | Add forget flow with audit record and recall stop                                                      | T2.1        | Remember/forget evals                                  |
+| T2.3  | Add review queue, digest, stale date, duplicate and conflict detection                                 | T2.1        | Conflict and stale evals                               |
+| T2.4  | Add answer provenance panel with memory and note sources and feedback actions                          | T1.6, T1.8  | WebKit smoke, citation tests                           |
+| T2.5  | Add incognito mode with no memory, note, or history reads or writes                                    | T1.6        | Incognito eval and isolation tests                     |
+| T2.6  | Build notes API and UI with Markdown editor, tags, search, and delete                                  | T1.1        | Integration tests, WebKit smoke                        |
+| T2.7  | Add URL/text ingest and "Save to notes" from chat                                                      | T2.6, T1.9  | Ingest tests, eval                                     |
+| T2.8  | Add chat citations for notes                                                                           | T2.6        | Citation tests                                         |
+| T2.9  | Add Markdown/JSON export, import, and full account export                                              | T2.1, T2.6  | Round-trip test                                        |
+| T2.10 | Add all M2 eval cases and record baseline and result runs                                              | T2.2–T2.9   | Eval report                                            |
+| T2.11 | Fetch selected web result pages with `safeFetch` and include bounded excerpts in search-backed answers | T1.9, T1.10 | SSRF, extraction, citation, and prompt-injection tests |
 
 ### M3 — Credentials and settings
 
-| ID   | Task                                                                                                              | Depends    | Check                                        |
-| ---- | ----------------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- |
-| T3.1 | Harden credential lifecycle: test, delete, last-used time, key version, rotation path                             | T1.4       | Crypto and dump tests                        |
-| T3.2 | Add provider adapter boundary for OpenAI-compatible and local endpoints without schema change                     | T1.5       | Contract tests                               |
-| T3.3 | Track per-account usage and add optional monthly cap                                                              | T1.6       | Usage tests, cap blocks call                 |
-| T3.4 | Add settings API and UI: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy | T0.8       | WebKit smoke, rendered check, settings tests |
-| T3.5 | Add audit log for sign-in, credential changes, memory deletes, exports, account deletion                          | T1.2, T2.1 | Audit tests                                  |
-| T3.6 | Add account export and delete flow with confirmation                                                              | T2.9       | Delete and export tests                      |
+| ID   | Task                                                                                          | Depends    | Check                                        |
+| ---- | --------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------- |
+| T3.1 | Harden credential lifecycle: test, delete, last-used time, key version, rotation path         | T1.4       | Crypto and dump tests                        |
+| T3.2 | Add provider adapter boundary for OpenAI-compatible and local endpoints without schema change | T1.5       | Contract tests                               |
+| T3.3 | Track per-account usage and add optional monthly cap                                          | T1.6       | Usage tests, cap blocks call                 |
+| T3.4 | Add remaining settings API and UI: profile, timezone, notifications, install guide, privacy   | T1.11      | WebKit smoke, rendered check, settings tests |
+| T3.5 | Add audit log for sign-in, credential changes, memory deletes, exports, account deletion      | T1.2, T2.1 | Audit tests                                  |
+| T3.6 | Add account export and delete flow with confirmation                                          | T2.9       | Delete and export tests                      |
 
 ### M4 — Notifications and polish
 

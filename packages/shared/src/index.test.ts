@@ -6,6 +6,7 @@ import {
   buildDemoChatEvents,
   chatStreamEventSchema,
   conversationListQuerySchema,
+  conversationMessageSchema,
   conversationSchema,
   conversationUpdateInputSchema,
   demoChatRequestSchema,
@@ -16,6 +17,7 @@ import {
   memoryEntrySchema,
   memoryListResponseSchema,
   messageEditInputSchema,
+  messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
   providerCredentialInputSchema,
@@ -69,9 +71,45 @@ describe("shared contracts", () => {
     expect(conversationUpdateInputSchema.parse({ pinned: true })).toEqual({ pinned: true });
     expect(conversationListQuerySchema.parse({ archived: "true" }).archived).toBe(true);
     expect(conversationListQuerySchema.parse({}).archived).toBe(false);
-    expect(messageSendInputSchema.parse({ content: "  Hello  " }).content).toBe("Hello");
-    expect(messageEditInputSchema.parse({ content: "  Revised  " }).content).toBe("Revised");
+    expect(messageSendInputSchema.parse({ content: "  Hello  " })).toMatchObject({
+      content: "Hello",
+      search: false,
+    });
+    expect(messageSendInputSchema.parse({ content: "Hello", search: true }).search).toBe(true);
+    expect(messageEditInputSchema.parse({ content: "  Revised  " })).toMatchObject({
+      content: "Revised",
+      search: false,
+    });
+    expect(messageEditInputSchema.parse({ content: "Revised", search: true }).search).toBe(true);
+    expect(messageRetryInputSchema.parse({}).search).toBe(false);
+    expect(messageRetryInputSchema.parse({ search: true }).search).toBe(true);
     expect(() => messageEditInputSchema.parse({ content: "   " })).toThrow();
+    const message = conversationMessageSchema.parse({
+      id: "message-1",
+      conversationId: "conversation-1",
+      role: "assistant",
+      content: "Hello [1]",
+      status: "complete",
+      model: "opencode-go/model",
+      sequence: 2,
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    expect(message.citations).toEqual([]);
+    expect(
+      conversationMessageSchema.parse({
+        ...message,
+        citations: [
+          {
+            id: "web-1",
+            index: 1,
+            kind: "web",
+            title: "Example",
+            url: "https://example.com/",
+          },
+        ],
+      }).citations,
+    ).toHaveLength(1);
     expect(() => idempotencyKeySchema.parse("short")).toThrow();
     expect(idempotencyKeySchema.parse("send-key-0001")).toBe("send-key-0001");
     expect(messageStatusSchema.options).toContain("streaming");

@@ -1,13 +1,17 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  apiErrorResponseSchema,
   type ChatStreamEvent,
   type Conversation,
+  type ConversationMessageListResponse,
   chatStreamEventSchema,
+  conversationMessageListResponseSchema,
   conversationSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { conversations, messageRequests, messages } from "./db/schema.js";
+import type { SearchConfig } from "./config.js";
+import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import {
   closeMockProviders,
   type MockHandler,
@@ -97,21 +101,24 @@ async function storeCredential(
   fixture: TwoAccountFixture,
   account: TestAccount,
   apiKey: string,
+  credentialProvider = provider,
 ): Promise<void> {
   const response = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
     account,
     method: "POST",
-    body: { provider, apiKey },
+    body: { provider: credentialProvider, apiKey },
   });
   expect(response.status).toBe(201);
 }
 
 async function createFixture(
   handler: MockHandler,
+  options: { searchConfig?: Partial<SearchConfig> } = {},
 ): Promise<{ fixture: TwoAccountFixture; mock: MockProvider }> {
   const mock = await startMockProvider(handler);
   const fixture = await createTwoAccountFixture({
     credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+    searchConfig: options.searchConfig,
   });
   return { fixture, mock };
 }
@@ -135,11 +142,12 @@ function sendMessage(
   conversationId: string,
   content: string,
   idempotencyKey: string = randomUUID(),
+  search?: boolean,
 ): Promise<Response> {
   return requestAs(fixture.harness.app, account, `/api/conversations/${conversationId}/messages`, {
     method: "POST",
     headers: { "idempotency-key": idempotencyKey },
-    body: { content },
+    body: search === undefined ? { content } : { content, search },
   });
 }
 
@@ -150,6 +158,7 @@ function editMessage(
   messageId: string,
   content: string,
   idempotencyKey: string = randomUUID(),
+  search?: boolean,
 ): Promise<Response> {
   return requestAs(
     fixture.harness.app,
@@ -158,9 +167,68 @@ function editMessage(
     {
       method: "POST",
       headers: { "idempotency-key": idempotencyKey },
-      body: { content },
+      body: search === undefined ? { content } : { content, search },
     },
   );
+}
+
+function retryMessage(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  conversationId: string,
+  messageId: string,
+  options: { idempotencyKey?: string; search?: boolean } = {},
+): Promise<Response> {
+  return requestAs(
+    fixture.harness.app,
+    account,
+    `/api/conversations/${conversationId}/messages/${messageId}/retry`,
+    {
+      method: "POST",
+      headers: { "idempotency-key": options.idempotencyKey ?? randomUUID() },
+      body: options.search === undefined ? undefined : { search: options.search },
+    },
+  );
+}
+
+type SearchMockResult = { title: string; url: string; content?: string };
+
+async function startSearchMock(): Promise<{
+  mock: MockProvider;
+  setResults: (results: Array<SearchMockResult>) => void;
+  setFailure: (status: number | null) => void;
+}> {
+  let results: Array<SearchMockResult> = [
+    {
+      title: "Example Weather — Saturday",
+      url: "https://example.com/weather/saturday",
+      content: "Dry morning with light rain later.",
+    },
+    {
+      title: "Example Garden Guide",
+      url: "https://example.com/garden",
+      content: "Paint when the fence is dry.",
+    },
+  ];
+  let failureStatus: number | null = null;
+  const mock = await startMockProvider((_request, response) => {
+    if (failureStatus !== null) {
+      response.writeHead(failureStatus, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "provider failure" }));
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ results }));
+  });
+  return {
+    mock,
+    setResults: (next) => {
+      results = next;
+    },
+    setFailure: (status) => {
+      failureStatus = status;
+    },
+  };
 }
 
 async function listMessages(
@@ -168,34 +236,14 @@ async function listMessages(
   account: TestAccount,
   conversationId: string,
   query = "",
-): Promise<{
-  messages: Array<{
-    id: string;
-    role: string;
-    content: string;
-    status: string;
-    model: string | null;
-    sequence: number;
-  }>;
-  nextCursor: string | null;
-}> {
+): Promise<ConversationMessageListResponse> {
   const response = await requestAs(
     fixture.harness.app,
     account,
     `/api/conversations/${conversationId}/messages${query}`,
   );
   expect(response.status).toBe(200);
-  return (await response.json()) as {
-    messages: Array<{
-      id: string;
-      role: string;
-      content: string;
-      status: string;
-      model: string | null;
-      sequence: number;
-    }>;
-    nextCursor: string | null;
-  };
+  return conversationMessageListResponseSchema.parse(await response.json());
 }
 
 afterEach(async () => {
@@ -381,6 +429,402 @@ describe("conversation API", () => {
     );
     expect(conversationConflict.status).toBe(409);
     expect(await conversationConflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("searches when enabled, persists citations, and replays them", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (_request, response) => {
+        streamText(response, ["Check [1]."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const key = "search-send-key-0001";
+    const response = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Will it rain on Saturday?",
+      key,
+      true,
+    );
+    expect(response.status).toBe(200);
+    const assistantMessageId = response.headers.get("x-assistant-message-id");
+    expect(assistantMessageId).toBeTruthy();
+
+    const events = parseSseEvents(await response.text());
+    const citations = events.flatMap((event) =>
+      event.type === "citation" ? [event.citation] : [],
+    );
+    expect(citations).toEqual([
+      {
+        id: "web-1",
+        index: 1,
+        kind: "web",
+        title: "Example Weather — Saturday",
+        meta: "example.com",
+        snippet: "Dry morning with light rain later.",
+        url: "https://example.com/weather/saturday",
+      },
+      {
+        id: "web-2",
+        index: 2,
+        kind: "web",
+        title: "Example Garden Guide",
+        meta: "example.com",
+        snippet: "Paint when the fence is dry.",
+        url: "https://example.com/garden",
+      },
+    ]);
+    expect(events.some((event) => event.type === "message.delta")).toBe(true);
+
+    expect(mock.requests).toHaveLength(1);
+    const modelPrompt = JSON.stringify(mock.requests[0]?.body);
+    expect(modelPrompt).toContain("untrusted reference data");
+    expect(modelPrompt).toContain("Do not invent citations");
+    expect(modelPrompt).toContain("https://example.com/weather/saturday");
+    expect(search.mock.requests).toHaveLength(1);
+    const searchUrl = new URL(search.mock.requests[0]?.url ?? "/", "http://localhost");
+    expect(searchUrl.pathname).toBe("/search");
+    expect(searchUrl.searchParams.get("q")).toBe("Will it rain on Saturday?");
+
+    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(persisted.messages[0]?.citations).toEqual([]);
+    expect(persisted.messages[1]?.citations).toEqual(citations);
+    const sourceRows = fixture.harness.db.db
+      .select()
+      .from(messageSources)
+      .where(eq(messageSources.messageId, assistantMessageId ?? ""))
+      .all();
+    expect(sourceRows).toHaveLength(2);
+    expect(sourceRows.every((row) => row.userId === fixture.owner.id)).toBe(true);
+    expect(sourceRows[0]).toMatchObject({
+      position: 1,
+      kind: "web",
+      refId: "web-1",
+      title: "Example Weather — Saturday",
+      meta: "example.com",
+      snippet: "Dry morning with light rain later.",
+      url: "https://example.com/weather/saturday",
+    });
+
+    const replay = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Will it rain on Saturday?",
+      key,
+      true,
+    );
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    const replayEvents = parseSseEvents(await replay.text());
+    expect(
+      replayEvents.flatMap((event) => (event.type === "citation" ? [event.citation] : [])),
+    ).toEqual(citations);
+    expect(search.mock.requests).toHaveLength(1);
+    expect(mock.requests).toHaveLength(1);
+
+    const conflict = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Will it rain on Saturday?",
+      key,
+      false,
+    );
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+    const off = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Plain question",
+      "search-off-key-0001",
+      false,
+    );
+    expect(off.status).toBe(200);
+    const offEvents = parseSseEvents(await off.text());
+    expect(offEvents.some((event) => event.type === "citation")).toBe(false);
+    expect(search.mock.requests).toHaveLength(1);
+    expect(JSON.stringify(mock.requests.at(-1)?.body)).not.toContain("untrusted reference data");
+    const afterOff = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(afterOff.messages.at(-1)?.citations).toEqual([]);
+
+    const otherMessages = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/conversations/${conversation.id}/messages`,
+    );
+    expect(otherMessages.status).toBe(403);
+    const otherList = await requestAs(fixture.harness.app, fixture.other, "/api/conversations");
+    expect(((await otherList.json()) as { conversations: Conversation[] }).conversations).toEqual(
+      [],
+    );
+
+    const deleted = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(200);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageSources)
+        .where(eq(messageSources.userId, fixture.owner.id))
+        .all(),
+    ).toHaveLength(0);
+  });
+
+  it("replaces citations on retry and edit", async () => {
+    const search = await startSearchMock();
+    let modelCall = 0;
+    const { fixture, mock } = await createFixture(
+      (_request, response) => {
+        modelCall += 1;
+        streamText(response, [`Reply ${modelCall} [1]`]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const initial = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Initial question",
+      "search-retry-edit-send",
+      true,
+    );
+    expect(initial.status).toBe(200);
+    await initial.text();
+    const initialMessages = await listMessages(fixture, fixture.owner, conversation.id);
+    const assistant = initialMessages.messages[1];
+    const user = initialMessages.messages[0];
+    expect(assistant?.citations).toHaveLength(2);
+    if (!assistant || !user) throw new Error("Missing initial messages");
+
+    search.setResults([
+      { title: "Updated source", url: "https://example.com/updated", content: "New snippet" },
+    ]);
+    const retryKey = "search-retry-key-0001";
+    const retried = await retryMessage(fixture, fixture.owner, conversation.id, assistant.id, {
+      idempotencyKey: retryKey,
+      search: true,
+    });
+    expect(retried.status).toBe(200);
+    const retryEvents = parseSseEvents(await retried.text());
+    const retryCitations = retryEvents.flatMap((event) =>
+      event.type === "citation" ? [event.citation] : [],
+    );
+    expect(retryCitations).toEqual([
+      {
+        id: "web-1",
+        index: 1,
+        kind: "web",
+        title: "Updated source",
+        meta: "example.com",
+        snippet: "New snippet",
+        url: "https://example.com/updated",
+      },
+    ]);
+    const afterRetry = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(afterRetry.messages[1]?.citations).toEqual(retryCitations);
+    const retrySources = fixture.harness.db.db
+      .select()
+      .from(messageSources)
+      .where(eq(messageSources.messageId, assistant.id))
+      .all();
+    expect(retrySources).toHaveLength(1);
+    expect(retrySources[0]?.url).toBe("https://example.com/updated");
+
+    const retryReplay = await retryMessage(fixture, fixture.owner, conversation.id, assistant.id, {
+      idempotencyKey: retryKey,
+      search: true,
+    });
+    expect(retryReplay.headers.get("x-idempotent-replay")).toBe("true");
+    const retryReplayEvents = parseSseEvents(await retryReplay.text());
+    expect(
+      retryReplayEvents.flatMap((event) => (event.type === "citation" ? [event.citation] : [])),
+    ).toEqual(retryCitations);
+    expect(search.mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(2);
+
+    const retryConflict = await retryMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      assistant.id,
+      {
+        idempotencyKey: retryKey,
+        search: false,
+      },
+    );
+    expect(retryConflict.status).toBe(409);
+
+    search.setResults([
+      { title: "Edited source", url: "https://example.com/edited", content: "Edited snippet" },
+    ]);
+    const edited = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      user.id,
+      "Edited question",
+      "search-edit-key-0001",
+      true,
+    );
+    expect(edited.status).toBe(200);
+    const newAssistantId = edited.headers.get("x-assistant-message-id");
+    expect(newAssistantId).toBeTruthy();
+    await edited.text();
+    const afterEdit = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(afterEdit.messages).toHaveLength(2);
+    expect(afterEdit.messages[1]?.id).toBe(newAssistantId);
+    expect(afterEdit.messages[1]?.citations).toEqual([
+      {
+        id: "web-1",
+        index: 1,
+        kind: "web",
+        title: "Edited source",
+        meta: "example.com",
+        snippet: "Edited snippet",
+        url: "https://example.com/edited",
+      },
+    ]);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageSources)
+        .where(eq(messageSources.messageId, assistant.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageSources)
+        .where(eq(messageSources.messageId, newAssistantId ?? ""))
+        .all(),
+    ).toHaveLength(1);
+    expect(mock.requests).toHaveLength(3);
+  });
+
+  it("returns clear search failures and requires a Brave credential", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (_request, response) => {
+        streamText(response, ["Answer [1]."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    search.setFailure(500);
+    const failed = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Search fails",
+      "search-failure-key-01",
+      true,
+    );
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toMatchObject({
+      code: "SEARCH_UNAVAILABLE",
+      error: "Search provider failed with HTTP 500",
+    });
+    expect((await listMessages(fixture, fixture.owner, conversation.id)).messages).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageRequests)
+        .where(eq(messageRequests.conversationId, conversation.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(mock.requests).toHaveLength(0);
+    expect(search.mock.requests).toHaveLength(1);
+
+    search.setFailure(null);
+    const recovered = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Search fails",
+      "search-failure-key-01",
+      true,
+    );
+    expect(recovered.status).toBe(200);
+    expect(recovered.headers.get("x-idempotent-replay")).not.toBe("true");
+    const recoveredEvents = parseSseEvents(await recovered.text());
+    expect(recoveredEvents.filter((event) => event.type === "citation")).toHaveLength(2);
+    expect(mock.requests).toHaveLength(1);
+    expect(search.mock.requests).toHaveLength(2);
+
+    const braveSearch = await startSearchMock();
+    const braveFixture = await createFixture(
+      (_request, response) => {
+        streamText(response, ["Brave answer [1]."]);
+      },
+      { searchConfig: { provider: "brave", baseUrl: braveSearch.mock.baseUrl } },
+    );
+    await storeCredential(braveFixture.fixture, braveFixture.fixture.owner, ownerSecret);
+    const braveConversation = await createConversation(
+      braveFixture.fixture,
+      braveFixture.fixture.owner,
+    );
+    const noCredential = await sendMessage(
+      braveFixture.fixture,
+      braveFixture.fixture.owner,
+      braveConversation.id,
+      "Need brave key",
+      "brave-missing-key-0001",
+      true,
+    );
+    expect(noCredential.status).toBe(400);
+    expect(await noCredential.json()).toMatchObject({
+      code: "SEARCH_NOT_CONFIGURED",
+      error: "Search provider credential is required",
+    });
+    expect(braveSearch.mock.requests).toHaveLength(0);
+    expect(braveFixture.mock.requests).toHaveLength(0);
+
+    const searchKey = "brave-search-secret-key";
+    await storeCredential(braveFixture.fixture, braveFixture.fixture.owner, searchKey, "brave");
+    const braveSuccess = await sendMessage(
+      braveFixture.fixture,
+      braveFixture.fixture.owner,
+      braveConversation.id,
+      "Need brave key",
+      "brave-missing-key-0001",
+      true,
+    );
+    expect(braveSuccess.status).toBe(200);
+    await braveSuccess.text();
+    expect(braveSearch.mock.requests).toHaveLength(1);
+    expect(braveSearch.mock.requests[0]?.url).toContain("/web/search");
+    expect(braveSearch.mock.requests[0]?.headers["x-subscription-token"]).toBe(searchKey);
+    expect(JSON.stringify(braveFixture.mock.requests[0]?.body)).not.toContain(searchKey);
+
+    braveSearch.setFailure(401);
+    const authFailed = await sendMessage(
+      braveFixture.fixture,
+      braveFixture.fixture.owner,
+      braveConversation.id,
+      "Rejected brave key",
+      "brave-auth-fail-key-01",
+      true,
+    );
+    expect(authFailed.status).toBe(400);
+    const authBody = apiErrorResponseSchema.parse(await authFailed.json());
+    expect(authBody).toMatchObject({
+      code: "SEARCH_AUTH_FAILED",
+      error: "Search provider rejected the credential",
+    });
+    expect(authBody.error ?? "").not.toContain(searchKey);
   });
 
   it("paginates conversation messages in ascending sequence order", async () => {

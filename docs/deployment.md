@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, and live chat UI are live. The search provider client and SSRF-safe fetcher exist as server primitives. The credential settings form, search turn wiring, notes, and push are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, and live chat UI are live. The search provider client, SSRF-safe fetcher, and Web search chat flow are live. The credential settings form, notes, and push are not wired yet.
 
 ## Build and run with Docker Compose
 

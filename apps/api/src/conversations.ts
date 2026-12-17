@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   type ChatStreamEvent,
+  type Citation,
   chatStreamEventSchema,
+  citationSchema,
   conversationCreateInputSchema,
   conversationListQuerySchema,
   conversationListResponseSchema,
@@ -14,26 +16,30 @@ import {
   idempotencyKeySchema,
   type MessageStatus,
   messageEditInputSchema,
+  messageRetryInputSchema,
   messageSendInputSchema,
   stopConversationResponseSchema,
 } from "@refrisson/shared";
-import { and, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
-import type { CredentialConfig } from "./config.js";
+import type { CredentialConfig, SearchConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
-import { conversations, messageRequests, messages } from "./db/schema.js";
+import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import {
   type AssistantSession,
   createAssistantSession,
   ProviderCallError,
 } from "./provider-call.js";
+import { SearchError } from "./search.js";
+import { createTurnSearcher, type TurnSearchOutput } from "./turn-search.js";
 
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
 type MessageRequestRow = typeof messageRequests.$inferSelect;
+type MessageSourceRow = typeof messageSources.$inferSelect;
 
 interface ActiveTurn {
   assistantMessageId: string;
@@ -52,6 +58,7 @@ export interface ConversationRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   credentialConfig: CredentialConfig;
+  searchConfig: SearchConfig;
   vaultRoot: string;
   trustedOrigins: string[];
   now?: () => Date;
@@ -69,7 +76,7 @@ function conversationFromRow(row: ConversationRow) {
   });
 }
 
-function messageFromRow(row: MessageRow) {
+function messageFromRow(row: MessageRow, citations: Citation[] = []) {
   return conversationMessageSchema.parse({
     id: row.id,
     conversationId: row.conversationId,
@@ -78,9 +85,47 @@ function messageFromRow(row: MessageRow) {
     status: row.status,
     model: row.model,
     sequence: row.sequence,
+    citations,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
+}
+
+function citationFromSourceRow(row: MessageSourceRow): Citation | null {
+  const parsed = citationSchema.safeParse({
+    id: row.refId ?? `source-${row.position}`,
+    index: Math.max(1, row.position),
+    kind: row.kind,
+    title: row.title,
+    ...(row.meta ? { meta: row.meta } : {}),
+    ...(row.snippet ? { snippet: row.snippet } : {}),
+    ...(row.quote ? { quote: row.quote } : {}),
+    ...(row.url ? { url: row.url } : {}),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+function loadCitationsForMessages(
+  db: AppDatabase,
+  userId: string,
+  messageIds: string[],
+): Map<string, Citation[]> {
+  const byMessage = new Map<string, Citation[]>();
+  if (messageIds.length === 0) return byMessage;
+  const rows = db
+    .select()
+    .from(messageSources)
+    .where(and(inArray(messageSources.messageId, messageIds), eq(messageSources.userId, userId)))
+    .orderBy(asc(messageSources.position))
+    .all();
+  for (const row of rows) {
+    const citation = citationFromSourceRow(row);
+    if (!citation) continue;
+    const list = byMessage.get(row.messageId) ?? [];
+    list.push(citation);
+    byMessage.set(row.messageId, list);
+  }
+  return byMessage;
 }
 
 function hasTrustedOrigin(origin: string | undefined, trustedOrigins: string[]): boolean {
@@ -91,7 +136,7 @@ function deriveTitle(content: string): string {
   return content.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
-function requestHash(parts: string[]): string {
+function requestHash(parts: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
@@ -121,6 +166,11 @@ function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
 export function registerConversationRoutes(app: Hono, options: ConversationRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const activeTurns = new Map<string, ActiveTurn>();
+  const searchTurn = createTurnSearcher({
+    db: options.db,
+    credentialConfig: options.credentialConfig,
+    searchConfig: options.searchConfig,
+  });
 
   function activeKey(userId: string, conversationId: string): string {
     return `${userId}:${conversationId}`;
@@ -141,6 +191,21 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
   async function readJson(c: Context): Promise<{ value: unknown } | { error: Response }> {
     try {
       return { value: await c.req.json() };
+    } catch {
+      return { error: c.json({ error: "Invalid JSON body" }, 400) };
+    }
+  }
+
+  async function readOptionalJson(c: Context): Promise<{ value: unknown } | { error: Response }> {
+    let text: string;
+    try {
+      text = await c.req.text();
+    } catch {
+      return { error: c.json({ error: "Invalid JSON body" }, 400) };
+    }
+    if (text.trim().length === 0) return { value: {} };
+    try {
+      return { value: JSON.parse(text) };
     } catch {
       return { error: c.json({ error: "Invalid JSON body" }, 400) };
     }
@@ -208,6 +273,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     }
     c.header("X-Idempotent-Replay", "true");
     return streamSSE(c, async (stream) => {
+      if (request.assistantMessageId) {
+        const citations =
+          loadCitationsForMessages(options.db, request.userId, [request.assistantMessageId]).get(
+            request.assistantMessageId,
+          ) ?? [];
+        for (const citation of citations) {
+          await stream.writeSSE(ssePayload({ type: "citation", citation }));
+        }
+      }
       if (request.status === "error") {
         const event = ssePayload({
           type: "error",
@@ -261,6 +335,30 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     return c.json({ error: "Assistant session could not be created" }, 500);
   }
 
+  function turnSetupErrorResponse(c: Context, error: unknown): Response {
+    if (error instanceof SearchError) {
+      const status =
+        error.code === "SEARCH_RATE_LIMITED"
+          ? 429
+          : error.code === "SEARCH_UNAVAILABLE" ||
+              error.code === "SEARCH_TIMEOUT" ||
+              error.code === "SEARCH_INVALID_RESPONSE"
+            ? 502
+            : 400;
+      return c.json({ error: error.message, code: error.code }, status);
+    }
+    return sessionErrorResponse(c, error);
+  }
+
+  async function prepareSearch(
+    userId: string,
+    content: string,
+    search: boolean,
+  ): Promise<TurnSearchOutput> {
+    if (!search) return { prompt: content, citations: [] };
+    return searchTurn(userId, content);
+  }
+
   async function disposeSession(session: AssistantSession): Promise<void> {
     await session.dispose().catch(() => undefined);
   }
@@ -273,6 +371,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     status: MessageStatus,
     content: string,
     errorMessage: string | null,
+    citations: Citation[],
   ): void {
     const timestamp = now();
     options.db.transaction((tx) => {
@@ -289,6 +388,32 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         })
         .where(eq(messageRequests.id, requestId))
         .run();
+      tx.delete(messageSources)
+        .where(
+          and(eq(messageSources.messageId, assistantMessageId), eq(messageSources.userId, userId)),
+        )
+        .run();
+      if (citations.length > 0) {
+        tx.insert(messageSources)
+          .values(
+            citations.map((citation) => ({
+              id: randomUUID(),
+              messageId: assistantMessageId,
+              userId,
+              spaceId: null,
+              position: citation.index,
+              kind: citation.kind,
+              refId: citation.id,
+              title: citation.title,
+              meta: citation.meta ?? null,
+              snippet: citation.snippet ?? null,
+              quote: citation.quote ?? null,
+              url: citation.url ?? null,
+              createdAt: timestamp,
+            })),
+          )
+          .run();
+      }
       tx.update(conversations)
         .set({ updatedAt: timestamp })
         .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
@@ -307,6 +432,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       requestId: string;
       prompt: string;
       model: string;
+      citations: Citation[];
     },
   ): Response {
     const key = activeKey(input.userId, input.conversationId);
@@ -363,6 +489,9 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
         let status: MessageStatus = "error";
         try {
+          for (const citation of input.citations) {
+            queueWrite({ type: "citation", citation });
+          }
           try {
             await input.session.run(input.prompt, queueWrite);
           } catch {
@@ -384,6 +513,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
               status,
               content,
               errorMessage,
+              input.citations,
             );
           } catch {
             // The conversation may have been deleted while the stream was active.
@@ -602,9 +732,14 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const oldestPageMessage = pageDesc[pageDesc.length - 1];
     const nextCursor = hasMore && oldestPageMessage ? String(oldestPageMessage.sequence) : null;
     const pageAsc = pageDesc.reverse();
+    const citationsByMessage = loadCitationsForMessages(
+      options.db,
+      userId,
+      pageAsc.map((row) => row.id),
+    );
     return c.json(
       conversationMessageListResponseSchema.parse({
-        messages: pageAsc.map(messageFromRow),
+        messages: pageAsc.map((row) => messageFromRow(row, citationsByMessage.get(row.id) ?? [])),
         nextCursor,
       }),
       200,
@@ -637,7 +772,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
     const content = parsed.data.content;
-    const hash = requestHash(["send", conversationId, content]);
+    const search = parsed.data.search;
+    const hash = requestHash(["send", conversationId, content, search]);
 
     const preExisting = findRequest(userId, "send", idempotency.key);
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
@@ -664,6 +800,25 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (postResponse) {
       await disposeSession(session);
       return postResponse;
+    }
+    if (activeTurns.has(key)) {
+      await disposeSession(session);
+      return activeConflict(c);
+    }
+
+    let searchOutput: TurnSearchOutput;
+    try {
+      searchOutput = await prepareSearch(userId, content, search);
+    } catch (error) {
+      await disposeSession(session);
+      return turnSetupErrorResponse(c, error);
+    }
+
+    const finalExisting = findRequest(userId, "send", idempotency.key);
+    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    if (finalResponse) {
+      await disposeSession(session);
+      return finalResponse;
     }
     if (activeTurns.has(key)) {
       await disposeSession(session);
@@ -747,7 +902,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId,
       assistantMessageId,
       requestId,
-      prompt: content,
+      prompt: searchOutput.prompt,
+      citations: searchOutput.citations,
       model,
     });
   });
@@ -769,7 +925,20 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
     const idempotency = parseIdempotencyKey(c);
     if ("error" in idempotency) return idempotency.error;
-    const hash = requestHash(["retry", conversationId, messageId]);
+    const body = await readOptionalJson(c);
+    if ("error" in body) return body.error;
+    const parsedBody = messageRetryInputSchema.safeParse(body.value);
+    if (!parsedBody.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsedBody.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+    const search = parsedBody.data.search;
+    const hash = requestHash(["retry", conversationId, messageId, search]);
 
     const preExisting = findRequest(userId, "retry", idempotency.key);
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
@@ -835,10 +1004,32 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return activeConflict(c);
     }
 
+    let searchOutput: TurnSearchOutput;
+    try {
+      searchOutput = await prepareSearch(userId, previousUser.content, search);
+    } catch (error) {
+      await disposeSession(session);
+      return turnSetupErrorResponse(c, error);
+    }
+
+    const finalExisting = findRequest(userId, "retry", idempotency.key);
+    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    if (finalResponse) {
+      await disposeSession(session);
+      return finalResponse;
+    }
+    if (activeTurns.has(key)) {
+      await disposeSession(session);
+      return activeConflict(c);
+    }
+
     const timestamp = now();
     const model = `${session.provider}/${session.model}`;
     const requestId = randomUUID();
     options.db.transaction((tx) => {
+      tx.delete(messageSources)
+        .where(and(eq(messageSources.messageId, messageId), eq(messageSources.userId, userId)))
+        .run();
       tx.update(messages)
         .set({ content: "", status: "streaming", model, updatedAt: timestamp })
         .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
@@ -873,7 +1064,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId: previousUser.id,
       assistantMessageId: messageId,
       requestId,
-      prompt: previousUser.content,
+      prompt: searchOutput.prompt,
+      citations: searchOutput.citations,
       model,
     });
   });
@@ -908,7 +1100,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
     const content = parsed.data.content;
-    const hash = requestHash(["edit", conversationId, messageId, content]);
+    const search = parsed.data.search;
+    const hash = requestHash(["edit", conversationId, messageId, content, search]);
 
     const preExisting = findRequest(userId, "edit", idempotency.key);
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
@@ -951,6 +1144,25 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (postResponse) {
       await disposeSession(session);
       return postResponse;
+    }
+    if (activeTurns.has(key)) {
+      await disposeSession(session);
+      return activeConflict(c);
+    }
+
+    let searchOutput: TurnSearchOutput;
+    try {
+      searchOutput = await prepareSearch(userId, content, search);
+    } catch (error) {
+      await disposeSession(session);
+      return turnSetupErrorResponse(c, error);
+    }
+
+    const finalExisting = findRequest(userId, "edit", idempotency.key);
+    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    if (finalResponse) {
+      await disposeSession(session);
+      return finalResponse;
     }
     if (activeTurns.has(key)) {
       await disposeSession(session);
@@ -1026,7 +1238,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId: messageId,
       assistantMessageId,
       requestId,
-      prompt: content,
+      prompt: searchOutput.prompt,
+      citations: searchOutput.citations,
       model,
     });
   });

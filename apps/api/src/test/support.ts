@@ -7,7 +7,7 @@ import type { Hono } from "hono";
 import { expect } from "vitest";
 import { createApp } from "../app.js";
 import { type AppAuth, createAuth } from "../auth.js";
-import type { AuthConfig, CredentialConfig } from "../config.js";
+import type { AuthConfig, CredentialConfig, SearchConfig } from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
 
@@ -62,10 +62,19 @@ export function testCredentialConfig(overrides: Partial<CredentialConfig> = {}):
   };
 }
 
+export function testSearchConfig(overrides: Partial<SearchConfig> = {}): SearchConfig {
+  return {
+    provider: "brave",
+    baseUrl: "https://api.search.brave.com/res/v1",
+    ...overrides,
+  };
+}
+
 export async function createHarness(
   options: {
     config?: AuthConfig;
     credentialConfig?: Partial<CredentialConfig>;
+    searchConfig?: Partial<SearchConfig>;
     clock?: { now: Date };
   } = {},
 ): Promise<Harness> {
@@ -90,6 +99,7 @@ export async function createHarness(
     conversations: {
       db: db.db,
       credentialConfig,
+      searchConfig: testSearchConfig(options.searchConfig),
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
@@ -383,9 +393,15 @@ export interface TwoAccountFixture {
 }
 
 export async function createTwoAccountFixture(
-  options: { credentialConfig?: Partial<CredentialConfig> } = {},
+  options: {
+    credentialConfig?: Partial<CredentialConfig>;
+    searchConfig?: Partial<SearchConfig>;
+  } = {},
 ): Promise<TwoAccountFixture> {
-  const harness = await createHarness({ credentialConfig: options.credentialConfig });
+  const harness = await createHarness({
+    credentialConfig: options.credentialConfig,
+    searchConfig: options.searchConfig,
+  });
   const owner = await registerTestAccount(harness, { email: "owner@example.test", name: "Owner" });
   const other = await registerTestAccount(harness, { email: "other@example.test", name: "Other" });
   return { harness, owner, other };

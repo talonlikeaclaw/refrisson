@@ -3,7 +3,7 @@
 ## Current state
 
 **M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
-Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation. M1 T1.2 adds invite-only Better Auth passkeys, recovery codes, sessions, session revoke, and rate limits. M1 T1.3 adds a two-account test fixture and a cross-account authorization test helper. M1 T1.4 adds the encrypted provider credential add, list, test, and delete path. M1 T1.5 adds the provider call path and isolated Pi session adapter. M1 T1.6 adds conversations, message persistence, SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth and onboarding screens and the live chat UI with Markdown, edit, regenerate, copy, stop, and history actions. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit `Remember this` proposal, later-session recall, incognito context exclusion, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher.
+Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation. M1 T1.2 adds invite-only Better Auth passkeys, recovery codes, sessions, session revoke, and rate limits. M1 T1.3 adds a two-account test fixture and a cross-account authorization test helper. M1 T1.4 adds the encrypted provider credential add, list, test, and delete path. M1 T1.5 adds the provider call path and isolated Pi session adapter. M1 T1.6 adds conversations, message persistence, SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth and onboarding screens and the live chat UI with Markdown, edit, regenerate, copy, stop, and history actions. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit `Remember this` proposal, later-session recall, incognito context exclusion, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, server search turns, web citation streaming and persistence, source cards after reload, and search failure state. M1 T1.11 prioritizes the settings provider credential form, passkey/session management, and guarded first-run setup before deployment; fetching full result pages for search answers is queued as T2.11.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 
@@ -99,6 +99,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - Server-side authorization with cross-account tests for every route.
 - Conversation storage with streaming SSE replies from the configured provider/model using each account's encrypted credential.
 - Basic credential add, test, and delete path for onboarding.
+- Settings provider credential and passkey/session management UI, plus guarded first-run setup for fresh data dirs.
 - One memory save and recall flow with a proposal card and source message.
 - Cited quick web search through a search provider and an SSRF-safe fetcher.
 - Deployment over HTTPS on the chosen host.
