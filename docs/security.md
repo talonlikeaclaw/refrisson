@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. Memory, search, and real tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. Memory, search, and real tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -110,10 +110,14 @@ Provider failure must show a clear error. Never fabricate a citation.
 - The Pi resource loader disables global discovery and loads only account vault context files and skills.
 - Pi tools use `noTools: "all"` with the V1 allowlist. Error events and tool result text redact credentials and Bearer values.
 - Conversation routes require a session and a trusted origin for mutating calls. Every conversation and message query filters by account ID. Cross-account resource IDs return `403`.
-- Message sends and retries require an `Idempotency-Key` header and store request snapshots in `message_requests`.
+- Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
 - Active turns use an in-memory per-account conversation map. Stop and client disconnect abort the Pi session.
-- `Zod` schemas validate conversation inputs, list queries, message sends, and idempotency keys.
-- No raw HTML rendering in the chat preview.
+- The edit route checks conversation and message ownership before any mutation. It deletes later messages in the same transaction.
+- `Zod` schemas validate conversation inputs, list queries, message sends, message edits, and idempotency keys.
+- Markdown rendering disables raw HTML. Link transforms allow only HTTP, HTTPS, mailto, and internal citation targets.
+- Session cookies stay HttpOnly. Browser storage holds no tokens.
+- Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and Cache Storage, then returns to `/sign-in`.
+- The incognito control stays hidden until T2.5 implements the incognito rules.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
 - No shell or exec tools.
@@ -161,13 +165,16 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Message sends stream SSE deltas, persist user and assistant messages, store the model, and auto-title the conversation.
 - Message list pagination returns pages in ascending sequence order.
 - Idempotent sends replay saved output with no extra provider request. In-progress duplicates and conflicting requests return `409`.
-- A busy conversation rejects a concurrent send.
+- A busy conversation rejects a concurrent send or edit.
 - Stop aborts an active reply and persists stopped partial content.
 - Provider errors persist error status and stream a sanitized error. Missing credentials create no stored messages.
 - Retry updates an assistant message in place and replays saved output.
-- Cross-account list, conversation, message, send, retry, and stop requests are isolated or return `403`.
+- Edit updates a user message, deletes later messages, adds a new assistant reply, updates an automatic title, and replays saved output. Conflicts, invalid targets, and missing credentials fail without a change.
+- Cross-account list, conversation, message, send, retry, edit, and stop requests are isolated or return `403`.
 - Missing session returns `401`. Missing or untrusted origins return `403` on mutating routes. Invalid JSON and missing idempotency keys return `400`.
 - Conversation deletion cascades messages and request rows.
+- Markdown URL transforms reject dangerous or relative links and keep citation links internal.
+- WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, sign-out cache clearing, and the offline shell.
 
 ## Tests still required
 

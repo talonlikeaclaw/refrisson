@@ -1,0 +1,50 @@
+import type {
+  ChatRole,
+  Citation,
+  Conversation,
+  ConversationMessage,
+  MessageStatus,
+} from "@refrisson/shared";
+
+export interface UiMessage {
+  id: string;
+  conversationId: string;
+  role: ChatRole;
+  content: string;
+  status: MessageStatus;
+  model: string | null;
+  sequence: number;
+  citations: Citation[];
+}
+
+export function toUiMessage(message: ConversationMessage): UiMessage {
+  return {
+    id: message.id,
+    conversationId: message.conversationId,
+    role: message.role,
+    content: message.content,
+    status: message.status,
+    model: message.model,
+    sequence: message.sequence,
+    citations: [],
+  };
+}
+
+export function formatModelLabel(model: string | null): string {
+  if (!model) return "Auto";
+  const trimmed = model.trim();
+  if (!trimmed) return "Auto";
+  const parts = trimmed.split("/");
+  return parts[parts.length - 1] || trimmed;
+}
+
+export function sortConversations(conversations: Conversation[]): Conversation[] {
+  return [...conversations].sort((left, right) => {
+    const leftPinned = left.pinnedAt ? 1 : 0;
+    const rightPinned = right.pinnedAt ? 1 : 0;
+    if (leftPinned !== rightPinned) return rightPinned - leftPinned;
+    const updated = right.updatedAt.localeCompare(left.updatedAt);
+    if (updated !== 0) return updated;
+    return right.id.localeCompare(left.id);
+  });
+}

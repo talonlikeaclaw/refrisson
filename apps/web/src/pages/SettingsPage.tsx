@@ -1,6 +1,16 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
 import {
+  AccountIcon,
+  AlertIcon,
+  ContrastIcon,
+  InfoIcon,
+  InstallIcon,
+  KeyIcon,
+} from "../components/Icons";
+import { authClient } from "../lib/authClient";
+import { clearClientCaches } from "../lib/cache";
+import {
   readReducedTransparency,
   readThemePreference,
   saveReducedTransparency,
@@ -16,10 +26,16 @@ const themeChoices: { value: ThemePreference; label: string }[] = [
 ];
 
 export function SettingsPage() {
+  const { data: session } = authClient.useSession();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
   const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
   const [version, setVersion] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
   const standalone = isStandaloneDisplay();
+  const initial = (session?.user.name?.trim() || session?.user.email || "Refrisson")
+    .slice(0, 1)
+    .toUpperCase();
 
   useEffect(() => {
     let ignore = false;
@@ -39,11 +55,73 @@ export function SettingsPage() {
     };
   }, []);
 
+  async function handleSignOut() {
+    setSigningOut(true);
+    setSignOutError(null);
+    try {
+      const result = await authClient.signOut();
+      if (result.error) {
+        setSignOutError(result.error.message ?? "Sign out failed. Try again.");
+        setSigningOut(false);
+        return;
+      }
+      await clearClientCaches();
+      window.location.assign("/sign-in");
+    } catch {
+      setSignOutError("Sign out failed. Try again.");
+      setSigningOut(false);
+    }
+  }
+
   return (
     <div className="page-scroll">
       <div className="page-column">
+        <p className="page-intro">Manage your account, appearance, and install options.</p>
+
+        <section className="panel" aria-labelledby="account-title">
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <AccountIcon />
+            </span>
+            <h2 id="account-title">Account</h2>
+          </div>
+          {session ? (
+            <div className="account-identity">
+              <span className="profile-avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="account-identity__text">
+                <strong>{session.user.name}</strong>
+                <span>{session.user.email}</span>
+              </span>
+            </div>
+          ) : null}
+          <p>Sign out ends this session in this browser and clears local app data.</p>
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="button button--quiet"
+              onClick={() => void handleSignOut()}
+              disabled={signingOut}
+            >
+              {signingOut ? "Signing out…" : "Sign out"}
+            </button>
+          </div>
+          {signOutError ? (
+            <p className="form-error" role="alert">
+              <AlertIcon />
+              <span>{signOutError}</span>
+            </p>
+          ) : null}
+        </section>
+
         <section className="panel" aria-labelledby="appearance-title">
-          <h2 id="appearance-title">Appearance</h2>
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <ContrastIcon />
+            </span>
+            <h2 id="appearance-title">Appearance</h2>
+          </div>
           <fieldset className="settings-group">
             <legend className="sr-only">Theme</legend>
             <div className="choice-row">
@@ -77,13 +155,18 @@ export function SettingsPage() {
             <span>Use solid surfaces</span>
           </label>
           <p className="form-hint">
-            Solid surfaces remove glass depth and shadows. The app also follows the system reduced
-            motion and reduced transparency settings.
+            Solid surfaces remove glass depth and shadows. Refrisson also follows reduced motion and
+            reduced transparency settings from your device.
           </p>
         </section>
 
         <section className="panel" aria-labelledby="install-title">
-          <h2 id="install-title">Install</h2>
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <InstallIcon />
+            </span>
+            <h2 id="install-title">Install</h2>
+          </div>
           {standalone ? (
             <p>Refrisson is open as an installed app.</p>
           ) : (
@@ -102,16 +185,26 @@ export function SettingsPage() {
         </section>
 
         <section className="panel" aria-labelledby="provider-title">
-          <h2 id="provider-title">Provider and credentials</h2>
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <KeyIcon />
+            </span>
+            <h2 id="provider-title">Provider and credentials</h2>
+          </div>
           <p>
-            Provider credentials connect in the next milestone. Each account stores its own
-            encrypted credential. This preview uses synthetic demo replies and calls no model.
+            Each account stores its own encrypted provider credential. Chat uses the credential for
+            the signed-in account. The credential form is not available yet.
           </p>
         </section>
 
         <section className="panel" aria-labelledby="about-title">
-          <h2 id="about-title">About</h2>
-          <p>Refrisson {version ? `v${version}` : "M0 preview"}</p>
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <InfoIcon />
+            </span>
+            <h2 id="about-title">About</h2>
+          </div>
+          <p>Refrisson {version ? `v${version}` : "app"}</p>
         </section>
       </div>
     </div>

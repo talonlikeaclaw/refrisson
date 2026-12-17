@@ -14,6 +14,25 @@ export const versionResponseSchema = z.object({
 });
 export type VersionResponse = z.infer<typeof versionResponseSchema>;
 
+export const apiErrorResponseSchema = z.object({
+  error: z.string().optional(),
+  message: z.string().optional(),
+  code: z.string().optional(),
+});
+export type ApiErrorResponse = z.infer<typeof apiErrorResponseSchema>;
+
+export const authRecoveryCodesResponseSchema = z.object({
+  codes: z.array(z.string().min(1)).min(1),
+  remainingCodes: z.number().int().min(0),
+});
+export type AuthRecoveryCodesResponse = z.infer<typeof authRecoveryCodesResponseSchema>;
+
+export const authRecoveryVerifyResponseSchema = z.object({
+  status: z.literal(true),
+  remainingCodes: z.number().int().min(0),
+});
+export type AuthRecoveryVerifyResponse = z.infer<typeof authRecoveryVerifyResponseSchema>;
+
 const providerNameSchema = z
   .string()
   .trim()
@@ -189,10 +208,17 @@ export const conversationMessageListQuerySchema = z.object({
 });
 export type ConversationMessageListQuery = z.infer<typeof conversationMessageListQuerySchema>;
 
+const messageContentSchema = z.string().trim().min(1).max(20000);
+
 export const messageSendInputSchema = z.object({
-  content: z.string().trim().min(1).max(20000),
+  content: messageContentSchema,
 });
 export type MessageSendInput = z.infer<typeof messageSendInputSchema>;
+
+export const messageEditInputSchema = z.object({
+  content: messageContentSchema,
+});
+export type MessageEditInput = z.infer<typeof messageEditInputSchema>;
 
 export const idempotencyKeySchema = z
   .string()

@@ -1,7 +1,8 @@
-import type { ChatMessage, Citation } from "@refrisson/shared";
-import type { ReactNode } from "react";
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronIcon, ExternalLinkIcon } from "./Icons";
+import type { Citation } from "@refrisson/shared";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { UiMessage } from "../lib/chat";
+import { AlertIcon, ChevronIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from "./Icons";
+import { MarkdownAnswer } from "./MarkdownAnswer";
 
 interface RibbonPath {
   id: string;
@@ -15,18 +16,29 @@ const kindLabels: Record<Citation["kind"], string> = {
   note: "Note",
 };
 
+interface AssistantTurnProps {
+  message: UiMessage;
+  streaming: boolean;
+  errorText?: string | null;
+  isLastAssistant: boolean;
+  actionsDisabled: boolean;
+  onRegenerate: () => void;
+}
+
 export function AssistantTurn({
   message,
   streaming,
-}: {
-  message: ChatMessage;
-  streaming: boolean;
-}) {
+  errorText,
+  isLastAssistant,
+  actionsDisabled,
+  onRegenerate,
+}: AssistantTurnProps) {
   const citations = message.citations;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(() => {
     return citations.find((citation) => citation.kind === "web")?.id ?? citations[0]?.id ?? null;
   });
   const [ribbonPaths, setRibbonPaths] = useState<RibbonPath[]>([]);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const turnRef = useRef<HTMLDivElement>(null);
   const shelfRef = useRef<HTMLElement>(null);
 
@@ -46,7 +58,7 @@ export function AssistantTurn({
     if (!root || !shelf) {
       return;
     }
-    if (message.text.length === 0) {
+    if (message.content.length === 0) {
       setRibbonPaths([]);
       return;
     }
@@ -93,52 +105,37 @@ export function AssistantTurn({
       observer.disconnect();
       window.removeEventListener("resize", updatePaths);
     };
-  }, [citations, message.text]);
+  }, [citations, message.content]);
 
-  const answerParts = message.text.split(/(\[\d+\])/g);
-  const answerNodes: ReactNode[] = [];
-  let cursor = 0;
-  for (const part of answerParts) {
-    const partKey = `part-${cursor}`;
-    cursor += part.length + 1;
-    const match = /^\[(\d+)\]$/.exec(part);
-    if (!match) {
-      answerNodes.push(<Fragment key={partKey}>{part}</Fragment>);
-      continue;
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("error");
     }
-    const sourceIndex = Number(match[1]);
-    const citation = citations.find((item) => item.index === sourceIndex);
-    if (!citation) {
-      answerNodes.push(<Fragment key={partKey}>{part}</Fragment>);
-      continue;
-    }
-    const isActive = citation.id === activeCitationId;
-    answerNodes.push(
-      <button
-        key={`cite-${citation.id}`}
-        type="button"
-        className={`citation-bead citation-bead--${citation.kind}${isActive ? " is-active" : ""}`}
-        data-citation-id={citation.id}
-        aria-label={`Open source ${citation.index}: ${citation.title}`}
-        aria-pressed={isActive}
-        onClick={() => setActiveCitationId(citation.id)}
-      >
-        {citation.index}
-      </button>,
-    );
   }
+
+  const showActions = !streaming && (message.content.length > 0 || isLastAssistant);
 
   return (
     <div className="assistant-turn" ref={turnRef}>
       <div className="assistant-answer" aria-busy={streaming}>
-        {message.text.length > 0 ? (
-          <p>{answerNodes}</p>
+        {message.content.length > 0 ? (
+          <MarkdownAnswer
+            content={message.content}
+            citations={citations}
+            activeCitationId={activeCitationId}
+            onCitationSelect={setActiveCitationId}
+          />
         ) : streaming ? (
           <span className="typing-indicator" role="status" aria-label="Assistant is replying">
             <span />
             <span />
             <span />
           </span>
+        ) : message.status === "stopped" ? (
+          <p className="assistant-empty">Reply stopped.</p>
         ) : null}
       </div>
 
@@ -219,6 +216,53 @@ export function AssistantTurn({
             })}
           </ul>
         </section>
+      ) : null}
+
+      {message.status === "error" ? (
+        <p className="message-error" role="alert">
+          <AlertIcon />
+          <span>{errorText ?? "This reply failed."}</span>
+        </p>
+      ) : null}
+
+      {message.status === "stopped" && message.content.length > 0 ? (
+        <p className="message-status" role="status">
+          Stopped
+        </p>
+      ) : null}
+
+      {showActions ? (
+        <fieldset className="message-actions">
+          <legend className="sr-only">Message actions</legend>
+          {message.content.length > 0 ? (
+            <button
+              type="button"
+              className="message-action"
+              onClick={() => void handleCopy()}
+              disabled={actionsDisabled}
+            >
+              <CopyIcon />
+              <span>
+                {copyStatus === "copied"
+                  ? "Copied"
+                  : copyStatus === "error"
+                    ? "Copy failed"
+                    : "Copy"}
+              </span>
+            </button>
+          ) : null}
+          {isLastAssistant ? (
+            <button
+              type="button"
+              className="message-action"
+              onClick={onRegenerate}
+              disabled={actionsDisabled}
+            >
+              <RefreshIcon />
+              <span>{message.status === "error" ? "Try again" : "Regenerate"}</span>
+            </button>
+          ) : null}
+        </fieldset>
       ) : null}
     </div>
   );

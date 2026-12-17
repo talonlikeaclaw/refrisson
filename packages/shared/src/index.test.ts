@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  apiErrorResponseSchema,
+  authRecoveryCodesResponseSchema,
+  authRecoveryVerifyResponseSchema,
   buildDemoChatEvents,
   chatStreamEventSchema,
   conversationListQuerySchema,
@@ -9,6 +12,7 @@ import {
   demoConversation,
   demoConversationSchema,
   idempotencyKeySchema,
+  messageEditInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
   providerCredentialInputSchema,
@@ -62,6 +66,8 @@ describe("shared contracts", () => {
     expect(conversationListQuerySchema.parse({ archived: "true" }).archived).toBe(true);
     expect(conversationListQuerySchema.parse({}).archived).toBe(false);
     expect(messageSendInputSchema.parse({ content: "  Hello  " }).content).toBe("Hello");
+    expect(messageEditInputSchema.parse({ content: "  Revised  " }).content).toBe("Revised");
+    expect(() => messageEditInputSchema.parse({ content: "   " })).toThrow();
     expect(() => idempotencyKeySchema.parse("short")).toThrow();
     expect(idempotencyKeySchema.parse("send-key-0001")).toBe("send-key-0001");
     expect(messageStatusSchema.options).toContain("streaming");
@@ -105,5 +111,22 @@ describe("shared contracts", () => {
       lastUsedAt: null,
     });
     expect(metadata.provider).toBe("opencode-go");
+  });
+
+  it("validates auth recovery responses and API errors", () => {
+    expect(
+      authRecoveryCodesResponseSchema.parse({
+        codes: ["ABCD-EFGH", "IJKL-MNOP"],
+        remainingCodes: 2,
+      }).codes,
+    ).toHaveLength(2);
+    expect(() => authRecoveryCodesResponseSchema.parse({ codes: [], remainingCodes: 0 })).toThrow();
+    expect(
+      authRecoveryVerifyResponseSchema.parse({ status: true, remainingCodes: 9 }).remainingCodes,
+    ).toBe(9);
+    expect(apiErrorResponseSchema.parse({ error: "Forbidden", code: "FORBIDDEN" })).toEqual({
+      error: "Forbidden",
+      code: "FORBIDDEN",
+    });
   });
 });

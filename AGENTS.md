@@ -6,7 +6,7 @@ Read this file before you start any task.
 ## 1. Project summary
 
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, and conversation API/SSE routes exist. The auth/chat UI and memory APIs are not wired yet.
+- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, conversation API/SSE routes, auth and onboarding screens, and live chat UI exist. Memory, notes, search, and incognito behavior are not wired yet.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
@@ -102,7 +102,7 @@ Add them to this table when they exist.
 
 The repository starts with this default stack. Record a change in an ADR and get maintainer approval before you change it.
 
-- **Frontend:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono, and `vite-plugin-pwa` (Workbox). Add TanStack Query, React Markdown with a syntax highlighter, and Motion when a slice needs them.
+- **Frontend:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono, Better Auth React and passkey clients, `react-markdown` with `remark-gfm` and `rehype-highlight`, and `vite-plugin-pwa` (Workbox). Add TanStack Query and Motion when a slice needs them.
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK (`@earendil-works/pi-coding-agent`) for sessions, tools, skills, and prompt templates.
 - **Auth:** Better Auth 1.7.30 with `@better-auth/passkey` 1.7.30, the Drizzle SQLite adapter, database sessions, invite-only passkey onboarding, and a small recovery-code plugin. Do not write your own crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.

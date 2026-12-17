@@ -1,22 +1,22 @@
 import { Link } from "react-router-dom";
+import { MemoryIcon } from "../components/Icons";
 
 export function MemoryPage() {
   return (
     <div className="page-scroll">
-      <div className="page-column">
-        <p className="page-intro">Notes the assistant can use. Edit or delete anything.</p>
-
-        <section className="panel" aria-labelledby="memory-preview-title">
-          <span className="panel-label">Memory preview</span>
-          <h2 id="memory-preview-title">Memory manager arrives with M1</h2>
+      <div className="page-column page-column--narrow">
+        <section className="panel empty-feature" aria-labelledby="memory-preview-title">
+          <span className="empty-feature__icon" aria-hidden="true">
+            <MemoryIcon />
+          </span>
+          <h2 id="memory-preview-title">Memory is not available yet</h2>
           <p>
-            The chat preview shows one demo memory, &ldquo;Fence paint — sage green&rdquo;, with a
-            source link and review date. Search, review queue, conflicts, and forget actions connect
-            in the M1 and M2 slices.
+            This screen will list memories with their sources, review dates, and edit or forget
+            actions. Chat and account settings work now.
           </p>
-          <div>
+          <div className="empty-feature__action">
             <Link className="button button--primary" to="/">
-              Open the demo chat
+              Open chat
             </Link>
           </div>
         </section>

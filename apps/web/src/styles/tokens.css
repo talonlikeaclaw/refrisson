@@ -4,6 +4,7 @@
   --font-sans: "Work Sans Variable", "Work Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
+  /* Bottle Green frame and Stone ground */
   --color-shell: #123b2e;
   --color-shell-deep: #0c2a20;
   --color-shell-ink: #f4f1ea;
@@ -13,9 +14,14 @@
   --color-surface: #fffefa;
   --color-ink: #15201d;
   --color-muted: #475851;
+  --color-link: #1b5443;
   --color-border: rgba(18, 59, 46, 0.16);
   --color-border-strong: rgba(18, 59, 46, 0.32);
+  --color-shell-edge: rgba(244, 241, 234, 0.16);
+  --color-shell-glass: rgba(244, 241, 234, 0.09);
+  --color-shell-glass-strong: rgba(244, 241, 234, 0.16);
 
+  /* Role-bound signal colours */
   --color-aqua: #4fb3bf;
   --color-amber: #e0a83a;
   --color-rose: #c25b73;
@@ -28,11 +34,83 @@
   --source-note: #c25b73;
   --source-note-ink: #8a2741;
 
-  --shadow-panel: 0 12px 30px rgba(18, 59, 46, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.7);
-  --shadow-soft: 0 6px 18px rgba(18, 59, 46, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  /* Code stays in the ink and glass family; signal colours do not decorate it. */
+  --code-keyword: #13493a;
+  --code-string: #4f684a;
+  --code-number: #5a5f4a;
+
+  /* Glass over stone: rims, highlights, and depth */
+  --glass-rim: rgba(255, 255, 255, 0.86);
+  --glass-rim-soft: rgba(255, 255, 255, 0.52);
+  --glass-highlight: rgba(255, 255, 255, 0.72);
+  --glass-shade: rgba(12, 42, 32, 0.08);
+  --shadow-panel:
+    0 24px 54px -30px rgba(12, 42, 32, 0.38), 0 4px 12px -6px rgba(12, 42, 32, 0.1),
+    inset 0 1px 0 var(--glass-highlight);
+  --shadow-soft:
+    0 12px 26px -18px rgba(12, 42, 32, 0.3), 0 2px 5px rgba(12, 42, 32, 0.05),
+    inset 0 1px 0 var(--glass-rim-soft);
+  --shadow-float:
+    0 28px 60px -26px rgba(7, 27, 21, 0.58), 0 8px 20px -12px rgba(7, 27, 21, 0.34),
+    inset 0 1px 0 rgba(244, 241, 234, 0.22);
+  --shadow-press: inset 0 2px 4px rgba(7, 27, 21, 0.18);
+
+  /* Sunlit Carafe light layers. Only neutral light, glass, and bottle green. */
+  --app-background:
+    radial-gradient(ellipse 90% 56% at 12% -8%, rgba(255, 255, 255, 0.95), transparent 62%),
+    radial-gradient(ellipse 58% 42% at 94% 12%, rgba(18, 59, 46, 0.085), transparent 68%),
+    radial-gradient(ellipse 70% 46% at 52% 108%, rgba(255, 253, 246, 0.92), transparent 72%),
+    var(--color-ground);
+  --shell-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-shell) 82%, #ffffff 18%) 0%,
+    var(--color-shell) 34%,
+    var(--color-shell-deep) 100%
+  );
+  --dock-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-shell) 78%, #ffffff 22%) 0%,
+    var(--color-shell) 30%,
+    var(--color-shell-deep) 100%
+  );
+  --auth-background:
+    radial-gradient(ellipse 68% 52% at 16% 6%, rgba(244, 241, 234, 0.22), transparent 60%),
+    radial-gradient(ellipse 92% 64% at 82% 96%, rgba(7, 27, 21, 0.62), transparent 68%),
+    linear-gradient(155deg, #184839 0%, var(--color-shell) 46%, var(--color-shell-deep) 100%);
+  --panel-background: linear-gradient(
+    158deg,
+    color-mix(in srgb, var(--color-surface) 96%, #ffffff 4%) 0%,
+    var(--color-ground-raised) 58%,
+    color-mix(in srgb, var(--color-ground-raised) 92%, var(--color-shell) 8%) 100%
+  );
+  --composer-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-surface) 96%, #ffffff 4%),
+    var(--color-ground-raised)
+  );
+  --ambient-opacity: 1;
+
+  /* Carafe motif values */
+  --carafe-rim: rgba(255, 255, 255, 0.96);
+  --carafe-outline: rgba(18, 59, 46, 0.42);
+  --carafe-glass: rgba(255, 255, 255, 0.88);
+  --carafe-glass-soft: rgba(255, 255, 255, 0.4);
+  --carafe-tint: rgba(18, 59, 46, 0.09);
+  --carafe-water: rgba(18, 59, 46, 0.18);
+  --caustic-glow: rgba(255, 255, 255, 0.98);
+  --caustic-warm: rgba(255, 251, 240, 1);
+  --caustic-pool: rgba(18, 59, 46, 0.13);
+  --user-bubble-start: #174638;
+  --user-bubble-end: #0c2a20;
+  --action-primary-start: #174638;
+  --action-primary-end: #0c2a20;
+  --action-primary-hover-start: #123b2e;
+  --action-primary-hover-end: #0a241b;
 
   --radius-panel: 16px;
   --radius-control: 12px;
+  --radius-composer: 18px;
+  --radius-send: 14px;
   --radius-pill: 999px;
 
   --space-1: 4px;
@@ -59,15 +137,84 @@
     --color-surface: #16231f;
     --color-ink: #f1f5f2;
     --color-muted: #b9c9c2;
+    --color-link: #9bcfbe;
     --color-border: rgba(244, 241, 234, 0.16);
     --color-border-strong: rgba(244, 241, 234, 0.32);
+    --color-shell-edge: rgba(244, 241, 234, 0.12);
+    --color-shell-glass: rgba(244, 241, 234, 0.07);
+    --color-shell-glass-strong: rgba(244, 241, 234, 0.12);
 
     --source-memory-ink: #7fd3dc;
     --source-web-ink: #f0c06c;
     --source-note-ink: #eda0b3;
 
-    --shadow-panel: 0 12px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(244, 241, 234, 0.08);
-    --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(244, 241, 234, 0.07);
+    --code-keyword: #9bd3c2;
+    --code-string: #d8d2b8;
+    --code-number: #e7d6aa;
+
+    --glass-rim: rgba(244, 241, 234, 0.12);
+    --glass-rim-soft: rgba(244, 241, 234, 0.08);
+    --glass-highlight: rgba(244, 241, 234, 0.1);
+    --glass-shade: rgba(0, 0, 0, 0.28);
+    --shadow-panel:
+      0 24px 54px -30px rgba(0, 0, 0, 0.72), 0 4px 12px -6px rgba(0, 0, 0, 0.4),
+      inset 0 1px 0 var(--glass-highlight);
+    --shadow-soft:
+      0 12px 26px -18px rgba(0, 0, 0, 0.58), 0 2px 5px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 var(--glass-rim-soft);
+    --shadow-float:
+      0 28px 60px -26px rgba(0, 0, 0, 0.74), 0 8px 20px -12px rgba(0, 0, 0, 0.5),
+      inset 0 1px 0 rgba(244, 241, 234, 0.14);
+    --shadow-press: inset 0 2px 4px rgba(0, 0, 0, 0.4);
+
+    --app-background:
+      radial-gradient(ellipse 90% 58% at 16% -10%, rgba(244, 241, 234, 0.09), transparent 62%),
+      radial-gradient(ellipse 62% 44% at 94% 10%, rgba(127, 211, 220, 0.045), transparent 70%),
+      radial-gradient(ellipse 72% 46% at 52% 108%, rgba(7, 27, 21, 0.85), transparent 74%),
+      var(--color-ground);
+    --shell-background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-shell) 84%, #ffffff 16%) 0%,
+      var(--color-shell) 32%,
+      var(--color-shell-deep) 100%
+    );
+    --dock-background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-shell) 78%, #ffffff 22%) 0%,
+      var(--color-shell) 28%,
+      var(--color-shell-deep) 100%
+    );
+    --auth-background:
+      radial-gradient(ellipse 68% 52% at 16% 6%, rgba(244, 241, 234, 0.14), transparent 60%),
+      radial-gradient(ellipse 92% 64% at 82% 96%, rgba(0, 0, 0, 0.62), transparent 68%),
+      linear-gradient(155deg, #123328 0%, var(--color-shell) 46%, var(--color-shell-deep) 100%);
+    --panel-background: linear-gradient(
+      158deg,
+      color-mix(in srgb, var(--color-surface) 95%, #ffffff 5%) 0%,
+      var(--color-surface) 58%,
+      color-mix(in srgb, var(--color-ground-raised) 92%, var(--color-shell) 8%) 100%
+    );
+    --composer-background: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-surface) 94%, #ffffff 6%),
+      var(--color-ground-raised)
+    );
+
+    --carafe-rim: rgba(244, 241, 234, 0.32);
+    --carafe-outline: rgba(244, 241, 234, 0.28);
+    --carafe-glass: rgba(244, 241, 234, 0.18);
+    --carafe-glass-soft: rgba(244, 241, 234, 0.05);
+    --carafe-tint: rgba(244, 241, 234, 0.07);
+    --carafe-water: rgba(244, 241, 234, 0.11);
+    --caustic-glow: rgba(244, 241, 234, 0.26);
+    --caustic-warm: rgba(244, 241, 234, 0.32);
+    --caustic-pool: rgba(244, 241, 234, 0.07);
+    --user-bubble-start: #1b4a3c;
+    --user-bubble-end: #103127;
+    --action-primary-start: #276a56;
+    --action-primary-end: #174435;
+    --action-primary-hover-start: #2c7460;
+    --action-primary-hover-end: #1b4b3c;
   }
 }
 
@@ -83,25 +230,116 @@
   --color-surface: #16231f;
   --color-ink: #f1f5f2;
   --color-muted: #b9c9c2;
+  --color-link: #9bcfbe;
   --color-border: rgba(244, 241, 234, 0.16);
   --color-border-strong: rgba(244, 241, 234, 0.32);
+  --color-shell-edge: rgba(244, 241, 234, 0.12);
+  --color-shell-glass: rgba(244, 241, 234, 0.07);
+  --color-shell-glass-strong: rgba(244, 241, 234, 0.12);
 
   --source-memory-ink: #7fd3dc;
   --source-web-ink: #f0c06c;
   --source-note-ink: #eda0b3;
 
-  --shadow-panel: 0 12px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(244, 241, 234, 0.08);
-  --shadow-soft: 0 6px 18px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(244, 241, 234, 0.07);
+  --code-keyword: #9bd3c2;
+  --code-string: #d8d2b8;
+  --code-number: #e7d6aa;
+
+  --glass-rim: rgba(244, 241, 234, 0.12);
+  --glass-rim-soft: rgba(244, 241, 234, 0.08);
+  --glass-highlight: rgba(244, 241, 234, 0.1);
+  --glass-shade: rgba(0, 0, 0, 0.28);
+  --shadow-panel:
+    0 24px 54px -30px rgba(0, 0, 0, 0.72), 0 4px 12px -6px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 var(--glass-highlight);
+  --shadow-soft:
+    0 12px 26px -18px rgba(0, 0, 0, 0.58), 0 2px 5px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 var(--glass-rim-soft);
+  --shadow-float:
+    0 28px 60px -26px rgba(0, 0, 0, 0.74), 0 8px 20px -12px rgba(0, 0, 0, 0.5),
+    inset 0 1px 0 rgba(244, 241, 234, 0.14);
+  --shadow-press: inset 0 2px 4px rgba(0, 0, 0, 0.4);
+
+  --app-background:
+    radial-gradient(ellipse 90% 58% at 16% -10%, rgba(244, 241, 234, 0.09), transparent 62%),
+    radial-gradient(ellipse 62% 44% at 94% 10%, rgba(127, 211, 220, 0.045), transparent 70%),
+    radial-gradient(ellipse 72% 46% at 52% 108%, rgba(7, 27, 21, 0.85), transparent 74%),
+    var(--color-ground);
+  --shell-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-shell) 84%, #ffffff 16%) 0%,
+    var(--color-shell) 32%,
+    var(--color-shell-deep) 100%
+  );
+  --dock-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-shell) 78%, #ffffff 22%) 0%,
+    var(--color-shell) 28%,
+    var(--color-shell-deep) 100%
+  );
+  --auth-background:
+    radial-gradient(ellipse 68% 52% at 16% 6%, rgba(244, 241, 234, 0.14), transparent 60%),
+    radial-gradient(ellipse 92% 64% at 82% 96%, rgba(0, 0, 0, 0.62), transparent 68%),
+    linear-gradient(155deg, #123328 0%, var(--color-shell) 46%, var(--color-shell-deep) 100%);
+  --panel-background: linear-gradient(
+    158deg,
+    color-mix(in srgb, var(--color-surface) 95%, #ffffff 5%) 0%,
+    var(--color-surface) 58%,
+    color-mix(in srgb, var(--color-ground-raised) 92%, var(--color-shell) 8%) 100%
+  );
+  --composer-background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-surface) 94%, #ffffff 6%),
+    var(--color-ground-raised)
+  );
+
+  --carafe-rim: rgba(244, 241, 234, 0.32);
+  --carafe-outline: rgba(244, 241, 234, 0.28);
+  --carafe-glass: rgba(244, 241, 234, 0.18);
+  --carafe-glass-soft: rgba(244, 241, 234, 0.05);
+  --carafe-tint: rgba(244, 241, 234, 0.07);
+  --carafe-water: rgba(244, 241, 234, 0.11);
+  --caustic-glow: rgba(244, 241, 234, 0.26);
+  --caustic-warm: rgba(244, 241, 234, 0.32);
+  --caustic-pool: rgba(244, 241, 234, 0.07);
+  --user-bubble-start: #1b4a3c;
+  --user-bubble-end: #103127;
+  --action-primary-start: #276a56;
+  --action-primary-end: #174435;
+  --action-primary-hover-start: #2c7460;
+  --action-primary-hover-end: #1b4b3c;
 }
 
 :root[data-transparency="solid"] {
-  --shadow-panel: none;
-  --shadow-soft: none;
+  --glass-highlight: transparent;
+  --glass-rim-soft: transparent;
+  --shadow-panel: 0 0 0 1px var(--color-border);
+  --shadow-soft: 0 0 0 1px var(--color-border);
+  --shadow-float: 0 0 0 1px var(--color-border);
+  --shadow-press: none;
+  --app-background: var(--color-ground);
+  --shell-background: var(--color-shell);
+  --dock-background: var(--color-shell);
+  --auth-background: var(--color-shell);
+  --panel-background: var(--color-surface);
+  --composer-background: var(--color-surface);
+  --ambient-opacity: 0;
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
-    --shadow-panel: none;
-    --shadow-soft: none;
+    --glass-highlight: transparent;
+    --glass-rim-soft: transparent;
+    --shadow-panel: 0 0 0 1px var(--color-border);
+    --shadow-soft: 0 0 0 1px var(--color-border);
+    --shadow-float: 0 0 0 1px var(--color-border);
+    --shadow-press: none;
+    --app-background: var(--color-ground);
+    --shell-background: var(--color-shell);
+    --dock-background: var(--color-shell);
+    --auth-background: var(--color-shell);
+    --panel-background: var(--color-surface);
+    --composer-background: var(--color-surface);
+    --ambient-opacity: 0;
   }
 }

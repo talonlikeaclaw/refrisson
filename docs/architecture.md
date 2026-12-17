@@ -5,14 +5,14 @@
 The repository is a pnpm workspace:
 
 ```text
-apps/web/          Vite React PWA shell and chat preview
+apps/web/          Vite React PWA with auth screens and live chat UI
 apps/api/          Hono API and static file server
 packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 ```
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI.
 
 The API has these routes:
 
@@ -28,6 +28,7 @@ The API has these routes:
 - `GET /api/conversations/:id/messages` — cursor paginated message list.
 - `POST /api/conversations/:id/messages` — send a user message and stream the reply with SSE.
 - `POST /api/conversations/:id/messages/:messageId/retry` — retry an assistant message and stream the new reply.
+- `POST /api/conversations/:id/messages/:messageId/edit` — edit a user message, remove later messages, and stream a new reply.
 - `POST /api/conversations/:id/stop` — stop the active reply for a conversation.
 
 The conversation API uses the Pi session adapter. Memory, notes, and search are not wired yet. They belong to M1 and later slices.
@@ -48,7 +49,15 @@ Create an invite from the command line:
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
 ```
 
-The command prints a `/onboarding?invite=...` URL. The UI route is added later.
+The command prints a `/onboarding?invite=...` URL. The onboarding UI at `/onboarding` validates this token, registers a passkey, and shows recovery codes once.
+
+## Web app (M1 T1.7)
+
+The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account and a sign-out action. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
+
+The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, and regenerate. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar.
+
+Incognito controls stay hidden until T2.5 implements the full incognito privacy rules.
 
 ## Provider credentials (M1 T1.4)
 
@@ -79,13 +88,16 @@ Conversation and message routes live in `apps/api/src/conversations.ts`. They re
 
 Conversations store `title`, `incognito`, `pinned_at`, and `archived_at`. The list route returns active conversations by default and archived conversations when `archived=true`. It supports `q` title search and keyset pagination ordered by `updated_at` desc and `id` desc. Message rows have a per-conversation `sequence` value. Message list pages read newest entries in descending sequence order, return them in ascending order, and support a numeric `cursor`.
 
-Message sends and retries use `message_requests` for idempotency. The unique key is `(user_id, scope, idempotency_key)`. A request stores the request hash, user and assistant message IDs, status, error text, and response snapshot. The `Idempotency-Key` header is required on sends and retries.
+Message sends, retries, and edits use `message_requests` for idempotency. The unique key is `(user_id, scope, idempotency_key)`. A request stores the request hash, user and assistant message IDs, status, error text, and response snapshot. The `Idempotency-Key` header is required on sends, retries, and edits.
+
+Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model`. Idempotent replays set `X-Model` from the stored assistant message.
 
 - A new send stores the user message and an assistant placeholder in one transaction, sets the title from the first message when the title is null, and creates a `streaming` request row.
-- The SSE response sets `X-User-Message-Id` and `X-Assistant-Message-Id`. A repeated key after completion returns `200` SSE replay with `X-Idempotent-Replay: true` and no provider call.
+- A repeated key after completion returns `200` SSE replay with `X-Idempotent-Replay: true` and no provider call.
 - A repeated key while streaming returns `409 IDEMPOTENCY_IN_PROGRESS`. A different request with the same key returns `409 IDEMPOTENCY_CONFLICT`.
-- One active turn per account and conversation is tracked in memory. Another send or retry returns `409 CONVERSATION_BUSY`.
+- One active turn per account and conversation is tracked in memory. Another send, retry, or edit returns `409 CONVERSATION_BUSY`.
 - A retry resets the target assistant message and runs again from the preceding user message.
+- An edit updates the target user message, deletes later messages, inserts a new assistant message, and runs from the edited content. It updates an automatic title when the edited message is the first message.
 - A final stream persists assistant content, status (`complete`, `stopped`, or `error`), model, and request snapshot.
 - `stop` aborts the active Pi session. A stopped turn stores partial content with status `stopped` and sends `done`.
 - Provider or session creation failures return a `4xx` JSON error before any message is stored.
@@ -93,7 +105,7 @@ Message sends and retries use `message_requests` for idempotency. The unique key
 
 ## Stack (from ADR 0001)
 
-- **Web:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono.
+- **Web:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono, Better Auth React and passkey clients, `react-markdown`, `remark-gfm`, and `rehype-highlight`.
 - **API:** Node 24, Hono, Drizzle ORM, SQLite WAL on local disk, Better Auth 1.7.30 with the passkey plugin, and `@earendil-works/pi-coding-agent` 1.10.0 (ADR 0004).
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Tests:** Vitest and Playwright WebKit.
@@ -105,7 +117,7 @@ Message sends and retries use `message_requests` for idempotency. The unique key
 2. Private responses set `Cache-Control: no-store`.
 3. The message stream uses SSE. Event types are `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`.
 4. The client validates each event with the shared Zod schema.
-5. The M0 demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only.
+5. The M0 demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only. It remains for tests. The live chat UI uses the conversation routes.
 
 ## Target data model (M1)
 

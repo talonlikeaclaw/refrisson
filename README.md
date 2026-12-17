@@ -2,7 +2,7 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, demo API, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, and invite-only Better Auth API exist. The auth UI, Pi SDK, and memory APIs are next.
+**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, Pi session adapter, conversation API, auth screens, and live chat UI exist. Memory, notes, and search are next.
 **Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
@@ -53,7 +53,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 ## Repository layout
 
 ```text
-apps/web/          Vite React PWA shell and chat preview
+apps/web/          Vite React PWA with auth screens and live chat UI
 apps/api/          Hono API, Better Auth routes, SQLite storage, and static server
 packages/shared/   Zod contracts, event types, and demo fixtures
 docs/              architecture, deployment, PWA, security, testing, plans, ADRs
@@ -79,7 +79,7 @@ pnpm e2e        # Playwright WebKit smoke tests, after build
 
 Save the `CREDENTIAL_MASTER_KEY` value if you want stored development credentials to remain readable across restarts. Each new value makes existing credentials unreadable.
 
-Create an invite for passkey onboarding:
+Create an invite for passkey onboarding. Run this command in the same checkout or worktree as `pnpm dev`. Each worktree has its own `apps/api/data` database. The command prints the SQLite path it used.
 
 ```bash
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
@@ -96,7 +96,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth, provider credential, and conversation APIs are live under `/api/auth/*`, `/api/providers/credentials`, and `/api/conversations`. The chat UI and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The auth screens and chat UI use the auth and conversation APIs. Create an invite with the command above, open its `/onboarding?invite=...` URL, create a passkey, and save the recovery codes. Chat needs a stored provider credential before a reply can stream. The credential form arrives with T3.4. Memory, notes, search, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 
@@ -112,6 +112,8 @@ git worktree add ../refrisson-<slug> -b <type>/<slug>
 cd ../refrisson-<slug>
 pnpm install
 ```
+
+Run `pnpm dev` in this worktree. Run `invite:create` in this worktree too. If you set `DATA_DIR`, set the same value for both commands.
 
 Use these branch types:
 

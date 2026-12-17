@@ -16,17 +16,17 @@ Run commands from the repository root with Node 24:
 | `pnpm db:generate`            | Generate a Drizzle SQL migration from the API schema    |
 | `node apps/api/dist/index.js` | Run built server on port 3000                           |
 
-`pnpm e2e` needs a prior `pnpm build` and installed Playwright WebKit browsers. It starts the API and Vite preview servers on ports 3000 and 4173.
+`pnpm e2e` needs a prior `pnpm build` and installed Playwright WebKit browsers. It starts the API and Vite preview servers on ports 3000 and 4173. The signed-in chat UI tests mock API responses with Playwright route handlers because browser passkey automation is not available in WebKit. API integration tests cover the real conversation routes.
 
 ## Test levels
 
 | Level         | Current and planned coverage                                                                                                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic; credential crypto; later memory rules, path safety, URL checks                                                              |
+| Unit          | Shared contracts and demo stream builder; SSE parser, PWA hint logic, chat helpers, Markdown URL and citation helpers; credential crypto; later memory rules and path safety                      |
 | Integration   | API health, version, validation, SSE stream, static files, SPA fallback, SQLite, vault writes, auth flows, credential API, provider test, Pi session adapter, conversation API with fake provider |
 | Authorization | Shared two-account fixture and cross-account helper; required for every account-owned route in M1+                                                                                                |
 | Security      | Required for SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leaks in M1+ and M5                                                                                   |
-| Browser E2E   | Playwright WebKit: demo stream, settings persistence, route reload, service worker offline shell                                                                                                  |
+| Browser E2E   | Playwright WebKit: auth gate, onboarding entry, streamed Markdown and code copy, provenance sources, edit, regenerate, stop, history actions, settings, sign-out cache clear, offline shell       |
 | Evals         | Required for prompt, memory, tool, or skill changes in M1+                                                                                                                                        |
 | Device        | Real-device install, safe areas, passkey, streaming, offline, and push checks                                                                                                                     |
 
@@ -48,14 +48,15 @@ Run commands from the repository root with Node 24:
 - `apps/api/src/credential-crypto.test.ts` — AES-256-GCM round trip, fresh nonces, tamper and AAD checks, and key validation.
 - `apps/api/src/credentials.test.ts` — config validation, credential add/list/replace/delete, provider test path with a local mock server, cross-account isolation, origin/session checks, and plaintext leak checks for DB, audit rows, and logs.
 - `apps/api/src/provider-call.test.ts` — fake OpenAI-compatible provider tests for streaming text, tool events, abort, provider errors, missing credentials, vault isolation, tool allowlist, and two-account credentials.
-- `apps/api/src/conversations.test.ts` — conversation CRUD, list search/pagination, SSE send, message persistence, retry, stop, idempotency, busy conversation, provider errors, and cross-account isolation.
+- `apps/api/src/conversations.test.ts` — conversation CRUD, list search/pagination, SSE send, message persistence, retry, edit, stop, idempotency, busy conversation, provider errors, and cross-account isolation.
 - `apps/api/src/test/fake-provider.ts` — local OpenAI-compatible mock provider for streaming and failure tests.
 - `apps/api/src/test/support.ts` — shared auth test harness, virtual passkey authenticator, account fixture, credential test config, authenticated request helper, and `expectCrossAccountForbidden`.
 
-- `packages/shared/src/index.test.ts` — fixture parsing, search default, demo event stream shapes, tool stream events, credential contracts, and conversation/message contracts.
+- `packages/shared/src/index.test.ts` — fixture parsing, search default, demo event stream shapes, tool stream events, credential contracts, conversation/message contracts, auth recovery responses, and API error contracts.
 - `apps/api/src/app.test.ts` — health, version, invalid input, SSE output, API 404, static assets, SPA fallback, `no-store`.
-- `apps/web/src/lib/lib.test.ts` — SSE chunk parser and install hint rules.
-- `apps/web/e2e/smoke.spec.ts` — chat preview stream, settings theme persistence and reload, offline shell after service worker ready.
+- `apps/web/src/lib/lib.test.ts` — SSE chunk parser, install hint rules, chat helpers, Markdown citation expansion, and safe URL filtering.
+- `apps/web/e2e/mockApi.ts` — stateful Playwright route mock for auth and conversation APIs, with optional citation events for provenance tests.
+- `apps/web/e2e/smoke.spec.ts` — auth gate, onboarding entry, streamed Markdown and code copy, provenance shelf with one active source, edit, regenerate, stop, history actions, settings sign-out, and offline shell after service worker ready.
 
 ## Browser testing note
 

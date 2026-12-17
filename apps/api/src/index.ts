@@ -43,6 +43,7 @@ const app = createApp({
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`Refrisson listening on http://${hostname}:${info.port}`);
+  console.log(`SQLite: ${data.databasePath}`);
 });
 
 function shutdown(): void {

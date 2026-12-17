@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The conversation API is live. The chat UI, memory, notes, search, and push are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The auth screens, conversation API, and live chat UI are live. The credential settings form, memory, notes, search, and push are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -76,7 +76,7 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 
 ## Create an invite
 
-Accounts are invite-only. Run the invite command from the repository root with the same environment values as the app:
+Accounts are invite-only. Run the invite command from the same checkout or worktree that serves the app, with the same environment values as the app. The command prints the SQLite path it used. A mismatched checkout or `DATA_DIR` writes the invite to another database, and the app rejects the invite as invalid or expired.
 
 ```bash
 DATA_DIR=./data APP_ORIGIN=https://assistant.example.internal BETTER_AUTH_SECRET=<secret> \
@@ -90,7 +90,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec app \
   node apps/api/dist/invite-cli.js --email person@example.test --name Person
 ```
 
-The command prints a one-time `/onboarding?invite=...` URL. Send it to the invited person over a private channel. The URL is single use and expires after 7 days by default.
+The command prints a one-time `/onboarding?invite=...` URL. Send it to the invited person over a private channel. The URL is single use and expires after 7 days by default. The person opens the URL in the browser, creates a passkey, and saves the recovery codes shown once.
 
 ## Backups
 

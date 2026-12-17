@@ -1,141 +1,628 @@
-import { type ChatMessage, demoConversation, type MemoryProposal } from "@refrisson/shared";
+import type { Conversation } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../components/AppShell";
 import { AssistantTurn } from "../components/AssistantTurn";
-import { IncognitoIcon, SearchIcon, SendIcon, StopIcon } from "../components/Icons";
+import { ConversationHistory } from "../components/ConversationHistory";
+import {
+  AlertIcon,
+  ArrowRightIcon,
+  CloseIcon,
+  EditIcon,
+  HistoryIcon,
+  PlusIcon,
+  SendIcon,
+  StopIcon,
+} from "../components/Icons";
 import { InstallHint } from "../components/InstallHint";
-import { MemoryProposalCard } from "../components/MemoryProposalCard";
-import { DemoChatError, streamDemoChat } from "../lib/demoChat";
+import { SunlitCarafe } from "../components/SunlitCarafe";
+import { sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
+import {
+  ApiError,
+  createConversation,
+  createIdempotencyKey,
+  deleteConversation,
+  editMessage,
+  getConversation,
+  listConversations,
+  listMessages,
+  retryMessage,
+  type StreamRequestOptions,
+  sendMessage,
+  stopConversation,
+  updateConversation,
+} from "../lib/conversationApi";
+import { useOnlineStatus } from "../lib/online";
 
-type ChatStatus = "idle" | "streaming" | "error";
+const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
 
-interface LastRequest {
-  message: string;
-  search: boolean;
+interface PendingSend {
+  conversationId: string;
+  content: string;
+  idempotencyKey: string;
+}
+
+interface TurnRequest {
+  kind: "send" | "retry" | "edit";
+  conversationId: string;
+  idempotencyKey: string;
   assistantId: string;
+  userId?: string;
+  content?: string;
+  messageId?: string;
+}
+
+function isAbortError(cause: unknown): boolean {
+  return cause instanceof DOMException && cause.name === "AbortError";
+}
+
+function messageFromCause(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError || cause instanceof Error) {
+    return cause.message;
+  }
+  return fallback;
 }
 
 export function ChatPage() {
-  const { incognito } = useOutletContext<ShellContext>();
-  const [messages, setMessages] = useState<ChatMessage[]>(() => demoConversation.messages);
-  const [proposal, setProposal] = useState<MemoryProposal | null>(() => demoConversation.proposal);
-  const [proposalEpoch, setProposalEpoch] = useState(0);
+  const { setChatMeta } = useOutletContext<ShellContext>();
+  const online = useOnlineStatus();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedId = searchParams.get("conversation");
+  const selectedIdRef = useRef<string | null>(selectedId);
+  selectedIdRef.current = selectedId;
+
+  const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
+  const [messages, setMessages] = useState<UiMessage[]>([]);
+  const [messageCursor, setMessageCursor] = useState<string | null>(null);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [input, setInput] = useState("");
-  const [searchEnabled, setSearchEnabled] = useState(true);
-  const [status, setStatus] = useState<ChatStatus>("idle");
+  const [status, setStatus] = useState<"idle" | "streaming">("idle");
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
+  const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [archivedView, setArchivedView] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
+  const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+
   const threadRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const lastRequestRef = useRef<LastRequest | null>(null);
+  const streamConversationRef = useRef<string | null>(null);
+
+  const latestModel =
+    [...messages].reverse().find((message) => message.role === "assistant" && message.model)
+      ?.model ?? null;
+  const lastAssistantId =
+    [...messages].reverse().find((message) => message.role === "assistant")?.id ?? null;
+  const hasMessages = messages.length > 0;
+  const streamProgress = messages.reduce(
+    (total, message) => total + message.content.length,
+    messages.length,
+  );
 
   useEffect(() => {
-    if (status !== "streaming" || messages.length === 0) {
-      return;
-    }
+    setChatMeta({
+      title: activeConversation?.title ?? "New chat",
+      model: latestModel,
+    });
+  }, [activeConversation?.title, latestModel, setChatMeta]);
+
+  useEffect(() => {
+    if (status !== "streaming" || streamProgress === 0) return;
     const thread = threadRef.current;
     if (thread) {
       thread.scrollTop = thread.scrollHeight;
     }
-  }, [messages, status]);
+  }, [status, streamProgress]);
 
-  async function runStream(message: string, search: boolean, assistantId: string) {
-    abortRef.current?.abort();
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (streamConversationRef.current && streamConversationRef.current !== selectedId) {
+      abortRef.current?.abort();
+      streamConversationRef.current = null;
+    }
+
+    if (selectedId === streamConversationRef.current) {
+      return;
+    }
+
+    setEditingId(null);
+    setEditDraft("");
+    setError(null);
+    setPendingSend(null);
+    setMessageErrors({});
+
+    if (!selectedId) {
+      setMessages([]);
+      setMessageCursor(null);
+      setActiveConversation(null);
+      setLoadingMessages(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoadingMessages(true);
+    Promise.all([
+      getConversation(selectedId, controller.signal),
+      listMessages(selectedId, { limit: 100 }, controller.signal),
+    ])
+      .then(([conversation, page]) => {
+        if (controller.signal.aborted) return;
+        setActiveConversation(conversation);
+        setMessages(page.messages.map(toUiMessage));
+        setMessageCursor(page.nextCursor);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted || isAbortError(cause)) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+          return;
+        }
+        setError(messageFromCause(cause, "Could not load this conversation."));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingMessages(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [selectedId]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: historyRefreshKey reloads history after mutations.
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      listConversations({ q: historyQuery, archived: archivedView, limit: 50 }, controller.signal)
+        .then((page) => {
+          if (controller.signal.aborted) return;
+          setConversations(
+            sortConversations(page.conversations.filter((conversation) => !conversation.incognito)),
+          );
+          setHistoryNextCursor(page.nextCursor);
+        })
+        .catch((cause: unknown) => {
+          if (controller.signal.aborted || isAbortError(cause)) return;
+          if (cause instanceof ApiError && cause.status === 401) {
+            window.location.assign("/sign-in");
+            return;
+          }
+          setHistoryError(messageFromCause(cause, "Could not load conversations."));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) {
+            setHistoryLoading(false);
+          }
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [historyQuery, archivedView, historyRefreshKey]);
+
+  async function loadMoreHistory() {
+    if (!historyNextCursor || historyLoading) return;
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const page = await listConversations({
+        q: historyQuery,
+        archived: archivedView,
+        cursor: historyNextCursor,
+        limit: 50,
+      });
+      const added = page.conversations.filter((conversation) => !conversation.incognito);
+      setConversations((current) => {
+        const known = new Set(current.map((conversation) => conversation.id));
+        return sortConversations([
+          ...current,
+          ...added.filter((conversation) => !known.has(conversation.id)),
+        ]);
+      });
+      setHistoryNextCursor(page.nextCursor);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setHistoryError(messageFromCause(cause, "Could not load more conversations."));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function loadOlderMessages() {
+    if (!selectedId || !messageCursor || loadingMessages) return;
+    setLoadingMessages(true);
+    try {
+      const page = await listMessages(selectedId, { cursor: messageCursor, limit: 100 });
+      setMessages((current) => [...page.messages.map(toUiMessage), ...current]);
+      setMessageCursor(page.nextCursor);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setError(messageFromCause(cause, "Could not load older messages."));
+    } finally {
+      setLoadingMessages(false);
+    }
+  }
+
+  async function reloadMessages(conversationId: string) {
+    try {
+      const [page, conversation] = await Promise.all([
+        listMessages(conversationId, { limit: 100 }),
+        getConversation(conversationId).catch(() => null),
+      ]);
+      if (
+        selectedIdRef.current !== conversationId &&
+        streamConversationRef.current !== conversationId
+      ) {
+        return;
+      }
+      setMessages((current) => {
+        const citations = new Map(current.map((message) => [message.id, message.citations]));
+        return page.messages.map(toUiMessage).map((message) => ({
+          ...message,
+          citations: citations.get(message.id) ?? [],
+        }));
+      });
+      setMessageCursor(page.nextCursor);
+      if (conversation) setActiveConversation(conversation);
+      setHistoryRefreshKey((current) => current + 1);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      if (!isAbortError(cause)) {
+        setError(messageFromCause(cause, "Could not refresh messages."));
+      }
+    }
+  }
+
+  async function runTurn(request: TurnRequest) {
     const controller = new AbortController();
     abortRef.current = controller;
-    lastRequestRef.current = { message, search, assistantId };
+    let assistantId = request.assistantId;
+    let accepted = false;
     setStatus("streaming");
     setStreamingId(assistantId);
     setError(null);
+    setMessageErrors((current) => {
+      const next = { ...current };
+      delete next[request.assistantId];
+      return next;
+    });
+
+    const callbacks: StreamRequestOptions = {
+      signal: controller.signal,
+      idempotencyKey: request.idempotencyKey,
+      onAccepted: (info) => {
+        accepted = true;
+        if (request.userId && info.userMessageId && info.userMessageId !== request.userId) {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === request.userId
+                ? { ...message, id: info.userMessageId ?? message.id }
+                : message,
+            ),
+          );
+        }
+        if (info.assistantMessageId) {
+          const previousId = assistantId;
+          assistantId = info.assistantMessageId;
+          setStreamingId(assistantId);
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === previousId || message.id === assistantId
+                ? {
+                    ...message,
+                    id: assistantId,
+                    model: info.model ?? message.model,
+                    status: "streaming",
+                  }
+                : message,
+            ),
+          );
+        } else if (info.model) {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId
+                ? { ...message, model: info.model ?? message.model }
+                : message,
+            ),
+          );
+        }
+      },
+      onEvent: (event) => {
+        if (event.type === "message.delta") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId
+                ? { ...message, content: message.content + event.delta, status: "streaming" }
+                : message,
+            ),
+          );
+        } else if (event.type === "citation") {
+          setMessages((current) =>
+            current.map((message) => {
+              if (message.id !== assistantId) return message;
+              if (message.citations.some((citation) => citation.id === event.citation.id)) {
+                return message;
+              }
+              return { ...message, citations: [...message.citations, event.citation] };
+            }),
+          );
+        } else if (event.type === "error") {
+          setMessageErrors((current) => ({ ...current, [assistantId]: event.message }));
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId ? { ...message, status: "error" } : message,
+            ),
+          );
+        } else if (event.type === "done") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId
+                ? { ...message, status: message.status === "error" ? "error" : "complete" }
+                : message,
+            ),
+          );
+        }
+      },
+    };
 
     try {
-      await streamDemoChat({
-        message,
-        search,
-        signal: controller.signal,
-        onEvent: (event) => {
-          if (event.type === "message.delta") {
-            setMessages((current) =>
-              current.map((item) =>
-                item.id === assistantId ? { ...item, text: item.text + event.delta } : item,
-              ),
-            );
-          } else if (event.type === "citation") {
-            setMessages((current) =>
-              current.map((item) => {
-                if (item.id !== assistantId) {
-                  return item;
-                }
-                if (item.citations.some((citation) => citation.id === event.citation.id)) {
-                  return item;
-                }
-                return { ...item, citations: [...item.citations, event.citation] };
-              }),
-            );
-          } else if (event.type === "memory.proposed") {
-            setProposal(event.proposal);
-            setProposalEpoch((current) => current + 1);
-          } else if (event.type === "error") {
-            setError(event.message);
-          }
-        },
-      });
-    } catch (cause) {
-      if (!(cause instanceof DOMException && cause.name === "AbortError")) {
-        setError(
-          cause instanceof DemoChatError || cause instanceof Error
-            ? cause.message
-            : "The reply failed. Try again.",
+      if (request.kind === "send") {
+        await sendMessage(request.conversationId, request.content ?? "", callbacks);
+      } else if (request.kind === "retry") {
+        await retryMessage(request.conversationId, request.messageId ?? "", callbacks);
+      } else {
+        await editMessage(
+          request.conversationId,
+          request.messageId ?? "",
+          request.content ?? "",
+          callbacks,
         );
-        setStatus("error");
+      }
+      if (
+        selectedIdRef.current === request.conversationId ||
+        streamConversationRef.current === request.conversationId
+      ) {
+        await reloadMessages(request.conversationId);
+      }
+    } catch (cause) {
+      if (isAbortError(cause)) {
+        if (
+          accepted &&
+          (selectedIdRef.current === request.conversationId ||
+            streamConversationRef.current === request.conversationId)
+        ) {
+          await reloadMessages(request.conversationId);
+        }
+      } else if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      } else {
+        if (accepted) {
+          await reloadMessages(request.conversationId);
+        } else if (request.kind === "send") {
+          setMessages((current) =>
+            current.filter(
+              (message) => message.id !== request.userId && message.id !== assistantId,
+            ),
+          );
+          setInput((current) => (current.length > 0 ? current : (request.content ?? "")));
+          setPendingSend({
+            conversationId: request.conversationId,
+            content: request.content ?? "",
+            idempotencyKey: request.idempotencyKey,
+          });
+        } else {
+          await reloadMessages(request.conversationId);
+        }
+        setError(messageFromCause(cause, "The reply failed. Try again."));
       }
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
         setStreamingId(null);
-        setStatus((current) => (current === "error" ? "error" : "idle"));
+        setStatus("idle");
       }
     }
+  }
+
+  async function submitSend(
+    content: string,
+    existingConversationId?: string,
+    idempotencyKey: string = createIdempotencyKey(),
+  ) {
+    const text = content.trim();
+    if (!text || status === "streaming") return;
+
+    setStatus("streaming");
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+
+    let conversationId = existingConversationId ?? selectedId;
+    let created: Conversation | null = null;
+    if (!conversationId) {
+      try {
+        created = await createConversation({ incognito: false });
+        conversationId = created.id;
+        setActiveConversation(created);
+        setHistoryRefreshKey((current) => current + 1);
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+          return;
+        }
+        setStatus("idle");
+        setInput(text);
+        setError(messageFromCause(cause, "Could not start a conversation."));
+        return;
+      }
+    }
+
+    const sequenceBase = messages.reduce((max, message) => Math.max(max, message.sequence), 0);
+    const stamp = crypto.randomUUID();
+    const userId = `local-user-${stamp}`;
+    const assistantId = `local-assistant-${stamp}`;
+    setMessages((current) => [
+      ...current,
+      {
+        id: userId,
+        conversationId,
+        role: "user",
+        content: text,
+        status: "complete",
+        model: null,
+        sequence: sequenceBase + 1,
+        citations: [],
+      },
+      {
+        id: assistantId,
+        conversationId,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        model: null,
+        sequence: sequenceBase + 2,
+        citations: [],
+      },
+    ]);
+
+    if (created) {
+      streamConversationRef.current = conversationId;
+      selectedIdRef.current = conversationId;
+      setSearchParams({ conversation: conversationId }, { replace: true });
+    }
+
+    await runTurn({
+      kind: "send",
+      conversationId,
+      content: text,
+      idempotencyKey,
+      userId,
+      assistantId,
+    });
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = input.trim();
-    if (text.length === 0 || status === "streaming") {
-      return;
-    }
-    const stamp = Date.now();
-    const userId = `user-${stamp}`;
-    const assistantId = `assistant-${stamp}`;
-    setMessages((current) => [
-      ...current,
-      { id: userId, role: "user", text, citations: [] },
-      { id: assistantId, role: "assistant", text: "", citations: [] },
-    ]);
+    if (!text || status === "streaming" || !online) return;
     setInput("");
-    setProposal(null);
-    void runStream(text, searchEnabled, assistantId);
+    void submitSend(text);
   }
 
-  function handleStop() {
-    abortRef.current?.abort();
-    setStatus("idle");
-    setStreamingId(null);
+  function handleRetryFailedSend() {
+    const pending = pendingSend;
+    if (!pending || status === "streaming" || !online) return;
+    setInput("");
+    void submitSend(pending.content, pending.conversationId, pending.idempotencyKey);
   }
 
-  function handleRetry() {
-    const last = lastRequestRef.current;
-    if (!last) {
+  async function handleStop() {
+    if (status !== "streaming") return;
+    if (!selectedId) {
+      abortRef.current?.abort();
+      setStatus("idle");
       return;
     }
+    try {
+      const result = await stopConversation(selectedId);
+      if (!result.stopped) {
+        abortRef.current?.abort();
+      }
+    } catch {
+      abortRef.current?.abort();
+    }
+  }
+
+  async function handleRegenerate(message: UiMessage) {
+    if (!selectedId || status === "streaming") return;
+    setMessageErrors((current) => {
+      const next = { ...current };
+      delete next[message.id];
+      return next;
+    });
     setMessages((current) =>
       current.map((item) =>
-        item.id === last.assistantId ? { ...item, text: "", citations: [] } : item,
+        item.id === message.id
+          ? { ...item, content: "", status: "streaming", citations: [] }
+          : item,
       ),
     );
-    void runStream(last.message, last.search, last.assistantId);
+    await runTurn({
+      kind: "retry",
+      conversationId: selectedId,
+      messageId: message.id,
+      idempotencyKey: createIdempotencyKey(),
+      assistantId: message.id,
+    });
+  }
+
+  function startEditing(message: UiMessage) {
+    if (status === "streaming") return;
+    setEditingId(message.id);
+    setEditDraft(message.content);
+    setError(null);
+  }
+
+  async function handleEditSubmit(event: FormEvent<HTMLFormElement>, message: UiMessage) {
+    event.preventDefault();
+    const text = editDraft.trim();
+    if (!text || !selectedId || status === "streaming") return;
+    const index = messages.findIndex((item) => item.id === message.id);
+    if (index < 0) return;
+    setEditingId(null);
+    setEditDraft("");
+    setError(null);
+    const stamp = crypto.randomUUID();
+    const assistantId = `local-assistant-${stamp}`;
+    const nextUser: UiMessage = { ...message, content: text };
+    const placeholder: UiMessage = {
+      id: assistantId,
+      conversationId: selectedId,
+      role: "assistant",
+      content: "",
+      status: "streaming",
+      model: null,
+      sequence: message.sequence + 1,
+      citations: [],
+    };
+    setMessages([...messages.slice(0, index), nextUser, placeholder]);
+    await runTurn({
+      kind: "edit",
+      conversationId: selectedId,
+      messageId: message.id,
+      content: text,
+      idempotencyKey: createIdempotencyKey(),
+      assistantId,
+    });
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -147,49 +634,271 @@ export function ChatPage() {
     }
   }
 
+  function handleSelectConversation(id: string) {
+    if (status === "streaming") return;
+    setHistoryOpen(false);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setSearchParams({ conversation: id });
+  }
+
+  function handleNewChat() {
+    if (status === "streaming") return;
+    setHistoryOpen(false);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setInput("");
+    setMessages([]);
+    setMessageCursor(null);
+    setActiveConversation(null);
+    setSearchParams({});
+  }
+
+  async function handleRename(id: string, title: string) {
+    try {
+      const updated = await updateConversation(id, { title });
+      setConversations((current) =>
+        sortConversations(current.map((item) => (item.id === id ? updated : item))),
+      );
+      if (activeConversation?.id === id) setActiveConversation(updated);
+      setHistoryError(null);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setHistoryError(messageFromCause(cause, "Could not rename this conversation."));
+    }
+  }
+
+  async function handleTogglePin(conversation: Conversation) {
+    try {
+      const updated = await updateConversation(conversation.id, {
+        pinned: !conversation.pinnedAt,
+      });
+      setConversations((current) =>
+        sortConversations(current.map((item) => (item.id === updated.id ? updated : item))),
+      );
+      if (activeConversation?.id === updated.id) setActiveConversation(updated);
+      setHistoryError(null);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setHistoryError(messageFromCause(cause, "Could not update this conversation."));
+    }
+  }
+
+  async function handleToggleArchive(conversation: Conversation) {
+    try {
+      const updated = await updateConversation(conversation.id, {
+        archived: !conversation.archivedAt,
+      });
+      if (activeConversation?.id === updated.id) setActiveConversation(updated);
+      setHistoryRefreshKey((current) => current + 1);
+      setHistoryError(null);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setHistoryError(messageFromCause(cause, "Could not update this conversation."));
+    }
+  }
+
+  async function handleDelete(id: string) {
+    try {
+      await deleteConversation(id);
+      setConversations((current) => current.filter((item) => item.id !== id));
+      if (selectedId === id) {
+        setMessages([]);
+        setMessageCursor(null);
+        setActiveConversation(null);
+        setSearchParams({});
+      }
+      setHistoryRefreshKey((current) => current + 1);
+      setHistoryError(null);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setHistoryError(messageFromCause(cause, "Could not delete this conversation."));
+    }
+  }
+
+  function selectSuggestion(text: string) {
+    setInput(text);
+    composerRef.current?.focus();
+  }
+
+  const composerDisabled = status === "streaming" || !online;
+
   return (
     <section className="chat-page" aria-label="Chat">
+      <div className="chat-toolbar">
+        <div className="chat-toolbar__inner">
+          <button type="button" className="toolbar-button" onClick={() => setHistoryOpen(true)}>
+            <HistoryIcon />
+            <span>History</span>
+          </button>
+          <button
+            type="button"
+            className="toolbar-button"
+            onClick={handleNewChat}
+            disabled={status === "streaming"}
+          >
+            <PlusIcon />
+            <span>New chat</span>
+          </button>
+        </div>
+      </div>
+
       <div className="thread-scroll" ref={threadRef}>
         <div className="thread">
-          {incognito ? (
-            <div className="incognito-banner" role="status">
-              <IncognitoIcon />
-              <p>Incognito is on. This preview keeps messages in the tab only.</p>
+          {messageCursor && hasMessages ? (
+            <button
+              type="button"
+              className="button button--quiet load-older"
+              onClick={() => void loadOlderMessages()}
+              disabled={loadingMessages}
+            >
+              {loadingMessages ? "Loading…" : "Load older messages"}
+            </button>
+          ) : null}
+
+          {loadingMessages && !hasMessages ? (
+            <div className="message-skeleton" role="status" aria-label="Loading conversation">
+              <span className="skeleton skeleton--short" />
+              <span className="skeleton skeleton--bubble" />
             </div>
-          ) : null}
-
-          {messages.map((message) =>
-            message.role === "user" ? (
-              <div key={message.id} className="message-row message-row--user">
-                <div className="user-bubble">
-                  <p>{message.text}</p>
+          ) : !hasMessages ? (
+            <div className="chat-empty">
+              <SunlitCarafe className="chat-empty__carafe" />
+              <div className="chat-empty__copy">
+                <h2>Start a conversation</h2>
+                <p>Ask a question or start with one of these prompts.</p>
+              </div>
+              <div className="suggestion-list">
+                {suggestions.map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="suggestion"
+                    onClick={() => selectSuggestion(suggestion)}
+                  >
+                    <span>{suggestion}</span>
+                    <ArrowRightIcon />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            messages.map((message) =>
+              message.role === "user" ? (
+                <div key={message.id} className="message-user-block">
+                  {editingId === message.id ? (
+                    <form
+                      className="edit-message"
+                      onSubmit={(event) => void handleEditSubmit(event, message)}
+                    >
+                      <label className="sr-only" htmlFor={`edit-message-${message.id}`}>
+                        Edit message
+                      </label>
+                      <textarea
+                        id={`edit-message-${message.id}`}
+                        className="edit-message__input"
+                        value={editDraft}
+                        rows={2}
+                        maxLength={20000}
+                        onChange={(event) => setEditDraft(event.target.value)}
+                      />
+                      <div className="edit-message__actions">
+                        <button
+                          type="submit"
+                          className="button button--primary button--compact"
+                          disabled={editDraft.trim().length === 0}
+                        >
+                          Save and send
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--quiet button--compact"
+                          onClick={() => {
+                            setEditingId(null);
+                            setEditDraft("");
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="message-row message-row--user">
+                        <div className="user-bubble">
+                          <p>{message.content}</p>
+                        </div>
+                      </div>
+                      {status !== "streaming" ? (
+                        <div className="message-actions message-actions--user">
+                          <button
+                            type="button"
+                            className="message-action"
+                            onClick={() => startEditing(message)}
+                          >
+                            <EditIcon />
+                            <span>Edit</span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  )}
                 </div>
-              </div>
-            ) : (
-              <div key={message.id} className="message-row message-row--assistant">
-                <AssistantTurn
-                  message={message}
-                  streaming={status === "streaming" && streamingId === message.id}
-                />
-              </div>
-            ),
+              ) : (
+                <div key={message.id} className="message-row message-row--assistant">
+                  <AssistantTurn
+                    message={message}
+                    streaming={status === "streaming" && streamingId === message.id}
+                    errorText={messageErrors[message.id] ?? null}
+                    isLastAssistant={message.id === lastAssistantId}
+                    actionsDisabled={status === "streaming"}
+                    onRegenerate={() => void handleRegenerate(message)}
+                  />
+                </div>
+              ),
+            )
           )}
-
-          {proposal ? (
-            <MemoryProposalCard key={`${proposal.id}-${proposalEpoch}`} proposal={proposal} />
-          ) : null}
 
           {error ? (
             <div className="stream-error" role="alert">
-              <p>{error}</p>
-              <button
-                type="button"
-                className="button button--quiet"
-                onClick={handleRetry}
-                disabled={!lastRequestRef.current}
-              >
-                Try again
-              </button>
+              <div className="stream-error__copy">
+                <AlertIcon />
+                <p>{error}</p>
+              </div>
+              <div className="stream-error__actions">
+                {pendingSend ? (
+                  <button
+                    type="button"
+                    className="button button--primary button--compact"
+                    onClick={handleRetryFailedSend}
+                    disabled={status === "streaming" || !online}
+                  >
+                    Try again
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={() => setError(null)}
+                >
+                  <CloseIcon />
+                  <span>Dismiss</span>
+                </button>
+              </div>
             </div>
           ) : null}
 
@@ -203,42 +912,27 @@ export function ChatPage() {
 
       <div className="composer-wrap">
         <form className="composer" onSubmit={handleSubmit} aria-label="Message composer">
-          <div className="composer__controls">
-            <button
-              type="button"
-              className="chip-toggle"
-              aria-pressed={searchEnabled}
-              onClick={() => setSearchEnabled((current) => !current)}
-            >
-              <SearchIcon />
-              <span>{searchEnabled ? "Search on" : "Search off"}</span>
-            </button>
-            {incognito ? (
-              <span className="composer-chip">
-                <IncognitoIcon />
-                <span>Incognito</span>
-              </span>
-            ) : null}
-          </div>
           <div className="composer__row">
             <label className="sr-only" htmlFor="chat-message">
               Message
             </label>
             <textarea
+              ref={composerRef}
               id="chat-message"
               className="composer__input"
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask about the house"
+              placeholder="Ask anything"
               rows={1}
-              maxLength={2000}
+              maxLength={20000}
+              disabled={!online}
             />
             {status === "streaming" ? (
               <button
                 type="button"
                 className="send-button"
-                onClick={handleStop}
+                onClick={() => void handleStop()}
                 aria-label="Stop reply"
               >
                 <StopIcon />
@@ -247,7 +941,7 @@ export function ChatPage() {
               <button
                 type="submit"
                 className="send-button"
-                disabled={input.trim().length === 0}
+                disabled={input.trim().length === 0 || composerDisabled}
                 aria-label="Send message"
               >
                 <SendIcon />
@@ -256,6 +950,28 @@ export function ChatPage() {
           </div>
         </form>
       </div>
+
+      <ConversationHistory
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        activeId={selectedId}
+        conversations={conversations}
+        loading={historyLoading}
+        error={historyError}
+        query={historyQuery}
+        onQueryChange={setHistoryQuery}
+        archivedView={archivedView}
+        onArchivedViewChange={setArchivedView}
+        hasMore={historyNextCursor !== null}
+        onLoadMore={() => void loadMoreHistory()}
+        busy={status === "streaming"}
+        onSelect={handleSelectConversation}
+        onNewChat={handleNewChat}
+        onRename={handleRename}
+        onTogglePin={(conversation) => void handleTogglePin(conversation)}
+        onToggleArchive={(conversation) => void handleToggleArchive(conversation)}
+        onDelete={(id) => void handleDelete(id)}
+      />
     </section>
   );
 }

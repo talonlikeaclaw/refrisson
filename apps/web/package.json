@@ -12,12 +12,17 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.30",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/work-sans": "^5.3.1",
     "@refrisson/shared": "workspace:*",
+    "better-auth": "1.7.30",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.8"
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^7.18.8",
+    "rehype-highlight": "^7.0.2",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

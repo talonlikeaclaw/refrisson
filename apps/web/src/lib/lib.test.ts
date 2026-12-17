@@ -1,4 +1,13 @@
+import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
+import { formatModelLabel, sortConversations, toUiMessage } from "./chat";
+import { createIdempotencyKey } from "./conversationApi";
+import {
+  citationIndexFromHref,
+  expandCitationNodes,
+  type MarkdownNode,
+  safeMarkdownUrl,
+} from "./markdown";
 import { shouldShowInstallHint } from "./pwa";
 import { parseSseChunk } from "./sse";
 
@@ -44,5 +53,82 @@ describe("shouldShowInstallHint", () => {
         dismissed: false,
       }),
     ).toBe(false);
+  });
+});
+
+describe("chat helpers", () => {
+  it("formats model labels and converts messages", () => {
+    expect(formatModelLabel(null)).toBe("Auto");
+    expect(formatModelLabel("opencode-go/deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
+    const message = toUiMessage({
+      id: "message-1",
+      conversationId: "conversation-1",
+      role: "assistant",
+      content: "Hello",
+      status: "complete",
+      model: "opencode-go/deepseek-v4.1-flash",
+      sequence: 2,
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    expect(message.content).toBe("Hello");
+    expect(message.citations).toEqual([]);
+  });
+
+  it("sorts pinned conversations first and then by update time", () => {
+    const base: Conversation = {
+      id: "conversation-a",
+      title: "A",
+      incognito: false,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    };
+    const conversations: Conversation[] = [
+      base,
+      {
+        ...base,
+        id: "conversation-b",
+        updatedAt: "2026-12-16T11:00:00.000Z",
+      },
+      {
+        ...base,
+        id: "conversation-c",
+        pinnedAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:30:00.000Z",
+      },
+    ];
+    expect(sortConversations(conversations).map((conversation) => conversation.id)).toEqual([
+      "conversation-c",
+      "conversation-b",
+      "conversation-a",
+    ]);
+  });
+
+  it("creates a valid idempotency key", () => {
+    const key = createIdempotencyKey();
+    expect(idempotencyKeySchema.parse(key)).toBe(key);
+  });
+
+  it("handles markdown citations and safe links", () => {
+    expect(citationIndexFromHref("#citation-2")).toBe(2);
+    expect(citationIndexFromHref("https://example.com")).toBeNull();
+    expect(safeMarkdownUrl("https://example.com/a")).toBe("https://example.com/a");
+    expect(safeMarkdownUrl("javascript:alert(1)")).toBe("");
+    expect(safeMarkdownUrl("/relative")).toBe("");
+    const tree: MarkdownNode = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [{ type: "text", value: "Answer [1] and [2]." }],
+        },
+      ],
+    };
+    expandCitationNodes(tree);
+    const paragraph = tree.children?.[0];
+    const links = paragraph?.children?.filter((child) => child.type === "link") ?? [];
+    expect(links.map((link) => link.url)).toEqual(["#citation-1", "#citation-2"]);
   });
 });

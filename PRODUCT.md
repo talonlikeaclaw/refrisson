@@ -114,7 +114,7 @@ Shared spaces, public signup, billing, shell or exec tools, browser automation, 
 
 ## Evidence on Hand
 
-The repository contains the M0 bootstrap scaffold: a Vite React PWA shell, a Hono demo API, shared Zod contracts, unit and Playwright tests, CI, and container files. The chat preview uses synthetic demo data and calls no model. The app icons are provisional placeholders, not brand assets. There is no user research, testimonial, case study, benchmark, or real-device signoff yet. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
+The repository contains a Vite React PWA with passkey onboarding, sign-in, and a live chat screen; a Hono API with SQLite, provider credentials, and conversation routes; shared Zod contracts; unit and Playwright tests; CI; and container files. Chat streams replies through the signed-in account credential and stores conversations in SQLite. The app icons are provisional placeholders, not brand assets. There is no user research, testimonial, case study, benchmark, or real-device signoff yet. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
 
 ## Product Principles
 

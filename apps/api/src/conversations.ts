@@ -13,10 +13,11 @@ import {
   deleteConversationResponseSchema,
   idempotencyKeySchema,
   type MessageStatus,
+  messageEditInputSchema,
   messageSendInputSchema,
   stopConversationResponseSchema,
 } from "@refrisson/shared";
-import { and, desc, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -178,7 +179,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
   function findRequest(
     userId: string,
-    scope: "send" | "retry",
+    scope: "send" | "retry" | "edit",
     key: string,
   ): MessageRequestRow | undefined {
     return options.db
@@ -198,6 +199,12 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (request.userMessageId) c.header("X-User-Message-Id", request.userMessageId);
     if (request.assistantMessageId) {
       c.header("X-Assistant-Message-Id", request.assistantMessageId);
+      const assistant = options.db
+        .select({ model: messages.model })
+        .from(messages)
+        .where(eq(messages.id, request.assistantMessageId))
+        .get();
+      if (assistant?.model) c.header("X-Model", assistant.model);
     }
     c.header("X-Idempotent-Replay", "true");
     return streamSSE(c, async (stream) => {
@@ -299,6 +306,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId: string;
       requestId: string;
       prompt: string;
+      model: string;
     },
   ): Response {
     const key = activeKey(input.userId, input.conversationId);
@@ -318,6 +326,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     activeTurns.set(key, activeTurn);
     c.header("X-User-Message-Id", input.userMessageId);
     c.header("X-Assistant-Message-Id", input.assistantMessageId);
+    c.header("X-Model", input.model);
 
     try {
       return streamSSE(c, async (stream) => {
@@ -738,6 +747,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId,
       requestId,
       prompt: content,
+      model,
     });
   });
 
@@ -862,6 +872,159 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId: messageId,
       requestId,
       prompt: previousUser.content,
+      model,
+    });
+  });
+
+  app.post("/api/conversations/:id/messages/:messageId/edit", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const parsedId = conversationIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
+    const conversationId = parsedId.data;
+    const owned = findOwnedConversation(c, userId, conversationId);
+    if ("error" in owned) return owned.error;
+
+    const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
+    if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
+    const messageId = parsedMessageId.data;
+
+    const idempotency = parseIdempotencyKey(c);
+    if ("error" in idempotency) return idempotency.error;
+    const body = await readJson(c);
+    if ("error" in body) return body.error;
+    const parsed = messageEditInputSchema.safeParse(body.value);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+    const content = parsed.data.content;
+    const hash = requestHash(["edit", conversationId, messageId, content]);
+
+    const preExisting = findRequest(userId, "edit", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
+    if (preResponse) return preResponse;
+
+    const key = activeKey(userId, conversationId);
+    if (activeTurns.has(key)) return activeConflict(c);
+
+    const target = options.db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, messageId),
+          eq(messages.conversationId, conversationId),
+          eq(messages.userId, userId),
+        ),
+      )
+      .get();
+    if (!target) return c.json({ error: "Message not found" }, 404);
+    if (target.role !== "user") {
+      return c.json({ error: "Only user messages can be edited" }, 400);
+    }
+
+    let session: AssistantSession;
+    try {
+      session = await createAssistantSession({
+        db: options.db,
+        credentialConfig: options.credentialConfig,
+        vaultRoot: options.vaultRoot,
+        userId,
+      });
+    } catch (error) {
+      return sessionErrorResponse(c, error);
+    }
+
+    const postExisting = findRequest(userId, "edit", idempotency.key);
+    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash);
+    if (postResponse) {
+      await disposeSession(session);
+      return postResponse;
+    }
+    if (activeTurns.has(key)) {
+      await disposeSession(session);
+      return activeConflict(c);
+    }
+
+    const timestamp = now();
+    const model = `${session.provider}/${session.model}`;
+    const assistantMessageId = randomUUID();
+    const requestId = randomUUID();
+    const oldTitle = owned.row.title;
+    const oldDerivedTitle = deriveTitle(target.content);
+
+    options.db.transaction((tx) => {
+      tx.delete(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            eq(messages.userId, userId),
+            gt(messages.sequence, target.sequence),
+          ),
+        )
+        .run();
+      tx.update(messages)
+        .set({ content, updatedAt: timestamp })
+        .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
+        .run();
+      tx.insert(messages)
+        .values({
+          id: assistantMessageId,
+          conversationId,
+          userId,
+          role: "assistant",
+          content: "",
+          status: "streaming",
+          model,
+          sequence: target.sequence + 1,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+      tx.insert(messageRequests)
+        .values({
+          id: requestId,
+          userId,
+          conversationId,
+          scope: "edit",
+          idempotencyKey: idempotency.key,
+          requestHash: hash,
+          userMessageId: messageId,
+          assistantMessageId,
+          status: "streaming",
+          errorMessage: null,
+          responseContent: "",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })
+        .run();
+      const nextTitle =
+        target.sequence === 1 && (oldTitle === null || oldTitle === oldDerivedTitle)
+          ? deriveTitle(content)
+          : oldTitle;
+      tx.update(conversations)
+        .set({ title: nextTitle, updatedAt: timestamp })
+        .where(eq(conversations.id, conversationId))
+        .run();
+    });
+
+    return streamTurn(c, {
+      session,
+      userId,
+      conversationId,
+      userMessageId: messageId,
+      assistantMessageId,
+      requestId,
+      prompt: content,
+      model,
     });
   });
 

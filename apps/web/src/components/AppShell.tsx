@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { formatModelLabel } from "../lib/chat";
 import { useOnlineStatus } from "../lib/online";
 import { isStandaloneDisplay } from "../lib/pwa";
 import {
   BackIcon,
   ChatIcon,
-  IncognitoIcon,
   LockIcon,
   MemoryIcon,
   NotesIcon,
@@ -13,9 +13,15 @@ import {
   SettingsIcon,
   ShareIcon,
 } from "./Icons";
+import { SunlitCarafe } from "./SunlitCarafe";
+
+export interface ChatMeta {
+  title: string;
+  model: string | null;
+}
 
 export interface ShellContext {
-  incognito: boolean;
+  setChatMeta: (meta: ChatMeta) => void;
 }
 
 const navItems = [
@@ -25,7 +31,7 @@ const navItems = [
   { to: "/settings", label: "Settings", Icon: SettingsIcon, end: false },
 ] as const;
 
-function pageTitle(pathname: string): string {
+function pageTitle(pathname: string, chatMeta: ChatMeta): string {
   switch (pathname) {
     case "/memory":
       return "Memory";
@@ -34,7 +40,7 @@ function pageTitle(pathname: string): string {
     case "/settings":
       return "Settings";
     default:
-      return "Kitchen & garden";
+      return chatMeta.title.trim() || "New chat";
   }
 }
 
@@ -43,9 +49,8 @@ export function AppShell() {
   const navigate = useNavigate();
   const online = useOnlineStatus();
   const standalone = isStandaloneDisplay();
-  const [incognito, setIncognito] = useState(false);
+  const [chatMeta, setChatMeta] = useState<ChatMeta>({ title: "New chat", model: null });
   const [shareStatus, setShareStatus] = useState("");
-  const isChat = location.pathname === "/";
 
   async function handleShare() {
     if (navigator.share) {
@@ -118,29 +123,14 @@ export function AppShell() {
             ) : null}
           </div>
           <div className="topbar__title-row">
-            <h1 className="page-title">{pageTitle(location.pathname)}</h1>
+            <h1 className="page-title">{pageTitle(location.pathname, chatMeta)}</h1>
             <div className="topbar__meta">
-              {isChat ? (
-                <button
-                  type="button"
-                  className="incognito-toggle"
-                  aria-pressed={incognito}
-                  onClick={() => setIncognito((current) => !current)}
-                >
-                  <IncognitoIcon />
-                  <span>Incognito</span>
-                </button>
-              ) : (
-                <span className="privacy-badge">
-                  <LockIcon />
-                  <span>Private</span>
-                </span>
-              )}
-              <span
-                className="model-chip"
-                title="Model selection arrives with provider credentials"
-              >
-                Auto
+              <span className="privacy-badge">
+                <LockIcon />
+                <span>Private</span>
+              </span>
+              <span className="model-chip" title={chatMeta.model ?? "Default model"}>
+                {formatModelLabel(chatMeta.model)}
               </span>
             </div>
           </div>
@@ -162,9 +152,12 @@ export function AppShell() {
                 </NavLink>
               ))}
             </nav>
+            <div className="side-rail__art" aria-hidden="true">
+              <SunlitCarafe />
+            </div>
           </aside>
           <main className="main" id="main">
-            <Outlet context={{ incognito } satisfies ShellContext} />
+            <Outlet context={{ setChatMeta } satisfies ShellContext} />
           </main>
         </div>
 

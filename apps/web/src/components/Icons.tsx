@@ -161,3 +161,124 @@ export function ExternalLinkIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+export function HistoryIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M5 7.5h14M5 12h14M5 16.5h9" />
+    </svg>
+  );
+}
+
+export function PlusIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+export function CopyIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <rect x="8.5" y="8.5" width="10" height="10" rx="2" />
+      <path d="M15.5 8.5V7A1.5 1.5 0 0 0 14 5.5H7A1.5 1.5 0 0 0 5.5 7v7A1.5 1.5 0 0 0 7 15.5h1.5" />
+    </svg>
+  );
+}
+
+export function MoreIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="6" cy="12" r="1" fill="currentColor" />
+      <circle cx="12" cy="12" r="1" fill="currentColor" />
+      <circle cx="18" cy="12" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+
+export function PinIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M9 4.5h6l-1 5 3 2.5v1.5H7V12l3-2.5-1-5ZM12 13.5V20" />
+    </svg>
+  );
+}
+
+export function ArchiveIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <rect x="4.5" y="5.5" width="15" height="4" rx="1" />
+      <path d="M6 9.5v8a1.5 1.5 0 0 0 1.5 1.5h9A1.5 1.5 0 0 0 18 17.5v-8M10 13h4" />
+    </svg>
+  );
+}
+
+export function TrashIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M5.5 8h13M9 8V5.5h6V8M7 8l.7 10.5h8.6L17 8M10 11.5v4M14 11.5v4" />
+    </svg>
+  );
+}
+
+export function ArrowRightIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </svg>
+  );
+}
+
+export function KeyIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="8" cy="12" r="3.5" />
+      <path d="M11.5 12h8M16.5 12v3M19.5 12v2" />
+    </svg>
+  );
+}
+
+export function AccountIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5.5 19.5c.8-3.2 3.3-5 6.5-5s5.7 1.8 6.5 5" />
+    </svg>
+  );
+}
+
+export function ContrastIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M12 4.5a7.5 7.5 0 0 1 0 15V4.5Z" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function InstallIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M12 4.5v10M8 10.5l4 4 4-4M6 18.5h12" />
+    </svg>
+  );
+}
+
+export function InfoIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 11v5M12 8h.01" />
+    </svg>
+  );
+}
+
+export function AlertIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v5M12 16h.01" />
+    </svg>
+  );
+}

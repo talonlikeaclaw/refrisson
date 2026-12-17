@@ -1,21 +1,22 @@
 import { Link } from "react-router-dom";
+import { NotesIcon } from "../components/Icons";
 
 export function NotesPage() {
   return (
     <div className="page-scroll">
-      <div className="page-column">
-        <p className="page-intro">Markdown notes the assistant can search and cite.</p>
-
-        <section className="panel" aria-labelledby="notes-preview-title">
-          <span className="panel-label">Notes preview</span>
-          <h2 id="notes-preview-title">Notes connect after the chat slice</h2>
+      <div className="page-column page-column--narrow">
+        <section className="panel empty-feature" aria-labelledby="notes-preview-title">
+          <span className="empty-feature__icon" aria-hidden="true">
+            <NotesIcon />
+          </span>
+          <h2 id="notes-preview-title">Notes are not available yet</h2>
           <p>
-            The editor, tags, URL capture, and &ldquo;Save to notes&rdquo; actions land with the M2
-            slice. The app shell, routes, and offline cache are ready for them now.
+            This screen will hold Markdown notes you can search and cite in chat. Chat and account
+            settings work now.
           </p>
-          <div>
+          <div className="empty-feature__action">
             <Link className="button button--primary" to="/">
-              Open the demo chat
+              Open chat
             </Link>
           </div>
         </section>

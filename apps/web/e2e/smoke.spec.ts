@@ -1,26 +1,228 @@
 import { expect, test } from "@playwright/test";
+import {
+  addMockConversation,
+  createMockApiState,
+  installMockApi,
+  type MockMessage,
+} from "./mockApi";
 
-test("chat preview streams a demo reply and exposes sources", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByRole("heading", { name: "Kitchen & garden" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Sources" })).toBeVisible();
+test.describe("chat UI", () => {
+  test.use({ serviceWorkers: "block" });
 
-  const composer = page.getByRole("textbox", { name: "Message", exact: true });
-  await composer.fill("Will it rain on Saturday?");
-  await page.getByRole("button", { name: "Send message" }).click();
+  test("gates signed-out users and exposes sign-in and onboarding", async ({ page }) => {
+    const state = createMockApiState({ signedIn: false });
+    await installMockApi(page, state);
 
-  await expect(page.getByText(/Demo reply for/)).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
-});
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
 
-test("settings switch appearance and client routes survive reload", async ({ page }) => {
-  await page.goto("/settings");
-  await page.getByRole("radio", { name: "Dark" }).check();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await page.getByRole("button", { name: "Use a recovery code" }).click();
+    await expect(page.getByRole("button", { name: "Sign in with recovery code" })).toBeVisible();
 
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await page.goto("/onboarding?invite=test-invite-token");
+    await expect(page.getByRole("heading", { name: "Set up your account" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create a passkey" })).toBeVisible();
+  });
+
+  test("streams Markdown, copies code, edits, and regenerates a reply", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "Plan:\n\n```ts\nconst answer = 42;\n```\n\nDone.",
+      editReplyText: "Edited **reply**",
+      retryReplyText: "Regenerated **reply**",
+    });
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as unknown as { __copied?: string }).__copied = text;
+          },
+        },
+      });
+    });
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Plan my day");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    await expect(page.getByText("const answer = 42;")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("heading", { name: "Plan my day" })).toBeVisible();
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
+    await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Copy code" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(
+      await page.evaluate(() => (window as unknown as { __copied?: string }).__copied),
+    ).toContain("const answer = 42;");
+
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const editBox = page.getByRole("textbox", { name: "Edit message" });
+    await editBox.fill("Plan my week");
+    await page.getByRole("button", { name: "Save and send" }).click();
+    await expect(page.getByText("Edited reply")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("const answer = 42;")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Regenerate" }).click();
+    await expect(page.getByText("Regenerated reply")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Edited reply")).toHaveCount(0);
+  });
+
+  test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "Check the fence [1] and the forecast [2] before you paint.",
+      citations: [
+        {
+          id: "citation-memory-1",
+          index: 1,
+          kind: "memory",
+          title: "Fence paint — sage green",
+          meta: "Reviewed 12 Nov",
+          quote: "Sage green exterior paint on the back fence.",
+        },
+        {
+          id: "citation-web-2",
+          index: 2,
+          kind: "web",
+          title: "Met Office — Saturday forecast",
+          meta: "weather.example",
+          snippet: "Dry until late afternoon with light cloud.",
+          url: "https://weather.example/forecast",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Can I paint the fence?");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const shelf = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelf).toBeVisible();
+    await expect(shelf.locator(".ribbon")).toHaveCount(2);
+    const webRow = shelf.locator(".source-row--web");
+    const memoryRow = shelf.locator(".source-row--memory");
+    await expect(webRow).toHaveClass(/is-active/);
+    await expect(webRow.getByText("Dry until late afternoon with light cloud.")).toBeVisible();
+
+    const memoryBead = page.getByRole("button", { name: /Open source 1:/ });
+    await memoryBead.click();
+    await expect(memoryRow).toHaveClass(/is-active/);
+    await expect(webRow).not.toHaveClass(/is-active/);
+    await expect(memoryBead).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".ribbon--memory.is-active")).toHaveCount(1);
+  });
+
+  test("stops an active reply and shows the stopped state", async ({ page }) => {
+    const state = createMockApiState({ gateNextSend: true });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Slow question");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    await expect(page.locator(".user-bubble").getByText("Slow question")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await page.getByRole("button", { name: "Stop reply" }).click();
+
+    await expect(page.getByText("Partial answer")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Stopped")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+  });
+
+  test("manages conversation history with search, rename, pin, archive, restore, and delete", async ({
+    page,
+  }) => {
+    const state = createMockApiState();
+    const kitchen = addMockConversation(state, "Kitchen plans", [
+      {
+        id: "message-k-1",
+        conversationId: "conversation-1",
+        role: "user",
+        content: "Kitchen question",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        createdAt: "2026-12-16T10:00:00.000Z",
+        updatedAt: "2026-12-16T10:00:00.000Z",
+      },
+      {
+        id: "message-k-2",
+        conversationId: "conversation-1",
+        role: "assistant",
+        content: "Kitchen answer",
+        status: "complete",
+        model: "opencode-go/deepseek-v4.1-flash",
+        sequence: 2,
+        createdAt: "2026-12-16T10:00:00.000Z",
+        updatedAt: "2026-12-16T10:00:00.000Z",
+      } satisfies MockMessage,
+    ]);
+    addMockConversation(state, "Garden notes");
+    await installMockApi(page, state);
+
+    await page.goto(`/?conversation=${kitchen.id}`);
+    await expect(page.getByRole("heading", { name: "Kitchen plans" })).toBeVisible();
+    await expect(page.getByText("Kitchen answer")).toBeVisible();
+
+    await page.getByRole("button", { name: "History" }).click();
+    const dialog = page.getByRole("dialog", { name: "Conversation history" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Kitchen plans")).toBeVisible();
+    await expect(dialog.getByText("Garden notes")).toBeVisible();
+
+    await dialog.getByRole("searchbox", { name: "Search conversations" }).fill("garden");
+    await expect(dialog.getByText("Garden notes")).toBeVisible();
+    await expect(dialog.getByText("Kitchen plans")).toHaveCount(0);
+    await dialog.getByRole("searchbox", { name: "Search conversations" }).fill("");
+    await expect(dialog.getByText("Kitchen plans")).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Actions for Garden notes" }).click();
+    await dialog.getByRole("button", { name: "Rename" }).click();
+    await dialog.getByRole("textbox", { name: "Conversation title" }).fill("Garden plan");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByText("Garden plan")).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Pin", exact: true }).click();
+    await expect(dialog.getByText(/Pinned/)).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+
+    await dialog.getByRole("button", { name: "Archived", exact: true }).click();
+    await expect(dialog.getByText("Garden plan")).toBeVisible();
+    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+
+    await dialog.getByRole("button", { name: "Active", exact: true }).click();
+    await expect(dialog.getByText("Garden plan")).toBeVisible();
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+  });
+
+  test("signs out from settings and clears local data", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/settings");
+    await expect(page.getByText("person@example.test")).toBeVisible();
+    await page.evaluate(() => window.localStorage.setItem("refrisson.test", "1"));
+    await page.getByRole("button", { name: "Sign out" }).click();
+
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(await page.evaluate(() => window.localStorage.getItem("refrisson.test"))).toBeNull();
+  });
 });
 
 test("app shell loads offline after the service worker is ready", async ({ page, context }) => {
@@ -30,7 +232,7 @@ test("app shell loads offline after the service worker is ready", async ({ page,
   });
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByText("Refrisson")).toBeVisible();
+  await expect(page.getByText("Refrisson").first()).toBeVisible();
   await expect(page.getByText("You are offline")).toBeVisible();
   await context.setOffline(false);
 });

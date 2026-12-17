@@ -9,7 +9,7 @@ function printUsage(): void {
     [
       "Usage: pnpm --filter @refrisson/api invite:create -- --email <address> [--name <name>] [--expires-days <days>]",
       "",
-      "Set APP_ORIGIN, BETTER_AUTH_SECRET, and DATA_DIR before you run this command.",
+      "Run this command in the same checkout or worktree as the app. Use the same DATA_DIR, APP_ORIGIN, and BETTER_AUTH_SECRET as the app.",
     ].join("\n"),
   );
 }
@@ -52,6 +52,7 @@ async function main(): Promise<void> {
     const inviteUrl = `${authConfig.baseURL}/onboarding?invite=${encodeURIComponent(invite.token)}`;
     console.log(`Invite created for ${values.email.trim().toLowerCase()}`);
     console.log(`Expires: ${invite.expiresAt.toISOString()}`);
+    console.log(`Database: ${data.databasePath}`);
     console.log(`Invite URL: ${inviteUrl}`);
   } finally {
     database.close();

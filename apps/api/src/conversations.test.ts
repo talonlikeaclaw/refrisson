@@ -143,6 +143,26 @@ function sendMessage(
   });
 }
 
+function editMessage(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  conversationId: string,
+  messageId: string,
+  content: string,
+  idempotencyKey: string = randomUUID(),
+): Promise<Response> {
+  return requestAs(
+    fixture.harness.app,
+    account,
+    `/api/conversations/${conversationId}/messages/${messageId}/edit`,
+    {
+      method: "POST",
+      headers: { "idempotency-key": idempotencyKey },
+      body: { content },
+    },
+  );
+}
+
 async function listMessages(
   fixture: TwoAccountFixture,
   account: TestAccount,
@@ -294,6 +314,7 @@ describe("conversation API", () => {
     const assistantMessageId = response.headers.get("x-assistant-message-id");
     expect(userMessageId).toBeTruthy();
     expect(assistantMessageId).toBeTruthy();
+    expect(response.headers.get("x-model")).toBe(`${provider}/${model}`);
 
     const events = parseSseEvents(await response.text());
     for (const event of events) {
@@ -333,6 +354,7 @@ describe("conversation API", () => {
     expect(replay.status).toBe(200);
     expect(replay.headers.get("x-idempotent-replay")).toBe("true");
     expect(replay.headers.get("x-assistant-message-id")).toBe(assistantMessageId);
+    expect(replay.headers.get("x-model")).toBe(`${provider}/${model}`);
     const replayEvents = parseSseEvents(await replay.text());
     expect(eventText(replayEvents)).toBe("Hello world");
     expect(replayEvents.at(-1)?.type).toBe("done");
@@ -417,6 +439,19 @@ describe("conversation API", () => {
     );
     expect(otherRequest.status).toBe(409);
     expect(await otherRequest.json()).toMatchObject({ code: "CONVERSATION_BUSY" });
+
+    const userMessageId = response.headers.get("x-user-message-id");
+    expect(userMessageId).toBeTruthy();
+    const busyEdit = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      userMessageId ?? "",
+      "Edited while busy",
+      "busy-key-0003",
+    );
+    expect(busyEdit.status).toBe(409);
+    expect(await busyEdit.json()).toMatchObject({ code: "CONVERSATION_BUSY" });
 
     release.resolve();
     const events = parseSseEvents(await response.text());
@@ -560,6 +595,7 @@ describe("conversation API", () => {
     );
     expect(retry.status).toBe(200);
     expect(retry.headers.get("x-assistant-message-id")).toBe(assistant?.id);
+    expect(retry.headers.get("x-model")).toBe(`${provider}/${model}`);
     const retryEvents = parseSseEvents(await retry.text());
     expect(eventText(retryEvents)).toBe("Second");
     expect(retryEvents.at(-1)?.type).toBe("done");
@@ -595,6 +631,183 @@ describe("conversation API", () => {
     expect(invalidRetry.status).toBe(400);
   });
 
+  it("edits a user message, removes later turns, and replays the edit", async () => {
+    let call = 0;
+    const { fixture, mock } = await createFixture((_request, response) => {
+      call += 1;
+      streamText(response, [
+        call === 1 ? "First answer" : call === 2 ? "Second answer" : "Edited answer",
+      ]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const firstSend = await sendMessage(fixture, fixture.owner, conversation.id, "First question");
+    expect(firstSend.status).toBe(200);
+    await firstSend.text();
+    const secondSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Second question",
+    );
+    expect(secondSend.status).toBe(200);
+    await secondSend.text();
+
+    const initial = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(initial.messages).toHaveLength(4);
+    const target = initial.messages[0];
+    expect(target?.role).toBe("user");
+    if (!target) throw new Error("Missing user message");
+
+    const editKey = "edit-key-0001";
+    const edited = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      target.id,
+      "First question revised",
+      editKey,
+    );
+    expect(edited.status).toBe(200);
+    expect(edited.headers.get("x-user-message-id")).toBe(target.id);
+    const newAssistantId = edited.headers.get("x-assistant-message-id");
+    expect(newAssistantId).toBeTruthy();
+    expect(newAssistantId).not.toBe(initial.messages[1]?.id);
+    expect(edited.headers.get("x-model")).toBe(`${provider}/${model}`);
+    const editedEvents = parseSseEvents(await edited.text());
+    expect(eventText(editedEvents)).toBe("Edited answer");
+    expect(editedEvents.at(-1)?.type).toBe("done");
+    expect(mock.requests).toHaveLength(3);
+
+    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(persisted.messages).toHaveLength(2);
+    expect(persisted.messages[0]).toMatchObject({
+      id: target.id,
+      role: "user",
+      content: "First question revised",
+      sequence: 1,
+    });
+    expect(persisted.messages[1]).toMatchObject({
+      id: newAssistantId,
+      role: "assistant",
+      content: "Edited answer",
+      status: "complete",
+      model: `${provider}/${model}`,
+      sequence: 2,
+    });
+
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(conversationSchema.parse(await conversationResponse.json()).title).toBe(
+      "First question revised",
+    );
+
+    const replay = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      target.id,
+      "First question revised",
+      editKey,
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    expect(replay.headers.get("x-assistant-message-id")).toBe(newAssistantId);
+    expect(replay.headers.get("x-model")).toBe(`${provider}/${model}`);
+    expect(eventText(parseSseEvents(await replay.text()))).toBe("Edited answer");
+    expect(mock.requests).toHaveLength(3);
+
+    const conflict = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      target.id,
+      "Different content",
+      editKey,
+    );
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+    const assistantTarget = persisted.messages[1];
+    if (!assistantTarget) throw new Error("Missing assistant message");
+    const invalidTarget = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      assistantTarget.id,
+      "Not allowed",
+    );
+    expect(invalidTarget.status).toBe(400);
+
+    const invalidBody = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages/${target.id}/edit`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": "edit-key-0002" },
+        body: { content: "   " },
+      },
+    );
+    expect(invalidBody.status).toBe(400);
+
+    const invalidJson = await apiRequest(
+      fixture.harness.app,
+      `/api/conversations/${conversation.id}/messages/${target.id}/edit`,
+      {
+        account: fixture.owner,
+        method: "POST",
+        headers: { "idempotency-key": "edit-key-0003" },
+        rawBody: "{",
+      },
+    );
+    expect(invalidJson.status).toBe(400);
+
+    const missingKey = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages/${target.id}/edit`,
+      { method: "POST", body: { content: "No key" } },
+    );
+    expect(missingKey.status).toBe(400);
+
+    const credentialsResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/providers/credentials",
+    );
+    const credentials = (await credentialsResponse.json()) as {
+      credentials: Array<{ id: string }>;
+    };
+    const credentialId = credentials.credentials[0]?.id;
+    expect(credentialId).toBeTruthy();
+    const deletedCredential = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/providers/credentials/${credentialId}`,
+      { method: "DELETE" },
+    );
+    expect(deletedCredential.status).toBe(200);
+
+    const noCredential = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      target.id,
+      "No credential edit",
+      "edit-key-0004",
+    );
+    expect(noCredential.status).toBe(400);
+    expect(await noCredential.json()).toMatchObject({ code: "CREDENTIAL_REQUIRED" });
+    const afterNoCredential = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(afterNoCredential.messages).toHaveLength(2);
+    expect(afterNoCredential.messages[0]?.content).toBe("First question revised");
+    expect(mock.requests).toHaveLength(3);
+  });
+
   it("isolates account resources, enforces session/origin checks, and cascades deletes", async () => {
     const { fixture } = await createFixture((_request, response) => {
       streamText(response, ["Hello"]);
@@ -604,8 +817,11 @@ describe("conversation API", () => {
     const sent = await sendMessage(fixture, fixture.owner, conversation.id, "Owner message");
     expect(sent.status).toBe(200);
     await sent.text();
-    const assistantId = (await listMessages(fixture, fixture.owner, conversation.id)).messages[1]
-      ?.id;
+    const messagesAfterSend = (await listMessages(fixture, fixture.owner, conversation.id))
+      .messages;
+    const userId = messagesAfterSend[0]?.id;
+    const assistantId = messagesAfterSend[1]?.id;
+    expect(userId).toBeTruthy();
     expect(assistantId).toBeTruthy();
 
     const otherList = await requestAs(fixture.harness.app, fixture.other, "/api/conversations");
@@ -621,6 +837,11 @@ describe("conversation API", () => {
       [`/api/conversations/${conversation.id}/messages`, "GET"],
       [`/api/conversations/${conversation.id}/messages`, "POST", { content: "Stolen" }],
       [`/api/conversations/${conversation.id}/messages/${assistantId}/retry`, "POST"],
+      [
+        `/api/conversations/${conversation.id}/messages/${userId}/edit`,
+        "POST",
+        { content: "Stolen" },
+      ],
       [`/api/conversations/${conversation.id}/stop`, "POST"],
     ];
     for (const [pathname, method, body] of otherRequests) {

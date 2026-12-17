@@ -13,6 +13,7 @@ body,
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  background: var(--color-shell);
 }
 
 body {
@@ -51,12 +52,17 @@ a {
 :focus-visible {
   outline: 2px solid var(--color-ink);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px var(--color-aqua);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 58%, transparent);
+}
+
+input,
+textarea {
+  caret-color: var(--color-link);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--color-ink) 35%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--color-ink) 28%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -65,7 +71,7 @@ a {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-ink) 30%, transparent);
+  background: color-mix(in srgb, var(--color-ink) 24%, transparent);
   border-radius: 999px;
   border: 2px solid transparent;
   background-clip: padding-box;
@@ -73,11 +79,6 @@ a {
 
 *::-webkit-scrollbar-track {
   background: transparent;
-}
-
-input,
-textarea {
-  caret-color: var(--color-shell);
 }
 
 .sr-only {
