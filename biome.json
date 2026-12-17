@@ -9,6 +9,8 @@
       "!**/test-results",
       "!**/pnpm-lock.yaml",
       "!.impeccable",
+      "!**/.impeccable",
+      "!DESIGN.md",
       "!.git"
     ]
   },
