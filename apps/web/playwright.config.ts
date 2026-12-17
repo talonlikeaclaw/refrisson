@@ -19,6 +19,10 @@ export default defineConfig({
   webServer: [
     {
       command: "pnpm --dir ../.. --filter @refrisson/api dev",
+      env: {
+        CREDENTIAL_MASTER_KEY:
+          process.env.CREDENTIAL_MASTER_KEY ?? Buffer.alloc(32).toString("base64"),
+      },
       url: "http://127.0.0.1:3000/api/health",
       reuseExistingServer: !process.env.CI,
       timeout: 60_000,

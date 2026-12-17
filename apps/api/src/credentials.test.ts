@@ -1,0 +1,384 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import path from "node:path";
+import {
+  providerCredentialDeleteResponseSchema,
+  providerCredentialListResponseSchema,
+  providerCredentialMetadataSchema,
+  providerCredentialTestResponseSchema,
+} from "@refrisson/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { loadCredentialConfig } from "./config.js";
+import { credentialAad, decryptCredential } from "./credential-crypto.js";
+import { auditEvents, providerKeys } from "./db/schema.js";
+import {
+  apiRequest,
+  cleanupHarnesses,
+  createTwoAccountFixture,
+  expectCrossAccountForbidden,
+  type TwoAccountFixture,
+} from "./test/support.js";
+
+const provider = "test-provider";
+const secret = "provider-secret-key-1234";
+
+interface MockProvider {
+  baseUrl: string;
+  requests: Array<{ url?: string; authorization?: string }>;
+  setStatus(status: number): void;
+  close(): Promise<void>;
+}
+
+const servers: MockProvider[] = [];
+
+async function startMockProvider(expectedApiKey: string): Promise<MockProvider> {
+  let status = 200;
+  const requests: MockProvider["requests"] = [];
+  const server = createServer((request, response) => {
+    requests.push({ url: request.url, authorization: request.headers.authorization });
+    if (request.url !== "/models") {
+      response.statusCode = 404;
+    } else if (request.headers.authorization !== `Bearer ${expectedApiKey}`) {
+      response.statusCode = 401;
+    } else {
+      response.statusCode = status;
+    }
+    response.end("{}");
+  });
+
+  const listening = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await listening;
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Mock provider did not bind a TCP port");
+  }
+
+  const mock: MockProvider = {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    requests,
+    setStatus(value) {
+      status = value;
+    },
+    close: async () => {
+      const closed = once(server, "close");
+      server.close();
+      await closed;
+    },
+  };
+  servers.push(mock);
+  return mock;
+}
+
+async function createFixtureWithProvider(
+  expectedKey = secret,
+): Promise<{ fixture: TwoAccountFixture; providerMock: MockProvider }> {
+  const providerMock = await startMockProvider(expectedKey);
+  const fixture = await createTwoAccountFixture({
+    credentialConfig: { providerBaseUrls: { [provider]: providerMock.baseUrl } },
+  });
+  return { fixture, providerMock };
+}
+
+async function addCredential(
+  fixture: TwoAccountFixture,
+  apiKey = secret,
+  account = fixture.owner,
+  expectedStatus = 201,
+): Promise<ReturnType<typeof providerCredentialMetadataSchema.parse>> {
+  const response = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+    account,
+    method: "POST",
+    body: { provider, apiKey },
+  });
+  expect(response.status).toBe(expectedStatus);
+  return providerCredentialMetadataSchema.parse(await response.json());
+}
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.close()));
+  await cleanupHarnesses();
+});
+
+describe("credential configuration", () => {
+  const masterKey = randomBytes(32).toString("base64");
+
+  it("requires a base64 32-byte master key and parses optional provider URLs", () => {
+    expect(() => loadCredentialConfig({})).toThrow("CREDENTIAL_MASTER_KEY is required");
+    expect(() => loadCredentialConfig({ CREDENTIAL_MASTER_KEY: "not-a-valid-key" })).toThrow(
+      "CREDENTIAL_MASTER_KEY must be a base64-encoded 32-byte key",
+    );
+    expect(() =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        CREDENTIAL_KEY_VERSION: "0",
+      }),
+    ).toThrow("CREDENTIAL_KEY_VERSION must be a positive integer");
+    expect(() =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        PROVIDER_BASE_URLS: "{",
+      }),
+    ).toThrow("PROVIDER_BASE_URLS must be a JSON object");
+    expect(() =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        PROVIDER_BASE_URLS: JSON.stringify({ [provider]: "ftp://example.test" }),
+      }),
+    ).toThrow("must use http or https");
+
+    const config = loadCredentialConfig({
+      CREDENTIAL_MASTER_KEY: masterKey,
+      CREDENTIAL_KEY_VERSION: "2",
+      PROVIDER_BASE_URLS: JSON.stringify({ "opencode-go": "https://api.example.test/v1/" }),
+    });
+    expect(config.masterKey.length).toBe(32);
+    expect(config.keyVersion).toBe(2);
+    expect(config.providerBaseUrls).toEqual({ "opencode-go": "https://api.example.test/v1" });
+  });
+});
+
+describe("provider credentials API", () => {
+  it("adds, lists, replaces, and deletes a credential with safe metadata", async () => {
+    const { fixture } = await createFixtureWithProvider();
+
+    const addResponse = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+      method: "POST",
+      body: { provider, apiKey: secret },
+    });
+    expect(addResponse.status).toBe(201);
+    const addText = await addResponse.text();
+    expect(addText).not.toContain(secret);
+    const added = providerCredentialMetadataSchema.parse(JSON.parse(addText));
+    expect(added).toMatchObject({
+      provider,
+      lastFour: secret.slice(-4),
+      algorithm: "aes-256-gcm",
+      keyVersion: 1,
+      lastUsedAt: null,
+    });
+
+    const rows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    if (!row) throw new Error("Expected a stored credential row");
+    expect(row.userId).toBe(fixture.owner.id);
+    expect(row.ciphertext).not.toContain(secret);
+    expect(row.nonce).not.toContain(secret);
+    expect(
+      decryptCredential(
+        row,
+        { key: fixture.harness.credentialConfig.masterKey, keyVersion: 1 },
+        credentialAad(fixture.owner.id, provider),
+      ),
+    ).toBe(secret);
+
+    const listResponse = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+    });
+    expect(listResponse.status).toBe(200);
+    const listText = await listResponse.text();
+    expect(listText).not.toContain(secret);
+    expect(providerCredentialListResponseSchema.parse(JSON.parse(listText))).toEqual({
+      credentials: [added],
+    });
+
+    const invalidResponse = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+      method: "POST",
+      body: { provider: "Invalid Provider", apiKey: secret },
+    });
+    expect(invalidResponse.status).toBe(400);
+    expect(await invalidResponse.text()).not.toContain(secret);
+
+    const replacementSecret = "replacement-secret-key-9999";
+    const replaceResponse = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+      method: "POST",
+      body: { provider, apiKey: replacementSecret },
+    });
+    expect(replaceResponse.status).toBe(200);
+    const replaceText = await replaceResponse.text();
+    expect(replaceText).not.toContain(replacementSecret);
+    const replaced = providerCredentialMetadataSchema.parse(JSON.parse(replaceText));
+    expect(replaced.id).toBe(added.id);
+    expect(replaced.lastFour).toBe(replacementSecret.slice(-4));
+    expect(await fixture.harness.db.db.select().from(providerKeys)).toHaveLength(1);
+
+    const deleteResponse = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${added.id}`,
+      { account: fixture.owner, method: "DELETE" },
+    );
+    expect(deleteResponse.status).toBe(200);
+    expect(providerCredentialDeleteResponseSchema.parse(await deleteResponse.json())).toEqual({
+      ok: true,
+    });
+    expect(await fixture.harness.db.db.select().from(providerKeys)).toHaveLength(0);
+
+    const audits = await fixture.harness.db.db.select().from(auditEvents);
+    expect(audits.map((event) => event.action)).toEqual([
+      "credential.added",
+      "credential.replaced",
+      "credential.deleted",
+    ]);
+  });
+
+  it("tests a stored credential against the configured provider", async () => {
+    const { fixture, providerMock } = await createFixtureWithProvider();
+    const metadata = await addCredential(fixture);
+
+    const response = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${metadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).not.toContain(secret);
+    expect(providerCredentialTestResponseSchema.parse(JSON.parse(text))).toMatchObject({
+      ok: true,
+      provider,
+      lastFour: secret.slice(-4),
+    });
+    expect(providerMock.requests).toEqual([{ url: "/models", authorization: `Bearer ${secret}` }]);
+  });
+
+  it("returns clear errors when the provider is missing, rejects the key, or fails", async () => {
+    const unconfiguredFixture = await createTwoAccountFixture();
+    const unconfiguredMetadata = await addCredential(unconfiguredFixture);
+    const unconfiguredResponse = await apiRequest(
+      unconfiguredFixture.harness.app,
+      `/api/providers/credentials/${unconfiguredMetadata.id}/test`,
+      { account: unconfiguredFixture.owner, method: "POST" },
+    );
+    expect(unconfiguredResponse.status).toBe(503);
+    expect(await unconfiguredResponse.json()).toEqual({
+      error: "Provider test is not configured",
+    });
+
+    const { fixture, providerMock } = await createFixtureWithProvider("expected-provider-key-1234");
+    const wrongKey = "wrong-provider-secret-5678";
+    const wrongMetadata = await addCredential(fixture, wrongKey);
+    const invalidResponse = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${wrongMetadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(invalidResponse.status).toBe(400);
+    const invalidText = await invalidResponse.text();
+    expect(invalidText).not.toContain(wrongKey);
+    expect(JSON.parse(invalidText)).toEqual({ error: "The provider rejected the credential" });
+
+    const goodMetadata = await addCredential(
+      fixture,
+      "expected-provider-key-1234",
+      fixture.owner,
+      200,
+    );
+    providerMock.setStatus(500);
+    const failureResponse = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${goodMetadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(failureResponse.status).toBe(502);
+    const failureText = await failureResponse.text();
+    expect(failureText).not.toContain("expected-provider-key-1234");
+    expect(JSON.parse(failureText)).toEqual({ error: "Provider test failed with HTTP 500" });
+  });
+
+  it("isolates credentials and enforces a session and trusted origin", async () => {
+    const { fixture } = await createFixtureWithProvider();
+
+    const unauthenticatedList = await apiRequest(fixture.harness.app, "/api/providers/credentials");
+    expect(unauthenticatedList.status).toBe(401);
+    const unauthenticatedAdd = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      method: "POST",
+      body: { provider, apiKey: secret },
+    });
+    expect(unauthenticatedAdd.status).toBe(401);
+
+    const badOrigin = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+      method: "POST",
+      body: { provider, apiKey: secret },
+      origin: "https://evil.example.test",
+    });
+    expect(badOrigin.status).toBe(403);
+    const missingOrigin = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+      method: "POST",
+      body: { provider, apiKey: secret },
+      origin: null,
+    });
+    expect(missingOrigin.status).toBe(403);
+
+    const metadata = await addCredential(fixture);
+    const otherList = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.other,
+    });
+    expect(providerCredentialListResponseSchema.parse(await otherList.json())).toEqual({
+      credentials: [],
+    });
+
+    const { ownerResponse, otherResponse } = await expectCrossAccountForbidden({
+      app: fixture.harness.app,
+      owner: fixture.owner,
+      other: fixture.other,
+      pathname: `/api/providers/credentials/${metadata.id}/test`,
+      method: "POST",
+    });
+    expect(ownerResponse.status).toBe(200);
+    expect(otherResponse.status).toBe(403);
+
+    const otherDelete = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${metadata.id}`,
+      { account: fixture.other, method: "DELETE" },
+    );
+    expect(otherDelete.status).toBe(403);
+    const stillThere = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+      account: fixture.owner,
+    });
+    expect(
+      providerCredentialListResponseSchema.parse(await stillThere.json()).credentials,
+    ).toHaveLength(1);
+  });
+
+  it("does not store or log plaintext credentials", async () => {
+    const { fixture } = await createFixtureWithProvider();
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => undefined),
+    );
+
+    try {
+      const metadata = await addCredential(fixture);
+      const testResponse = await apiRequest(
+        fixture.harness.app,
+        `/api/providers/credentials/${metadata.id}/test`,
+        { account: fixture.owner, method: "POST" },
+      );
+      expect(testResponse.status).toBe(200);
+
+      const rows = await fixture.harness.db.db.select().from(providerKeys);
+      expect(JSON.stringify(rows)).not.toContain(secret);
+      const audits = await fixture.harness.db.db.select().from(auditEvents);
+      expect(JSON.stringify(audits)).not.toContain(secret);
+
+      fixture.harness.db.sqlite.pragma("wal_checkpoint(FULL)");
+      const databaseBytes = await readFile(path.join(fixture.harness.dir, "auth.sqlite"));
+      expect(databaseBytes.toString("latin1")).not.toContain(secret);
+
+      const logged = spies
+        .flatMap((spy) => spy.mock.calls.flat().map((value) => String(value)))
+        .join("\n");
+      expect(logged).not.toContain(secret);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});

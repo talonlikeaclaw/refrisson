@@ -17,6 +17,80 @@ export interface AuthConfig {
   trustedProxyHeaders: boolean;
 }
 
+export interface CredentialConfig {
+  masterKey: Buffer;
+  keyVersion: number;
+  providerBaseUrls: Record<string, string>;
+}
+
+const BASE64_32_BYTE_KEY = /^[A-Za-z0-9+/]{43}=?$/;
+const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+function loadMasterKey(raw: string | undefined): Buffer {
+  const value = raw?.trim();
+  if (!value) throw new Error("CREDENTIAL_MASTER_KEY is required");
+  if (!BASE64_32_BYTE_KEY.test(value)) {
+    throw new Error("CREDENTIAL_MASTER_KEY must be a base64-encoded 32-byte key");
+  }
+  const key = Buffer.from(value, "base64");
+  if (key.length !== 32) {
+    throw new Error("CREDENTIAL_MASTER_KEY must be a base64-encoded 32-byte key");
+  }
+  return key;
+}
+
+function loadProviderBaseUrls(raw: string | undefined): Record<string, string> {
+  if (!raw?.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("PROVIDER_BASE_URLS must be a JSON object");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("PROVIDER_BASE_URLS must be a JSON object");
+  }
+
+  const result: Record<string, string> = {};
+  for (const [provider, value] of Object.entries(parsed)) {
+    if (!PROVIDER_NAME.test(provider)) {
+      throw new Error(`PROVIDER_BASE_URLS has an invalid provider name: ${provider}`);
+    }
+    if (typeof value !== "string") {
+      throw new Error(`PROVIDER_BASE_URLS entry for ${provider} must be a URL string`);
+    }
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`PROVIDER_BASE_URLS entry for ${provider} must be an absolute URL`);
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error(`PROVIDER_BASE_URLS entry for ${provider} must use http or https`);
+    }
+    if (url.username || url.password || url.search || url.hash) {
+      throw new Error(
+        `PROVIDER_BASE_URLS entry for ${provider} must not have credentials, query, or hash`,
+      );
+    }
+    result[provider] = url.toString().replace(/\/+$/, "");
+  }
+  return result;
+}
+
+export function loadCredentialConfig(env: NodeJS.ProcessEnv = process.env): CredentialConfig {
+  const keyVersionRaw = env.CREDENTIAL_KEY_VERSION?.trim();
+  const keyVersion = keyVersionRaw ? Number(keyVersionRaw) : 1;
+  if (!Number.isInteger(keyVersion) || keyVersion < 1) {
+    throw new Error("CREDENTIAL_KEY_VERSION must be a positive integer");
+  }
+  return {
+    masterKey: loadMasterKey(env.CREDENTIAL_MASTER_KEY),
+    keyVersion,
+    providerBaseUrls: loadProviderBaseUrls(env.PROVIDER_BASE_URLS),
+  };
+}
+
 function normalizeOrigin(value: string, label: string): string {
   let url: URL;
   try {

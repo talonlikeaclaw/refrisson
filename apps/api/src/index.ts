@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 import { createAuth } from "./auth.js";
-import { loadAuthConfig, loadDataConfig } from "./config.js";
+import { loadAuthConfig, loadCredentialConfig, loadDataConfig } from "./config.js";
 import { openAppDatabase } from "./db/index.js";
 import { ensureVaultRoot } from "./vault.js";
 
@@ -14,6 +14,7 @@ const version = process.env.APP_VERSION ?? "0.1.0";
 const webRoot = process.env.WEB_DIST ?? path.resolve(currentDir, "../../web/dist");
 const data = loadDataConfig();
 const authConfig = loadAuthConfig();
+const credentialConfig = loadCredentialConfig();
 
 const database = openAppDatabase({ databasePath: data.databasePath });
 await ensureVaultRoot(data.vaultRoot);
@@ -23,7 +24,16 @@ const auth = createAuth({
   vaultRoot: data.vaultRoot,
 });
 
-const app = createApp({ version, webRoot, auth });
+const app = createApp({
+  version,
+  webRoot,
+  auth,
+  credentials: {
+    db: database.db,
+    config: credentialConfig,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
+});
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`Refrisson listening on http://${hostname}:${info.port}`);

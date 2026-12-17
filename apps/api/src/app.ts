@@ -11,12 +11,14 @@ import {
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AppAuth } from "./auth.js";
+import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
 
 export interface AppOptions {
   version: string;
   webRoot?: string;
   demoStreamDelayMs?: number;
   auth?: AppAuth;
+  credentials?: Omit<CredentialRoutesOptions, "auth">;
 }
 
 const CONTENT_SECURITY_POLICY = [
@@ -99,6 +101,13 @@ export function createApp(options: AppOptions): Hono {
   if (options.auth) {
     const auth = options.auth;
     app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
+  }
+
+  if (options.credentials) {
+    if (!options.auth) {
+      throw new Error("Credential routes require auth");
+    }
+    registerCredentialRoutes(app, { ...options.credentials, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {

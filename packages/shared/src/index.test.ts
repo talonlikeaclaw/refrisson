@@ -5,6 +5,8 @@ import {
   demoChatRequestSchema,
   demoConversation,
   demoConversationSchema,
+  providerCredentialInputSchema,
+  providerCredentialMetadataSchema,
 } from "./index.js";
 
 describe("shared contracts", () => {
@@ -36,5 +38,27 @@ describe("shared contracts", () => {
     const citations = events.filter((event) => event.type === "citation");
     expect(citations).toHaveLength(1);
     expect(citations[0]?.type === "citation" && citations[0].citation.kind).toBe("memory");
+  });
+
+  it("validates provider credential contracts and rejects short keys", () => {
+    const input = providerCredentialInputSchema.parse({
+      provider: "opencode-go",
+      apiKey: "  test-provider-secret-key  ",
+    });
+    expect(input.apiKey).toBe("test-provider-secret-key");
+    expect(() =>
+      providerCredentialInputSchema.parse({ provider: "opencode-go", apiKey: "abc" }),
+    ).toThrow();
+
+    const metadata = providerCredentialMetadataSchema.parse({
+      id: "2d8b4c68-2a7b-4a3a-8d1e-0f9a5b6c7d8e",
+      provider: "opencode-go",
+      lastFour: "key1",
+      algorithm: "aes-256-gcm",
+      keyVersion: 1,
+      createdAt: "2026-12-16T12:00:00.000Z",
+      lastUsedAt: null,
+    });
+    expect(metadata.provider).toBe("opencode-go");
   });
 });

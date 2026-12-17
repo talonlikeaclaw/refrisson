@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. Provider credentials, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. Provider model calls, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -103,6 +103,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - API security headers and CSP.
 - `no-store` on `/api/*`.
 - Zod validation for the demo request and shared event schemas.
+- Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment.
+- Credential responses return metadata only. Audit metadata stores the provider name only.
+- Credential tests use a 10-second timeout and no redirects.
 - No raw HTML rendering in the chat preview.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
@@ -122,11 +125,23 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Cross-account helper confirms an owner request succeeds and another account gets `403`.
 - Cross-account helper fails when a route returns owner data to another account.
 
+## Current credential tests
+
+- AES-256-GCM round trip restores the original credential.
+- Fresh nonces and ciphertexts are used for each encryption.
+- Tampered ciphertext, nonce, AAD, key, key version, or algorithm fails authentication.
+- `CREDENTIAL_MASTER_KEY` validation rejects missing, malformed, and short values.
+- Add and replace return metadata only. List returns only the current account records.
+- Cross-account list, test, and delete attempts cannot access another account's credential. ID requests return `403`.
+- Missing sessions return `401`. Missing or untrusted origins return `403` on mutating routes.
+- Provider test sends the decrypted credential to the configured mock provider and returns clear errors for missing configuration, rejected credentials, and provider failure.
+- Database rows, raw SQLite bytes, audit rows, error responses, and logs contain no plaintext credential.
+
 ## Tests still required
 
 - SSRF fetcher tests.
 - XSS and Markdown sanitizer tests.
-- Cross-account authorization tests for each user-owned route as routes land. T1.3 provides the shared helper; no user-owned resource route exists yet.
+- Cross-account authorization tests for each new user-owned route as routes land.
 - Prompt-injection page tests.
-- Credential encryption, dump, and log tests.
+- Credential key rotation and lifecycle hardening (T3.1).
 - Backup restore drill.

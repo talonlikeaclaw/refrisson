@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, and invite-only Better Auth setup. Push, memory, and provider credentials are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, and provider credential configuration. Chat, memory, notes, search, and push are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -11,6 +11,8 @@ cp deploy/.env.example deploy/.env
 # Set APP_ORIGIN to the exact public HTTPS origin in deploy/.env.
 # Set BETTER_AUTH_SECRET to at least 32 characters, for example:
 openssl rand -base64 32
+# Set CREDENTIAL_MASTER_KEY to a base64-encoded 32-byte key, for example:
+openssl rand -base64 32
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
@@ -19,6 +21,9 @@ Set these values in `deploy/.env` before you start the container:
 
 - `APP_ORIGIN`: exact public origin, such as `https://assistant.example.internal`. It must match the browser origin. Do not add a path.
 - `BETTER_AUTH_SECRET`: at least 32 characters for cookie signing, invite signing, and recovery-code hashes.
+- `CREDENTIAL_MASTER_KEY`: required. Base64 for 32 bytes. Keep it stable. A changed key makes stored credentials unreadable.
+- `CREDENTIAL_KEY_VERSION`: optional positive integer. Defaults to `1`.
+- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`. Do not include credentials, query strings, or hashes in the URLs.
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
 - `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
 - `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.

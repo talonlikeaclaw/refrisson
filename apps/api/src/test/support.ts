@@ -7,7 +7,7 @@ import type { Hono } from "hono";
 import { expect } from "vitest";
 import { createApp } from "../app.js";
 import { type AppAuth, createAuth } from "../auth.js";
-import type { AuthConfig } from "../config.js";
+import type { AuthConfig, CredentialConfig } from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
 
@@ -43,13 +43,27 @@ export interface Harness {
   vaultRoot: string;
   db: OpenedDatabase;
   config: AuthConfig;
+  credentialConfig: CredentialConfig;
   clock: { now: Date };
   auth: AppAuth;
   app: ReturnType<typeof createApp>;
 }
 
+export function testCredentialConfig(overrides: Partial<CredentialConfig> = {}): CredentialConfig {
+  return {
+    masterKey: randomBytes(32),
+    keyVersion: 1,
+    providerBaseUrls: {},
+    ...overrides,
+  };
+}
+
 export async function createHarness(
-  options: { config?: AuthConfig; clock?: { now: Date } } = {},
+  options: {
+    config?: AuthConfig;
+    credentialConfig?: Partial<CredentialConfig>;
+    clock?: { now: Date };
+  } = {},
 ): Promise<Harness> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "refrisson-auth-"));
   tempDirs.push(dir);
@@ -57,10 +71,20 @@ export async function createHarness(
   const db = openAppDatabase({ databasePath: path.join(dir, "auth.sqlite") });
   databases.push(db);
   const config = options.config ?? testConfig();
+  const credentialConfig = testCredentialConfig(options.credentialConfig);
   const clock = options.clock ?? { now: new Date() };
   const auth = createAuth({ db: db.db, config, vaultRoot, now: () => clock.now });
-  const app = createApp({ version: "0.1.0", auth });
-  return { dir, vaultRoot, db, config, clock, auth, app };
+  const app = createApp({
+    version: "0.1.0",
+    auth,
+    credentials: {
+      db: db.db,
+      config: credentialConfig,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
+  });
+  return { dir, vaultRoot, db, config, credentialConfig, clock, auth, app };
 }
 
 export function cookiePairs(response: Response): string[] {
@@ -341,8 +365,10 @@ export interface TwoAccountFixture {
   other: TestAccount;
 }
 
-export async function createTwoAccountFixture(): Promise<TwoAccountFixture> {
-  const harness = await createHarness();
+export async function createTwoAccountFixture(
+  options: { credentialConfig?: Partial<CredentialConfig> } = {},
+): Promise<TwoAccountFixture> {
+  const harness = await createHarness({ credentialConfig: options.credentialConfig });
   const owner = await registerTestAccount(harness, { email: "owner@example.test", name: "Owner" });
   const other = await registerTestAccount(harness, { email: "other@example.test", name: "Other" });
   return { harness, owner, other };

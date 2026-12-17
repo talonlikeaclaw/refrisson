@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes.
 
 The API has these routes:
 
@@ -20,6 +20,10 @@ The API has these routes:
 - `GET /api/version` — app name and version.
 - `POST /api/demo/chat` — synthetic SSE reply for UI review. It calls no model, reads no vault, and writes no data.
 - `/api/auth/*` — Better Auth handler for passkeys, recovery codes, sessions, revoke, and sign-out.
+- `GET /api/providers/credentials` — list the current account credential metadata.
+- `POST /api/providers/credentials` — add or replace one provider credential.
+- `POST /api/providers/credentials/:id/test` — test a stored credential with its provider.
+- `DELETE /api/providers/credentials/:id` — delete a stored credential.
 
 The Pi SDK, conversations, memory, notes, and search are not wired yet. They belong to M1 and later slices.
 
@@ -40,6 +44,19 @@ pnpm --filter @refrisson/api invite:create -- --email person@example.test --name
 ```
 
 The command prints a `/onboarding?invite=...` URL. The UI route is added later.
+
+## Provider credentials (M1 T1.4)
+
+Each account has one `provider_keys` record per provider. Configuration comes from `CREDENTIAL_MASTER_KEY`, `CREDENTIAL_KEY_VERSION`, and `PROVIDER_BASE_URLS`. `CREDENTIAL_MASTER_KEY` is required and must be a base64-encoded 32-byte key. `PROVIDER_BASE_URLS` is an optional JSON object that maps provider names to base URLs.
+
+The server encrypts each credential with AES-256-GCM. The database stores ciphertext, nonce, algorithm, key version, last four characters, created time, and last-used time. The ciphertext field holds the base64 form of the 16-byte auth tag followed by the encrypted bytes. AES-GCM AAD binds each record to the account ID and provider name. The server never returns the full credential or ciphertext to the browser.
+
+- `POST /api/providers/credentials` adds or replaces the account credential for one provider. The response is metadata only.
+- `GET /api/providers/credentials` lists metadata for the current account.
+- `POST /api/providers/credentials/:id/test` decrypts the credential and calls `<providerBaseUrl>/models` with a Bearer token. It uses a 10-second timeout and rejects redirects. A missing provider URL returns `503`. A `401` or `403` from the provider returns `400`. Other provider failures return `502` without the credential.
+- `DELETE /api/providers/credentials/:id` removes the record.
+
+Mutating routes require a valid session and a trusted `Origin` header. Cross-account ID requests return `403`. Credential add, replace, and delete write an audit event with the provider name only. Provider model calls and Pi SDK streaming are T1.5 work.
 
 ## Stack (from ADR 0001)
 

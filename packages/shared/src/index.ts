@@ -14,6 +14,50 @@ export const versionResponseSchema = z.object({
 });
 export type VersionResponse = z.infer<typeof versionResponseSchema>;
 
+const providerNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "Provider must be a lowercase name");
+
+export const providerCredentialInputSchema = z.object({
+  provider: providerNameSchema,
+  apiKey: z.string().trim().min(4).max(4096),
+});
+export type ProviderCredentialInput = z.infer<typeof providerCredentialInputSchema>;
+
+export const providerCredentialMetadataSchema = z.object({
+  id: z.uuid(),
+  provider: providerNameSchema,
+  lastFour: z.string().length(4),
+  algorithm: z.literal("aes-256-gcm"),
+  keyVersion: z.number().int().min(1),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+});
+export type ProviderCredentialMetadata = z.infer<typeof providerCredentialMetadataSchema>;
+
+export const providerCredentialListResponseSchema = z.object({
+  credentials: z.array(providerCredentialMetadataSchema),
+});
+export type ProviderCredentialListResponse = z.infer<typeof providerCredentialListResponseSchema>;
+
+export const providerCredentialTestResponseSchema = z.object({
+  ok: z.literal(true),
+  provider: providerNameSchema,
+  lastFour: z.string().length(4),
+  testedAt: z.iso.datetime(),
+});
+export type ProviderCredentialTestResponse = z.infer<typeof providerCredentialTestResponseSchema>;
+
+export const providerCredentialDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type ProviderCredentialDeleteResponse = z.infer<
+  typeof providerCredentialDeleteResponseSchema
+>;
+
 export const sourceKindSchema = z.enum(["memory", "web", "note"]);
 export type SourceKind = z.infer<typeof sourceKindSchema>;
 

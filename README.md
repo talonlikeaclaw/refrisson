@@ -69,6 +69,7 @@ Use Node 24 and pnpm 10.29.3.
 
 ```bash
 pnpm install
+export CREDENTIAL_MASTER_KEY=$(openssl rand -base64 32)
 pnpm dev        # API on http://localhost:3000, Vite on http://localhost:5173
 pnpm check      # lint, typecheck, unit/integration tests, build
 pnpm db:generate # generate a Drizzle SQL migration from the API schema
@@ -76,24 +77,26 @@ pnpm build
 pnpm e2e        # Playwright WebKit smoke tests, after build
 ```
 
+Save the `CREDENTIAL_MASTER_KEY` value if you want stored development credentials to remain readable across restarts. Each new value makes existing credentials unreadable.
+
 Create an invite for passkey onboarding:
 
 ```bash
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
 ```
 
-For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. See [`docs/deployment.md`](docs/deployment.md).
+For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. Set `PROVIDER_BASE_URLS` as a JSON object if you want the credential test route to call provider endpoints. See [`docs/deployment.md`](docs/deployment.md).
 
 Docker preview:
 
 ```bash
 cp deploy/.env.example deploy/.env
-# Set APP_ORIGIN and BETTER_AUTH_SECRET in deploy/.env.
+# Set APP_ORIGIN, BETTER_AUTH_SECRET, and CREDENTIAL_MASTER_KEY in deploy/.env.
 docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth API is live under `/api/auth/*`; the onboarding UI is not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth and provider credential APIs are live under `/api/auth/*` and `/api/providers/credentials`; the onboarding and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 
