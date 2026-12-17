@@ -45,6 +45,14 @@ export interface PendingStream {
   release: () => void;
 }
 
+export interface MockToolEvent {
+  toolCallId: string;
+  toolName: string;
+  args: unknown;
+  output: string;
+  isError?: boolean;
+}
+
 export interface MockApiState {
   signedIn: boolean;
   setupRequired: boolean;
@@ -59,6 +67,7 @@ export interface MockApiState {
   editReplyText: string;
   retryReplyText: string;
   citations: MockCitation[];
+  toolEvents: MockToolEvent[];
   searchFailure: { status: number; error: string; code: string } | null;
   searchRequests: Array<{ path: string; search: boolean }>;
   gateNextSend: boolean;
@@ -106,6 +115,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
     citations: [],
+    toolEvents: [],
     searchFailure: null,
     searchRequests: [],
     gateNextSend: false,
@@ -179,6 +189,24 @@ function deltaEvents(content: string): Array<Record<string, unknown>> {
 
 function citationEvents(state: MockApiState): Array<Record<string, unknown>> {
   return state.citations.map((citation) => ({ type: "citation", citation }));
+}
+
+function toolEvents(state: MockApiState): Array<Record<string, unknown>> {
+  return state.toolEvents.flatMap((tool) => [
+    {
+      type: "tool.start",
+      toolCallId: tool.toolCallId,
+      toolName: tool.toolName,
+      args: tool.args,
+    },
+    {
+      type: "tool.result",
+      toolCallId: tool.toolCallId,
+      toolName: tool.toolName,
+      isError: tool.isError === true,
+      output: tool.output,
+    },
+  ]);
 }
 
 function nextMessageId(state: MockApiState, prefix: string): string {
@@ -626,11 +654,19 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         }
         assistantMessage.updatedAt = tick(state);
         conversation.updatedAt = tick(state);
-        await sse(route, [...(search ? citationEvents(state) : []), ...deltaEvents(reply)], {
-          "x-user-message-id": userId,
-          "x-assistant-message-id": assistantId,
-          "x-model": "opencode-go/deepseek-v4.1-flash",
-        });
+        await sse(
+          route,
+          [
+            ...(search ? toolEvents(state) : []),
+            ...(search ? citationEvents(state) : []),
+            ...deltaEvents(reply),
+          ],
+          {
+            "x-user-message-id": userId,
+            "x-assistant-message-id": assistantId,
+            "x-model": "opencode-go/deepseek-v4.1-flash",
+          },
+        );
         return;
       }
     }
@@ -670,11 +706,19 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       const preceding = [...(state.messages[id] ?? [])]
         .filter((message) => message.sequence < target.sequence && message.role === "user")
         .sort((left, right) => right.sequence - left.sequence)[0];
-      await sse(route, [...(search ? citationEvents(state) : []), ...deltaEvents(reply)], {
-        "x-user-message-id": preceding?.id ?? "",
-        "x-assistant-message-id": target.id,
-        "x-model": "opencode-go/deepseek-v4.1-flash",
-      });
+      await sse(
+        route,
+        [
+          ...(search ? toolEvents(state) : []),
+          ...(search ? citationEvents(state) : []),
+          ...deltaEvents(reply),
+        ],
+        {
+          "x-user-message-id": preceding?.id ?? "",
+          "x-assistant-message-id": target.id,
+          "x-model": "opencode-go/deepseek-v4.1-flash",
+        },
+      );
       return;
     }
 
@@ -725,7 +769,11 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       conversation.updatedAt = timestamp;
       await sse(
         route,
-        [...(search ? citationEvents(state) : []), ...deltaEvents(state.editReplyText)],
+        [
+          ...(search ? toolEvents(state) : []),
+          ...(search ? citationEvents(state) : []),
+          ...deltaEvents(state.editReplyText),
+        ],
         {
           "x-user-message-id": target.id,
           "x-assistant-message-id": assistantId,

@@ -93,6 +93,48 @@ export function streamText(
   response.end("data: [DONE]\n\n");
 }
 
+export function streamToolCall(
+  response: ServerResponse,
+  toolCall: { id?: string; name: string; arguments: unknown },
+  modelName = defaultModel,
+): void {
+  startSse(response);
+  writeSseChunk(response, {
+    id: "chatcmpl-tool",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: modelName,
+    choices: [
+      {
+        index: 0,
+        delta: {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: toolCall.id ?? "call_1",
+              type: "function",
+              function: {
+                name: toolCall.name,
+                arguments: JSON.stringify(toolCall.arguments),
+              },
+            },
+          ],
+        },
+        finish_reason: null,
+      },
+    ],
+  });
+  writeSseChunk(response, {
+    id: "chatcmpl-tool",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: modelName,
+    choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+  });
+  response.end("data: [DONE]\n\n");
+}
+
 export async function startMockProvider(handler: MockHandler): Promise<MockProvider> {
   const requests: RecordedRequest[] = [];
   const server = createServer(async (request, response) => {

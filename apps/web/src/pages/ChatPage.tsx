@@ -299,11 +299,14 @@ export function ChatPage() {
       }
       setMessages((current) => {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
+        const tools = new Map(current.map((message) => [message.id, message.tools]));
         return page.messages.map(toUiMessage).map((message) => {
           const live = citations.get(message.id);
+          const liveTools = tools.get(message.id);
           return {
             ...message,
             citations: live && live.length > 0 ? live : message.citations,
+            tools: liveTools && liveTools.length > 0 ? liveTools : message.tools,
           };
         });
       });
@@ -389,10 +392,69 @@ export function ChatPage() {
           setMessages((current) =>
             current.map((message) => {
               if (message.id !== assistantId) return message;
-              if (message.citations.some((citation) => citation.id === event.citation.id)) {
-                return message;
+              const existingIndex = message.citations.findIndex(
+                (citation) => citation.id === event.citation.id,
+              );
+              if (existingIndex < 0) {
+                return { ...message, citations: [...message.citations, event.citation] };
               }
-              return { ...message, citations: [...message.citations, event.citation] };
+              return {
+                ...message,
+                citations: message.citations.map((citation) =>
+                  citation.id === event.citation.id ? event.citation : citation,
+                ),
+              };
+            }),
+          );
+        } else if (event.type === "tool.start") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId
+                ? {
+                    ...message,
+                    tools: [
+                      ...message.tools,
+                      {
+                        toolCallId: event.toolCallId,
+                        toolName: event.toolName,
+                        args: event.args,
+                        status: "running",
+                        output: "",
+                      },
+                    ],
+                  }
+                : message,
+            ),
+          );
+        } else if (event.type === "tool.result") {
+          setMessages((current) =>
+            current.map((message) => {
+              if (message.id !== assistantId) return message;
+              const status = event.isError ? ("error" as const) : ("done" as const);
+              const existing = message.tools.some((tool) => tool.toolCallId === event.toolCallId);
+              if (!existing) {
+                return {
+                  ...message,
+                  tools: [
+                    ...message.tools,
+                    {
+                      toolCallId: event.toolCallId,
+                      toolName: event.toolName,
+                      args: null,
+                      status,
+                      output: event.output,
+                    },
+                  ],
+                };
+              }
+              return {
+                ...message,
+                tools: message.tools.map((tool) =>
+                  tool.toolCallId === event.toolCallId
+                    ? { ...tool, status, output: event.output }
+                    : tool,
+                ),
+              };
             }),
           );
         } else if (event.type === "error") {
@@ -523,6 +585,7 @@ export function ChatPage() {
         model: null,
         sequence: sequenceBase + 1,
         citations: [],
+        tools: [],
       },
       {
         id: assistantId,
@@ -533,6 +596,7 @@ export function ChatPage() {
         model: null,
         sequence: sequenceBase + 2,
         citations: [],
+        tools: [],
       },
     ]);
 
@@ -600,7 +664,7 @@ export function ChatPage() {
     setMessages((current) =>
       current.map((item) =>
         item.id === message.id
-          ? { ...item, content: "", status: "streaming", citations: [] }
+          ? { ...item, content: "", status: "streaming", citations: [], tools: [] }
           : item,
       ),
     );
@@ -642,6 +706,7 @@ export function ChatPage() {
       model: null,
       sequence: message.sequence + 1,
       citations: [],
+      tools: [],
     };
     setMessages([...messages.slice(0, index), nextUser, placeholder]);
     await runTurn({

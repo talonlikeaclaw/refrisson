@@ -249,6 +249,67 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("button", { name: /Open source 1:/ })).toBeVisible();
   });
 
+  test("shows collapsed web tool steps and keeps fetched citations after reload", async ({
+    page,
+  }) => {
+    const citation = {
+      id: "web-1",
+      index: 1,
+      kind: "web" as const,
+      title: "Example Weather — Saturday",
+      meta: "example.com",
+      snippet: "Dry morning with light rain later.",
+      quote: "Light rain from early afternoon.",
+      url: "https://example.com/weather/saturday",
+    };
+    const state = createMockApiState({
+      replyText: "Forecast ready [1].",
+      citations: [citation],
+      toolEvents: [
+        {
+          toolCallId: "call-search",
+          toolName: "web_search",
+          args: { query: "Will it rain on Saturday?" },
+          output: "[1] Example Weather — Saturday\nURL: https://example.com/weather/saturday",
+        },
+        {
+          toolCallId: "call-fetch",
+          toolName: "web_fetch",
+          args: { url: "https://example.com/weather/saturday" },
+          output: "Light rain from early afternoon.",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Web search" }).click();
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Will it rain on Saturday?");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: /Open source 1:/ })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("Forecast ready")).toBeVisible();
+
+    const details = page.locator("details.tool-steps");
+    await expect(details).toBeVisible();
+    expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
+    await expect(details.locator("summary")).toContainText("Web tools");
+    await expect(details.locator("summary")).toContainText("2");
+    await details.locator("summary").click();
+    expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(true);
+    await expect(details.getByText("Web search", { exact: true })).toBeVisible();
+    await expect(details.getByText("Will it rain on Saturday?")).toBeVisible();
+    await expect(details.getByText("Read page", { exact: true })).toBeVisible();
+    await expect(details.getByText("Light rain from early afternoon.")).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toBeVisible();
+    await expect(page.getByText("Light rain from early afternoon.")).toBeVisible();
+  });
+
   test("shows search failure state and retries with search enabled", async ({ page }) => {
     const state = createMockApiState({
       searchFailure: {

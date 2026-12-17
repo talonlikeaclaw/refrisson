@@ -10,6 +10,7 @@ import { type AppAuth, createAuth } from "../auth.js";
 import type { AuthConfig, CredentialConfig, SearchConfig } from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
+import type { PageFetcher } from "../web-tools.js";
 
 export const TEST_ORIGIN = "https://refrisson.test";
 export const TEST_SECRET = randomBytes(32).toString("hex");
@@ -75,6 +76,7 @@ export async function createHarness(
     config?: AuthConfig;
     credentialConfig?: Partial<CredentialConfig>;
     searchConfig?: Partial<SearchConfig>;
+    fetchPage?: PageFetcher;
     clock?: { now: Date };
   } = {},
 ): Promise<Harness> {
@@ -108,6 +110,7 @@ export async function createHarness(
       searchConfig: testSearchConfig(options.searchConfig),
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
+      fetchPage: options.fetchPage,
       now: () => clock.now,
     },
     memories: {
@@ -402,11 +405,13 @@ export async function createTwoAccountFixture(
   options: {
     credentialConfig?: Partial<CredentialConfig>;
     searchConfig?: Partial<SearchConfig>;
+    fetchPage?: PageFetcher;
   } = {},
 ): Promise<TwoAccountFixture> {
   const harness = await createHarness({
     credentialConfig: options.credentialConfig,
     searchConfig: options.searchConfig,
+    fetchPage: options.fetchPage,
   });
   const owner = await registerTestAccount(harness, { email: "owner@example.test", name: "Owner" });
   const other = await registerTestAccount(harness, { email: "other@example.test", name: "Other" });

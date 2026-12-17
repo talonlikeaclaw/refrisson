@@ -3,7 +3,7 @@
 ## Current state
 
 **M0 is in progress.** The workspace, shared contracts, demo API, PWA shell with chat preview, unit and Playwright tests, CI, container files, and core docs exist.
-Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation. M1 T1.2 adds invite-only Better Auth passkeys, recovery codes, sessions, session revoke, and rate limits. M1 T1.3 adds a two-account test fixture and a cross-account authorization test helper. M1 T1.4 adds the encrypted provider credential add, list, test, and delete path. M1 T1.5 adds the provider call path and isolated Pi session adapter. M1 T1.6 adds conversations, message persistence, SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth and onboarding screens and the live chat UI with Markdown, edit, regenerate, copy, stop, and history actions. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit `Remember this` proposal, later-session recall, incognito context exclusion, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, server search turns, web citation streaming and persistence, source cards after reload, and search failure state. M1 T1.11 adds the settings provider credential form, passkey and session management, invite links, and guarded first-run admin setup before deployment; fetching full result pages for search answers is queued as T2.11.
+Spike S3 and real-device checks remain open. M1 T1.1 adds the SQLite schema, migrations, and vault storage foundation. M1 T1.2 adds invite-only Better Auth passkeys, recovery codes, sessions, session revoke, and rate limits. M1 T1.3 adds a two-account test fixture and a cross-account authorization test helper. M1 T1.4 adds the encrypted provider credential add, list, test, and delete path. M1 T1.5 adds the provider call path and isolated Pi session adapter. M1 T1.6 adds conversations, message persistence, SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth and onboarding screens and the live chat UI with Markdown, edit, regenerate, copy, stop, and history actions. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit `Remember this` proposal, later-session recall, incognito context exclusion, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, web citation streaming and persistence, source cards after reload, and search failure state. M2 T2.11 adds native `web_search` and `web_fetch` tools with bounded `safeFetch` excerpts and collapsed tool steps. M1 T1.11 adds the settings provider credential form, passkey and session management, invite links, and guarded first-run admin setup before deployment.
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
 
@@ -63,7 +63,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 | --------- | ------------------------------------------------------------------- | ----------- |
 | M0        | Foundation, docs, CI, PWA shell, and platform spikes                | In progress |
 | M1        | Working vertical slice over HTTPS                                   | In progress |
-| M2        | Complete memory and notes behavior with evals                       | Not started |
+| M2        | Complete memory and notes behavior with evals                       | In progress |
 | M3        | Credential lifecycle, provider adapter, usage, and settings         | Not started |
 | M4        | Notifications, install onboarding, visual polish, and accessibility | Not started |
 | M5        | Hardening, backup drill, full security matrix, and signoff          | Not started |
@@ -122,6 +122,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - Incognito conversations with a persistent marker and no memory, note, or history reads or writes.
 - Notes list, editor, tags, search, URL/text ingest, and "Save to notes" from chat.
 - Note results as chat citations.
+- Native `web_search` and `web_fetch` tools with bounded `safeFetch` excerpts and collapsed tool steps.
 
 **Exit criteria**
 

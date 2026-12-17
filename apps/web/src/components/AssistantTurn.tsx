@@ -1,7 +1,7 @@
 import type { Citation, MemoryEntry } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { memoryProposalText, type UiMessage } from "../lib/chat";
+import { memoryProposalText, type UiMessage, type UiToolStepStatus } from "../lib/chat";
 import {
   AlertIcon,
   ChevronIcon,
@@ -23,6 +23,43 @@ const kindLabels: Record<Citation["kind"], string> = {
   web: "Web",
   note: "Note",
 };
+
+const webToolNames = new Set(["web_search", "web_fetch"]);
+const toolLabels: Record<string, string> = {
+  web_search: "Web search",
+  web_fetch: "Read page",
+};
+
+function toolLabel(name: string): string {
+  return toolLabels[name] ?? name;
+}
+
+function toolArgsSummary(args: unknown): string {
+  if (!args || typeof args !== "object") return "";
+  const record = args as Record<string, unknown>;
+  const candidate =
+    typeof record.query === "string"
+      ? record.query
+      : typeof record.url === "string"
+        ? record.url
+        : null;
+  if (candidate) {
+    return candidate.length > 80 ? `${candidate.slice(0, 80)}…` : candidate;
+  }
+  try {
+    const text = JSON.stringify(args);
+    if (!text) return "";
+    return text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  } catch {
+    return "";
+  }
+}
+
+function toolStatusLabel(status: UiToolStepStatus): string {
+  if (status === "running") return "Running";
+  if (status === "error") return "Failed";
+  return "Done";
+}
 
 interface AssistantTurnProps {
   message: UiMessage;
@@ -175,6 +212,33 @@ export function AssistantTurn({
 
   return (
     <div className="assistant-turn" ref={turnRef}>
+      {message.tools.length > 0 ? (
+        <details className="tool-steps">
+          <summary className="tool-steps__summary">
+            <span>
+              {message.tools.every((tool) => webToolNames.has(tool.toolName))
+                ? "Web tools"
+                : "Tools"}
+            </span>
+            <span className="tool-steps__count">{message.tools.length}</span>
+            <ChevronIcon className="tool-steps__chevron" />
+          </summary>
+          <ol className="tool-steps__list">
+            {message.tools.map((tool) => (
+              <li key={tool.toolCallId} className={`tool-step tool-step--${tool.status}`}>
+                <div className="tool-step__head">
+                  <span className="tool-step__label">{toolLabel(tool.toolName)}</span>
+                  {toolArgsSummary(tool.args) ? (
+                    <span className="tool-step__args">{toolArgsSummary(tool.args)}</span>
+                  ) : null}
+                  <span className="tool-step__status">{toolStatusLabel(tool.status)}</span>
+                </div>
+                {tool.output ? <pre className="tool-step__output">{tool.output}</pre> : null}
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
       <div className="assistant-answer" aria-busy={streaming}>
         {message.content.length > 0 ? (
           <MarkdownAnswer

@@ -613,6 +613,138 @@
   max-width: var(--content-width);
 }
 
+.tool-steps {
+  margin: 0 0 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-ground-raised);
+  box-shadow: var(--shadow-soft);
+}
+
+.tool-steps__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  list-style: none;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tool-steps__summary::-webkit-details-marker {
+  display: none;
+}
+
+.tool-steps__summary:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+.tool-steps__count {
+  display: inline-grid;
+  min-width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.68rem;
+}
+
+.tool-steps__chevron {
+  width: 16px;
+  height: 16px;
+  margin-left: auto;
+  flex: none;
+  transition: transform 160ms ease;
+}
+
+.tool-steps[open] .tool-steps__chevron {
+  transform: rotate(180deg);
+}
+
+.tool-steps__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0 12px 12px;
+  list-style: none;
+}
+
+.tool-step {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.tool-step__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.tool-step__label {
+  color: var(--color-ink);
+  font-size: 0.84rem;
+  font-weight: 620;
+}
+
+.tool-step__args {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tool-step__status {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tool-step--running .tool-step__status {
+  color: var(--color-link);
+}
+
+.tool-step--error .tool-step__status {
+  color: var(--source-note-ink);
+}
+
+.tool-step__output {
+  max-height: 180px;
+  margin: 8px 0 0;
+  padding: 8px 9px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-ground);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .assistant-answer {
   color: var(--color-ink);
   font-size: 1rem;

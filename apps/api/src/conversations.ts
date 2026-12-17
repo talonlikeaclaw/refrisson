@@ -34,7 +34,7 @@ import {
   ProviderCallError,
 } from "./provider-call.js";
 import { SearchError } from "./search.js";
-import { createTurnSearcher, type TurnSearchOutput } from "./turn-search.js";
+import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
@@ -61,6 +61,7 @@ export interface ConversationRoutesOptions {
   searchConfig: SearchConfig;
   vaultRoot: string;
   trustedOrigins: string[];
+  fetchPage?: PageFetcher;
   now?: () => Date;
 }
 
@@ -166,11 +167,6 @@ function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
 export function registerConversationRoutes(app: Hono, options: ConversationRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const activeTurns = new Map<string, ActiveTurn>();
-  const searchTurn = createTurnSearcher({
-    db: options.db,
-    credentialConfig: options.credentialConfig,
-    searchConfig: options.searchConfig,
-  });
 
   function activeKey(userId: string, conversationId: string): string {
     return `${userId}:${conversationId}`;
@@ -350,13 +346,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     return sessionErrorResponse(c, error);
   }
 
-  async function prepareSearch(
-    userId: string,
-    content: string,
-    search: boolean,
-  ): Promise<TurnSearchOutput> {
-    if (!search) return { prompt: content, citations: [] };
-    return searchTurn(userId, content);
+  function createTurnWebTools(userId: string, search: boolean): WebToolRun | undefined {
+    if (!search) return undefined;
+    return createWebTools({
+      db: options.db,
+      credentialConfig: options.credentialConfig,
+      searchConfig: options.searchConfig,
+      userId,
+      fetchPage: options.fetchPage,
+    });
   }
 
   async function disposeSession(session: AssistantSession): Promise<void> {
@@ -432,7 +430,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       requestId: string;
       prompt: string;
       model: string;
-      citations: Citation[];
+      webTools?: WebToolRun;
     },
   ): Response {
     const key = activeKey(input.userId, input.conversationId);
@@ -488,10 +486,10 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         });
 
         let status: MessageStatus = "error";
+        input.webTools?.setCitationEmitter((citation) => {
+          queueWrite({ type: "citation", citation });
+        });
         try {
-          for (const citation of input.citations) {
-            queueWrite({ type: "citation", citation });
-          }
           try {
             await input.session.run(input.prompt, queueWrite);
           } catch {
@@ -513,11 +511,12 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
               status,
               content,
               errorMessage,
-              input.citations,
+              input.webTools?.citations() ?? [],
             );
           } catch {
             // The conversation may have been deleted while the stream was active.
           }
+          input.webTools?.setCitationEmitter(undefined);
           if (activeTurns.get(key) === activeTurn) activeTurns.delete(key);
           await disposeSession(input.session);
           resolveDone();
@@ -782,6 +781,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const key = activeKey(userId, conversationId);
     if (activeTurns.has(key)) return activeConflict(c);
 
+    let webTools: WebToolRun | undefined;
+    try {
+      webTools = createTurnWebTools(userId, search);
+    } catch (error) {
+      return turnSetupErrorResponse(c, error);
+    }
+
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -790,6 +796,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         includeVaultMemory: !owned.row.incognito,
+        tools: webTools?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -804,14 +811,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (activeTurns.has(key)) {
       await disposeSession(session);
       return activeConflict(c);
-    }
-
-    let searchOutput: TurnSearchOutput;
-    try {
-      searchOutput = await prepareSearch(userId, content, search);
-    } catch (error) {
-      await disposeSession(session);
-      return turnSetupErrorResponse(c, error);
     }
 
     const finalExisting = findRequest(userId, "send", idempotency.key);
@@ -902,8 +901,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId,
       assistantMessageId,
       requestId,
-      prompt: searchOutput.prompt,
-      citations: searchOutput.citations,
+      prompt: content,
+      webTools,
       model,
     });
   });
@@ -980,6 +979,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return c.json({ error: "No user message precedes this reply" }, 400);
     }
 
+    let webTools: WebToolRun | undefined;
+    try {
+      webTools = createTurnWebTools(userId, search);
+    } catch (error) {
+      return turnSetupErrorResponse(c, error);
+    }
+
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -988,6 +994,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         includeVaultMemory: !owned.row.incognito,
+        tools: webTools?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -1002,14 +1009,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (activeTurns.has(key)) {
       await disposeSession(session);
       return activeConflict(c);
-    }
-
-    let searchOutput: TurnSearchOutput;
-    try {
-      searchOutput = await prepareSearch(userId, previousUser.content, search);
-    } catch (error) {
-      await disposeSession(session);
-      return turnSetupErrorResponse(c, error);
     }
 
     const finalExisting = findRequest(userId, "retry", idempotency.key);
@@ -1064,8 +1063,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId: previousUser.id,
       assistantMessageId: messageId,
       requestId,
-      prompt: searchOutput.prompt,
-      citations: searchOutput.citations,
+      prompt: previousUser.content,
+      webTools,
       model,
     });
   });
@@ -1126,6 +1125,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return c.json({ error: "Only user messages can be edited" }, 400);
     }
 
+    let webTools: WebToolRun | undefined;
+    try {
+      webTools = createTurnWebTools(userId, search);
+    } catch (error) {
+      return turnSetupErrorResponse(c, error);
+    }
+
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -1134,6 +1140,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         includeVaultMemory: !owned.row.incognito,
+        tools: webTools?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -1148,14 +1155,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (activeTurns.has(key)) {
       await disposeSession(session);
       return activeConflict(c);
-    }
-
-    let searchOutput: TurnSearchOutput;
-    try {
-      searchOutput = await prepareSearch(userId, content, search);
-    } catch (error) {
-      await disposeSession(session);
-      return turnSetupErrorResponse(c, error);
     }
 
     const finalExisting = findRequest(userId, "edit", idempotency.key);
@@ -1238,8 +1237,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       userMessageId: messageId,
       assistantMessageId,
       requestId,
-      prompt: searchOutput.prompt,
-      citations: searchOutput.citations,
+      prompt: content,
+      webTools,
       model,
     });
   });

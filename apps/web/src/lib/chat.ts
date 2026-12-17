@@ -6,6 +6,16 @@ import type {
   MessageStatus,
 } from "@refrisson/shared";
 
+export type UiToolStepStatus = "running" | "done" | "error";
+
+export interface UiToolStep {
+  toolCallId: string;
+  toolName: string;
+  args: unknown;
+  status: UiToolStepStatus;
+  output: string;
+}
+
 export interface UiMessage {
   id: string;
   conversationId: string;
@@ -15,6 +25,7 @@ export interface UiMessage {
   model: string | null;
   sequence: number;
   citations: Citation[];
+  tools: UiToolStep[];
 }
 
 export function toUiMessage(message: ConversationMessage): UiMessage {
@@ -27,6 +38,7 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     model: message.model,
     sequence: message.sequence,
     citations: message.citations,
+    tools: [],
   };
 }
 
