@@ -13,6 +13,7 @@ import { streamSSE } from "hono/streaming";
 import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
+import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
 
 export interface AppOptions {
   version: string;
@@ -21,6 +22,7 @@ export interface AppOptions {
   auth?: AppAuth;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
+  memories?: Omit<MemoryRoutesOptions, "auth">;
 }
 
 const CONTENT_SECURITY_POLICY = [
@@ -117,6 +119,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Conversation routes require auth");
     }
     registerConversationRoutes(app, { ...options.conversations, auth: options.auth });
+  }
+
+  if (options.memories) {
+    if (!options.auth) {
+      throw new Error("Memory routes require auth");
+    }
+    registerMemoryRoutes(app, { ...options.memories, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {

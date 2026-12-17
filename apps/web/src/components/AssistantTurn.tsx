@@ -1,7 +1,15 @@
-import type { Citation } from "@refrisson/shared";
+import type { Citation, MemoryEntry } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { UiMessage } from "../lib/chat";
-import { AlertIcon, ChevronIcon, CopyIcon, ExternalLinkIcon, RefreshIcon } from "./Icons";
+import { Link } from "react-router-dom";
+import { memoryProposalText, type UiMessage } from "../lib/chat";
+import {
+  AlertIcon,
+  ChevronIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  MemoryIcon,
+  RefreshIcon,
+} from "./Icons";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 
 interface RibbonPath {
@@ -23,6 +31,7 @@ interface AssistantTurnProps {
   isLastAssistant: boolean;
   actionsDisabled: boolean;
   onRegenerate: () => void;
+  onRemember?: (message: UiMessage, text: string) => Promise<MemoryEntry>;
 }
 
 export function AssistantTurn({
@@ -32,6 +41,7 @@ export function AssistantTurn({
   isLastAssistant,
   actionsDisabled,
   onRegenerate,
+  onRemember,
 }: AssistantTurnProps) {
   const citations = message.citations;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(() => {
@@ -39,6 +49,11 @@ export function AssistantTurn({
   });
   const [ribbonPaths, setRibbonPaths] = useState<RibbonPath[]>([]);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
+  const [proposalOpen, setProposalOpen] = useState(false);
+  const [proposalText, setProposalText] = useState("");
+  const [savingMemory, setSavingMemory] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [savedMemory, setSavedMemory] = useState<MemoryEntry | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
   const shelfRef = useRef<HTMLElement>(null);
 
@@ -116,7 +131,47 @@ export function AssistantTurn({
     }
   }
 
-  const showActions = !streaming && (message.content.length > 0 || isLastAssistant);
+  function openProposal() {
+    setProposalText(memoryProposalText(message.content));
+    setMemoryError(null);
+    setProposalOpen(true);
+  }
+
+  function closeProposal() {
+    setProposalOpen(false);
+    setMemoryError(null);
+  }
+
+  async function handleSaveMemory() {
+    const text = proposalText.trim();
+    if (!onRemember || !text || savingMemory) return;
+    setSavingMemory(true);
+    setMemoryError(null);
+    try {
+      const saved = await onRemember(message, text);
+      setSavedMemory(saved);
+      setProposalOpen(false);
+    } catch (cause) {
+      setMemoryError(cause instanceof Error ? cause.message : "Could not save this memory.");
+    } finally {
+      setSavingMemory(false);
+    }
+  }
+
+  const showMemoryAction =
+    onRemember !== undefined &&
+    message.status !== "error" &&
+    message.content.length > 0 &&
+    !proposalOpen &&
+    savedMemory === null;
+
+  const showActions =
+    !streaming &&
+    (message.content.length > 0 ||
+      isLastAssistant ||
+      proposalOpen ||
+      savedMemory !== null ||
+      memoryError !== null);
 
   return (
     <div className="assistant-turn" ref={turnRef}>
@@ -262,7 +317,67 @@ export function AssistantTurn({
               <span>{message.status === "error" ? "Try again" : "Regenerate"}</span>
             </button>
           ) : null}
+          {showMemoryAction ? (
+            <button
+              type="button"
+              className="message-action"
+              onClick={openProposal}
+              disabled={actionsDisabled}
+            >
+              <MemoryIcon />
+              <span>Remember this</span>
+            </button>
+          ) : null}
         </fieldset>
+      ) : null}
+
+      {proposalOpen ? (
+        <div className="memory-proposal">
+          <label className="memory-proposal__label" htmlFor={`memory-proposal-${message.id}`}>
+            Memory proposal
+          </label>
+          <textarea
+            id={`memory-proposal-${message.id}`}
+            className="memory-proposal__input"
+            value={proposalText}
+            rows={3}
+            maxLength={2000}
+            onChange={(event) => setProposalText(event.target.value)}
+            disabled={savingMemory}
+          />
+          {memoryError ? (
+            <p className="memory-proposal__error" role="alert">
+              <AlertIcon />
+              <span>{memoryError}</span>
+            </p>
+          ) : null}
+          <div className="memory-proposal__actions">
+            <button
+              type="button"
+              className="button button--quiet button--compact"
+              onClick={closeProposal}
+              disabled={savingMemory}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button button--primary button--compact"
+              onClick={() => void handleSaveMemory()}
+              disabled={savingMemory || proposalText.trim().length === 0}
+            >
+              {savingMemory ? "Saving…" : "Save memory"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {savedMemory ? (
+        <p className="memory-saved" role="status">
+          <MemoryIcon />
+          <span>Saved to memory.</span>
+          <Link to="/memory">Open memory</Link>
+        </p>
       ) : null}
     </div>
   );

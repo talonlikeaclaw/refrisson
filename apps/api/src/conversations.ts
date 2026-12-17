@@ -653,6 +653,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        includeVaultMemory: !owned.row.incognito,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -817,6 +818,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        includeVaultMemory: !owned.row.incognito,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -938,6 +940,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        includeVaultMemory: !owned.row.incognito,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);

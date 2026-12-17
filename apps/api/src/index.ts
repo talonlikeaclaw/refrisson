@@ -39,6 +39,11 @@ const app = createApp({
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  memories: {
+    db: database.db,
+    vaultRoot: data.vaultRoot,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
 });
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {

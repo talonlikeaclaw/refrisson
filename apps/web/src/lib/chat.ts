@@ -48,3 +48,17 @@ export function sortConversations(conversations: Conversation[]): Conversation[]
     return right.id.localeCompare(left.id);
   });
 }
+
+export function memoryProposalText(content: string): string {
+  return content.replace(/\s+/g, " ").trim().slice(0, 2000);
+}
+
+export function formatMemoryDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(date);
+}

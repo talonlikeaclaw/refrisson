@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. Memory, search, and real tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. Notes, search, and real assistant tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -101,6 +101,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Bootstrap checks already in place
 
 - API security headers and CSP.
+- The web client disables Zod JIT compilation under the strict CSP. Zod does not call `Function` or `eval` in the browser.
+- Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
 - `no-store` on `/api/*`.
 - Zod validation for the demo request and shared event schemas.
 - Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment.
@@ -117,7 +119,11 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Markdown rendering disables raw HTML. Link transforms allow only HTTP, HTTPS, mailto, and internal citation targets.
 - Session cookies stay HttpOnly. Browser storage holds no tokens.
 - Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and Cache Storage, then returns to `/sign-in`.
-- The incognito control stays hidden until T2.5 implements the incognito rules.
+- Incognito control stays hidden until T2.5 implements the incognito rules.
+- Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
+- `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
+- Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
+- Incognito conversation sessions omit `MEMORY.md` from vault context.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
 - No shell or exec tools.
@@ -174,7 +180,18 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Missing session returns `401`. Missing or untrusted origins return `403` on mutating routes. Invalid JSON and missing idempotency keys return `400`.
 - Conversation deletion cascades messages and request rows.
 - Markdown URL transforms reject dangerous or relative links and keep citation links internal.
-- WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, sign-out cache clearing, and the offline shell.
+- WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, memory proposal save and source link, sign-out cache clearing, and the offline shell.
+
+## Current memory tests
+
+- Memory file serialization escapes pipes and backslashes and round-trips.
+- Unsupported content, duplicate IDs, and invalid rows fail with `MemoryFileError`.
+- Explicit save writes `MEMORY.md`, updates `memory_index`, and stores source IDs.
+- Duplicate saves return the existing entry with no extra row.
+- List and search return only the current account entries.
+- Cross-account source IDs return `403`; missing sessions return `401`; untrusted origins return `403`.
+- Index rebuild removes stale rows and nulls vanished source IDs.
+- Later sessions receive saved memory text; incognito sessions omit it.
 
 ## Tests still required
 

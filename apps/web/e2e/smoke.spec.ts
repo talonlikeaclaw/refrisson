@@ -74,6 +74,37 @@ test.describe("chat UI", () => {
     await expect(page.getByText("Edited reply")).toHaveCount(0);
   });
 
+  test("saves a reply to memory and links back to its source message", async ({ page }) => {
+    const state = createMockApiState({ replyText: "The fence paint is sage green." });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("What paint for the fence?");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("The fence paint is sage green.")).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await page.getByRole("button", { name: "Remember this" }).click();
+    const proposal = page.getByRole("textbox", { name: "Memory proposal" });
+    await expect(proposal).toHaveValue("The fence paint is sage green.");
+    await proposal.fill("The garden fence paint is sage green.");
+    await page.getByRole("button", { name: "Save memory" }).click();
+    await expect(page.getByText("Saved to memory.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Open memory" }).click();
+    await expect(page).toHaveURL(/\/memory$/);
+    await expect(page.getByText("The garden fence paint is sage green.")).toBeVisible();
+    await expect(page.getByText("active")).toBeVisible();
+
+    await page.getByRole("link", { name: "Open source message" }).click();
+    await expect(page).toHaveURL(/conversation=conversation-1/);
+    await expect(page).toHaveURL(/message=assistant-/);
+    await expect(page.locator(".message-row--assistant.is-target")).toBeVisible();
+  });
+
   test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Check the fence [1] and the forecast [2] before you paint.",

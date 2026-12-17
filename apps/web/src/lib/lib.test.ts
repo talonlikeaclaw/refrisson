@@ -1,6 +1,12 @@
 import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
-import { formatModelLabel, sortConversations, toUiMessage } from "./chat";
+import {
+  formatMemoryDate,
+  formatModelLabel,
+  memoryProposalText,
+  sortConversations,
+  toUiMessage,
+} from "./chat";
 import { createIdempotencyKey } from "./conversationApi";
 import {
   citationIndexFromHref,
@@ -109,6 +115,15 @@ describe("chat helpers", () => {
   it("creates a valid idempotency key", () => {
     const key = createIdempotencyKey();
     expect(idempotencyKeySchema.parse(key)).toBe(key);
+  });
+
+  it("prepares memory proposal text and formats review dates", () => {
+    expect(memoryProposalText("  The fence\n\npaint is  sage green.  ")).toBe(
+      "The fence paint is sage green.",
+    );
+    expect(memoryProposalText("x".repeat(2100))).toHaveLength(2000);
+    expect(formatMemoryDate("2026-12-17T12:00:00.000Z")).toMatch(/2026/);
+    expect(formatMemoryDate("not-a-date")).toBe("not-a-date");
   });
 
   it("handles markdown citations and safe links", () => {

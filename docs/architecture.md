@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links.
 
 The API has these routes:
 
@@ -30,8 +30,10 @@ The API has these routes:
 - `POST /api/conversations/:id/messages/:messageId/retry` — retry an assistant message and stream the new reply.
 - `POST /api/conversations/:id/messages/:messageId/edit` — edit a user message, remove later messages, and stream a new reply.
 - `POST /api/conversations/:id/stop` — stop the active reply for a conversation.
+- `GET /api/memories` — list canonical memory entries for the current account, with optional text search.
+- `POST /api/memories` — save one confirmed memory entry with optional conversation and message source IDs.
 
-The conversation API uses the Pi session adapter. Memory, notes, and search are not wired yet. They belong to M1 and later slices.
+The conversation API uses the Pi session adapter. Notes and search are not wired yet. They belong to M1 and later slices.
 
 ## Auth (M1 T1.2)
 
@@ -55,9 +57,21 @@ The command prints a `/onboarding?invite=...` URL. The onboarding UI at `/onboar
 
 The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account and a sign-out action. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
 
-The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, and regenerate. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar.
+The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, regenerate, and `Remember this`. `Remember this` opens an editable proposal card and saves the text with the conversation and message IDs. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar and scrolls to a linked source message from `?message=`.
+
+The Memory page loads `/api/memories` and lists active entries. Each entry shows its text, status, created date, review date, and a link to the source conversation message.
 
 Incognito controls stay hidden until T2.5 implements the full incognito privacy rules.
+
+## Memory (M1 T1.8)
+
+`MEMORY.md` is the canonical memory file in each account vault. It has flat frontmatter with `format: refrisson-memory-v1` and one Markdown table row per entry. Columns are `id`, `scope`, `text`, `source_conversation_id`, `source_message_id`, `created_at`, `updated_at`, `status`, `confidence`, `review_by`, `privacy`, and `epistemic`. The writer escapes backslash, pipe, and line breaks and replaces the file atomically.
+
+The `memory_index` table is derived from the file. Create and rebuild operations parse `MEMORY.md`, upsert rows for the account, remove stale rows, and null source IDs when the source conversation or message no longer exists. Every index query filters by `user_id`.
+
+`GET /api/memories` reads the canonical file and filters with case-insensitive text search when `q` is present. `POST /api/memories` requires a session and trusted `Origin`, checks source ownership, writes one active entry with confidence `1`, and updates the index. A repeated save of the same text and source message returns the existing entry. Cross-account source IDs return `403`.
+
+The Pi resource loader reads `MEMORY.md` into later sessions. An incognito conversation sets `includeVaultMemory: false` so its session receives no `MEMORY.md` context. Tool-backed memory search and answer citations belong to T2.1 and T2.4.
 
 ## Provider credentials (M1 T1.4)
 
@@ -146,7 +160,7 @@ skills/
 
 Markdown is canonical. SQLite is a rebuildable index. Write vault files atomically.
 
-Each memory entry has an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label. Frontmatter stays flat.
+Each memory entry has an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label. Frontmatter stays flat. The canonical `MEMORY.md` file uses flat table columns and atomic writes. SQLite `memory_index` is derived and rebuildable.
 
 Provider credentials use one record per account and provider: `user_id`, `provider`, ciphertext, nonce, algorithm and version, last four characters, created time, and last-used time. The server encrypts credentials with AES-256-GCM.
 

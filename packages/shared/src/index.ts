@@ -80,6 +80,52 @@ export type ProviderCredentialDeleteResponse = z.infer<
 export const sourceKindSchema = z.enum(["memory", "web", "note"]);
 export type SourceKind = z.infer<typeof sourceKindSchema>;
 
+export const memoryTextSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2000)
+  .transform((value) => value.replace(/\s+/g, " "));
+
+export const memoryStatusSchema = z.enum(["active", "superseded"]);
+export type MemoryStatus = z.infer<typeof memoryStatusSchema>;
+
+const memoryRefSchema = z.string().trim().min(1).max(128);
+
+export const memoryEntrySchema = z.object({
+  id: memoryRefSchema,
+  scope: z.literal("private"),
+  text: memoryTextSchema,
+  sourceConversationId: memoryRefSchema.nullable(),
+  sourceMessageId: memoryRefSchema.nullable(),
+  status: memoryStatusSchema,
+  confidence: z.number().min(0).max(1),
+  reviewBy: z.iso.datetime().nullable(),
+  privacy: z.literal("private"),
+  epistemic: z.string().trim().min(1).max(64).nullable(),
+  filePath: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type MemoryEntry = z.infer<typeof memoryEntrySchema>;
+
+export const memoryCreateInputSchema = z.object({
+  text: memoryTextSchema,
+  sourceConversationId: memoryRefSchema.optional(),
+  sourceMessageId: memoryRefSchema.optional(),
+});
+export type MemoryCreateInput = z.infer<typeof memoryCreateInputSchema>;
+
+export const memoryListQuerySchema = z.object({
+  q: z.string().trim().min(1).max(200).optional(),
+});
+export type MemoryListQuery = z.infer<typeof memoryListQuerySchema>;
+
+export const memoryListResponseSchema = z.object({
+  memories: z.array(memoryEntrySchema),
+});
+export type MemoryListResponse = z.infer<typeof memoryListResponseSchema>;
+
 export const citationSchema = z.object({
   id: z.string().min(1),
   index: z.number().int().min(1),

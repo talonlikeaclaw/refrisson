@@ -2,7 +2,7 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, Pi session adapter, conversation API, auth screens, and live chat UI exist. Memory, notes, and search are next.
+**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, Pi session adapter, conversation API, auth screens, live chat UI, and explicit memory save, Markdown storage, index, recall, and source link flow exist. Notes, web search, and the full memory manager are next.
 **Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
@@ -96,7 +96,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The auth screens and chat UI use the auth and conversation APIs. Create an invite with the command above, open its `/onboarding?invite=...` URL, create a passkey, and save the recovery codes. Chat needs a stored provider credential before a reply can stream. The credential form arrives with T3.4. Memory, notes, search, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The auth screens and chat UI use the auth and conversation APIs. Create an invite with the command above, open its `/onboarding?invite=...` URL, create a passkey, and save the recovery codes. Chat needs a stored provider credential before a reply can stream. The credential form arrives with T3.4. Use `Remember this` on a chat reply to save a proposed memory. The Memory screen lists saved entries and links to their source message. Notes, search, memory edit and delete, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 

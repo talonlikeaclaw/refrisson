@@ -6,7 +6,7 @@ Read this file before you start any task.
 ## 1. Project summary
 
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, conversation API/SSE routes, auth and onboarding screens, and live chat UI exist. Memory, notes, search, and incognito behavior are not wired yet.
+- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, conversation API/SSE routes, auth and onboarding screens, live chat UI, and explicit memory save, Markdown file format, index, recall, and source link flow exist. Notes, search, and the full memory manager are not wired yet.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.

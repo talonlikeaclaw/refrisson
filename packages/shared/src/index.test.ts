@@ -12,6 +12,9 @@ import {
   demoConversation,
   demoConversationSchema,
   idempotencyKeySchema,
+  memoryCreateInputSchema,
+  memoryEntrySchema,
+  memoryListResponseSchema,
   messageEditInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
@@ -128,5 +131,29 @@ describe("shared contracts", () => {
       error: "Forbidden",
       code: "FORBIDDEN",
     });
+  });
+
+  it("validates memory create and list contracts", () => {
+    expect(() => memoryCreateInputSchema.parse({ text: "  " })).toThrow();
+    expect(memoryCreateInputSchema.parse({ text: "  Fence\tpaint  " }).text).toBe("Fence paint");
+    const entry = memoryEntrySchema.parse({
+      id: "memory-1",
+      scope: "private",
+      text: "Fence paint is sage green.",
+      sourceConversationId: "conversation-1",
+      sourceMessageId: "message-1",
+      status: "active",
+      confidence: 1,
+      reviewBy: "2027-06-15T00:00:00.000Z",
+      privacy: "private",
+      epistemic: null,
+      filePath: "MEMORY.md",
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    });
+    expect(memoryListResponseSchema.parse({ memories: [entry] }).memories[0]?.text).toBe(
+      "Fence paint is sage green.",
+    );
+    expect(() => memoryEntrySchema.parse({ ...entry, status: "unknown" })).toThrow();
   });
 });

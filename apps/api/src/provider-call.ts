@@ -73,6 +73,7 @@ export interface CreateAssistantSessionOptions {
   provider?: string;
   model?: string;
   tools?: readonly ToolDefinition[];
+  includeVaultMemory?: boolean;
 }
 
 function resolveProviderCredential(
@@ -134,9 +135,11 @@ function validateToolDefinitions(tools: readonly ToolDefinition[]): ToolDefiniti
 
 async function loadVaultContextFiles(
   vaultPath: string,
+  includeMemory: boolean,
 ): Promise<Array<{ path: string; content: string }>> {
   const files: Array<{ path: string; content: string }> = [];
   for (const name of VAULT_CONTEXT_FILES) {
+    if (name === "MEMORY.md" && !includeMemory) continue;
     const filePath = path.join(vaultPath, name);
     const content = await readFile(filePath, "utf8");
     if (content.trim().length > 0) {
@@ -281,7 +284,7 @@ export async function createAssistantSession(
     }
 
     const vaultPath = await ensureAccountVault(options.vaultRoot, options.userId);
-    const contextFiles = await loadVaultContextFiles(vaultPath);
+    const contextFiles = await loadVaultContextFiles(vaultPath, options.includeVaultMemory ?? true);
     const settingsManager = SettingsManager.inMemory({
       compaction: { enabled: false },
       retry: { enabled: false },

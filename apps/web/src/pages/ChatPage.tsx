@@ -1,4 +1,4 @@
-import type { Conversation } from "@refrisson/shared";
+import type { Conversation, MemoryEntry } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
@@ -33,6 +33,7 @@ import {
   stopConversation,
   updateConversation,
 } from "../lib/conversationApi";
+import { createMemory } from "../lib/memoryApi";
 import { useOnlineStatus } from "../lib/online";
 
 const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
@@ -69,6 +70,7 @@ export function ChatPage() {
   const online = useOnlineStatus();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get("conversation");
+  const targetMessageId = searchParams.get("message");
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
 
@@ -124,6 +126,16 @@ export function ChatPage() {
       thread.scrollTop = thread.scrollHeight;
     }
   }, [status, streamProgress]);
+
+  useEffect(() => {
+    if (!targetMessageId || messages.length === 0) return;
+    const frame = window.requestAnimationFrame(() => {
+      document
+        .getElementById(`message-${targetMessageId}`)
+        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [targetMessageId, messages.length]);
 
   useEffect(() => {
     return () => {
@@ -735,6 +747,23 @@ export function ChatPage() {
     composerRef.current?.focus();
   }
 
+  async function handleRemember(message: UiMessage, text: string): Promise<MemoryEntry> {
+    try {
+      return await createMemory({
+        text,
+        sourceConversationId: message.conversationId,
+        sourceMessageId: message.id,
+      });
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not save this memory."));
+    }
+  }
+
+  const canRemember = activeConversation?.incognito !== true;
+
   const composerDisabled = status === "streaming" || !online;
 
   return (
@@ -799,7 +828,11 @@ export function ChatPage() {
           ) : (
             messages.map((message) =>
               message.role === "user" ? (
-                <div key={message.id} className="message-user-block">
+                <div
+                  key={message.id}
+                  id={`message-${message.id}`}
+                  className={`message-user-block${targetMessageId === message.id ? " is-target" : ""}`}
+                >
                   {editingId === message.id ? (
                     <form
                       className="edit-message"
@@ -859,7 +892,11 @@ export function ChatPage() {
                   )}
                 </div>
               ) : (
-                <div key={message.id} className="message-row message-row--assistant">
+                <div
+                  key={message.id}
+                  id={`message-${message.id}`}
+                  className={`message-row message-row--assistant${targetMessageId === message.id ? " is-target" : ""}`}
+                >
                   <AssistantTurn
                     message={message}
                     streaming={status === "streaming" && streamingId === message.id}
@@ -867,6 +904,7 @@ export function ChatPage() {
                     isLastAssistant={message.id === lastAssistantId}
                     actionsDisabled={status === "streaming"}
                     onRegenerate={() => void handleRegenerate(message)}
+                    onRemember={canRemember ? handleRemember : undefined}
                   />
                 </div>
               ),

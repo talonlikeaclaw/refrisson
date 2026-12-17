@@ -39,10 +39,27 @@ export interface MockCitation {
   url?: string;
 }
 
+export interface MockMemory {
+  id: string;
+  scope: "private";
+  text: string;
+  sourceConversationId: string | null;
+  sourceMessageId: string | null;
+  status: "active";
+  confidence: number;
+  reviewBy: string | null;
+  privacy: "private";
+  epistemic: null;
+  filePath: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface MockApiState {
   signedIn: boolean;
   conversations: MockConversation[];
   messages: Record<string, MockMessage[]>;
+  memories: MockMemory[];
   replyText: string;
   editReplyText: string;
   retryReplyText: string;
@@ -57,6 +74,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     signedIn: true,
     conversations: [],
     messages: {},
+    memories: [],
     replyText: "Here is a plan.\n\n- First step\n- Second step",
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
@@ -181,6 +199,56 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     if (path === "/api/version") {
       await json(route, { name: "Refrisson", version: "0.1.0" });
       return;
+    }
+
+    if (path === "/api/memories") {
+      if (method === "GET") {
+        const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+        const memories = [...state.memories]
+          .filter((memory) => !query || memory.text.toLowerCase().includes(query))
+          .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+        await json(route, { memories });
+        return;
+      }
+      if (method === "POST") {
+        const body = (request.postDataJSON() ?? {}) as {
+          text?: string;
+          sourceConversationId?: string;
+          sourceMessageId?: string;
+        };
+        const text = (body.text ?? "").replace(/\s+/g, " ").trim();
+        if (!text) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        const sourceMessageId = body.sourceMessageId ?? null;
+        const duplicate = state.memories.find(
+          (memory) => memory.text === text && memory.sourceMessageId === sourceMessageId,
+        );
+        if (duplicate) {
+          await json(route, duplicate);
+          return;
+        }
+        const createdAt = tick(state);
+        const memory: MockMemory = {
+          id: `memory-${state.memories.length + 1}`,
+          scope: "private",
+          text,
+          sourceConversationId: body.sourceConversationId ?? null,
+          sourceMessageId,
+          status: "active",
+          confidence: 1,
+          reviewBy: new Date(Date.parse(createdAt) + 180 * 24 * 60 * 60 * 1000).toISOString(),
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt,
+          updatedAt: createdAt,
+        };
+        state.memories.push(memory);
+        await json(route, memory, 201);
+        return;
+      }
     }
 
     if (path === "/api/conversations") {
