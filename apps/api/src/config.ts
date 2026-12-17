@@ -21,10 +21,13 @@ export interface CredentialConfig {
   masterKey: Buffer;
   keyVersion: number;
   providerBaseUrls: Record<string, string>;
+  defaultProvider: string;
+  defaultModel: string;
 }
 
 const BASE64_32_BYTE_KEY = /^[A-Za-z0-9+/]{43}=?$/;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
 function loadMasterKey(raw: string | undefined): Buffer {
   const value = raw?.trim();
@@ -84,10 +87,20 @@ export function loadCredentialConfig(env: NodeJS.ProcessEnv = process.env): Cred
   if (!Number.isInteger(keyVersion) || keyVersion < 1) {
     throw new Error("CREDENTIAL_KEY_VERSION must be a positive integer");
   }
+  const defaultProvider = env.DEFAULT_PROVIDER?.trim() || "opencode-go";
+  if (!PROVIDER_NAME.test(defaultProvider)) {
+    throw new Error("DEFAULT_PROVIDER must be a lowercase provider name");
+  }
+  const defaultModel = env.DEFAULT_MODEL?.trim() || "deepseek-v4.1-flash";
+  if (!MODEL_NAME.test(defaultModel)) {
+    throw new Error("DEFAULT_MODEL must be a model ID");
+  }
   return {
     masterKey: loadMasterKey(env.CREDENTIAL_MASTER_KEY),
     keyVersion,
     providerBaseUrls: loadProviderBaseUrls(env.PROVIDER_BASE_URLS),
+    defaultProvider,
+    defaultModel,
   };
 }
 

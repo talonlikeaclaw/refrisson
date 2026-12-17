@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter.
 
 The API has these routes:
 
@@ -25,7 +25,7 @@ The API has these routes:
 - `POST /api/providers/credentials/:id/test` — test a stored credential with its provider.
 - `DELETE /api/providers/credentials/:id` — delete a stored credential.
 
-The Pi SDK, conversations, memory, notes, and search are not wired yet. They belong to M1 and later slices.
+The Pi session adapter exists, but no conversation API route uses it yet. Conversations, memory, notes, and search are not wired yet. They belong to M1 and later slices.
 
 ## Auth (M1 T1.2)
 
@@ -56,12 +56,24 @@ The server encrypts each credential with AES-256-GCM. The database stores cipher
 - `POST /api/providers/credentials/:id/test` decrypts the credential and calls `<providerBaseUrl>/models` with a Bearer token. It uses a 10-second timeout and rejects redirects. A missing provider URL returns `503`. A `401` or `403` from the provider returns `400`. Other provider failures return `502` without the credential.
 - `DELETE /api/providers/credentials/:id` removes the record.
 
-Mutating routes require a valid session and a trusted `Origin` header. Cross-account ID requests return `403`. Credential add, replace, and delete write an audit event with the provider name only. Provider model calls and Pi SDK streaming are T1.5 work.
+Mutating routes require a valid session and a trusted `Origin` header. Cross-account ID requests return `403`. Credential add, replace, and delete write an audit event with the provider name only.
+
+## Provider call path (M1 T1.5)
+
+`createAssistantSession` in `apps/api/src/provider-call.ts` creates one isolated Pi session for an account. It resolves and decrypts the account credential for the selected provider before any network request. The default provider and model come from `DEFAULT_PROVIDER` and `DEFAULT_MODEL`. The adapter does not hardcode a provider.
+
+Each session uses a separate `ModelRuntime`, an in-memory session manager, and a temporary runtime directory outside the vault. The runtime directory holds an empty `auth.json` file. The decrypted credential is set with `setRuntimeApiKey` and stays in process memory. Session disposal removes the runtime key and temporary directory. Pi settings disable automatic compaction, retry, and cache warming for this adapter; T1.6 owns retry behavior.
+
+The Pi resource loader loads only the account vault. It sets `noExtensions`, `noSkills`, `noPromptTemplates`, `noThemes`, and `noContextFiles`, then adds `AGENTS.md`, `USER.md`, `MEMORY.md`, and the vault `skills/` directory from that account vault. Parent directories outside the vault cannot supply context files.
+
+Tools use `noTools: "all"` with the V1 allowlist. A tool definition with a name outside the allowlist fails before session creation. Pi events map to shared stream events: `text_delta` to `message.delta`, tool start and end to `tool.start` and `tool.result`, assistant errors to sanitized `error`, and run completion to `done`. Error text removes the credential and Bearer values. `abort()` stops an active run without an error event.
+
+No HTTP route exposes this adapter yet. T1.6 adds conversation routes, persistence, SSE, stop, retry, and idempotency.
 
 ## Stack (from ADR 0001)
 
 - **Web:** Vite, React, TypeScript, React Router, CSS custom properties, self-hosted Work Sans and JetBrains Mono.
-- **API:** Node 24, Hono, Drizzle ORM, SQLite WAL on local disk, Better Auth 1.7.30 with the passkey plugin, and Pi SDK (spike S1).
+- **API:** Node 24, Hono, Drizzle ORM, SQLite WAL on local disk, Better Auth 1.7.30 with the passkey plugin, and `@earendil-works/pi-coding-agent` 1.10.0 (ADR 0004).
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Tests:** Vitest and Playwright WebKit.
 - **Container:** multi-stage Docker build with Node 24. The app serves on port 3000 on loopback by default.

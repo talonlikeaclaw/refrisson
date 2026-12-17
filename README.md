@@ -85,7 +85,7 @@ Create an invite for passkey onboarding:
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
 ```
 
-For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. Set `PROVIDER_BASE_URLS` as a JSON object if you want the credential test route to call provider endpoints. See [`docs/deployment.md`](docs/deployment.md).
+For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. Set `DEFAULT_PROVIDER` and `DEFAULT_MODEL` only when you want to change the defaults `opencode-go` and `deepseek-v4.1-flash`. Set `PROVIDER_BASE_URLS` as a JSON object if you want to override provider endpoints for credential tests and model calls. See [`docs/deployment.md`](docs/deployment.md).
 
 Docker preview:
 
@@ -96,7 +96,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth and provider credential APIs are live under `/api/auth/*` and `/api/providers/credentials`; the onboarding and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth and provider credential APIs are live under `/api/auth/*` and `/api/providers/credentials`. The API includes an isolated Pi session adapter, but the conversation API and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 

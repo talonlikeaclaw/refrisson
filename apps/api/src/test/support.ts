@@ -54,6 +54,8 @@ export function testCredentialConfig(overrides: Partial<CredentialConfig> = {}):
     masterKey: randomBytes(32),
     keyVersion: 1,
     providerBaseUrls: {},
+    defaultProvider: "opencode-go",
+    defaultModel: "deepseek-v4.1-flash",
     ...overrides,
   };
 }

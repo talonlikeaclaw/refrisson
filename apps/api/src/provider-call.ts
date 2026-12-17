@@ -1,0 +1,385 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  type AgentSessionEvent,
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { type ChatStreamEvent, chatStreamEventSchema } from "@refrisson/shared";
+import { and, eq } from "drizzle-orm";
+import type { CredentialConfig } from "./config.js";
+import { credentialAad, decryptCredential } from "./credential-crypto.js";
+import type { AppDatabase } from "./db/index.js";
+import { providerKeys } from "./db/schema.js";
+import { ensureAccountVault } from "./vault.js";
+
+export const ASSISTANT_TOOL_NAMES = [
+  "note_search",
+  "note_read",
+  "note_write",
+  "memory_search",
+  "memory_get",
+  "memory_propose",
+  "web_search",
+  "web_fetch",
+] as const;
+
+export type AssistantToolName = (typeof ASSISTANT_TOOL_NAMES)[number];
+
+const ALLOWED_TOOL_NAMES = new Set<string>(ASSISTANT_TOOL_NAMES);
+const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const VAULT_CONTEXT_FILES = ["AGENTS.md", "USER.md", "MEMORY.md"] as const;
+
+export type ProviderCallErrorCode =
+  | "CREDENTIAL_REQUIRED"
+  | "CREDENTIAL_UNREADABLE"
+  | "INVALID_CONFIGURATION"
+  | "MODEL_NOT_FOUND"
+  | "TOOL_NOT_ALLOWED";
+
+export class ProviderCallError extends Error {
+  readonly code: ProviderCallErrorCode;
+
+  constructor(code: ProviderCallErrorCode, message: string) {
+    super(message);
+    this.name = "ProviderCallError";
+    this.code = code;
+  }
+}
+
+export type AssistantEventSink = (event: ChatStreamEvent) => void;
+
+export interface AssistantSession {
+  readonly provider: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  getActiveToolNames(): string[];
+  run(text: string, onEvent: AssistantEventSink): Promise<void>;
+  abort(): Promise<void>;
+  dispose(): Promise<void>;
+}
+
+export interface CreateAssistantSessionOptions {
+  db: AppDatabase;
+  credentialConfig: CredentialConfig;
+  vaultRoot: string;
+  userId: string;
+  provider?: string;
+  model?: string;
+  tools?: readonly ToolDefinition[];
+}
+
+function resolveProviderCredential(
+  db: AppDatabase,
+  config: CredentialConfig,
+  userId: string,
+  provider: string,
+): string {
+  const row = db
+    .select({
+      ciphertext: providerKeys.ciphertext,
+      nonce: providerKeys.nonce,
+      algorithm: providerKeys.algorithm,
+      keyVersion: providerKeys.keyVersion,
+    })
+    .from(providerKeys)
+    .where(and(eq(providerKeys.userId, userId), eq(providerKeys.provider, provider)))
+    .get();
+
+  if (!row) {
+    throw new ProviderCallError(
+      "CREDENTIAL_REQUIRED",
+      `No credential is configured for provider ${provider}`,
+    );
+  }
+
+  try {
+    return decryptCredential(
+      {
+        ciphertext: row.ciphertext,
+        nonce: row.nonce,
+        algorithm: row.algorithm,
+        keyVersion: row.keyVersion,
+      },
+      { key: config.masterKey, keyVersion: config.keyVersion },
+      credentialAad(userId, provider),
+    );
+  } catch {
+    throw new ProviderCallError(
+      "CREDENTIAL_UNREADABLE",
+      "Stored credential could not be decrypted",
+    );
+  }
+}
+
+function validateToolDefinitions(tools: readonly ToolDefinition[]): ToolDefinition[] {
+  const names = new Set<string>();
+  for (const tool of tools) {
+    if (!ALLOWED_TOOL_NAMES.has(tool.name)) {
+      throw new ProviderCallError("TOOL_NOT_ALLOWED", `Tool is not allowed: ${tool.name}`);
+    }
+    if (names.has(tool.name)) {
+      throw new ProviderCallError("INVALID_CONFIGURATION", `Duplicate tool name: ${tool.name}`);
+    }
+    names.add(tool.name);
+  }
+  return [...tools];
+}
+
+async function loadVaultContextFiles(
+  vaultPath: string,
+): Promise<Array<{ path: string; content: string }>> {
+  const files: Array<{ path: string; content: string }> = [];
+  for (const name of VAULT_CONTEXT_FILES) {
+    const filePath = path.join(vaultPath, name);
+    const content = await readFile(filePath, "utf8");
+    if (content.trim().length > 0) {
+      files.push({ path: filePath, content });
+    }
+  }
+  return files;
+}
+
+function toolResultText(result: unknown): string {
+  if (!result || typeof result !== "object" || !("content" in result)) return "";
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const block = item as { type?: unknown; text?: unknown };
+      return block.type === "text" && typeof block.text === "string" ? [block.text] : [];
+    })
+    .join("");
+}
+
+function assistantErrorMessage(value: unknown): string {
+  if (!value || typeof value !== "object") return "Provider request failed";
+  const message = (value as { errorMessage?: unknown }).errorMessage;
+  return typeof message === "string" && message.trim().length > 0
+    ? message
+    : "Provider request failed";
+}
+
+function redactSecret(value: string, secret: string): string {
+  let text = secret ? value.split(secret).join("[redacted]") : value;
+  text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
+  return text;
+}
+
+function sanitizeError(error: unknown, secret: string): string {
+  const raw =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "Provider request failed";
+  const message = redactSecret(raw, secret).replace(/\s+/g, " ").trim();
+  if (!message) return "Provider request failed";
+  return message.slice(0, 500);
+}
+
+function mapSessionEvent(event: AgentSessionEvent, secret: string): ChatStreamEvent | null {
+  if (event.type === "message_update") {
+    const assistantEvent = event.assistantMessageEvent;
+    if (assistantEvent.type === "text_delta" && assistantEvent.delta.length > 0) {
+      return { type: "message.delta", delta: assistantEvent.delta };
+    }
+    if (assistantEvent.type === "error" && assistantEvent.reason === "error") {
+      return {
+        type: "error",
+        message: sanitizeError(assistantErrorMessage(assistantEvent.error), secret),
+      };
+    }
+    return null;
+  }
+  if (event.type === "message_end") {
+    if (event.message.role === "assistant") {
+      const assistant = event.message as { stopReason?: unknown };
+      if (assistant.stopReason === "error") {
+        return {
+          type: "error",
+          message: sanitizeError(assistantErrorMessage(event.message), secret),
+        };
+      }
+    }
+    return null;
+  }
+  if (event.type === "tool_execution_start") {
+    return {
+      type: "tool.start",
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      args: event.args,
+    };
+  }
+  if (event.type === "tool_execution_end") {
+    return {
+      type: "tool.result",
+      toolCallId: event.toolCallId,
+      toolName: event.toolName,
+      isError: event.isError,
+      output: redactSecret(toolResultText(event.result), secret),
+    };
+  }
+  return null;
+}
+
+export async function createAssistantSession(
+  options: CreateAssistantSessionOptions,
+): Promise<AssistantSession> {
+  const provider = options.provider ?? options.credentialConfig.defaultProvider;
+  const modelId = options.model ?? options.credentialConfig.defaultModel;
+  if (!PROVIDER_NAME.test(provider)) {
+    throw new ProviderCallError("INVALID_CONFIGURATION", "Provider name is invalid");
+  }
+  if (!MODEL_NAME.test(modelId)) {
+    throw new ProviderCallError("INVALID_CONFIGURATION", "Model ID is invalid");
+  }
+
+  const tools = validateToolDefinitions(options.tools ?? []);
+  const toolNames = tools.map((tool) => tool.name);
+  let secret = resolveProviderCredential(
+    options.db,
+    options.credentialConfig,
+    options.userId,
+    provider,
+  );
+
+  let runtimeDir: string | undefined;
+  let modelRuntime: ModelRuntime | undefined;
+  let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+
+  try {
+    runtimeDir = await mkdtemp(path.join(os.tmpdir(), "refrisson-pi-"));
+    const authPath = path.join(runtimeDir, "auth.json");
+    await writeFile(authPath, "{}", { mode: 0o600 });
+
+    modelRuntime = await ModelRuntime.create({
+      authPath,
+      modelsPath: null,
+      allowModelNetwork: false,
+    });
+    const baseUrl = options.credentialConfig.providerBaseUrls[provider];
+    if (baseUrl) {
+      modelRuntime.registerProvider(provider, { baseUrl });
+    }
+    await modelRuntime.setRuntimeApiKey(provider, secret);
+
+    const model = modelRuntime.getModel(provider, modelId);
+    if (!model) {
+      throw new ProviderCallError(
+        "MODEL_NOT_FOUND",
+        `Model ${provider}/${modelId} is not available`,
+      );
+    }
+
+    const vaultPath = await ensureAccountVault(options.vaultRoot, options.userId);
+    const contextFiles = await loadVaultContextFiles(vaultPath);
+    const settingsManager = SettingsManager.inMemory({
+      compaction: { enabled: false },
+      retry: { enabled: false },
+      cacheWarming: "off",
+    });
+    const resourceLoader = new DefaultResourceLoader({
+      cwd: vaultPath,
+      agentDir: runtimeDir,
+      settingsManager,
+      noExtensions: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      noContextFiles: true,
+      additionalSkillPaths: [path.join(vaultPath, "skills")],
+      agentsFilesOverride: () => ({ agentsFiles: contextFiles }),
+    });
+    await resourceLoader.reload();
+
+    const created = await createAgentSession({
+      cwd: vaultPath,
+      agentDir: runtimeDir,
+      modelRuntime,
+      model,
+      thinkingLevel: "off",
+      resourceLoader,
+      settingsManager,
+      sessionManager: SessionManager.inMemory(vaultPath),
+      noTools: "all",
+      tools: toolNames,
+      customTools: tools,
+    });
+    session = created.session;
+  } catch (error) {
+    session?.dispose();
+    if (modelRuntime) {
+      await modelRuntime.removeRuntimeApiKey(provider).catch(() => undefined);
+    }
+    if (runtimeDir) {
+      await rm(runtimeDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
+
+  const currentSession = session;
+  const currentRuntime = modelRuntime;
+  const currentRuntimeDir = runtimeDir;
+  let disposed = false;
+
+  return {
+    provider,
+    model: modelId,
+    get systemPrompt() {
+      return currentSession.systemPrompt;
+    },
+    getActiveToolNames() {
+      return currentSession.getActiveToolNames();
+    },
+    async run(text, onEvent) {
+      if (disposed) throw new Error("Assistant session is disposed");
+      let sawError = false;
+      const unsubscribe = currentSession.subscribe((event) => {
+        if (disposed) return;
+        const mapped = mapSessionEvent(event, secret);
+        if (!mapped) return;
+        if (mapped.type === "error") {
+          if (sawError) return;
+          sawError = true;
+        }
+        onEvent(chatStreamEventSchema.parse(mapped));
+      });
+
+      try {
+        await currentSession.prompt(text);
+        if (!sawError) onEvent(chatStreamEventSchema.parse({ type: "done" }));
+      } catch (error) {
+        if (!disposed && !sawError) {
+          onEvent(
+            chatStreamEventSchema.parse({
+              type: "error",
+              message: sanitizeError(error, secret),
+            }),
+          );
+        }
+      } finally {
+        unsubscribe();
+      }
+    },
+    async abort() {
+      if (!disposed) await currentSession.abort();
+    },
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      secret = "";
+      currentSession.dispose();
+      await currentRuntime.removeRuntimeApiKey(provider).catch(() => undefined);
+      await rm(currentRuntimeDir, { recursive: true, force: true }).catch(() => undefined);
+    },
+  };
+}

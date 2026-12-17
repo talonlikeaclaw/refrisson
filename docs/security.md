@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. Provider model calls, memory, search, and tool calls are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. No conversation HTTP route exposes the adapter yet. Memory, search, and real tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -106,6 +106,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment.
 - Credential responses return metadata only. Audit metadata stores the provider name only.
 - Credential tests use a 10-second timeout and no redirects.
+- Pi sessions use a per-account `ModelRuntime`, an in-memory session manager, and a temporary runtime file outside the vault. The decrypted credential stays in process memory.
+- The Pi resource loader disables global discovery and loads only account vault context files and skills.
+- Pi tools use `noTools: "all"` with the V1 allowlist. Error events and tool result text redact credentials and Bearer values.
 - No raw HTML rendering in the chat preview.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
@@ -136,6 +139,17 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Missing sessions return `401`. Missing or untrusted origins return `403` on mutating routes.
 - Provider test sends the decrypted credential to the configured mock provider and returns clear errors for missing configuration, rejected credentials, and provider failure.
 - Database rows, raw SQLite bytes, audit rows, error responses, and logs contain no plaintext credential.
+
+## Current provider call tests
+
+- A fake provider receives the requesting account credential and emits text deltas.
+- Missing credentials, undecryptable credentials, and missing models fail before network access.
+- Disallowed tool definitions fail before session creation.
+- Vault context loads only from the account vault, not from parent directories or another account vault.
+- The active tool set and provider tool list contain only allowed tools. Tool start and result events use the shared contract.
+- `abort()` stops a slow stream without an error event.
+- Provider errors produce sanitized `error` events and no `done` event. Credentials do not appear in events, prompts, or vault files.
+- Two accounts use separate credentials and separate vault context.
 
 ## Tests still required
 

@@ -40,6 +40,24 @@ describe("shared contracts", () => {
     expect(citations[0]?.type === "citation" && citations[0].citation.kind).toBe("memory");
   });
 
+  it("validates tool stream events", () => {
+    const start = chatStreamEventSchema.parse({
+      type: "tool.start",
+      toolCallId: "call-1",
+      toolName: "memory_search",
+      args: { query: "paint" },
+    });
+    expect(start.type).toBe("tool.start");
+    const result = chatStreamEventSchema.parse({
+      type: "tool.result",
+      toolCallId: "call-1",
+      toolName: "memory_search",
+      isError: false,
+      output: "found paint",
+    });
+    expect(result.type).toBe("tool.result");
+  });
+
   it("validates provider credential contracts and rejects short keys", () => {
     const input = providerCredentialInputSchema.parse({
       provider: "opencode-go",

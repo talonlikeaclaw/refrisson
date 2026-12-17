@@ -128,15 +128,35 @@ describe("credential configuration", () => {
         PROVIDER_BASE_URLS: JSON.stringify({ [provider]: "ftp://example.test" }),
       }),
     ).toThrow("must use http or https");
+    expect(() =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        DEFAULT_PROVIDER: "Bad Provider",
+      }),
+    ).toThrow("DEFAULT_PROVIDER must be a lowercase provider name");
+    expect(() =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        DEFAULT_MODEL: "bad model",
+      }),
+    ).toThrow("DEFAULT_MODEL must be a model ID");
+
+    const defaults = loadCredentialConfig({ CREDENTIAL_MASTER_KEY: masterKey });
+    expect(defaults.defaultProvider).toBe("opencode-go");
+    expect(defaults.defaultModel).toBe("deepseek-v4.1-flash");
 
     const config = loadCredentialConfig({
       CREDENTIAL_MASTER_KEY: masterKey,
       CREDENTIAL_KEY_VERSION: "2",
       PROVIDER_BASE_URLS: JSON.stringify({ "opencode-go": "https://api.example.test/v1/" }),
+      DEFAULT_PROVIDER: "local-provider",
+      DEFAULT_MODEL: "local-model",
     });
     expect(config.masterKey.length).toBe(32);
     expect(config.keyVersion).toBe(2);
     expect(config.providerBaseUrls).toEqual({ "opencode-go": "https://api.example.test/v1" });
+    expect(config.defaultProvider).toBe("local-provider");
+    expect(config.defaultModel).toBe("local-model");
   });
 });
 

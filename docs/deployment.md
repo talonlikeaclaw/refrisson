@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, and provider credential configuration. Chat, memory, notes, search, and push are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The conversation API, memory, notes, search, and push are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -23,7 +23,9 @@ Set these values in `deploy/.env` before you start the container:
 - `BETTER_AUTH_SECRET`: at least 32 characters for cookie signing, invite signing, and recovery-code hashes.
 - `CREDENTIAL_MASTER_KEY`: required. Base64 for 32 bytes. Keep it stable. A changed key makes stored credentials unreadable.
 - `CREDENTIAL_KEY_VERSION`: optional positive integer. Defaults to `1`.
-- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`. Do not include credentials, query strings, or hashes in the URLs.
+- `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
+- `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
+- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`; Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers. Do not include credentials, query strings, or hashes in the URLs.
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
 - `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
 - `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.

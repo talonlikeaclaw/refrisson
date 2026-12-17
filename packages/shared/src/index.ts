@@ -83,6 +83,19 @@ export type MemoryProposal = z.infer<typeof memoryProposalSchema>;
 
 export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.delta"), delta: z.string().min(1) }),
+  z.object({
+    type: z.literal("tool.start"),
+    toolCallId: z.string().min(1),
+    toolName: z.string().min(1),
+    args: z.unknown(),
+  }),
+  z.object({
+    type: z.literal("tool.result"),
+    toolCallId: z.string().min(1),
+    toolName: z.string().min(1),
+    isError: z.boolean(),
+    output: z.string(),
+  }),
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),
   z.object({ type: z.literal("done") }),
