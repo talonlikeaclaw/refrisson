@@ -40,6 +40,9 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
   ],
+  build: {
+    assetsInlineLimit: 0,
+  },
   server: {
     port: 5173,
     proxy: {

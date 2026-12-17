@@ -58,6 +58,18 @@ describe("API", () => {
     expect(response.status).toBe(404);
   });
 
+  it("sends a strict content security policy", async () => {
+    const app = createApp({ version: "0.1.0" });
+    const response = await app.request("/api/health");
+    const csp = response.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain("style-src 'self'");
+    expect(csp).toContain("font-src 'self'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(csp).not.toContain("unsafe-eval");
+  });
+
   it("serves built web files and falls back to index.html for client routes", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "refrisson-web-"));
     tempDirs.push(dir);

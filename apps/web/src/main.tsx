@@ -1,3 +1,4 @@
+import "./lib/zodCsp";
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/work-sans";
 import { StrictMode } from "react";
