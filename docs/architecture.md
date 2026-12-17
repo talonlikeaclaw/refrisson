@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher.
 
 The API has these routes:
 
@@ -33,7 +33,7 @@ The API has these routes:
 - `GET /api/memories` — list canonical memory entries for the current account, with optional text search.
 - `POST /api/memories` — save one confirmed memory entry with optional conversation and message source IDs.
 
-The conversation API uses the Pi session adapter. Notes and search are not wired yet. They belong to M1 and later slices.
+The conversation API uses the Pi session adapter. Search client and fetcher primitives exist, but search turn wiring, notes, and assistant tools belong to later slices.
 
 ## Auth (M1 T1.2)
 
@@ -72,6 +72,16 @@ The `memory_index` table is derived from the file. Create and rebuild operations
 `GET /api/memories` reads the canonical file and filters with case-insensitive text search when `q` is present. `POST /api/memories` requires a session and trusted `Origin`, checks source ownership, writes one active entry with confidence `1`, and updates the index. A repeated save of the same text and source message returns the existing entry. Cross-account source IDs return `403`.
 
 The Pi resource loader reads `MEMORY.md` into later sessions. An incognito conversation sets `includeVaultMemory: false` so its session receives no `MEMORY.md` context. Tool-backed memory search and answer citations belong to T2.1 and T2.4.
+
+## Search and web fetch (M1 T1.9)
+
+`loadSearchConfig` reads `SEARCH_PROVIDER` and `SEARCH_BASE_URL`. `brave` is the default provider and uses `https://api.search.brave.com/res/v1`. `searxng` requires `SEARCH_BASE_URL`. Both base URLs must use HTTP or HTTPS and must not include credentials, a query, or a hash.
+
+`createSearchClient` returns normalized `WebSearchResult` entries. The shared contract validates the title, URL, and snippet. Titles and snippets collapse whitespace and have length limits. Results keep only HTTP and HTTPS URLs, drop credential-bearing URLs, and cap the result count. Brave requires a credential and sends it in the `x-subscription-token` header. SearXNG sends an optional credential as a Bearer token. Requests reject redirects, enforce a timeout, limit response bytes, and map failures to typed `SearchError` codes without the credential. No results return an empty array.
+
+`safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address against loopback, private, carrier-grade NAT, link-local, metadata, multicast, documentation, and reserved IPv4 and IPv6 ranges. A blocked or mixed answer fails before any request. The fetcher pins the validated address in the request lookup and repeats URL and DNS checks on each redirect. Redirects are limited. Responses must be `text/html`, `text/plain`, `text/markdown`, or `application/xhtml+xml`. Header and streamed body sizes are limited, the whole fetch has a timeout, and the request sends a fixed user agent with no cookies or authorization headers.
+
+Routes, turn integration, citations, and assistant tools belong to T1.10 and later slices.
 
 ## Provider credentials (M1 T1.4)
 

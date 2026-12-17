@@ -20,6 +20,7 @@ import {
   messageStatusSchema,
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
+  webSearchResultSchema,
 } from "./index.js";
 
 describe("shared contracts", () => {
@@ -74,6 +75,33 @@ describe("shared contracts", () => {
     expect(() => idempotencyKeySchema.parse("short")).toThrow();
     expect(idempotencyKeySchema.parse("send-key-0001")).toBe("send-key-0001");
     expect(messageStatusSchema.options).toContain("streaming");
+  });
+
+  it("validates web search results", () => {
+    const result = webSearchResultSchema.parse({
+      title: "  Example   page  ",
+      url: "https://example.com/page",
+      snippet: "  Short snippet  ",
+    });
+    expect(result).toEqual({
+      title: "Example page",
+      url: "https://example.com/page",
+      snippet: "Short snippet",
+    });
+    expect(webSearchResultSchema.parse({ title: "No snippet", url: "http://example.org" })).toEqual(
+      {
+        title: "No snippet",
+        url: "http://example.org",
+        snippet: "",
+      },
+    );
+    expect(() =>
+      webSearchResultSchema.parse({ title: "  ", url: "https://example.com" }),
+    ).toThrow();
+    expect(() => webSearchResultSchema.parse({ title: "Bad", url: "not a url" })).toThrow();
+    expect(() =>
+      webSearchResultSchema.parse({ title: "Bad", url: "ftp://example.com/file" }),
+    ).toThrow();
   });
 
   it("validates tool stream events", () => {

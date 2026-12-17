@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. Notes, search, and real assistant tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. Notes, search turn wiring, and real assistant tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -124,6 +124,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
 - Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
 - Incognito conversation sessions omit `MEMORY.md` from vault context.
+- `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address, rejects a blocked or mixed answer, and pins the validated address for the request. Each redirect repeats URL and DNS checks. Redirect count, content types, header and streamed body size, and total timeout are limited. Requests send a fixed user agent and no cookies or authorization headers.
+- The search provider client validates the query, rejects redirects, enforces a timeout and response size limit, and validates provider JSON. Result URLs must use HTTP or HTTPS and must not contain credentials. Error messages never include the search credential. Brave sends the credential only in its provider header. SearXNG sends an optional Bearer credential.
 - Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
 - The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
 - `.env` files ignored by git and Docker.
@@ -195,9 +197,19 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Index rebuild removes stale rows and nulls vanished source IDs.
 - Later sessions receive saved memory text; incognito sessions omit it.
 
+## Current search and fetch tests
+
+- URL checks reject non-HTTPS schemes, credentials, overlong URLs, `localhost`, `.localhost`, private IP literals, IPv4-mapped IPv6 loopback, and metadata addresses.
+- Address checks block loopback, private, carrier-grade NAT, link-local, metadata, multicast, documentation, and reserved IPv4 and IPv6 ranges. Public IPv4 and IPv6 addresses pass.
+- DNS checks reject blocked answers, mixed public and private answers, empty answers, and lookup failures.
+- Successful fetches pin the validated address, send the fixed user agent, and send no cookies or authorization headers.
+- Redirects follow safe targets, reject private targets before a second request, reject HTTP redirects, reject missing location headers, and enforce the redirect limit.
+- Fetcher errors cover non-2xx status, unsupported content types, oversized headers and streams, timeout, caller abort, and transport failure.
+- Search config validation covers defaults, Brave and SearXNG base URLs, required SearXNG URL, invalid provider names, and invalid URLs.
+- Brave and SearXNG clients cover request path, query, count, provider headers, normalization, URL filtering, result count cap, empty results, provider status errors, invalid JSON, invalid schema, oversized response, timeout, abort, and redirects. Error messages contain no credential.
+
 ## Tests still required
 
-- SSRF fetcher tests.
 - XSS and Markdown sanitizer tests.
 - Cross-account authorization tests for each new user-owned route as routes land.
 - Prompt-injection page tests.

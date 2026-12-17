@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The auth screens, conversation API, and live chat UI are live. The credential settings form, memory, notes, search, and push are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, and live chat UI are live. The search provider client and SSRF-safe fetcher exist as server primitives. The credential settings form, search turn wiring, notes, and push are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -26,6 +26,8 @@ Set these values in `deploy/.env` before you start the container:
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
 - `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`; Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers. Do not include credentials, query strings, or hashes in the URLs.
+- `SEARCH_PROVIDER`: optional search provider name. Use `brave` or `searxng`. Defaults to `brave`.
+- `SEARCH_BASE_URL`: optional search provider base URL. Brave defaults to `https://api.search.brave.com/res/v1`. SearXNG requires this value. Do not include credentials, query strings, or hashes in the URL.
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
 - `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
 - `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.

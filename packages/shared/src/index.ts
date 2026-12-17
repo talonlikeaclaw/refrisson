@@ -126,6 +126,23 @@ export const memoryListResponseSchema = z.object({
 });
 export type MemoryListResponse = z.infer<typeof memoryListResponseSchema>;
 
+export const webSearchResultSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .transform((value) => value.replace(/\s+/g, " ")),
+  url: z.url().refine((value) => /^https?:\/\//i.test(value), "URL must use http or https"),
+  snippet: z
+    .string()
+    .trim()
+    .max(1000)
+    .transform((value) => value.replace(/\s+/g, " "))
+    .default(""),
+});
+export type WebSearchResult = z.infer<typeof webSearchResultSchema>;
+
 export const citationSchema = z.object({
   id: z.string().min(1),
   index: z.number().int().min(1),

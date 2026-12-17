@@ -27,6 +27,18 @@ export interface CredentialConfig {
   defaultModel: string;
 }
 
+export type SearchProviderName = "brave" | "searxng";
+
+export interface SearchConfig {
+  provider: SearchProviderName;
+  baseUrl: string;
+}
+
+const DEFAULT_SEARCH_BASE_URLS: Record<SearchProviderName, string | null> = {
+  brave: "https://api.search.brave.com/res/v1",
+  searxng: null,
+};
+
 const BASE64_32_BYTE_KEY = /^[A-Za-z0-9+/]{43}=?$/;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
@@ -104,6 +116,31 @@ export function loadCredentialConfig(env: NodeJS.ProcessEnv = process.env): Cred
     defaultProvider,
     defaultModel,
   };
+}
+
+export function loadSearchConfig(env: NodeJS.ProcessEnv = process.env): SearchConfig {
+  const providerRaw = env.SEARCH_PROVIDER?.trim() || "brave";
+  if (providerRaw !== "brave" && providerRaw !== "searxng") {
+    throw new Error("SEARCH_PROVIDER must be brave or searxng");
+  }
+  const provider = providerRaw;
+  const baseUrlInput = env.SEARCH_BASE_URL?.trim() || DEFAULT_SEARCH_BASE_URLS[provider];
+  if (!baseUrlInput) {
+    throw new Error(`SEARCH_BASE_URL is required for provider ${provider}`);
+  }
+  let url: URL;
+  try {
+    url = new URL(baseUrlInput);
+  } catch {
+    throw new Error("SEARCH_BASE_URL must be an absolute URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("SEARCH_BASE_URL must use http or https");
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error("SEARCH_BASE_URL must not have credentials, query, or hash");
+  }
+  return { provider, baseUrl: url.toString().replace(/\/+$/, "") };
 }
 
 function normalizeOrigin(value: string, label: string): string {
