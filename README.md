@@ -96,7 +96,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth and provider credential APIs are live under `/api/auth/*` and `/api/providers/credentials`. The API includes an isolated Pi session adapter, but the conversation API and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The chat screen uses synthetic demo data. It calls no model and stores nothing. The auth, provider credential, and conversation APIs are live under `/api/auth/*`, `/api/providers/credentials`, and `/api/conversations`. The chat UI and settings UI are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 

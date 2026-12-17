@@ -51,6 +51,7 @@ describe("SQLite database", () => {
     expect(tableNames).toContain("users");
     expect(tableNames).toContain("conversations");
     expect(tableNames).toContain("messages");
+    expect(tableNames).toContain("message_requests");
     expect(tableNames).toContain("message_sources");
     expect(tableNames).toContain("notes");
     expect(tableNames).toContain("memory_index");

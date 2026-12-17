@@ -112,6 +112,110 @@ export type DemoChatRequest = z.infer<typeof demoChatRequestSchema>;
 export const chatRoleSchema = z.enum(["user", "assistant"]);
 export type ChatRole = z.infer<typeof chatRoleSchema>;
 
+export const conversationTitleSchema = z.string().trim().min(1).max(200);
+
+export const conversationSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().nullable(),
+  incognito: z.boolean(),
+  pinnedAt: z.iso.datetime().nullable(),
+  archivedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type Conversation = z.infer<typeof conversationSchema>;
+
+export const conversationListResponseSchema = z.object({
+  conversations: z.array(conversationSchema),
+  nextCursor: z.string().nullable(),
+});
+export type ConversationListResponse = z.infer<typeof conversationListResponseSchema>;
+
+export const conversationCreateInputSchema = z.object({
+  title: conversationTitleSchema.nullable().optional(),
+  incognito: z.boolean().default(false),
+});
+export type ConversationCreateInput = z.infer<typeof conversationCreateInputSchema>;
+
+export const conversationUpdateInputSchema = z
+  .object({
+    title: conversationTitleSchema.nullable().optional(),
+    pinned: z.boolean().optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine(
+    (value) =>
+      value.title !== undefined || value.pinned !== undefined || value.archived !== undefined,
+    { message: "At least one field is required" },
+  );
+export type ConversationUpdateInput = z.infer<typeof conversationUpdateInputSchema>;
+
+export const conversationListQuerySchema = z.object({
+  cursor: z.string().trim().max(512).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  q: z.string().trim().min(1).max(100).optional(),
+  archived: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === "true"),
+});
+export type ConversationListQuery = z.infer<typeof conversationListQuerySchema>;
+
+export const messageStatusSchema = z.enum(["streaming", "complete", "stopped", "error"]);
+export type MessageStatus = z.infer<typeof messageStatusSchema>;
+
+export const conversationMessageSchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1),
+  role: chatRoleSchema,
+  content: z.string(),
+  status: messageStatusSchema,
+  model: z.string().nullable(),
+  sequence: z.number().int().min(0),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type ConversationMessage = z.infer<typeof conversationMessageSchema>;
+
+export const conversationMessageListResponseSchema = z.object({
+  messages: z.array(conversationMessageSchema),
+  nextCursor: z.string().nullable(),
+});
+export type ConversationMessageListResponse = z.infer<typeof conversationMessageListResponseSchema>;
+
+export const conversationMessageListQuerySchema = z.object({
+  cursor: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type ConversationMessageListQuery = z.infer<typeof conversationMessageListQuerySchema>;
+
+export const messageSendInputSchema = z.object({
+  content: z.string().trim().min(1).max(20000),
+});
+export type MessageSendInput = z.infer<typeof messageSendInputSchema>;
+
+export const idempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8)
+  .max(128)
+  .regex(
+    /^[A-Za-z0-9._:-]+$/,
+    "Idempotency-Key must use letters, digits, dot, colon, underscore, or hyphen",
+  );
+export type IdempotencyKey = z.infer<typeof idempotencyKeySchema>;
+
+export const stopConversationResponseSchema = z.object({
+  ok: z.literal(true),
+  stopped: z.boolean(),
+});
+export type StopConversationResponse = z.infer<typeof stopConversationResponseSchema>;
+
+export const deleteConversationResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type DeleteConversationResponse = z.infer<typeof deleteConversationResponseSchema>;
+
 export const chatMessageSchema = z.object({
   id: z.string().min(1),
   role: chatRoleSchema,

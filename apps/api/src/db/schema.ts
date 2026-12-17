@@ -66,11 +66,46 @@ export const messages = sqliteTable(
     content: text("content").notNull().default(""),
     status: text("status").notNull().default("complete"),
     model: text("model"),
+    sequence: integer("sequence").notNull().default(0),
     ...timestamps,
   },
   (table) => [
     index("messages_conversation_created_idx").on(table.conversationId, table.createdAt),
+    index("messages_conversation_sequence_idx").on(table.conversationId, table.sequence),
     index("messages_user_created_idx").on(table.userId, table.createdAt),
+  ],
+);
+
+export const messageRequests = sqliteTable(
+  "message_requests",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    scope: text("scope").notNull(),
+    idempotencyKey: text("idempotency_key").notNull(),
+    requestHash: text("request_hash").notNull(),
+    userMessageId: text("user_message_id").references(() => messages.id, { onDelete: "set null" }),
+    assistantMessageId: text("assistant_message_id").references(() => messages.id, {
+      onDelete: "set null",
+    }),
+    status: text("status").notNull().default("streaming"),
+    errorMessage: text("error_message"),
+    responseContent: text("response_content").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("message_requests_user_scope_key_idx").on(
+      table.userId,
+      table.scope,
+      table.idempotencyKey,
+    ),
+    index("message_requests_conversation_idx").on(table.conversationId, table.createdAt),
   ],
 );
 

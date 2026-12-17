@@ -1,7 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { type ChatStreamEvent, chatStreamEventSchema } from "@refrisson/shared";
@@ -10,6 +8,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { credentialAad, encryptCredential } from "./credential-crypto.js";
 import { providerKeys } from "./db/schema.js";
 import { createAssistantSession } from "./provider-call.js";
+import {
+  closeMockProviders,
+  type MockHandler,
+  type MockProvider,
+  startMockProvider,
+  startSse,
+  streamText,
+  writeSseChunk,
+} from "./test/fake-provider.js";
 import {
   apiRequest,
   cleanupHarnesses,
@@ -23,139 +30,6 @@ const model = "deepseek-v4.1-flash";
 const ownerSecret = `test-owner-${randomBytes(12).toString("hex")}`;
 const otherSecret = `test-other-${randomBytes(12).toString("hex")}`;
 const modelName = model;
-
-interface JsonBody {
-  model?: string;
-  stream?: boolean;
-  tools?: Array<{ type?: string; function?: { name?: string } }>;
-  messages?: Array<{ role?: string }>;
-}
-
-interface RecordedRequest {
-  method?: string;
-  url?: string;
-  authorization?: string;
-  body?: JsonBody;
-}
-
-type MockHandler = (
-  request: RecordedRequest,
-  response: ServerResponse,
-  rawRequest: IncomingMessage,
-) => void | Promise<void>;
-
-interface MockProvider {
-  baseUrl: string;
-  requests: RecordedRequest[];
-  close(): Promise<void>;
-}
-
-const servers: MockProvider[] = [];
-
-function writeSseChunk(response: ServerResponse, payload: unknown): void {
-  response.write(`data: ${JSON.stringify(payload)}\n\n`);
-}
-
-function startSse(response: ServerResponse): void {
-  response.writeHead(200, {
-    "content-type": "text/event-stream",
-    "cache-control": "no-cache",
-    connection: "keep-alive",
-  });
-}
-
-function textChunks(textParts: string[]): Array<Record<string, unknown>> {
-  const chunks: Array<Record<string, unknown>> = [
-    {
-      id: "chatcmpl-test",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: modelName,
-      choices: [
-        {
-          index: 0,
-          delta: { role: "assistant", content: textParts[0] ?? "" },
-          finish_reason: null,
-        },
-      ],
-    },
-  ];
-  for (const part of textParts.slice(1)) {
-    chunks.push({
-      id: "chatcmpl-test",
-      object: "chat.completion.chunk",
-      created: 1,
-      model: modelName,
-      choices: [{ index: 0, delta: { content: part }, finish_reason: null }],
-    });
-  }
-  chunks.push({
-    id: "chatcmpl-test",
-    object: "chat.completion.chunk",
-    created: 1,
-    model: modelName,
-    choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
-  });
-  return chunks;
-}
-
-function streamText(response: ServerResponse, parts: string[]): void {
-  startSse(response);
-  for (const chunk of textChunks(parts)) writeSseChunk(response, chunk);
-  response.end("data: [DONE]\n\n");
-}
-
-async function startMockProvider(handler: MockHandler): Promise<MockProvider> {
-  const requests: RecordedRequest[] = [];
-  const server = createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-    }
-    const raw = Buffer.concat(chunks).toString("utf8");
-    let body: JsonBody | undefined;
-    if (raw) {
-      try {
-        body = JSON.parse(raw) as JsonBody;
-      } catch {
-        body = undefined;
-      }
-    }
-    const recorded: RecordedRequest = {
-      method: request.method,
-      url: request.url,
-      authorization: request.headers.authorization,
-      body,
-    };
-    requests.push(recorded);
-    try {
-      await handler(recorded, response, request);
-    } catch {
-      response.destroy();
-    }
-  });
-
-  const listening = once(server, "listening");
-  server.listen(0, "127.0.0.1");
-  await listening;
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("Mock provider did not bind a TCP port");
-  }
-
-  const mock: MockProvider = {
-    baseUrl: `http://127.0.0.1:${address.port}`,
-    requests,
-    close: async () => {
-      const closed = once(server, "close");
-      server.close();
-      server.closeAllConnections();
-      await closed;
-    },
-  };
-  servers.push(mock);
-  return mock;
-}
 
 async function storeCredential(
   fixture: TwoAccountFixture,
@@ -201,7 +75,7 @@ async function readVaultStarterFiles(vaultRoot: string, userId: string): Promise
 }
 
 afterEach(async () => {
-  await Promise.all(servers.splice(0).map((server) => server.close()));
+  await closeMockProviders();
   await cleanupHarnesses();
 });
 

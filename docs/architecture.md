@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency.
 
 The API has these routes:
 
@@ -24,8 +24,13 @@ The API has these routes:
 - `POST /api/providers/credentials` — add or replace one provider credential.
 - `POST /api/providers/credentials/:id/test` — test a stored credential with its provider.
 - `DELETE /api/providers/credentials/:id` — delete a stored credential.
+- `GET/POST /api/conversations`, `GET/PATCH/DELETE /api/conversations/:id` — list, create, read, update, and delete conversations.
+- `GET /api/conversations/:id/messages` — cursor paginated message list.
+- `POST /api/conversations/:id/messages` — send a user message and stream the reply with SSE.
+- `POST /api/conversations/:id/messages/:messageId/retry` — retry an assistant message and stream the new reply.
+- `POST /api/conversations/:id/stop` — stop the active reply for a conversation.
 
-The Pi session adapter exists, but no conversation API route uses it yet. Conversations, memory, notes, and search are not wired yet. They belong to M1 and later slices.
+The conversation API uses the Pi session adapter. Memory, notes, and search are not wired yet. They belong to M1 and later slices.
 
 ## Auth (M1 T1.2)
 
@@ -68,7 +73,23 @@ The Pi resource loader loads only the account vault. It sets `noExtensions`, `no
 
 Tools use `noTools: "all"` with the V1 allowlist. A tool definition with a name outside the allowlist fails before session creation. Pi events map to shared stream events: `text_delta` to `message.delta`, tool start and end to `tool.start` and `tool.result`, assistant errors to sanitized `error`, and run completion to `done`. Error text removes the credential and Bearer values. `abort()` stops an active run without an error event.
 
-No HTTP route exposes this adapter yet. T1.6 adds conversation routes, persistence, SSE, stop, retry, and idempotency.
+## Conversation API (M1 T1.6)
+
+Conversation and message routes live in `apps/api/src/conversations.ts`. They require a session cookie. Mutating routes also require a trusted `Origin` header. Every query filters by the account ID. A known resource ID owned by another account returns `403`.
+
+Conversations store `title`, `incognito`, `pinned_at`, and `archived_at`. The list route returns active conversations by default and archived conversations when `archived=true`. It supports `q` title search and keyset pagination ordered by `updated_at` desc and `id` desc. Message rows have a per-conversation `sequence` value. Message list pages read newest entries in descending sequence order, return them in ascending order, and support a numeric `cursor`.
+
+Message sends and retries use `message_requests` for idempotency. The unique key is `(user_id, scope, idempotency_key)`. A request stores the request hash, user and assistant message IDs, status, error text, and response snapshot. The `Idempotency-Key` header is required on sends and retries.
+
+- A new send stores the user message and an assistant placeholder in one transaction, sets the title from the first message when the title is null, and creates a `streaming` request row.
+- The SSE response sets `X-User-Message-Id` and `X-Assistant-Message-Id`. A repeated key after completion returns `200` SSE replay with `X-Idempotent-Replay: true` and no provider call.
+- A repeated key while streaming returns `409 IDEMPOTENCY_IN_PROGRESS`. A different request with the same key returns `409 IDEMPOTENCY_CONFLICT`.
+- One active turn per account and conversation is tracked in memory. Another send or retry returns `409 CONVERSATION_BUSY`.
+- A retry resets the target assistant message and runs again from the preceding user message.
+- A final stream persists assistant content, status (`complete`, `stopped`, or `error`), model, and request snapshot.
+- `stop` aborts the active Pi session. A stopped turn stores partial content with status `stopped` and sends `done`.
+- Provider or session creation failures return a `4xx` JSON error before any message is stored.
+- Conversation deletion aborts an active reply and cascades messages and request rows.
 
 ## Stack (from ADR 0001)
 
@@ -93,7 +114,7 @@ SQLite tables:
 - `users`, `invites`
 - `sessions`, `auth_accounts`, `verifications`, `passkeys`
 - `recovery_codes`, `recovery_attempts`, `rate_limit`
-- `conversations`, `messages`, `message_sources`
+- `conversations`, `messages`, `message_requests`, `message_sources`
 - `notes`, `memory_index`, `memory_reviews`
 - `provider_keys`, `push_subscriptions`, `jobs`, `audit_events`, `evals`
 

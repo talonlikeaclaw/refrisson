@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The conversation API, memory, notes, search, and push are not wired yet.
+This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, and provider defaults. The conversation API is live. The chat UI, memory, notes, search, and push are not wired yet.
 
 ## Build and run with Docker Compose
 

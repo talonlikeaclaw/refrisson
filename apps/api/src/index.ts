@@ -33,6 +33,12 @@ const app = createApp({
     config: credentialConfig,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  conversations: {
+    db: database.db,
+    credentialConfig,
+    vaultRoot: data.vaultRoot,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
 });
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {

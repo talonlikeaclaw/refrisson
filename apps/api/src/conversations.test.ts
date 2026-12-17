@@ -1,0 +1,689 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  type ChatStreamEvent,
+  type Conversation,
+  chatStreamEventSchema,
+  conversationSchema,
+} from "@refrisson/shared";
+import { eq } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { conversations, messageRequests, messages } from "./db/schema.js";
+import {
+  closeMockProviders,
+  type MockHandler,
+  type MockProvider,
+  startMockProvider,
+  startSse,
+  streamText,
+  writeSseChunk,
+} from "./test/fake-provider.js";
+import {
+  apiRequest,
+  cleanupHarnesses,
+  createTwoAccountFixture,
+  requestAs,
+  type TestAccount,
+  type TwoAccountFixture,
+} from "./test/support.js";
+
+const provider = "opencode-go";
+const model = "deepseek-v4.1-flash";
+const ownerSecret = `test-owner-${randomBytes(12).toString("hex")}`;
+
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function parseSseEvents(text: string): ChatStreamEvent[] {
+  return text
+    .split("\n\n")
+    .map((block) => block.trim())
+    .filter(Boolean)
+    .flatMap((block) => {
+      const dataLine = block.split("\n").find((line) => line.startsWith("data:"));
+      if (!dataLine) return [];
+      return [JSON.parse(dataLine.slice(5).trim()) as ChatStreamEvent];
+    });
+}
+
+function eventText(events: ChatStreamEvent[]): string {
+  return events
+    .filter(
+      (event): event is Extract<ChatStreamEvent, { type: "message.delta" }> =>
+        event.type === "message.delta",
+    )
+    .map((event) => event.delta)
+    .join("");
+}
+
+function createSseReader(response: Response): {
+  next(): Promise<ChatStreamEvent | null>;
+  cancel(): Promise<void>;
+} {
+  if (!response.body) throw new Error("Response has no body");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  async function next(): Promise<ChatStreamEvent | null> {
+    while (true) {
+      const separator = buffer.indexOf("\n\n");
+      if (separator >= 0) {
+        const block = buffer.slice(0, separator);
+        buffer = buffer.slice(separator + 2);
+        const dataLine = block.split("\n").find((line) => line.startsWith("data:"));
+        if (!dataLine) continue;
+        return JSON.parse(dataLine.slice(5).trim()) as ChatStreamEvent;
+      }
+      const { value, done } = await reader.read();
+      if (done) return null;
+      buffer += decoder.decode(value, { stream: true });
+    }
+  }
+
+  return {
+    next,
+    cancel: async () => {
+      await reader.cancel().catch(() => undefined);
+    },
+  };
+}
+
+async function storeCredential(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  apiKey: string,
+): Promise<void> {
+  const response = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
+    account,
+    method: "POST",
+    body: { provider, apiKey },
+  });
+  expect(response.status).toBe(201);
+}
+
+async function createFixture(
+  handler: MockHandler,
+): Promise<{ fixture: TwoAccountFixture; mock: MockProvider }> {
+  const mock = await startMockProvider(handler);
+  const fixture = await createTwoAccountFixture({
+    credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+  });
+  return { fixture, mock };
+}
+
+async function createConversation(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  body: Record<string, unknown> = {},
+): Promise<Conversation> {
+  const response = await requestAs(fixture.harness.app, account, "/api/conversations", {
+    method: "POST",
+    body,
+  });
+  expect(response.status).toBe(201);
+  return conversationSchema.parse(await response.json());
+}
+
+function sendMessage(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  conversationId: string,
+  content: string,
+  idempotencyKey: string = randomUUID(),
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/conversations/${conversationId}/messages`, {
+    method: "POST",
+    headers: { "idempotency-key": idempotencyKey },
+    body: { content },
+  });
+}
+
+async function listMessages(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  conversationId: string,
+  query = "",
+): Promise<{
+  messages: Array<{
+    id: string;
+    role: string;
+    content: string;
+    status: string;
+    model: string | null;
+    sequence: number;
+  }>;
+  nextCursor: string | null;
+}> {
+  const response = await requestAs(
+    fixture.harness.app,
+    account,
+    `/api/conversations/${conversationId}/messages${query}`,
+  );
+  expect(response.status).toBe(200);
+  return (await response.json()) as {
+    messages: Array<{
+      id: string;
+      role: string;
+      content: string;
+      status: string;
+      model: string | null;
+      sequence: number;
+    }>;
+    nextCursor: string | null;
+  };
+}
+
+afterEach(async () => {
+  await closeMockProviders();
+  await cleanupHarnesses();
+});
+
+describe("conversation API", () => {
+  it("creates, lists, searches, paginates, updates, and deletes conversations", async () => {
+    const fixture = await createTwoAccountFixture();
+    const account = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-16T10:00:00.000Z");
+    const kitchen = await createConversation(fixture, account, { title: "Kitchen plans" });
+    fixture.harness.clock.now = new Date("2026-12-16T10:01:00.000Z");
+    const garden = await createConversation(fixture, account, { title: "Garden notes" });
+    fixture.harness.clock.now = new Date("2026-12-16T10:02:00.000Z");
+    const recipes = await createConversation(fixture, account, {
+      title: "Kitchen recipes",
+      incognito: true,
+    });
+    expect(recipes.incognito).toBe(true);
+
+    const firstPage = await requestAs(fixture.harness.app, account, "/api/conversations?limit=2");
+    expect(firstPage.status).toBe(200);
+    const firstBody = (await firstPage.json()) as {
+      conversations: Conversation[];
+      nextCursor: string | null;
+    };
+    expect(firstBody.conversations.map((conversation) => conversation.id)).toEqual([
+      recipes.id,
+      garden.id,
+    ]);
+    expect(firstBody.nextCursor).not.toBeNull();
+
+    const secondPage = await requestAs(
+      fixture.harness.app,
+      account,
+      `/api/conversations?limit=2&cursor=${encodeURIComponent(firstBody.nextCursor ?? "")}`,
+    );
+    expect(secondPage.status).toBe(200);
+    const secondBody = (await secondPage.json()) as {
+      conversations: Conversation[];
+      nextCursor: string | null;
+    };
+    expect(secondBody.conversations.map((conversation) => conversation.id)).toEqual([kitchen.id]);
+    expect(secondBody.nextCursor).toBeNull();
+
+    const search = await requestAs(fixture.harness.app, account, "/api/conversations?q=kitchen");
+    expect(search.status).toBe(200);
+    const searchBody = (await search.json()) as { conversations: Conversation[] };
+    expect(searchBody.conversations.map((conversation) => conversation.id)).toEqual([
+      recipes.id,
+      kitchen.id,
+    ]);
+
+    const patched = await requestAs(
+      fixture.harness.app,
+      account,
+      `/api/conversations/${garden.id}`,
+      { method: "PATCH", body: { title: "Garden updated", pinned: true, archived: true } },
+    );
+    expect(patched.status).toBe(200);
+    const patchedBody = conversationSchema.parse(await patched.json());
+    expect(patchedBody.title).toBe("Garden updated");
+    expect(patchedBody.pinnedAt).not.toBeNull();
+    expect(patchedBody.archivedAt).not.toBeNull();
+
+    const activeList = await requestAs(fixture.harness.app, account, "/api/conversations");
+    const activeBody = (await activeList.json()) as { conversations: Conversation[] };
+    expect(activeBody.conversations.map((conversation) => conversation.id)).not.toContain(
+      garden.id,
+    );
+    const archivedList = await requestAs(
+      fixture.harness.app,
+      account,
+      "/api/conversations?archived=true",
+    );
+    const archivedBody = (await archivedList.json()) as { conversations: Conversation[] };
+    expect(archivedBody.conversations.map((conversation) => conversation.id)).toEqual([garden.id]);
+
+    const invalidPatch = await requestAs(
+      fixture.harness.app,
+      account,
+      `/api/conversations/${garden.id}`,
+      { method: "PATCH", body: {} },
+    );
+    expect(invalidPatch.status).toBe(400);
+
+    const deleted = await requestAs(
+      fixture.harness.app,
+      account,
+      `/api/conversations/${kitchen.id}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ ok: true });
+    const missing = await requestAs(
+      fixture.harness.app,
+      account,
+      `/api/conversations/${kitchen.id}`,
+    );
+    expect(missing.status).toBe(404);
+  });
+
+  it("streams a reply, persists both messages, auto-titles, and replays idempotent sends", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Hello", " world"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const key = "send-key-0001";
+    const response = await sendMessage(fixture, fixture.owner, conversation.id, "Say hello", key);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("text/event-stream");
+    const userMessageId = response.headers.get("x-user-message-id");
+    const assistantMessageId = response.headers.get("x-assistant-message-id");
+    expect(userMessageId).toBeTruthy();
+    expect(assistantMessageId).toBeTruthy();
+
+    const events = parseSseEvents(await response.text());
+    for (const event of events) {
+      expect(() => chatStreamEventSchema.parse(event)).not.toThrow();
+    }
+    expect(eventText(events)).toBe("Hello world");
+    expect(events.at(-1)?.type).toBe("done");
+
+    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(persisted.messages).toHaveLength(2);
+    expect(persisted.messages[0]).toMatchObject({
+      id: userMessageId,
+      role: "user",
+      content: "Say hello",
+      status: "complete",
+      sequence: 1,
+    });
+    expect(persisted.messages[1]).toMatchObject({
+      id: assistantMessageId,
+      role: "assistant",
+      content: "Hello world",
+      status: "complete",
+      model: `${provider}/${model}`,
+      sequence: 2,
+    });
+
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    const updatedConversation = conversationSchema.parse(await conversationResponse.json());
+    expect(updatedConversation.title).toBe("Say hello");
+    expect(mock.requests).toHaveLength(1);
+
+    const replay = await sendMessage(fixture, fixture.owner, conversation.id, "Say hello", key);
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    expect(replay.headers.get("x-assistant-message-id")).toBe(assistantMessageId);
+    const replayEvents = parseSseEvents(await replay.text());
+    expect(eventText(replayEvents)).toBe("Hello world");
+    expect(replayEvents.at(-1)?.type).toBe("done");
+    expect(mock.requests).toHaveLength(1);
+    expect((await listMessages(fixture, fixture.owner, conversation.id)).messages).toHaveLength(2);
+
+    const conflict = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Different content",
+      key,
+    );
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+    const otherConversation = await createConversation(fixture, fixture.owner);
+    const conversationConflict = await sendMessage(
+      fixture,
+      fixture.owner,
+      otherConversation.id,
+      "Say hello",
+      key,
+    );
+    expect(conversationConflict.status).toBe(409);
+    expect(await conversationConflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("paginates conversation messages in ascending sequence order", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      streamText(response, ["Reply"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const firstSend = await sendMessage(fixture, fixture.owner, conversation.id, "First");
+    expect(firstSend.status).toBe(200);
+    await firstSend.text();
+    const secondSend = await sendMessage(fixture, fixture.owner, conversation.id, "Second");
+    expect(secondSend.status).toBe(200);
+    await secondSend.text();
+
+    const newest = await listMessages(fixture, fixture.owner, conversation.id, "?limit=2");
+    expect(newest.messages.map((message) => message.sequence)).toEqual([3, 4]);
+    expect(newest.messages.map((message) => message.content)).toEqual(["Second", "Reply"]);
+    expect(newest.nextCursor).toBe("3");
+
+    const older = await listMessages(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      `?limit=2&cursor=${newest.nextCursor}`,
+    );
+    expect(older.messages.map((message) => message.sequence)).toEqual([1, 2]);
+    expect(older.messages.map((message) => message.content)).toEqual(["First", "Reply"]);
+    expect(older.nextCursor).toBeNull();
+  });
+
+  it("rejects an in-progress idempotent duplicate and a busy conversation", async () => {
+    const started = deferred();
+    const release = deferred();
+    const { fixture, mock } = await createFixture(async (_request, response) => {
+      started.resolve();
+      await release.promise;
+      streamText(response, ["Late"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const key = "busy-key-0001";
+    const response = await sendMessage(fixture, fixture.owner, conversation.id, "Slow", key);
+    await started.promise;
+
+    const duplicate = await sendMessage(fixture, fixture.owner, conversation.id, "Slow", key);
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({ code: "IDEMPOTENCY_IN_PROGRESS" });
+
+    const otherRequest = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Another",
+      "busy-key-0002",
+    );
+    expect(otherRequest.status).toBe(409);
+    expect(await otherRequest.json()).toMatchObject({ code: "CONVERSATION_BUSY" });
+
+    release.resolve();
+    const events = parseSseEvents(await response.text());
+    expect(eventText(events)).toBe("Late");
+    expect(mock.requests).toHaveLength(1);
+  });
+
+  it("stops an active reply and persists stopped partial content", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      startSse(response);
+      writeSseChunk(response, {
+        id: "chatcmpl-slow",
+        object: "chat.completion.chunk",
+        created: 1,
+        model,
+        choices: [
+          { index: 0, delta: { role: "assistant", content: "First" }, finish_reason: null },
+        ],
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const response = await sendMessage(fixture, fixture.owner, conversation.id, "Slow reply");
+    const reader = createSseReader(response);
+    const first = await reader.next();
+    expect(first).toEqual({ type: "message.delta", delta: "First" });
+
+    const stop = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/stop`,
+      { method: "POST" },
+    );
+    expect(stop.status).toBe(200);
+    expect(await stop.json()).toEqual({ ok: true, stopped: true });
+
+    const events: ChatStreamEvent[] = [first as ChatStreamEvent];
+    while (true) {
+      const event = await reader.next();
+      if (!event) break;
+      events.push(event);
+    }
+    expect(events.some((event) => event.type === "error")).toBe(false);
+    expect(events.at(-1)?.type).toBe("done");
+
+    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(persisted.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "First",
+      status: "stopped",
+    });
+
+    const stopAgain = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/stop`,
+      { method: "POST" },
+    );
+    expect(await stopAgain.json()).toEqual({ ok: true, stopped: false });
+  });
+
+  it("persists provider errors, streams a sanitized error, and replays the error", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      response.writeHead(500, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: `invalid api key ${ownerSecret}` } }));
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const key = "error-key-0001";
+    const response = await sendMessage(fixture, fixture.owner, conversation.id, "Fail", key);
+    const events = parseSseEvents(await response.text());
+    expect(events.some((event) => event.type === "done")).toBe(false);
+    const errorEvents = events.filter(
+      (event): event is Extract<ChatStreamEvent, { type: "error" }> => event.type === "error",
+    );
+    expect(errorEvents).toHaveLength(1);
+    expect(errorEvents[0]?.message).not.toContain(ownerSecret);
+    expect(errorEvents[0]?.message).toContain("[redacted]");
+    expect(mock.requests).toHaveLength(1);
+
+    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(persisted.messages[1]).toMatchObject({
+      role: "assistant",
+      content: "",
+      status: "error",
+    });
+
+    const replay = await sendMessage(fixture, fixture.owner, conversation.id, "Fail", key);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    const replayEvents = parseSseEvents(await replay.text());
+    expect(replayEvents.some((event) => event.type === "error")).toBe(true);
+    expect(replayEvents.some((event) => event.type === "done")).toBe(false);
+    expect(mock.requests).toHaveLength(1);
+  });
+
+  it("fails clearly without storing messages when the account has no credential", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["unexpected"]);
+    });
+    const conversation = await createConversation(fixture, fixture.owner);
+    const response = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "No credential",
+      "no-cred-key-0001",
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "CREDENTIAL_REQUIRED" });
+    expect((await listMessages(fixture, fixture.owner, conversation.id)).messages).toHaveLength(0);
+    const requestCount = fixture.harness.db.db
+      .select()
+      .from(messageRequests)
+      .where(eq(messageRequests.conversationId, conversation.id))
+      .all();
+    expect(requestCount).toHaveLength(0);
+    expect(mock.requests).toHaveLength(0);
+  });
+
+  it("retries an assistant message in place and replays the retry", async () => {
+    let call = 0;
+    const { fixture, mock } = await createFixture((_request, response) => {
+      call += 1;
+      streamText(response, [call === 1 ? "First" : "Second"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const initialSend = await sendMessage(fixture, fixture.owner, conversation.id, "Original");
+    expect(initialSend.status).toBe(200);
+    await initialSend.text();
+    const initial = await listMessages(fixture, fixture.owner, conversation.id);
+    const assistant = initial.messages[1];
+    expect(assistant?.role).toBe("assistant");
+
+    const retryKey = "retry-key-0001";
+    const retry = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages/${assistant?.id}/retry`,
+      { method: "POST", headers: { "idempotency-key": retryKey } },
+    );
+    expect(retry.status).toBe(200);
+    expect(retry.headers.get("x-assistant-message-id")).toBe(assistant?.id);
+    const retryEvents = parseSseEvents(await retry.text());
+    expect(eventText(retryEvents)).toBe("Second");
+    expect(retryEvents.at(-1)?.type).toBe("done");
+    expect(mock.requests).toHaveLength(2);
+
+    const updated = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(updated.messages).toHaveLength(2);
+    expect(updated.messages[1]).toMatchObject({
+      id: assistant?.id,
+      role: "assistant",
+      content: "Second",
+      status: "complete",
+    });
+
+    const replay = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages/${assistant?.id}/retry`,
+      { method: "POST", headers: { "idempotency-key": retryKey } },
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    expect(eventText(parseSseEvents(await replay.text()))).toBe("Second");
+    expect(mock.requests).toHaveLength(2);
+
+    const userMessage = updated.messages[0];
+    const invalidRetry = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages/${userMessage?.id}/retry`,
+      { method: "POST", headers: { "idempotency-key": "retry-key-0002" } },
+    );
+    expect(invalidRetry.status).toBe(400);
+  });
+
+  it("isolates account resources, enforces session/origin checks, and cascades deletes", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      streamText(response, ["Hello"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const sent = await sendMessage(fixture, fixture.owner, conversation.id, "Owner message");
+    expect(sent.status).toBe(200);
+    await sent.text();
+    const assistantId = (await listMessages(fixture, fixture.owner, conversation.id)).messages[1]
+      ?.id;
+    expect(assistantId).toBeTruthy();
+
+    const otherList = await requestAs(fixture.harness.app, fixture.other, "/api/conversations");
+    expect(otherList.status).toBe(200);
+    expect(((await otherList.json()) as { conversations: Conversation[] }).conversations).toEqual(
+      [],
+    );
+
+    const otherRequests: Array<[string, string, unknown?]> = [
+      [`/api/conversations/${conversation.id}`, "GET"],
+      [`/api/conversations/${conversation.id}`, "PATCH", { title: "Stolen" }],
+      [`/api/conversations/${conversation.id}`, "DELETE"],
+      [`/api/conversations/${conversation.id}/messages`, "GET"],
+      [`/api/conversations/${conversation.id}/messages`, "POST", { content: "Stolen" }],
+      [`/api/conversations/${conversation.id}/messages/${assistantId}/retry`, "POST"],
+      [`/api/conversations/${conversation.id}/stop`, "POST"],
+    ];
+    for (const [pathname, method, body] of otherRequests) {
+      const response = await requestAs(fixture.harness.app, fixture.other, pathname, {
+        method,
+        body,
+        headers: method === "POST" && body ? { "idempotency-key": randomUUID() } : undefined,
+      });
+      expect(response.status).toBe(403);
+    }
+
+    const missingSession = await apiRequest(fixture.harness.app, "/api/conversations", {
+      origin: null,
+    });
+    expect(missingSession.status).toBe(401);
+    const missingOrigin = await apiRequest(fixture.harness.app, "/api/conversations", {
+      account: fixture.owner,
+      method: "POST",
+      origin: null,
+      body: {},
+    });
+    expect(missingOrigin.status).toBe(403);
+    const invalidJson = await apiRequest(fixture.harness.app, "/api/conversations", {
+      account: fixture.owner,
+      method: "POST",
+      rawBody: "{",
+    });
+    expect(invalidJson.status).toBe(400);
+    const missingKey = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      { method: "POST", body: { content: "No key" } },
+    );
+    expect(missingKey.status).toBe(400);
+
+    const deleted = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(200);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, conversation.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageRequests)
+        .where(eq(messageRequests.conversationId, conversation.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, conversation.id))
+        .all(),
+    ).toHaveLength(0);
+  });
+});

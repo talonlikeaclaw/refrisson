@@ -11,6 +11,7 @@ import {
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { AppAuth } from "./auth.js";
+import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
 
 export interface AppOptions {
@@ -19,6 +20,7 @@ export interface AppOptions {
   demoStreamDelayMs?: number;
   auth?: AppAuth;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
+  conversations?: Omit<ConversationRoutesOptions, "auth">;
 }
 
 const CONTENT_SECURITY_POLICY = [
@@ -108,6 +110,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Credential routes require auth");
     }
     registerCredentialRoutes(app, { ...options.credentials, auth: options.auth });
+  }
+
+  if (options.conversations) {
+    if (!options.auth) {
+      throw new Error("Conversation routes require auth");
+    }
+    registerConversationRoutes(app, { ...options.conversations, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {

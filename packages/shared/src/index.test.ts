@@ -2,9 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   buildDemoChatEvents,
   chatStreamEventSchema,
+  conversationListQuerySchema,
+  conversationSchema,
+  conversationUpdateInputSchema,
   demoChatRequestSchema,
   demoConversation,
   demoConversationSchema,
+  idempotencyKeySchema,
+  messageSendInputSchema,
+  messageStatusSchema,
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
 } from "./index.js";
@@ -38,6 +44,27 @@ describe("shared contracts", () => {
     const citations = events.filter((event) => event.type === "citation");
     expect(citations).toHaveLength(1);
     expect(citations[0]?.type === "citation" && citations[0].citation.kind).toBe("memory");
+  });
+
+  it("validates conversation, message, and idempotency contracts", () => {
+    const conversation = conversationSchema.parse({
+      id: "conversation-1",
+      title: "Kitchen",
+      incognito: false,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    expect(conversation.title).toBe("Kitchen");
+    expect(() => conversationUpdateInputSchema.parse({})).toThrow();
+    expect(conversationUpdateInputSchema.parse({ pinned: true })).toEqual({ pinned: true });
+    expect(conversationListQuerySchema.parse({ archived: "true" }).archived).toBe(true);
+    expect(conversationListQuerySchema.parse({}).archived).toBe(false);
+    expect(messageSendInputSchema.parse({ content: "  Hello  " }).content).toBe("Hello");
+    expect(() => idempotencyKeySchema.parse("short")).toThrow();
+    expect(idempotencyKeySchema.parse("send-key-0001")).toBe("send-key-0001");
+    expect(messageStatusSchema.options).toContain("streaming");
   });
 
   it("validates tool stream events", () => {
