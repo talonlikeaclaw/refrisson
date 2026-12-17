@@ -14,12 +14,14 @@ import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
+import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 
 export interface AppOptions {
   version: string;
   webRoot?: string;
   demoStreamDelayMs?: number;
   auth?: AppAuth;
+  setup?: Omit<SetupRoutesOptions, "auth">;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
@@ -105,6 +107,13 @@ export function createApp(options: AppOptions): Hono {
   if (options.auth) {
     const auth = options.auth;
     app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
+  }
+
+  if (options.setup) {
+    if (!options.auth) {
+      throw new Error("Setup routes require auth");
+    }
+    registerSetupRoutes(app, { ...options.setup, auth: options.auth });
   }
 
   if (options.credentials) {

@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, search turn integration, web citation streaming and persistence, source cards after reload, and search failure state.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, search turn integration, web citation streaming and persistence, source cards after reload, and search failure state. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls.
 
 The API has these routes:
 
@@ -20,6 +20,10 @@ The API has these routes:
 - `GET /api/version` — app name and version.
 - `POST /api/demo/chat` — synthetic SSE reply for UI review. It calls no model, reads no vault, and writes no data.
 - `/api/auth/*` — Better Auth handler for passkeys, recovery codes, sessions, revoke, and sign-out.
+- `GET /api/setup/status` — report whether the instance needs first-account setup.
+- `POST /api/setup/invite` — create a short-lived setup invite while no account exists.
+- `GET /api/invites` — list invites created by the current account.
+- `POST /api/invites` — create one single-use invite and return its URL once.
 - `GET /api/providers/credentials` — list the current account credential metadata.
 - `POST /api/providers/credentials` — add or replace one provider credential.
 - `POST /api/providers/credentials/:id/test` — test a stored credential with its provider.
@@ -53,9 +57,11 @@ pnpm --filter @refrisson/api invite:create -- --email person@example.test --name
 
 The command prints a `/onboarding?invite=...` URL. The onboarding UI at `/onboarding` validates this token, registers a passkey, and shows recovery codes once.
 
+For first-account setup, `GET /api/setup/status` reports whether `users` is empty. `POST /api/setup/invite` creates a short-lived invite with a signed `setup: true` claim while no account exists. Registration rejects a setup invite once any user exists. The `/setup` page collects a name and email, then hands off to `/onboarding`. After setup, signed-in accounts create normal invites from Settings. Passkey registration for an existing session adds a passkey without an invite and does not create a new session. Invite list responses contain metadata only; the create response returns the token URL once.
+
 ## Web app (M1 T1.7)
 
-The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account and a sign-out action. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
+The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`, which redirects to `/setup` while first-account setup is required. The setup page creates the setup invite and continues through `/onboarding`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account, passkeys, active sessions, provider credentials, invites, appearance, install, and about panels. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
 
 The chat page uses `/api/conversations` and stores the selected conversation in the `conversation` query parameter. It loads recent messages, supports older message pages, streams replies over SSE, and reloads server state after each turn. Markdown uses `react-markdown`, `remark-gfm`, and `rehype-highlight`. Raw HTML stays disabled. Links allow only HTTP, HTTPS, mailto, and internal citation targets. Code blocks include a copy button. Message actions cover copy, edit-and-resend, regenerate, and `Remember this`. `Remember this` opens an editable proposal card and saves the text with the conversation and message IDs. The history dialog covers search, new chat, rename, pin, archive, restore, and delete. Chat also shows the conversation title and model chip in the top bar and scrolls to a linked source message from `?message=`. The composer has a `Web search` toggle with `aria-pressed`. It is off by default and applies to send, retry, edit, and retry of a failed send. Search failures appear in the chat error state with Try again and Dismiss. Web source cards render from streamed citations and remain after a conversation reload.
 
@@ -206,3 +212,4 @@ SQLite must live on local disk, not a network file system. See [`deployment.md`]
 - [`0002-sqlite-driver-drizzle-fts5-wal.md`](decisions/0002-sqlite-driver-drizzle-fts5-wal.md)
 - [`0003-auth-library-passkey-session-model.md`](decisions/0003-auth-library-passkey-session-model.md)
 - [`0004-pi-sdk-credentials-streaming.md`](decisions/0004-pi-sdk-credentials-streaming.md)
+- [`0005-first-account-setup-and-settings.md`](decisions/0005-first-account-setup-and-settings.md)

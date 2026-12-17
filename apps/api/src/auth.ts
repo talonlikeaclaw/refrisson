@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { passkey } from "@better-auth/passkey";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getAuthoritativeSessionFromCtx } from "better-auth/api";
 import type { AuthConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import * as schema from "./db/schema.js";
@@ -49,6 +49,10 @@ export function createAuth(options: CreateAuthOptions) {
   async function requireInvite(token: string | null | undefined): Promise<ValidInvite> {
     const invite = await resolveInvite(db, config.secret, token, now());
     if (!invite) throw invalidInvite();
+    if (invite.setup) {
+      const existing = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
+      if (existing.length > 0) throw invalidInvite();
+    }
     return invite;
   }
 
@@ -120,6 +124,14 @@ export function createAuth(options: CreateAuthOptions) {
             return { id: invite.id, name: displayName, displayName };
           },
           afterVerification: async ({ ctx, context }) => {
+            const session = await getAuthoritativeSessionFromCtx(ctx);
+            if (session) {
+              if (ctx.body && typeof ctx.body === "object") {
+                (ctx.body as Record<string, unknown>).createSession = false;
+              }
+              return { userId: session.user.id };
+            }
+
             const invite = await requireInvite(context);
             const existing = await ctx.context.internalAdapter.findUserByEmail(invite.email);
             if (existing) {

@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, server-side search turns with untrusted result boundaries, web citation streaming and persistence, source cards after reload, and clear search failure states. Notes and real assistant tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, server-side search turns with untrusted result boundaries, web citation streaming and persistence, source cards after reload, and clear search failure states. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. Notes and real assistant tool implementations are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -25,7 +25,7 @@ The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery code
 
 ### Accounts and sessions
 
-- Use invite-only accounts. Do not add public signup in V1.
+- Use invite-only accounts. Do not add public signup in V1. First-account setup is allowed only while the `users` table is empty. Setup invites carry a signed setup claim and are rejected after any account exists.
 - Use maintained auth library code for passkeys and recovery codes. Do not write custom crypto.
 - Use HttpOnly, Secure, SameSite session cookies.
 - Set the passkey RP ID to the stable HTTPS hostname.
@@ -132,6 +132,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Citations persist in `message_sources` with the assistant message and account ID. Every source read and write filters by `user_id`. Retry replaces old source rows. Edit removes later sources through the message cascade. Idempotent replays read stored citations without another search or provider call.
 - Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
 - The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
+- Setup invite creation and normal invite creation require a trusted `Origin`. Invite list responses omit tokens and token hashes. Invite lists filter by the creating account.
+- Settings never renders a saved provider key. It clears the key input after save and keeps keys out of local storage and session storage.
+- Passkey add for an existing session does not create a new session. The UI blocks removing the last passkey. Settings lists passkeys and sessions and revokes by session token.
 - `.env` files ignored by git and Docker.
 - CI secret scan step.
 - No shell or exec tools.
@@ -146,6 +149,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Recovery account lockout triggers after five failed attempts and expires.
 - Recovery verification rate limits return 429.
 - Session list, revoke one, revoke other sessions, revoke all sessions, and sign-out.
+- Signed-in passkey addition succeeds without an invite and does not add a session.
+- First-account setup reports status, creates a setup invite, registers one account, and closes setup after the first account. An unused setup invite is rejected after setup.
+- Invite creation requires a session and trusted origin. Invite lists show only the creating account's invites and omit tokens and token hashes.
 - Two-account fixture creates distinct accounts, sessions, and vaults.
 - Cross-account helper confirms an owner request succeeds and another account gets `403`.
 - Cross-account helper fails when a route returns owner data to another account.

@@ -11,6 +11,7 @@ export interface CreateInviteOptions {
   name?: string;
   createdByUserId?: string;
   expiresInSeconds?: number;
+  setup?: boolean;
   now?: Date;
 }
 
@@ -45,7 +46,11 @@ export async function createInvite(
   const now = options.now ?? new Date();
   const expiresAt = new Date(now.getTime() + expiresInSeconds * 1000);
   const inviteId = randomUUID();
-  const token = await signJWT({ type: "invite", inviteId }, secret, expiresInSeconds);
+  const token = await signJWT(
+    { type: "invite", inviteId, ...(options.setup ? { setup: true } : {}) },
+    secret,
+    expiresInSeconds,
+  );
 
   await db.insert(invites).values({
     id: inviteId,
@@ -64,6 +69,7 @@ export interface ValidInvite {
   id: string;
   email: string;
   name: string | null;
+  setup?: boolean;
 }
 
 export async function resolveInvite(
@@ -87,7 +93,12 @@ export async function resolveInvite(
   if (invite.expiresAt.getTime() <= now.getTime()) return null;
   if (!invite.email) return null;
 
-  return { id: invite.id, email: invite.email, name: invite.name };
+  return {
+    id: invite.id,
+    email: invite.email,
+    name: invite.name,
+    ...(payload.setup === true ? { setup: true } : {}),
+  };
 }
 
 export async function consumeInvite(

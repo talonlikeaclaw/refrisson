@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadCredentialConfig } from "./config.js";
 import { credentialAad, decryptCredential } from "./credential-crypto.js";
 import { auditEvents, providerKeys } from "./db/schema.js";
+import { createProviderTester } from "./provider-test.js";
 import {
   apiRequest,
   cleanupHarnesses,
@@ -157,6 +158,29 @@ describe("credential configuration", () => {
     expect(config.providerBaseUrls).toEqual({ "opencode-go": "https://api.example.test/v1" });
     expect(config.defaultProvider).toBe("local-provider");
     expect(config.defaultModel).toBe("local-model");
+  });
+});
+
+describe("provider tester", () => {
+  it("uses the built-in opencode-go endpoint when no override is configured", async () => {
+    const calls: Array<{ url?: string; authorization?: string }> = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      calls.push({ url: String(url), authorization: headers.get("authorization") ?? undefined });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await createProviderTester({})({ provider: "opencode-go", apiKey: secret });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls).toEqual([
+      {
+        url: "https://opencode.ai/inference/go/openai/v1/models",
+        authorization: `Bearer ${secret}`,
+      },
+    ]);
   });
 });
 

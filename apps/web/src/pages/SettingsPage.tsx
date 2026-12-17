@@ -1,13 +1,10 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
-import {
-  AccountIcon,
-  AlertIcon,
-  ContrastIcon,
-  InfoIcon,
-  InstallIcon,
-  KeyIcon,
-} from "../components/Icons";
+import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
+import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
+import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
+import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
+import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
 import {
@@ -76,7 +73,9 @@ export function SettingsPage() {
   return (
     <div className="page-scroll">
       <div className="page-column">
-        <p className="page-intro">Manage your account, appearance, and install options.</p>
+        <p className="page-intro">
+          Manage your account, sign-in methods, provider credentials, invites, and install options.
+        </p>
 
         <section className="panel" aria-labelledby="account-title">
           <div className="panel__head">
@@ -114,6 +113,10 @@ export function SettingsPage() {
             </p>
           ) : null}
         </section>
+
+        <SettingsPasskeysPanel />
+
+        <SettingsSessionsPanel />
 
         <section className="panel" aria-labelledby="appearance-title">
           <div className="panel__head">
@@ -184,18 +187,9 @@ export function SettingsPage() {
           </ol>
         </section>
 
-        <section className="panel" aria-labelledby="provider-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <KeyIcon />
-            </span>
-            <h2 id="provider-title">Provider and credentials</h2>
-          </div>
-          <p>
-            Each account stores its own encrypted provider credential. Chat uses the credential for
-            the signed-in account. The credential form is not available yet.
-          </p>
-        </section>
+        <SettingsCredentialsPanel />
+
+        <SettingsInvitesPanel />
 
         <section className="panel" aria-labelledby="about-title">
           <div className="panel__head">

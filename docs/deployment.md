@@ -1,6 +1,6 @@
 # Deployment runbook (M1 in progress)
 
-This runbook covers the container, SQLite data volume, invite-only Better Auth setup, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, and live chat UI are live. The search provider client, SSRF-safe fetcher, and Web search chat flow are live. The credential settings form, notes, and push are not wired yet.
+This runbook covers the container, SQLite data volume, first-account setup, invite-only Better Auth onboarding, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, live chat UI, settings credential/passkey/session/invite controls, search provider client, SSRF-safe fetcher, and Web search chat flow are live. Notes and push are not wired yet.
 
 ## Build and run with Docker Compose
 
@@ -25,9 +25,9 @@ Set these values in `deploy/.env` before you start the container:
 - `CREDENTIAL_KEY_VERSION`: optional positive integer. Defaults to `1`.
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
-- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`; Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers. Do not include credentials, query strings, or hashes in the URLs.
+- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`; Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers. The `opencode-go` credential test has a built-in OpenAI-compatible endpoint; set this map for local or custom providers. Do not include credentials, query strings, or hashes in the URLs.
 - `SEARCH_PROVIDER`: optional search provider name. Use `brave` or `searxng`. Defaults to `brave`.
-- `SEARCH_BASE_URL`: optional search provider base URL. Brave defaults to `https://api.search.brave.com/res/v1`. SearXNG requires this value. Do not include credentials, query strings, or hashes in the URL.
+- `SEARCH_BASE_URL`: optional search provider base URL. Brave defaults to `https://api.search.brave.com/res/v1`. SearXNG requires this value. Do not include credentials, query strings, or hashes in the URL. Brave credentials are stored in Settings; SearXNG needs no credential.
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
 - `AUTH_TRUSTED_ORIGINS`: optional comma-separated extra exact origins.
 - `AUTH_TRUSTED_PROXY_HEADERS`: set to `true` only when a trusted reverse proxy sets `X-Forwarded-*` headers.
@@ -78,9 +78,15 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 
 `DATA_DIR` holds `refrisson.sqlite` with its WAL sidecar files and the `vaults/` directory. `DATABASE_PATH` and `VAULT_ROOT` can override those paths. Keep both paths on local disk.
 
+## First-account setup
+
+On a fresh data volume, open `/setup`. Enter a name and email, create a passkey, and save the recovery codes. Complete setup before public exposure. The `/setup` route and `/api/setup/invite` become unavailable after the first account exists.
+
 ## Create an invite
 
-Accounts are invite-only. Run the invite command from the same checkout or worktree that serves the app, with the same environment values as the app. The command prints the SQLite path it used. A mismatched checkout or `DATA_DIR` writes the invite to another database, and the app rejects the invite as invalid or expired.
+After setup, signed-in accounts create invite links from Settings. Each link works once and expires after the selected number of days. The Settings list shows invite metadata and status only; copy the link when it is created.
+
+The invite command remains an operator fallback. Run it from the same checkout or worktree that serves the app, with the same environment values as the app. The command prints the SQLite path it used. A mismatched checkout or `DATA_DIR` writes the invite to another database, and the app rejects the invite as invalid or expired.
 
 ```bash
 DATA_DIR=./data APP_ORIGIN=https://assistant.example.internal BETTER_AUTH_SECRET=<secret> \

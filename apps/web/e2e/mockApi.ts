@@ -1,10 +1,43 @@
+import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
-import type { Citation, Conversation, ConversationMessage, MemoryEntry } from "@refrisson/shared";
+import type {
+  Citation,
+  Conversation,
+  ConversationMessage,
+  InviteSummary,
+  MemoryEntry,
+  ProviderCredentialMetadata,
+} from "@refrisson/shared";
 
 export type MockConversation = Conversation;
 export type MockMessage = ConversationMessage;
 export type MockCitation = Citation;
 export type MockMemory = MemoryEntry;
+
+export interface MockPasskey {
+  id: string;
+  userId: string;
+  name?: string;
+  publicKey: string;
+  credentialID: string;
+  counter: number;
+  deviceType: string;
+  backedUp: boolean;
+  transports?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MockSession {
+  id: string;
+  userId: string;
+  token: string;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+}
 
 export interface PendingStream {
   conversationId: string;
@@ -14,6 +47,11 @@ export interface PendingStream {
 
 export interface MockApiState {
   signedIn: boolean;
+  setupRequired: boolean;
+  credentials: ProviderCredentialMetadata[];
+  passkeys: MockPasskey[];
+  sessions: MockSession[];
+  invites: InviteSummary[];
   conversations: MockConversation[];
   messages: Record<string, MockMessage[]>;
   memories: MockMemory[];
@@ -31,6 +69,36 @@ export interface MockApiState {
 export function createMockApiState(overrides: Partial<MockApiState> = {}): MockApiState {
   return {
     signedIn: true,
+    setupRequired: false,
+    credentials: [],
+    passkeys: [
+      {
+        id: "00000000-0000-4000-8000-000000000301",
+        userId: "user-1",
+        name: "Laptop passkey",
+        publicKey: "test-public-key",
+        credentialID: "test-credential",
+        counter: 0,
+        deviceType: "multiDevice",
+        backedUp: true,
+        transports: "internal",
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ],
+    sessions: [
+      {
+        id: "session-1",
+        userId: "user-1",
+        token: "test-session",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+        ipAddress: "127.0.0.1",
+        userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+      },
+    ],
+    invites: [],
     conversations: [],
     messages: {},
     memories: [],
@@ -137,6 +205,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           expiresAt: "2027-01-01T00:00:00.000Z",
           createdAt: "2026-12-16T09:00:00.000Z",
           updatedAt: "2026-12-16T09:00:00.000Z",
+          ipAddress: "127.0.0.1",
+          userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
         },
         user: {
           id: "user-1",
@@ -155,6 +225,201 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       state.signedIn = false;
       await json(route, { success: true });
       return;
+    }
+
+    if (path === "/api/auth/list-sessions" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, state.sessions);
+      return;
+    }
+
+    if (path === "/api/auth/revoke-session" && method === "POST") {
+      const body = (request.postDataJSON() ?? {}) as { token?: string };
+      state.sessions = state.sessions.filter((session) => session.token !== body.token);
+      await json(route, { status: true });
+      return;
+    }
+
+    if (path === "/api/auth/revoke-other-sessions" && method === "POST") {
+      state.sessions = state.sessions.filter((session) => session.token === "test-session");
+      await json(route, { status: true });
+      return;
+    }
+
+    if (path === "/api/auth/passkey/list-user-passkeys" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, state.passkeys);
+      return;
+    }
+
+    if (path === "/api/auth/passkey/delete-passkey" && method === "POST") {
+      const body = (request.postDataJSON() ?? {}) as { id?: string };
+      state.passkeys = state.passkeys.filter((passkey) => passkey.id !== body.id);
+      await json(route, { status: true });
+      return;
+    }
+
+    if (path === "/api/setup/status" && method === "GET") {
+      await json(route, { setupRequired: state.setupRequired });
+      return;
+    }
+
+    if (path === "/api/setup/invite" && method === "POST") {
+      if (!state.setupRequired) {
+        await json(route, { error: "Setup is already complete", code: "SETUP_COMPLETE" }, 409);
+        return;
+      }
+      const body = (request.postDataJSON() ?? {}) as { email?: string; name?: string };
+      const email = (body.email ?? "").trim().toLowerCase();
+      const name = (body.name ?? "").trim();
+      if (!email.includes("@") || !name) {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      const createdAt = tick(state);
+      const expiresAt = new Date(Date.parse(createdAt) + 15 * 60 * 1000).toISOString();
+      const invite = {
+        id: randomUUID(),
+        email,
+        name,
+        expiresAt,
+        usedAt: null,
+        createdAt,
+      };
+      state.invites.unshift(invite);
+      await json(
+        route,
+        {
+          invite,
+          token: "setup-invite-token",
+          url: `${url.origin}/onboarding?invite=setup-invite-token`,
+        },
+        201,
+      );
+      return;
+    }
+
+    if (path === "/api/providers/credentials") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      if (method === "GET") {
+        await json(route, { credentials: state.credentials });
+        return;
+      }
+      if (method === "POST") {
+        const body = (request.postDataJSON() ?? {}) as { provider?: string; apiKey?: string };
+        const provider = (body.provider ?? "").trim();
+        const apiKey = (body.apiKey ?? "").trim();
+        if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(provider) || apiKey.length < 4) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        const existingIndex = state.credentials.findIndex((item) => item.provider === provider);
+        const existing = existingIndex >= 0 ? state.credentials[existingIndex] : undefined;
+        const metadata = {
+          id: existing?.id ?? randomUUID(),
+          provider,
+          lastFour: apiKey.slice(-4),
+          algorithm: "aes-256-gcm" as const,
+          keyVersion: 1,
+          createdAt: existing?.createdAt ?? tick(state),
+          lastUsedAt: null,
+        };
+        if (existingIndex >= 0) {
+          state.credentials[existingIndex] = metadata;
+          await json(route, metadata, 200);
+        } else {
+          state.credentials.push(metadata);
+          await json(route, metadata, 201);
+        }
+        return;
+      }
+    }
+
+    const credentialTestMatch = /^\/api\/providers\/credentials\/([^/]+)\/test$/.exec(path);
+    if (credentialTestMatch && method === "POST") {
+      const id = decodeURIComponent(credentialTestMatch[1] ?? "");
+      const credential = state.credentials.find((item) => item.id === id);
+      if (!credential) {
+        await json(route, { error: "Credential not found" }, 404);
+        return;
+      }
+      await json(route, {
+        ok: true,
+        provider: credential.provider,
+        lastFour: credential.lastFour,
+        testedAt: tick(state),
+      });
+      return;
+    }
+
+    const credentialMatch = /^\/api\/providers\/credentials\/([^/]+)$/.exec(path);
+    if (credentialMatch && method === "DELETE") {
+      const id = decodeURIComponent(credentialMatch[1] ?? "");
+      const exists = state.credentials.some((item) => item.id === id);
+      if (!exists) {
+        await json(route, { error: "Credential not found" }, 404);
+        return;
+      }
+      state.credentials = state.credentials.filter((item) => item.id !== id);
+      await json(route, { ok: true });
+      return;
+    }
+
+    if (path === "/api/invites") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      if (method === "GET") {
+        await json(route, { invites: state.invites });
+        return;
+      }
+      if (method === "POST") {
+        const body = (request.postDataJSON() ?? {}) as {
+          email?: string;
+          name?: string;
+          expiresInDays?: number;
+        };
+        const email = (body.email ?? "").trim().toLowerCase();
+        if (!email.includes("@")) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        const createdAt = tick(state);
+        const days = Number.isInteger(body.expiresInDays) ? (body.expiresInDays ?? 7) : 7;
+        const expiresAt = new Date(
+          Date.parse(createdAt) + days * 24 * 60 * 60 * 1000,
+        ).toISOString();
+        const invite = {
+          id: randomUUID(),
+          email,
+          name: body.name?.trim() || null,
+          expiresAt,
+          usedAt: null,
+          createdAt,
+        };
+        state.invites.unshift(invite);
+        const token = `invite-token-${state.invites.length}`;
+        await json(
+          route,
+          {
+            invite,
+            token,
+            url: `${url.origin}/onboarding?invite=${token}`,
+          },
+          201,
+        );
+        return;
+      }
     }
 
     if (path === "/api/version") {

@@ -34,6 +34,11 @@ const app = createApp({
   version,
   webRoot,
   auth,
+  setup: {
+    db: database.db,
+    config: authConfig,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
   credentials: {
     db: database.db,
     config: credentialConfig,

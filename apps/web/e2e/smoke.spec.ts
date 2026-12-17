@@ -26,6 +26,22 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("button", { name: "Create a passkey" })).toBeVisible();
   });
 
+  test("routes a fresh instance through first-run admin setup", async ({ page }) => {
+    const state = createMockApiState({ signedIn: false, setupRequired: true });
+    await installMockApi(page, state);
+
+    await page.goto("/sign-in");
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.getByRole("heading", { name: "Set up Refrisson" })).toBeVisible();
+    await page.getByLabel("Your name").fill("Admin");
+    await page.getByLabel("Email").fill("admin@example.test");
+    await page.getByRole("button", { name: "Continue to passkey" }).click();
+
+    await expect(page).toHaveURL(/\/onboarding\?invite=setup-invite-token$/);
+    await expect(page.getByRole("heading", { name: "Set up your account" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Create a passkey" })).toBeVisible();
+  });
+
   test("serves the built app with a strict CSP and no violations", async ({ page }) => {
     const state = createMockApiState({ signedIn: false });
     await installMockApi(page, state);
@@ -366,6 +382,92 @@ test.describe("chat UI", () => {
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+  });
+
+  test("manages credentials, passkeys, sessions, and invites in settings", async ({ page }) => {
+    const state = createMockApiState();
+    state.passkeys.push({
+      id: "00000000-0000-4000-8000-000000000302",
+      userId: "user-1",
+      name: "Phone passkey",
+      publicKey: "test-public-key",
+      credentialID: "test-credential-2",
+      counter: 0,
+      deviceType: "singleDevice",
+      backedUp: false,
+      transports: "internal",
+      createdAt: "2026-12-16T09:10:00.000Z",
+      updatedAt: "2026-12-16T09:10:00.000Z",
+    });
+    state.sessions.push({
+      id: "session-2",
+      userId: "user-1",
+      token: "other-session",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+      createdAt: "2026-12-16T09:20:00.000Z",
+      updatedAt: "2026-12-16T09:20:00.000Z",
+      ipAddress: "127.0.0.1",
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Passkeys" })).toBeVisible();
+
+    const passkeysPanel = page.locator('section[aria-labelledby="passkeys-title"]');
+    await expect(passkeysPanel.getByText("Laptop passkey")).toBeVisible();
+    await expect(passkeysPanel.getByText("Phone passkey")).toBeVisible();
+    const phonePasskey = passkeysPanel
+      .locator(".settings-item")
+      .filter({ hasText: "Phone passkey" });
+    await phonePasskey.getByRole("button", { name: "Remove", exact: true }).click();
+    await phonePasskey.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(passkeysPanel.getByText("Phone passkey")).toHaveCount(0);
+    await expect(
+      passkeysPanel.getByText("Add another passkey before removing this one."),
+    ).toBeVisible();
+
+    const providerPanel = page.locator('section[aria-labelledby="provider-title"]');
+    await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
+    await providerPanel.getByLabel("Provider").fill("opencode-go");
+    await providerPanel.getByLabel("API key").fill("sk-test-secret-1234");
+    await providerPanel.getByRole("button", { name: "Save credential" }).click();
+    await expect(providerPanel.getByText("opencode-go", { exact: true })).toBeVisible();
+    await expect(providerPanel.getByText("•••• 1234")).toBeVisible();
+    await expect(providerPanel.getByLabel("API key")).toHaveValue("");
+    expect(
+      await page.evaluate(
+        () => `${JSON.stringify(window.localStorage)}${JSON.stringify(window.sessionStorage)}`,
+      ),
+    ).not.toContain("sk-test-secret-1234");
+    await providerPanel.getByRole("button", { name: "Test", exact: true }).click();
+    await expect(
+      providerPanel.getByText(/Test passed for opencode-go ending in 1234/),
+    ).toBeVisible();
+    await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
+    await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
+
+    const invitesPanel = page.locator('section[aria-labelledby="invites-title"]');
+    await invitesPanel.getByLabel("Name (optional)").fill("Friend");
+    await invitesPanel.getByLabel("Email").fill("friend@example.test");
+    await invitesPanel.getByRole("button", { name: "Create invite link" }).click();
+    await expect(invitesPanel.getByLabel("Invite link")).toHaveValue(
+      /\/onboarding\?invite=invite-token-1$/,
+    );
+    await expect(invitesPanel.getByText("Friend · friend@example.test")).toBeVisible();
+
+    const sessionsPanel = page.locator('section[aria-labelledby="sessions-title"]');
+    await expect(sessionsPanel.getByText("This device")).toBeVisible();
+    await expect(sessionsPanel.getByText("Firefox on Linux")).toBeVisible();
+    await expect(sessionsPanel.getByText("Safari on iOS")).toBeVisible();
+    const otherSession = sessionsPanel
+      .locator(".settings-item")
+      .filter({ hasText: "Safari on iOS" });
+    await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
+    await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
+    await expect(sessionsPanel.getByText("Safari on iOS")).toHaveCount(0);
   });
 
   test("signs out from settings and clears local data", async ({ page }) => {

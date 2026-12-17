@@ -90,6 +90,12 @@ export async function createHarness(
   const app = createApp({
     version: "0.1.0",
     auth,
+    setup: {
+      db: db.db,
+      config,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
     credentials: {
       db: db.db,
       config: credentialConfig,

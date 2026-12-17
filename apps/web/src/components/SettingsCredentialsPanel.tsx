@@ -1,0 +1,274 @@
+import type { ProviderCredentialMetadata } from "@refrisson/shared";
+import { type FormEvent, useEffect, useState } from "react";
+import { formatDateTime } from "../lib/chat";
+import { ApiError } from "../lib/conversationApi";
+import {
+  deleteProviderCredential,
+  listProviderCredentials,
+  saveProviderCredential,
+  testProviderCredential,
+} from "../lib/settingsApi";
+import { AlertIcon, CheckIcon, KeyIcon } from "./Icons";
+import { InlineConfirm } from "./InlineConfirm";
+
+export function SettingsCredentialsPanel() {
+  const [credentials, setCredentials] = useState<ProviderCredentialMetadata[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [provider, setProvider] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError(null);
+    listProviderCredentials(controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        setCredentials(response.credentials);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+          return;
+        }
+        setLoadError(cause instanceof Error ? cause.message : "Could not load credentials.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedProvider = provider.trim();
+    const trimmedKey = apiKey.trim();
+    if (!trimmedProvider || trimmedKey.length < 4) {
+      setError("Enter a provider and an API key.");
+      setStatus(null);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const saved = await saveProviderCredential({
+        provider: trimmedProvider,
+        apiKey: trimmedKey,
+      });
+      setProvider("");
+      setApiKey("");
+      setStatus(`Saved ${saved.provider} credential ending in ${saved.lastFour}.`);
+      setReloadKey((current) => current + 1);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The credential could not be saved.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleTest(id: string) {
+    setTestingId(id);
+    setError(null);
+    setStatus(null);
+    try {
+      const result = await testProviderCredential(id);
+      setStatus(`Test passed for ${result.provider} ending in ${result.lastFour}.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The credential test failed.");
+    } finally {
+      setTestingId(null);
+    }
+  }
+
+  async function handleDelete(id: string) {
+    setDeletingId(id);
+    setError(null);
+    setStatus(null);
+    try {
+      await deleteProviderCredential(id);
+      setConfirmDeleteId(null);
+      setCredentials((current) => current.filter((credential) => credential.id !== id));
+      setStatus("Credential removed.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The credential could not be removed.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="provider-title">
+      <div className="panel__head">
+        <span className="panel__icon" aria-hidden="true">
+          <KeyIcon />
+        </span>
+        <h2 id="provider-title">Provider credentials</h2>
+      </div>
+      <p>
+        Each account stores its own encrypted provider credential. Only the last four characters are
+        shown after saving.
+      </p>
+
+      {loading ? (
+        <div className="settings-loading" role="status" aria-label="Loading credentials">
+          <span className="skeleton skeleton--short" />
+          <span className="skeleton skeleton--bubble" />
+        </div>
+      ) : loadError ? (
+        <div className="settings-inline-error" role="alert">
+          <p className="form-error">
+            <AlertIcon />
+            <span>{loadError}</span>
+          </p>
+          <button
+            type="button"
+            className="button button--primary button--compact"
+            onClick={() => setReloadKey((current) => current + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      ) : credentials.length === 0 ? (
+        <p className="settings-empty">No provider credentials saved yet.</p>
+      ) : (
+        <ul className="settings-list">
+          {credentials.map((credential) => (
+            <li key={credential.id} className="settings-item">
+              <div className="settings-item__head">
+                <span className="settings-item__title">{credential.provider}</span>
+                <span className="settings-item__secret">•••• {credential.lastFour}</span>
+              </div>
+              <p className="settings-item__meta">
+                <span>
+                  Added{" "}
+                  <time dateTime={credential.createdAt}>
+                    {formatDateTime(credential.createdAt)}
+                  </time>
+                </span>
+                <span>
+                  Last used{" "}
+                  {credential.lastUsedAt ? (
+                    <time dateTime={credential.lastUsedAt}>
+                      {formatDateTime(credential.lastUsedAt)}
+                    </time>
+                  ) : (
+                    "Never"
+                  )}
+                </span>
+              </p>
+              <div className="settings-item__actions">
+                {confirmDeleteId === credential.id ? (
+                  <InlineConfirm
+                    message={`Remove the ${credential.provider} credential?`}
+                    confirmLabel="Remove"
+                    busy={deletingId === credential.id}
+                    onConfirm={() => void handleDelete(credential.id)}
+                    onCancel={() => setConfirmDeleteId(null)}
+                  />
+                ) : (
+                  <>
+                    {credential.provider !== "brave" && credential.provider !== "searxng" ? (
+                      <button
+                        type="button"
+                        className="button button--quiet button--compact"
+                        onClick={() => void handleTest(credential.id)}
+                        disabled={testingId === credential.id}
+                      >
+                        {testingId === credential.id ? "Testing…" : "Test"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="button button--danger button--compact"
+                      onClick={() => {
+                        setError(null);
+                        setStatus(null);
+                        setConfirmDeleteId(credential.id);
+                      }}
+                    >
+                      Remove
+                    </button>
+                  </>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form className="settings-form" onSubmit={handleSave}>
+        <div className="settings-form__grid">
+          <label className="settings-field">
+            <span>Provider</span>
+            <input
+              type="text"
+              name="provider"
+              list="provider-options"
+              placeholder="opencode-go"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={provider}
+              onChange={(event) => setProvider(event.target.value)}
+              disabled={saving}
+              required
+            />
+          </label>
+          <label className="settings-field">
+            <span>API key</span>
+            <input
+              type="password"
+              name="apiKey"
+              placeholder="Paste key"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={apiKey}
+              onChange={(event) => setApiKey(event.target.value)}
+              disabled={saving}
+              required
+              minLength={4}
+            />
+          </label>
+        </div>
+        <datalist id="provider-options">
+          <option value="opencode-go" />
+          <option value="brave" />
+        </datalist>
+        <p className="form-hint">
+          Saving an existing provider replaces its key. Keys are encrypted and never shown again.
+          Brave search needs a key here; SearXNG search needs no credential.
+        </p>
+        <div className="panel__actions">
+          <button type="submit" className="button button--primary" disabled={saving}>
+            {saving ? "Saving…" : "Save credential"}
+          </button>
+        </div>
+      </form>
+
+      {status ? (
+        <p className="settings-feedback" role="status">
+          <CheckIcon />
+          <span>{status}</span>
+        </p>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </section>
+  );
+}

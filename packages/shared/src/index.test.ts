@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountSetupInputSchema,
   apiErrorResponseSchema,
   authRecoveryCodesResponseSchema,
   authRecoveryVerifyResponseSchema,
@@ -13,6 +14,8 @@ import {
   demoConversation,
   demoConversationSchema,
   idempotencyKeySchema,
+  inviteCreatedResponseSchema,
+  inviteCreateInputSchema,
   memoryCreateInputSchema,
   memoryEntrySchema,
   memoryListResponseSchema,
@@ -197,6 +200,33 @@ describe("shared contracts", () => {
       error: "Forbidden",
       code: "FORBIDDEN",
     });
+  });
+
+  it("validates setup input and invite contracts", () => {
+    expect(accountSetupInputSchema.parse({ email: "Admin@Example.test", name: " Admin " })).toEqual(
+      {
+        email: "admin@example.test",
+        name: "Admin",
+      },
+    );
+    expect(inviteCreateInputSchema.parse({ email: "friend@example.test" }).expiresInDays).toBe(7);
+    expect(() =>
+      inviteCreateInputSchema.parse({ email: "friend@example.test", expiresInDays: 31 }),
+    ).toThrow();
+    expect(
+      inviteCreatedResponseSchema.parse({
+        invite: {
+          id: "2d8b4c68-2a7b-4a3a-8d1e-0f9a5b6c7d8e",
+          email: "friend@example.test",
+          name: null,
+          expiresAt: "2026-12-24T12:00:00.000Z",
+          usedAt: null,
+          createdAt: "2026-12-17T12:00:00.000Z",
+        },
+        token: "invite-token",
+        url: "https://assistant.example.test/onboarding?invite=invite-token",
+      }).token,
+    ).toBe("invite-token");
   });
 
   it("validates memory create and list contracts", () => {

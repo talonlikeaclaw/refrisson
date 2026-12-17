@@ -6,12 +6,14 @@ import { MemoryPage } from "./pages/MemoryPage";
 import { NotesPage } from "./pages/NotesPage";
 import { OnboardingPage } from "./pages/OnboardingPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SetupPage } from "./pages/SetupPage";
 import { SignInPage } from "./pages/SignInPage";
 
 export function App() {
   return (
     <Routes>
       <Route path="sign-in" element={<SignInPage />} />
+      <Route path="setup" element={<SetupPage />} />
       <Route path="onboarding" element={<OnboardingPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>

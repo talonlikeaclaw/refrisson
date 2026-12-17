@@ -1,10 +1,11 @@
 import type { FormEvent } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { KeyIcon } from "../components/Icons";
 import { AuthApiError, verifyRecoveryCode } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
+import { getSetupStatus } from "../lib/settingsApi";
 
 type Mode = "passkey" | "recovery";
 
@@ -15,12 +16,29 @@ export function SignInPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"passkey" | "recovery" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    getSetupStatus(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setSetupRequired(response.setupRequired);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSetupRequired(false);
+      });
+    return () => controller.abort();
+  }, []);
 
   if (!isPending && data) {
     return <Navigate to="/" replace />;
   }
 
-  if (isPending) {
+  if (!isPending && !data && setupRequired === true) {
+    return <Navigate to="/setup" replace />;
+  }
+
+  if (isPending || (!data && setupRequired === null)) {
     return (
       <AuthLayout title="Refrisson">
         <p className="auth-status" role="status">

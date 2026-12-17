@@ -183,6 +183,45 @@ describe("passkey onboarding and sessions", () => {
     });
   });
 
+  it("adds a passkey to a signed-in account without an invite", async () => {
+    const center = await createHarness();
+    const account = await registerTestAccount(center, {
+      email: "person@example.test",
+      name: "Person",
+    });
+    const secondAuthenticator = createVirtualAuthenticator();
+
+    const optionsResponse = await authRequest(center.app, "/passkey/generate-register-options", {
+      cookie: account.cookie,
+    });
+    expect(optionsResponse.status).toBe(200);
+    const options = (await optionsResponse.json()) as PasskeyRegistrationOptions;
+    const verifyResponse = await authRequest(center.app, "/passkey/verify-registration", {
+      method: "POST",
+      cookie: mergeCookies(account.cookie, optionsResponse),
+      body: {
+        response: registrationResponse(secondAuthenticator, options),
+        name: "Phone passkey",
+      },
+    });
+    expect(verifyResponse.status).toBe(200);
+    expect(await center.db.db.select().from(passkeys)).toHaveLength(2);
+
+    const listResponse = await authRequest(center.app, "/passkey/list-user-passkeys", {
+      cookie: account.cookie,
+    });
+    expect(listResponse.status).toBe(200);
+    const listed = (await listResponse.json()) as Array<{ id: string; name?: string }>;
+    expect(listed).toHaveLength(2);
+    expect(listed.some((passkey) => passkey.name === "Phone passkey")).toBe(true);
+
+    const sessionsResponse = await authRequest(center.app, "/list-sessions", {
+      cookie: account.cookie,
+    });
+    const sessions = (await sessionsResponse.json()) as Array<{ token: string }>;
+    expect(sessions).toHaveLength(1);
+  });
+
   it("signs in with a passkey and manages sessions with revoke and sign out", async () => {
     const center = await createHarness();
     const invite = await createInvite(center.db.db, center.config.secret, {

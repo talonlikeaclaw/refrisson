@@ -33,6 +33,53 @@ export const authRecoveryVerifyResponseSchema = z.object({
 });
 export type AuthRecoveryVerifyResponse = z.infer<typeof authRecoveryVerifyResponseSchema>;
 
+const accountEmailSchema = z
+  .email()
+  .max(320)
+  .transform((value) => value.trim().toLowerCase());
+
+const accountNameSchema = z.string().trim().min(1).max(120);
+
+export const setupStatusResponseSchema = z.object({
+  setupRequired: z.boolean(),
+});
+export type SetupStatusResponse = z.infer<typeof setupStatusResponseSchema>;
+
+export const accountSetupInputSchema = z.object({
+  email: accountEmailSchema,
+  name: accountNameSchema,
+});
+export type AccountSetupInput = z.infer<typeof accountSetupInputSchema>;
+
+export const inviteCreateInputSchema = z.object({
+  email: accountEmailSchema,
+  name: accountNameSchema.optional(),
+  expiresInDays: z.number().int().min(1).max(30).default(7),
+});
+export type InviteCreateInput = z.infer<typeof inviteCreateInputSchema>;
+
+export const inviteSummarySchema = z.object({
+  id: z.uuid(),
+  email: accountEmailSchema,
+  name: z.string().nullable(),
+  expiresAt: z.iso.datetime(),
+  usedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type InviteSummary = z.infer<typeof inviteSummarySchema>;
+
+export const inviteListResponseSchema = z.object({
+  invites: z.array(inviteSummarySchema),
+});
+export type InviteListResponse = z.infer<typeof inviteListResponseSchema>;
+
+export const inviteCreatedResponseSchema = z.object({
+  invite: inviteSummarySchema,
+  token: z.string().min(1),
+  url: z.url(),
+});
+export type InviteCreatedResponse = z.infer<typeof inviteCreatedResponseSchema>;
+
 const providerNameSchema = z
   .string()
   .trim()

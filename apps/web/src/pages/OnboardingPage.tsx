@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { CheckIcon, CopyIcon, KeyIcon } from "../components/Icons";
 import { AuthApiError, generateRecoveryCodes } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
+import { getSetupStatus } from "../lib/settingsApi";
 
 type Step = "intro" | "codes";
 type Busy = "register" | "codes" | null;
@@ -19,6 +20,7 @@ export function OnboardingPage() {
   const [copyStatus, setCopyStatus] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
+  const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (copyStatus) {
@@ -27,6 +29,19 @@ export function OnboardingPage() {
     }
     return undefined;
   }, [copyStatus]);
+
+  useEffect(() => {
+    if (invite) return undefined;
+    const controller = new AbortController();
+    getSetupStatus(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setSetupRequired(response.setupRequired);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSetupRequired(false);
+      });
+    return () => controller.abort();
+  }, [invite]);
 
   if (isPending) {
     return (
@@ -51,10 +66,22 @@ export function OnboardingPage() {
   }
 
   if (!invite) {
+    if (setupRequired === true) {
+      return <Navigate to="/setup" replace />;
+    }
+    if (setupRequired === null) {
+      return (
+        <AuthLayout title="Refrisson">
+          <p className="auth-status" role="status">
+            Checking setup…
+          </p>
+        </AuthLayout>
+      );
+    }
     return (
       <AuthLayout
         title="Invite needed"
-        intro="Account setup needs an invite link. Ask the operator for a new invite link."
+        intro="Account setup needs an invite link. Ask the person who set up Refrisson for an invite."
       >
         <p className="auth-footnote">
           Already have an account? <Link to="/sign-in">Sign in</Link>
