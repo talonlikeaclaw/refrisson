@@ -8,6 +8,7 @@ import {
   authRecoveryCodesResponseSchema,
   authRecoveryVerifyResponseSchema,
   buildDemoChatEvents,
+  buildMemoryReviewResponse,
   chatStreamEventSchema,
   citationSchema,
   conversationListQuerySchema,
@@ -28,6 +29,7 @@ import {
   memoryListResponseSchema,
   memoryProposalResponseSchema,
   memoryRestoreInputSchema,
+  memoryReviewResponseSchema,
   memoryUpdateInputSchema,
   messageEditInputSchema,
   messageRetryInputSchema,
@@ -276,6 +278,9 @@ describe("shared contracts", () => {
     });
     expect(history.snapshot.text).toBe("Fence paint is sage green.");
     expect(() => memoryHistoryEntrySchema.parse({ ...history, action: "forgotten" })).toThrow();
+    expect(memoryHistoryEntrySchema.parse({ ...history, action: "reviewed" }).action).toBe(
+      "reviewed",
+    );
     expect(memoryProposalResponseSchema.parse({ text: "The fence is sage green." }).text).toBe(
       "The fence is sage green.",
     );
@@ -299,6 +304,70 @@ describe("shared contracts", () => {
     expect(() => auditListQuerySchema.parse({ limit: "0" })).toThrow();
     expect(() => auditListQuerySchema.parse({ limit: "101" })).toThrow();
     expect(() => auditEventSchema.parse({ ...auditEvent, metadata: ["bad"] })).toThrow();
+  });
+
+  it("builds memory review counts for stale, duplicate, and conflicting entries", () => {
+    const base = memoryEntrySchema.parse({
+      id: "memory-base",
+      scope: "private",
+      text: "Bins go out on Tuesday.",
+      sourceConversationId: null,
+      sourceMessageId: null,
+      status: "active",
+      confidence: 1,
+      reviewBy: "2027-01-01T00:00:00.000Z",
+      privacy: "private",
+      epistemic: null,
+      filePath: "MEMORY.md",
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    const response = buildMemoryReviewResponse(
+      [
+        base,
+        { ...base, id: "memory-duplicate", text: "bins go out on tuesday!" },
+        {
+          ...base,
+          id: "memory-shed-sage",
+          text: "The shed door paint is sage green.",
+          createdAt: "2026-12-16T10:01:00.000Z",
+        },
+        {
+          ...base,
+          id: "memory-shed-navy",
+          text: "The shed door paint is navy blue.",
+          createdAt: "2026-12-16T10:02:00.000Z",
+        },
+        {
+          ...base,
+          id: "memory-stale",
+          text: "The boiler service is due in March.",
+          reviewBy: "2026-12-01T00:00:00.000Z",
+          createdAt: "2026-12-16T10:03:00.000Z",
+        },
+      ],
+      new Date("2026-12-16T12:00:00.000Z"),
+    );
+    expect(response.weekOf).toBe("2026-12-14");
+    expect(response.counts).toEqual({ stale: 1, duplicate: 1, conflict: 1, total: 3 });
+    expect(response.reviews.map((review) => review.kind)).toEqual([
+      "conflict",
+      "duplicate",
+      "stale",
+    ]);
+    expect(memoryReviewResponseSchema.parse(response).reviews).toHaveLength(3);
+    expect(() =>
+      memoryReviewResponseSchema.parse({
+        ...response,
+        counts: { ...response.counts, total: 4 },
+      }),
+    ).toThrow();
+    expect(buildMemoryReviewResponse([], new Date("2026-12-16T12:00:00.000Z")).counts).toEqual({
+      stale: 0,
+      duplicate: 0,
+      conflict: 0,
+      total: 0,
+    });
   });
 
   it("validates citation URLs", () => {

@@ -4,6 +4,7 @@ import {
   type MemoryEntry,
   type MemoryHistoryResponse,
   type MemoryListResponse,
+  type MemoryReviewResponse,
   type MemoryStatus,
   type MemoryUpdateInput,
   memoryCreateInputSchema,
@@ -13,6 +14,7 @@ import {
   memoryListResponseSchema,
   memoryProposalResponseSchema,
   memoryRestoreInputSchema,
+  memoryReviewResponseSchema,
   memoryUpdateInputSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
@@ -71,6 +73,11 @@ export async function createMemory(input: MemoryCreateInput): Promise<MemoryEntr
   return memoryEntrySchema.parse(json);
 }
 
+export async function getMemoryReviews(signal?: AbortSignal): Promise<MemoryReviewResponse> {
+  const json = await fetchJson("/api/memory-reviews", { signal });
+  return memoryReviewResponseSchema.parse(json);
+}
+
 export async function updateMemory(id: string, input: MemoryUpdateInput): Promise<MemoryEntry> {
   const body = parseRequest(memoryUpdateInputSchema, input, "Enter a valid memory.");
   const json = await fetchJson(memoryPath(id), {
@@ -78,6 +85,11 @@ export async function updateMemory(id: string, input: MemoryUpdateInput): Promis
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  return memoryEntrySchema.parse(json);
+}
+
+export async function reviewMemory(id: string): Promise<MemoryEntry> {
+  const json = await fetchJson(`${memoryPath(id)}/review`, { method: "POST" });
   return memoryEntrySchema.parse(json);
 }
 

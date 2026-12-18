@@ -262,6 +262,127 @@ test.describe("chat UI", () => {
     await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
   });
 
+  test("shows the memory review digest, flags conflicts and duplicates, and marks stale memories reviewed", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      memories: [
+        {
+          id: "memory-stale",
+          scope: "private",
+          text: "The boiler service is due in March.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2026-01-01T00:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:00:00.000Z",
+          updatedAt: "2026-12-16T09:00:00.000Z",
+        },
+        {
+          id: "memory-bins-a",
+          scope: "private",
+          text: "Bins go out on Tuesday.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:01:00.000Z",
+          updatedAt: "2026-12-16T09:01:00.000Z",
+        },
+        {
+          id: "memory-bins-b",
+          scope: "private",
+          text: "bins go out on tuesday!",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:02:00.000Z",
+          updatedAt: "2026-12-16T09:02:00.000Z",
+        },
+        {
+          id: "memory-shed-sage",
+          scope: "private",
+          text: "The shed door paint is sage green.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:03:00.000Z",
+          updatedAt: "2026-12-16T09:03:00.000Z",
+        },
+        {
+          id: "memory-shed-navy",
+          scope: "private",
+          text: "The shed door paint is navy blue.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:04:00.000Z",
+          updatedAt: "2026-12-16T09:04:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/memory");
+    const reviewPanel = page.locator(".memory-review");
+    await expect(reviewPanel.getByRole("heading", { name: "Memory review" })).toBeVisible();
+    await expect(reviewPanel.getByText("Week of 2026-12-14")).toBeVisible();
+    await expect(reviewPanel.getByText("1 stale", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("1 duplicate", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("1 conflict", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("Stale", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("Duplicate", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("Conflict", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("The boiler service is due in March.")).toBeVisible();
+    await expect(reviewPanel.getByText("The shed door paint is sage green.")).toBeVisible();
+    await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toBeVisible();
+
+    const conflictCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The shed door paint is navy blue." });
+    await expect(conflictCard.locator(".memory-review-badge--conflict")).toHaveText("Conflict");
+
+    await reviewPanel.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(page.getByText("Memory marked reviewed.")).toBeVisible();
+    await expect(reviewPanel.getByText("0 stale", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("The boiler service is due in March.")).toHaveCount(0);
+    const staleCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The boiler service is due in March." });
+    await expect(staleCard.locator(".memory-review-badge--stale")).toHaveCount(0);
+
+    await conflictCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await conflictCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
+    await expect(reviewPanel.getByText("0 conflict", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toHaveCount(0);
+    await expect(reviewPanel.getByText("The shed door paint is sage green.")).toHaveCount(0);
+    await expect(reviewPanel.getByText("1 duplicate", { exact: true })).toBeVisible();
+  });
+
   test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Check the fence [1] and the forecast [2] before you paint.",

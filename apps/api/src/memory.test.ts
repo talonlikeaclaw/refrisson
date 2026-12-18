@@ -6,6 +6,7 @@ import {
   memoryHistoryEntrySchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
+  memoryReviewResponseSchema,
 } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -154,6 +155,18 @@ function memoryHistory(
   id: string,
 ): Promise<Response> {
   return requestAs(fixture.harness.app, account, `/api/memories/${id}/history`);
+}
+
+function reviewMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}/review`, {
+    method: "POST",
+    ...extra,
+  });
 }
 
 afterEach(async () => {
@@ -340,6 +353,161 @@ describe("memory API", () => {
 
     const otherVault = path.join(fixture.harness.vaultRoot, other.id, "MEMORY.md");
     expect(await readFile(otherVault, "utf8")).toBe("");
+  });
+
+  it("builds a review digest and flags stale, duplicate, and conflicting memories", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-01-01T12:00:00.000Z");
+    const staleResponse = await postMemory(fixture, owner, {
+      text: "The boiler service is due in March.",
+    });
+    expect(staleResponse.status).toBe(201);
+    const stale = memoryEntrySchema.parse(await staleResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-16T10:00:00.000Z");
+    const duplicateFirstResponse = await postMemory(fixture, owner, {
+      text: "Bins go out on Tuesday.",
+    });
+    expect(duplicateFirstResponse.status).toBe(201);
+    const duplicateFirst = memoryEntrySchema.parse(await duplicateFirstResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-16T10:01:00.000Z");
+    const duplicateSecondResponse = await postMemory(fixture, owner, {
+      text: "bins go out on tuesday!",
+    });
+    expect(duplicateSecondResponse.status).toBe(201);
+    const duplicateSecond = memoryEntrySchema.parse(await duplicateSecondResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-16T10:02:00.000Z");
+    const conflictFirstResponse = await postMemory(fixture, owner, {
+      text: "The shed door paint is sage green.",
+    });
+    expect(conflictFirstResponse.status).toBe(201);
+    const conflictFirst = memoryEntrySchema.parse(await conflictFirstResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-16T10:03:00.000Z");
+    const conflictSecondResponse = await postMemory(fixture, owner, {
+      text: "The shed door paint is navy blue.",
+    });
+    expect(conflictSecondResponse.status).toBe(201);
+    const conflictSecond = memoryEntrySchema.parse(await conflictSecondResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-16T12:00:00.000Z");
+    const queueResponse = await requestAs(fixture.harness.app, owner, "/api/memory-reviews");
+    expect(queueResponse.status).toBe(200);
+    const queue = memoryReviewResponseSchema.parse(await queueResponse.json());
+    expect(queue.generatedAt).toBe("2026-12-16T12:00:00.000Z");
+    expect(queue.weekOf).toBe("2026-12-14");
+    expect(queue.counts).toEqual({ stale: 1, duplicate: 1, conflict: 1, total: 3 });
+    expect(queue.reviews.map((review) => review.kind)).toEqual(["conflict", "duplicate", "stale"]);
+    const conflict = queue.reviews.find((review) => review.kind === "conflict");
+    expect(conflict?.memories.map((entry) => entry.id).sort()).toEqual(
+      [conflictFirst.id, conflictSecond.id].sort(),
+    );
+    expect(conflict?.memories.every((entry) => entry.status === "active")).toBe(true);
+    const duplicate = queue.reviews.find((review) => review.kind === "duplicate");
+    expect(duplicate?.memories.map((entry) => entry.id).sort()).toEqual(
+      [duplicateFirst.id, duplicateSecond.id].sort(),
+    );
+    const staleItem = queue.reviews.find((review) => review.kind === "stale");
+    expect(staleItem?.memories[0]?.id).toBe(stale.id);
+
+    const reviewedResponse = await reviewMemory(fixture, owner, stale.id);
+    expect(reviewedResponse.status).toBe(200);
+    const reviewed = memoryEntrySchema.parse(await reviewedResponse.json());
+    expect(reviewed.id).toBe(stale.id);
+    expect(reviewed.text).toBe(stale.text);
+    expect(reviewed.reviewBy).toBe(
+      new Date(
+        new Date("2026-12-16T12:00:00.000Z").getTime() + MEMORY_REVIEW_DAYS * 24 * 60 * 60 * 1000,
+      ).toISOString(),
+    );
+    expect(reviewed.updatedAt).toBe("2026-12-16T12:00:00.000Z");
+
+    const historyResponse = await memoryHistory(fixture, owner, stale.id);
+    const history = memoryHistoryResponseSchema.parse(await historyResponse.json());
+    expect(history.history[0]?.action).toBe("reviewed");
+    expect(history.history[0]?.snapshot.reviewBy).toBe(stale.reviewBy);
+    const reviewAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.reviewed")))
+      .all();
+    expect(reviewAudits).toHaveLength(1);
+    expect(reviewAudits[0]?.targetId).toBe(stale.id);
+    expect(reviewAudits[0]?.metadataJson).toBe("{}");
+
+    const afterReviewQueue = memoryReviewResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memory-reviews")).json(),
+    );
+    expect(afterReviewQueue.counts).toEqual({ stale: 0, duplicate: 1, conflict: 1, total: 2 });
+
+    fixture.harness.clock.now = new Date("2026-12-16T12:01:00.000Z");
+    expect((await deleteMemory(fixture, owner, conflictSecond.id)).status).toBe(200);
+    expect(
+      (
+        await patchMemory(fixture, owner, duplicateSecond.id, {
+          text: "Recycling goes out on Tuesday.",
+        })
+      ).status,
+    ).toBe(200);
+    const resolvedQueue = memoryReviewResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memory-reviews")).json(),
+    );
+    expect(resolvedQueue.counts).toEqual({ stale: 0, duplicate: 0, conflict: 0, total: 0 });
+  });
+
+  it("enforces review ownership, sessions, origins, and active-only review dates", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { owner, other } = fixture;
+    fixture.harness.clock.now = new Date("2026-12-17T12:00:00.000Z");
+    const createdResponse = await postMemory(fixture, owner, {
+      text: "The shed door paint is sage green.",
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = memoryEntrySchema.parse(await createdResponse.json());
+    const secondResponse = await postMemory(fixture, owner, {
+      text: "The shed door paint is navy blue.",
+    });
+    expect(secondResponse.status).toBe(201);
+    const deletedResponse = await postMemory(fixture, owner, {
+      text: "Temporary memory.",
+    });
+    expect(deletedResponse.status).toBe(201);
+    const deleted = memoryEntrySchema.parse(await deletedResponse.json());
+    expect((await deleteMemory(fixture, owner, deleted.id)).status).toBe(200);
+
+    expect((await apiRequest(fixture.harness.app, "/api/memory-reviews")).status).toBe(401);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/memories/${created.id}/review`, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await reviewMemory(fixture, owner, created.id, {
+          origin: "https://evil.test",
+        })
+      ).status,
+    ).toBe(403);
+    expect((await reviewMemory(fixture, other, created.id)).status).toBe(403);
+    expect((await reviewMemory(fixture, owner, randomUUID())).status).toBe(404);
+    const deletedReview = await reviewMemory(fixture, owner, deleted.id);
+    expect(deletedReview.status).toBe(409);
+    expect(await deletedReview.json()).toMatchObject({ code: "MEMORY_NOT_ACTIVE" });
+
+    const otherQueue = memoryReviewResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, other, "/api/memory-reviews")).json(),
+    );
+    expect(otherQueue.counts).toEqual({ stale: 0, duplicate: 0, conflict: 0, total: 0 });
+    expect(otherQueue.reviews).toEqual([]);
+    const ownerQueue = memoryReviewResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memory-reviews")).json(),
+    );
+    expect(ownerQueue.counts.conflict).toBe(1);
   });
 
   it("rebuilds the derived index, removes stale rows, and nulls missing sources", async () => {

@@ -11,6 +11,7 @@ const requiredIds = [
   "cross-account-isolation",
   "cited-web-answer",
   "conflicting-memories-flagged",
+  "stale-memory-review",
   "sensitive-memory-confirmation",
   "save-to-notes",
   "export-restore-roundtrip",

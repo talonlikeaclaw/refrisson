@@ -11,9 +11,10 @@ pnpm eval
 The deterministic baseline covers:
 
 - Memory save, recall, delete, restore, permanent forget, audit, and canonical history.
+- Stale, duplicate, and conflicting memory review detection and review-date refresh.
 - Incognito gating and context isolation.
 - Cross-account isolation.
 - Web search, fetch, citation persistence, and tool allowlists.
 - Prompt-injection data handling and blocked tool definitions.
 
-Live-model cases that remain open are conflict detection, notes capture, export/restore, ambiguous-request confirmation, and model-output prompt-injection assertions. Record each live run after T2.10 when a provider is configured. Do not call live providers in the default test suite.
+Live-model cases that remain open are notes capture, export/restore, ambiguous-request confirmation, and model-output prompt-injection assertions. Record each live run after T2.10 when a provider is configured. Do not call live providers in the default test suite.

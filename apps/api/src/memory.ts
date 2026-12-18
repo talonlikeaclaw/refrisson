@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  buildMemoryReviewResponse,
   type MemoryEntry,
   type MemoryHistoryAction,
   type MemoryHistoryEntry,
@@ -683,6 +684,22 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     }
   });
 
+  app.get("/api/memory-reviews", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    try {
+      const entries = await readMemories(options.vaultRoot, userId);
+      const resolved = entries.map((entry) => ({
+        ...entry,
+        ...resolveIndexSource(options.db, userId, entry),
+      }));
+      return c.json(buildMemoryReviewResponse(resolved, now()), 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
   app.get("/api/memories/:id/history", async (c) => {
     const userId = await requireUserId(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
@@ -848,6 +865,56 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
         );
         syncMemoryIndex(options.db, userId, nextEntries);
         writeAuditEvent(userId, "memory.edited", memoryId);
+        return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/memories/:id/review", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    return withUserLock(userId, async () => {
+      try {
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((entry) => entry.id === memoryId);
+        if (!current) return c.json({ error: "Memory not found" }, 404);
+        if (current.status !== "active") {
+          return c.json(
+            { error: "Restore this memory before reviewing", code: "MEMORY_NOT_ACTIVE" },
+            409,
+          );
+        }
+
+        const timestamp = now();
+        const at = timestamp.toISOString();
+        const updated = memoryEntrySchema.parse({
+          ...current,
+          reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
+          updatedAt: at,
+        });
+        await appendMemoryHistory(options.vaultRoot, userId, {
+          action: "reviewed",
+          at,
+          snapshot: current,
+        });
+        const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        writeAuditEvent(userId, "memory.reviewed", memoryId);
         return c.json(updated, 200);
       } catch (error) {
         return errorResponse(c, error);

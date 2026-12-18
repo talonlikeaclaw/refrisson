@@ -2,6 +2,8 @@ import type {
   MemoryEntry,
   MemoryHistoryAction,
   MemoryHistoryEntry,
+  MemoryReviewKind,
+  MemoryReviewResponse,
   MemoryStatus,
 } from "@refrisson/shared";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -22,8 +24,10 @@ import {
   deleteMemory,
   forgetMemory,
   getMemoryHistory,
+  getMemoryReviews,
   listMemories,
   restoreMemory,
+  reviewMemory,
   updateMemory,
 } from "../lib/memoryApi";
 
@@ -48,7 +52,14 @@ function statusLabel(entry: MemoryEntry): string {
 function historyActionLabel(action: MemoryHistoryAction): string {
   if (action === "edited") return "Before edit";
   if (action === "deleted") return "Before delete";
+  if (action === "reviewed") return "Before review";
   return "Before restore";
+}
+
+function reviewKindLabel(kind: MemoryReviewKind): string {
+  if (kind === "stale") return "Stale";
+  if (kind === "duplicate") return "Duplicate";
+  return "Conflict";
 }
 
 function redirectIfUnauthorized(cause: unknown): boolean {
@@ -87,6 +98,10 @@ export function MemoryPage() {
   const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [histories, setHistories] = useState<Record<string, MemoryHistoryEntry[]>>({});
+  const [reviewData, setReviewData] = useState<MemoryReviewResponse | null>(null);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
 
   useEffect(() => {
     if (!editingId) return undefined;
@@ -115,6 +130,30 @@ export function MemoryPage() {
       });
     return () => controller.abort();
   }, [reloadKey, appliedQuery, statusFilter]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
+  useEffect(() => {
+    const controller = new AbortController();
+    setReviewsLoading(true);
+    setReviewsError(null);
+    getMemoryReviews(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setReviewData(response);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (redirectIfUnauthorized(cause)) return;
+        setReviewsError(cause instanceof Error ? cause.message : "Could not load memory reviews.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setReviewsLoading(false);
+      });
+    return () => controller.abort();
+  }, [reviewsReloadKey]);
+
+  function refreshReviews() {
+    setReviewsReloadKey((current) => current + 1);
+  }
 
   function clearHistoryCache(id: string) {
     setHistories((current) => {
@@ -184,6 +223,7 @@ export function MemoryPage() {
       clearHistoryCache(entry.id);
       setEditingId(null);
       setActionMessage("Memory updated.");
+      refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not update this memory.");
@@ -210,6 +250,7 @@ export function MemoryPage() {
         return current.map((item) => (item.id === entry.id ? updated : item));
       });
       setActionMessage("Memory moved to Deleted.");
+      refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not delete this memory.");
@@ -232,6 +273,7 @@ export function MemoryPage() {
       clearHistoryCache(entry.id);
       setMemories((current) => current.filter((item) => item.id !== entry.id));
       setActionMessage("Memory forgotten.");
+      refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not forget this memory.");
@@ -259,9 +301,28 @@ export function MemoryPage() {
         return current.map((item) => (item.id === entry.id ? updated : item));
       });
       setActionMessage("Memory restored.");
+      refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not restore this memory.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
+  async function handleReview(entry: MemoryEntry) {
+    setWorkingId(entry.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const updated = await reviewMemory(entry.id);
+      clearHistoryCache(entry.id);
+      setMemories((current) => current.map((item) => (item.id === entry.id ? updated : item)));
+      setActionMessage("Memory marked reviewed.");
+      refreshReviews();
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not review this memory.");
     } finally {
       setWorkingId(null);
     }
@@ -298,6 +359,14 @@ export function MemoryPage() {
     : statusFilter === "superseded"
       ? "Deleted memories stay here for restore."
       : "Open a chat reply and select Remember this to save a fact here.";
+  const reviewFlags = new Map<string, Set<MemoryReviewKind>>();
+  for (const review of reviewData?.reviews ?? []) {
+    for (const memory of review.memories) {
+      const kinds = reviewFlags.get(memory.id) ?? new Set<MemoryReviewKind>();
+      kinds.add(review.kind);
+      reviewFlags.set(memory.id, kinds);
+    }
+  }
 
   return (
     <div className="page-scroll">
@@ -347,6 +416,85 @@ export function MemoryPage() {
               <AlertIcon />
               <span>{actionError}</span>
             </p>
+          ) : null}
+        </section>
+
+        <section className="panel memory-review" aria-labelledby="memory-review-title">
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <HistoryIcon />
+            </span>
+            <div className="memory-review__heading">
+              <h2 id="memory-review-title">Memory review</h2>
+              {reviewData ? (
+                <p className="memory-review__digest">
+                  <span>
+                    Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                  </span>
+                  <span>{reviewData.counts.stale} stale</span>
+                  <span>{reviewData.counts.duplicate} duplicate</span>
+                  <span>{reviewData.counts.conflict} conflict</span>
+                </p>
+              ) : null}
+            </div>
+          </div>
+          {reviewsLoading && !reviewData ? (
+            <span
+              className="skeleton skeleton--short"
+              role="status"
+              aria-label="Loading memory review"
+            />
+          ) : reviewsError ? (
+            <div className="memory-review__error" role="alert">
+              <p>
+                <AlertIcon />
+                <span>{reviewsError}</span>
+              </p>
+              <button
+                type="button"
+                className="button button--quiet button--compact"
+                onClick={refreshReviews}
+              >
+                Try again
+              </button>
+            </div>
+          ) : reviewData && reviewData.reviews.length > 0 ? (
+            <ul className="memory-review-list">
+              {reviewData.reviews.map((review) => {
+                const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
+                return (
+                  <li
+                    key={review.id}
+                    className={`memory-review-item memory-review-item--${review.kind}`}
+                  >
+                    <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
+                    <p className="memory-review-item__summary">{review.summary}</p>
+                    <div className="memory-review-item__memories">
+                      {review.memories.map((memory) => (
+                        <p key={memory.id} className="memory-review-item__text">
+                          {memory.text}
+                        </p>
+                      ))}
+                    </div>
+                    {staleMemory ? (
+                      <div className="memory-actions">
+                        <button
+                          type="button"
+                          className="button button--primary button--compact"
+                          onClick={() => void handleReview(staleMemory)}
+                          disabled={workingId === staleMemory.id}
+                        >
+                          <CheckIcon />
+                          <span>{workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : reviewData ? (
+            <p className="memory-review__empty">No memories need review.</p>
           ) : null}
         </section>
 
@@ -464,6 +612,14 @@ export function MemoryPage() {
                           >
                             {statusLabel(entry)}
                           </span>
+                          {[...(reviewFlags.get(entry.id) ?? [])].map((kind) => (
+                            <span
+                              key={kind}
+                              className={`memory-review-badge memory-review-badge--${kind}`}
+                            >
+                              {reviewKindLabel(kind)}
+                            </span>
+                          ))}
                           <span>
                             Saved{" "}
                             <time dateTime={entry.createdAt}>
@@ -502,6 +658,19 @@ export function MemoryPage() {
                         <div className="memory-actions">
                           {entry.status === "active" ? (
                             <>
+                              {reviewFlags.get(entry.id)?.has("stale") ? (
+                                <button
+                                  type="button"
+                                  className="button button--primary button--compact"
+                                  onClick={() => void handleReview(entry)}
+                                  disabled={workingId === entry.id}
+                                >
+                                  <CheckIcon />
+                                  <span>
+                                    {workingId === entry.id ? "Saving…" : "Mark reviewed"}
+                                  </span>
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="button button--quiet button--compact"

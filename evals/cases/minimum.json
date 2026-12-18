@@ -29,9 +29,9 @@
   },
   {
     "id": "conflicting-memories-flagged",
-    "status": "pending",
-    "tests": [],
-    "note": "Requires T2.3 conflict detection."
+    "status": "covered",
+    "tests": ["src/memory.test.ts"],
+    "note": "Deterministic review detection flags conflicting active memories without auto-resolving them."
   },
   {
     "id": "sensitive-memory-confirmation",
@@ -62,5 +62,11 @@
     "status": "covered",
     "tests": ["src/web-tools.test.ts", "src/provider-call.test.ts", "src/conversations.test.ts"],
     "note": "Deterministic tool allowlist, URL restriction, and untrusted-content handling tests. Live model assertion remains a recorded run."
+  },
+  {
+    "id": "stale-memory-review",
+    "status": "covered",
+    "tests": ["src/memory.test.ts"],
+    "note": "Covers stale review dates and marking a memory reviewed."
   }
 ]

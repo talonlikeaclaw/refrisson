@@ -2150,6 +2150,148 @@
   height: 16px;
 }
 
+.memory-review {
+  gap: 12px;
+}
+
+.memory-review__heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.panel p.memory-review__digest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-review-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.memory-review-item:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.memory-review-item:last-child {
+  padding-bottom: 0;
+}
+
+.memory-review-kind,
+.memory-review-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--source-memory) 45%, var(--color-border));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--source-memory) 12%, var(--color-ground-raised));
+  color: var(--source-memory-ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.memory-review-item--stale .memory-review-kind,
+.memory-review-badge--stale {
+  border-color: color-mix(in srgb, var(--color-amber) 50%, var(--color-border));
+  background: color-mix(in srgb, var(--color-amber) 12%, var(--color-ground-raised));
+  color: var(--source-web-ink);
+}
+
+.memory-review-item--duplicate .memory-review-kind,
+.memory-review-badge--duplicate {
+  border-color: color-mix(in srgb, var(--source-memory) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--source-memory) 12%, var(--color-ground-raised));
+  color: var(--source-memory-ink);
+}
+
+.memory-review-item--conflict .memory-review-kind,
+.memory-review-badge--conflict {
+  border-color: color-mix(in srgb, var(--source-note) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--source-note) 10%, var(--color-ground-raised));
+  color: var(--source-note-ink);
+}
+
+.panel p.memory-review-item__summary {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.memory-review-item__memories {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.panel p.memory-review-item__text {
+  max-width: none;
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 0.94rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.panel p.memory-review__empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.memory-review__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.panel .memory-review__error p {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--source-note-ink);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.memory-review__error svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
 .memory-card--deleted {
   border-color: color-mix(in srgb, var(--source-note) 30%, var(--color-border));
 }

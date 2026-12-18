@@ -184,7 +184,7 @@ export const memoryRestoreInputSchema = z.object({
 });
 export type MemoryRestoreInput = z.infer<typeof memoryRestoreInputSchema>;
 
-export const memoryHistoryActionSchema = z.enum(["edited", "deleted", "restored"]);
+export const memoryHistoryActionSchema = z.enum(["edited", "deleted", "restored", "reviewed"]);
 export type MemoryHistoryAction = z.infer<typeof memoryHistoryActionSchema>;
 
 export const memoryHistoryEntrySchema = z.object({
@@ -209,6 +209,162 @@ export const memoryProposalResponseSchema = z.object({
   text: z.string().max(500),
 });
 export type MemoryProposalResponse = z.infer<typeof memoryProposalResponseSchema>;
+
+export const memoryReviewKindSchema = z.enum(["stale", "duplicate", "conflict"]);
+export type MemoryReviewKind = z.infer<typeof memoryReviewKindSchema>;
+
+export const memoryReviewSchema = z.object({
+  id: z.string().trim().min(1).max(300),
+  kind: memoryReviewKindSchema,
+  memories: z.array(memoryEntrySchema).min(1).max(2),
+  summary: z.string().trim().min(1).max(300),
+});
+export type MemoryReview = z.infer<typeof memoryReviewSchema>;
+
+export const memoryReviewCountsSchema = z
+  .object({
+    stale: z.number().int().min(0),
+    duplicate: z.number().int().min(0),
+    conflict: z.number().int().min(0),
+    total: z.number().int().min(0),
+  })
+  .refine((counts) => counts.total === counts.stale + counts.duplicate + counts.conflict, {
+    message: "Total must match review counts",
+    path: ["total"],
+  });
+export type MemoryReviewCounts = z.infer<typeof memoryReviewCountsSchema>;
+
+export const memoryReviewResponseSchema = z.object({
+  generatedAt: z.iso.datetime(),
+  weekOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Week must be a date"),
+  counts: memoryReviewCountsSchema,
+  reviews: z.array(memoryReviewSchema),
+});
+export type MemoryReviewResponse = z.infer<typeof memoryReviewResponseSchema>;
+
+const MEMORY_REVIEW_LEADING_ARTICLES: Record<string, true> = { the: true, a: true, an: true };
+const MEMORY_REVIEW_NEGATIONS: Record<string, true> = { not: true, never: true, no: true };
+const MEMORY_REVIEW_KIND_ORDER: Record<MemoryReviewKind, number> = {
+  conflict: 0,
+  duplicate: 1,
+  stale: 2,
+};
+
+function memoryReviewTokens(text: string): string[] {
+  const raw = text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  if (!raw) return [];
+  const tokens = raw.split(/\s+/);
+  let start = 0;
+  while (start < tokens.length && MEMORY_REVIEW_LEADING_ARTICLES[tokens[start] ?? ""]) {
+    start += 1;
+  }
+  return tokens.slice(start);
+}
+
+function tokensConflict(left: readonly string[], right: readonly string[]): boolean {
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) {
+    prefix += 1;
+  }
+  if (prefix >= 2 && prefix < left.length && prefix < right.length) return true;
+
+  const leftNegated = left.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+  const rightNegated = right.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+  if (leftNegated === rightNegated) return false;
+  const stripNegation = (tokens: readonly string[]) =>
+    tokens.filter(
+      (token) =>
+        !MEMORY_REVIEW_NEGATIONS[token] && token !== "do" && token !== "does" && token !== "did",
+    );
+  const leftBase = stripNegation(left);
+  const rightBase = stripNegation(right);
+  return leftBase.length >= 2 && leftBase.join(" ") === rightBase.join(" ");
+}
+
+function memoryReviewWeekOf(date: Date): string {
+  const start = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const offset = (start.getUTCDay() + 6) % 7;
+  start.setUTCDate(start.getUTCDate() - offset);
+  return start.toISOString().slice(0, 10);
+}
+
+export function buildMemoryReviewResponse(
+  entries: readonly MemoryEntry[],
+  now: Date,
+): MemoryReviewResponse {
+  const active = entries
+    .filter((entry) => entry.status === "active")
+    .sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+  const tokenCache = new Map(active.map((entry) => [entry.id, memoryReviewTokens(entry.text)]));
+  const reviews: MemoryReview[] = [];
+
+  for (const entry of active) {
+    if (!entry.reviewBy) continue;
+    if (Date.parse(entry.reviewBy) <= now.getTime()) {
+      reviews.push({
+        id: `stale:${entry.id}`,
+        kind: "stale",
+        memories: [entry],
+        summary: "Review date has passed.",
+      });
+    }
+  }
+
+  for (let leftIndex = 0; leftIndex < active.length; leftIndex += 1) {
+    const left = active[leftIndex];
+    if (!left) continue;
+    const leftTokens = tokenCache.get(left.id) ?? [];
+    if (leftTokens.length === 0) continue;
+    for (let rightIndex = leftIndex + 1; rightIndex < active.length; rightIndex += 1) {
+      const right = active[rightIndex];
+      if (!right) continue;
+      const rightTokens = tokenCache.get(right.id) ?? [];
+      if (rightTokens.length === 0) continue;
+      const pairId = [left.id, right.id].sort().join(":");
+      if (leftTokens.join(" ") === rightTokens.join(" ")) {
+        reviews.push({
+          id: `duplicate:${pairId}`,
+          kind: "duplicate",
+          memories: [left, right],
+          summary: "This statement is saved more than once. Edit or delete one of the memories.",
+        });
+      } else if (tokensConflict(leftTokens, rightTokens)) {
+        reviews.push({
+          id: `conflict:${pairId}`,
+          kind: "conflict",
+          memories: [left, right],
+          summary:
+            "These memories share a subject but differ. Edit or delete one to resolve the conflict.",
+        });
+      }
+    }
+  }
+
+  reviews.sort(
+    (left, right) =>
+      MEMORY_REVIEW_KIND_ORDER[left.kind] - MEMORY_REVIEW_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id),
+  );
+  const counts = { stale: 0, duplicate: 0, conflict: 0, total: reviews.length };
+  for (const review of reviews) {
+    if (review.kind === "stale") counts.stale += 1;
+    else if (review.kind === "duplicate") counts.duplicate += 1;
+    else counts.conflict += 1;
+  }
+  return memoryReviewResponseSchema.parse({
+    generatedAt: now.toISOString(),
+    weekOf: memoryReviewWeekOf(now),
+    counts,
+    reviews,
+  });
+}
 
 export const auditEventSchema = z.object({
   id: memoryRefSchema,

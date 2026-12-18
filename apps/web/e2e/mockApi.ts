@@ -11,6 +11,7 @@ import type {
   MemoryHistoryEntry,
   ProviderCredentialMetadata,
 } from "@refrisson/shared";
+import { buildMemoryReviewResponse } from "@refrisson/shared";
 
 export type MockConversation = Conversation;
 export type MockMessage = ConversationMessage;
@@ -144,9 +145,13 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
   };
 }
 
+function mockNow(state: MockApiState): Date {
+  return new Date(Date.parse("2026-12-16T10:00:00.000Z") + state.clock * 1000);
+}
+
 function tick(state: MockApiState): string {
   state.clock += 1;
-  return new Date(Date.parse("2026-12-16T10:00:00.000Z") + state.clock * 1000).toISOString();
+  return mockNow(state).toISOString();
 }
 
 export function addMockConversation(
@@ -561,6 +566,36 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       delete state.memoryHistory[id];
       pushAuditEvent(state, "memory.forgotten", "memory", id);
       await json(route, { ok: true });
+      return;
+    }
+
+    if (path === "/api/memory-reviews" && method === "GET") {
+      await json(route, buildMemoryReviewResponse(state.memories, mockNow(state)));
+      return;
+    }
+
+    const memoryReviewMatch = /^\/api\/memories\/([^/]+)\/review$/.exec(path);
+    if (memoryReviewMatch && method === "POST") {
+      const id = decodeURIComponent(memoryReviewMatch[1] ?? "");
+      const memory = state.memories.find((item) => item.id === id);
+      if (!memory) {
+        await json(route, { error: "Memory not found" }, 404);
+        return;
+      }
+      if (memory.status !== "active") {
+        await json(
+          route,
+          { error: "Restore this memory before reviewing", code: "MEMORY_NOT_ACTIVE" },
+          409,
+        );
+        return;
+      }
+      pushMemoryHistory(state, memory, "reviewed");
+      const reviewedAt = tick(state);
+      memory.reviewBy = new Date(Date.parse(reviewedAt) + 180 * 24 * 60 * 60 * 1000).toISOString();
+      memory.updatedAt = reviewedAt;
+      pushAuditEvent(state, "memory.reviewed", "memory", id);
+      await json(route, memory);
       return;
     }
 
