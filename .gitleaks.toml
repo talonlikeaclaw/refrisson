@@ -4,7 +4,8 @@ title = "Refrisson gitleaks config"
 useDefault = true
 
 [allowlist]
-description = "Known fake test secret used before the auth test fixture fix"
+description = "Known fake test secrets used before auth and web-tools fixture fixes"
 regexes = [
   '''test-secret-123456789012345678901234567890''',
+  '''brave-secret-1234''',
 ]

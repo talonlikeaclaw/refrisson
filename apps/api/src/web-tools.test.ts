@@ -25,6 +25,7 @@ const searchConfig: SearchConfig = {
   provider: "searxng",
   baseUrl: "https://search.test",
 };
+const braveApiKey = "unit";
 
 async function createFixture(config: SearchConfig = searchConfig): Promise<{
   harness: Harness;
@@ -242,7 +243,7 @@ describe("web tools", () => {
     const braveConfig: SearchConfig = { provider: "brave", baseUrl: "https://brave.test" };
     const { harness, account } = await createFixture(braveConfig);
     const searchClient = async (options: { apiKey?: string }) => {
-      expect(options.apiKey).toBe("brave-secret-1234");
+      expect(options.apiKey).toBe(braveApiKey);
       return [{ title: "Brave", url: "https://public.test/brave", snippet: "Result" }];
     };
     let missingCredentialError: unknown;
@@ -269,7 +270,7 @@ describe("web tools", () => {
     const response = await apiRequest(harness.app, "/api/providers/credentials", {
       account,
       method: "POST",
-      body: { provider: "brave", apiKey: "brave-secret-1234" },
+      body: { provider: "brave", apiKey: braveApiKey },
     });
     expect(response.status).toBe(201);
     const run = createWebTools({
@@ -284,7 +285,7 @@ describe("web tools", () => {
     });
     const result = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "brave" });
     expect(result.isError).toBe(false);
-    expect(resultText(result)).not.toContain("brave-secret-1234");
+    expect(resultText(result)).not.toContain(braveApiKey);
     expect(JSON.stringify(run.tools.map((tool) => tool.name))).toEqual(
       JSON.stringify([WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME]),
     );
