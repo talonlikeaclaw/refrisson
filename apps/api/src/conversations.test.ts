@@ -10,6 +10,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SearchConfig } from "./config.js";
+import { recoverInterruptedTurns } from "./conversations.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import {
   closeMockProviders,
@@ -279,9 +280,13 @@ describe("conversation API", () => {
     fixture.harness.clock.now = new Date("2026-12-16T10:02:00.000Z");
     const recipes = await createConversation(fixture, account, {
       title: "Kitchen recipes",
-      incognito: true,
     });
-    expect(recipes.incognito).toBe(true);
+    const incognitoResponse = await requestAs(fixture.harness.app, account, "/api/conversations", {
+      method: "POST",
+      body: { title: "Private", incognito: true },
+    });
+    expect(incognitoResponse.status).toBe(400);
+    expect(await incognitoResponse.json()).toMatchObject({ code: "INCOGNITO_UNAVAILABLE" });
 
     const firstPage = await requestAs(fixture.harness.app, account, "/api/conversations?limit=2");
     expect(firstPage.status).toBe(200);
@@ -1702,5 +1707,63 @@ describe("conversation API", () => {
         .where(eq(conversations.id, conversation.id))
         .all(),
     ).toHaveLength(0);
+  });
+
+  it("recovers interrupted streaming turns on startup", async () => {
+    const fixture = await createTwoAccountFixture();
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Interrupted",
+    });
+    const timestamp = new Date("2026-12-18T12:00:00.000Z");
+    const messageId = randomUUID();
+    const requestId = randomUUID();
+    fixture.harness.db.db
+      .insert(messages)
+      .values({
+        id: messageId,
+        conversationId: conversation.id,
+        userId: fixture.owner.id,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        model: `${provider}/${model}`,
+        sequence: 2,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    fixture.harness.db.db
+      .insert(messageRequests)
+      .values({
+        id: requestId,
+        userId: fixture.owner.id,
+        conversationId: conversation.id,
+        scope: "send",
+        idempotencyKey: randomUUID(),
+        requestHash: "hash",
+        assistantMessageId: messageId,
+        status: "streaming",
+        errorMessage: null,
+        responseContent: "",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    expect(recoverInterruptedTurns(fixture.harness.db.db, () => timestamp)).toBe(1);
+    const message = fixture.harness.db.db
+      .select()
+      .from(messages)
+      .where(eq(messages.id, messageId))
+      .get();
+    expect(message?.status).toBe("error");
+    const request = fixture.harness.db.db
+      .select()
+      .from(messageRequests)
+      .where(eq(messageRequests.id, requestId))
+      .get();
+    expect(request?.status).toBe("error");
+    expect(request?.errorMessage).toContain("interrupted");
+    expect(recoverInterruptedTurns(fixture.harness.db.db, () => timestamp)).toBe(0);
   });
 });

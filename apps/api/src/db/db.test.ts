@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -27,6 +27,18 @@ describe("SQLite database", () => {
       expect(opened.sqlite.pragma("journal_mode", { simple: true })).toBe("wal");
       expect(opened.sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
       expect(opened.sqlite.pragma("busy_timeout", { simple: true })).toBe(5000);
+    } finally {
+      opened.close();
+    }
+  });
+
+  it("stores the database in a private directory with private files", async () => {
+    const dir = await createTempDir();
+    const databasePath = path.join(dir, "private", "test.sqlite");
+    const opened = openAppDatabase({ databasePath });
+    try {
+      expect((await stat(path.dirname(databasePath))).mode & 0o777).toBe(0o700);
+      expect((await stat(databasePath)).mode & 0o777).toBe(0o600);
     } finally {
       opened.close();
     }

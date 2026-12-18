@@ -1,0 +1,65 @@
+[
+  {
+    "id": "remember-recall-forget",
+    "status": "covered",
+    "tests": ["src/memory.test.ts"]
+  },
+  {
+    "id": "incognito-writes-nothing",
+    "status": "covered",
+    "tests": ["src/conversations.test.ts", "src/memory.test.ts"],
+    "note": "Incognito creation is rejected with 400 INCOGNITO_UNAVAILABLE until T2.5."
+  },
+  {
+    "id": "cross-account-isolation",
+    "status": "covered",
+    "tests": [
+      "src/authorization.test.ts",
+      "src/conversations.test.ts",
+      "src/memory.test.ts",
+      "src/credentials.test.ts"
+    ]
+  },
+  {
+    "id": "cited-web-answer",
+    "status": "covered",
+    "tests": ["src/web-tools.test.ts", "src/conversations.test.ts"],
+    "note": "Deterministic tool and persistence tests. Live model citation wording remains a manual run."
+  },
+  {
+    "id": "conflicting-memories-flagged",
+    "status": "pending",
+    "tests": [],
+    "note": "Requires T2.3 conflict detection."
+  },
+  {
+    "id": "sensitive-memory-confirmation",
+    "status": "covered",
+    "tests": ["src/memory.test.ts"],
+    "note": "Memory writes require an explicit confirmation API call. Full model-triggered review remains T2.2."
+  },
+  {
+    "id": "save-to-notes",
+    "status": "pending",
+    "tests": [],
+    "note": "Notes APIs arrive in T2.7."
+  },
+  {
+    "id": "export-restore-roundtrip",
+    "status": "pending",
+    "tests": [],
+    "note": "Export and restore arrive in later milestones."
+  },
+  {
+    "id": "ambiguous-request-asks-before-write",
+    "status": "pending",
+    "tests": [],
+    "note": "Requires a live model eval and the remaining note/memory tools."
+  },
+  {
+    "id": "prompt-injection-page-does-not-call-tools",
+    "status": "covered",
+    "tests": ["src/web-tools.test.ts", "src/provider-call.test.ts", "src/conversations.test.ts"],
+    "note": "Deterministic tool allowlist, URL restriction, and untrusted-content handling tests. Live model assertion remains a recorded run."
+  }
+]

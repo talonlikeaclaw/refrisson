@@ -43,6 +43,8 @@ export function OnboardingPage() {
     return () => controller.abort();
   }, [invite]);
 
+  const onboardingInProgress = busy === "register" || registered || step === "codes";
+
   if (isPending) {
     return (
       <AuthLayout title="Refrisson">
@@ -53,7 +55,7 @@ export function OnboardingPage() {
     );
   }
 
-  if (data) {
+  if (data && !onboardingInProgress) {
     return (
       <AuthLayout title="Already signed in" intro="This browser already has an account session.">
         <div className="auth-actions">
@@ -212,14 +214,16 @@ export function OnboardingPage() {
           >
             {busy === "codes" ? "Creating codes…" : "Create recovery codes"}
           </button>
-          <button
-            type="button"
-            className="button button--quiet auth-submit"
-            onClick={() => window.location.assign("/")}
-            disabled={busy !== null}
-          >
-            Continue to chat
-          </button>
+          {error ? (
+            <button
+              type="button"
+              className="button button--quiet auth-submit"
+              onClick={() => window.location.assign("/")}
+              disabled={busy !== null}
+            >
+              Continue to chat without codes
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="auth-actions">

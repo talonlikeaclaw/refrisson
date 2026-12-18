@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { formatModelLabel } from "../lib/chat";
 import { useOnlineStatus } from "../lib/online";
@@ -54,6 +54,22 @@ export function AppShell() {
   const [chatMeta, setChatMeta] = useState<ChatMeta>({ title: "New chat", model: null });
   const [shareStatus, setShareStatus] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const mainRef = useRef<HTMLElement>(null);
+  const firstRouteRef = useRef(true);
+  const documentTitle = pageTitle(location.pathname, chatMeta);
+
+  useEffect(() => {
+    document.title = `${documentTitle} — Refrisson`;
+  }, [documentTitle]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: location.pathname triggers focus after navigation.
+  useEffect(() => {
+    if (firstRouteRef.current) {
+      firstRouteRef.current = false;
+      return;
+    }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
 
   function toggleSidebar() {
     setSidebarCollapsed((current) => {
@@ -146,7 +162,7 @@ export function AppShell() {
                 <span className="brand-name">Refrisson</span>
               </Link>
               <span className="topbar__divider" aria-hidden="true" />
-              <h1 className="page-title">{pageTitle(location.pathname, chatMeta)}</h1>
+              <h1 className="page-title">{documentTitle}</h1>
             </div>
             <div className="topbar__meta">
               <span className="privacy-badge">
@@ -156,6 +172,11 @@ export function AppShell() {
               <span className="model-chip" title={chatMeta.model ?? "Default model"}>
                 {formatModelLabel(chatMeta.model)}
               </span>
+              {shareStatus ? (
+                <span className="share-status" role="status" aria-live="polite">
+                  {shareStatus}
+                </span>
+              ) : null}
               {standalone ? (
                 <div className="standalone-controls">
                   <button
@@ -194,7 +215,7 @@ export function AppShell() {
           ) : null}
 
           <div className="app-body">
-            <main className="main" id="main">
+            <main className="main" id="main" ref={mainRef} tabIndex={-1}>
               <Outlet context={{ setChatMeta } satisfies ShellContext} />
             </main>
           </div>
@@ -207,10 +228,6 @@ export function AppShell() {
               </NavLink>
             ))}
           </nav>
-
-          <span className="sr-only" role="status" aria-live="polite">
-            {shareStatus}
-          </span>
         </div>
       </div>
     </>

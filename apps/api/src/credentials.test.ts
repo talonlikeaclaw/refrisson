@@ -162,7 +162,11 @@ describe("credential configuration", () => {
 });
 
 describe("provider tester", () => {
-  it("uses the built-in opencode-go endpoint when no override is configured", async () => {
+  it("requires an explicit provider base URL", async () => {
+    await expect(
+      createProviderTester({})({ provider: "opencode-go", apiKey: secret }),
+    ).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
+
     const calls: Array<{ url?: string; authorization?: string }> = [];
     const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -171,13 +175,16 @@ describe("provider tester", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await createProviderTester({})({ provider: "opencode-go", apiKey: secret });
+      await createProviderTester({ "opencode-go": "https://provider.example.test/v1" })({
+        provider: "opencode-go",
+        apiKey: secret,
+      });
     } finally {
       vi.unstubAllGlobals();
     }
     expect(calls).toEqual([
       {
-        url: "https://opencode.ai/inference/go/openai/v1/models",
+        url: "https://provider.example.test/v1/models",
         authorization: `Bearer ${secret}`,
       },
     ]);
@@ -264,11 +271,9 @@ describe("provider credentials API", () => {
     expect(await fixture.harness.db.db.select().from(providerKeys)).toHaveLength(0);
 
     const audits = await fixture.harness.db.db.select().from(auditEvents);
-    expect(audits.map((event) => event.action)).toEqual([
-      "credential.added",
-      "credential.replaced",
-      "credential.deleted",
-    ]);
+    expect(
+      audits.map((event) => event.action).filter((action) => action.startsWith("credential.")),
+    ).toEqual(["credential.added", "credential.replaced", "credential.deleted"]);
   });
 
   it("tests a stored credential against the configured provider", async () => {
@@ -289,6 +294,8 @@ describe("provider credentials API", () => {
       lastFour: secret.slice(-4),
     });
     expect(providerMock.requests).toEqual([{ url: "/models", authorization: `Bearer ${secret}` }]);
+    const rows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(rows[0]?.lastUsedAt).toBeInstanceOf(Date);
   });
 
   it("returns clear errors when the provider is missing, rejects the key, or fails", async () => {

@@ -278,6 +278,29 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       return;
     }
 
+    if (path === "/api/auth/recovery-codes/generate" && method === "POST") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, {
+        codes: [
+          "AAAA-BBBB-CCCC",
+          "DDDD-EEEE-FFFF",
+          "GGGG-HHHH-IIII",
+          "JJJJ-KKKK-LLLL",
+          "MMMM-NNNN-OOOO",
+          "PPPP-QQQQ-RRRR",
+          "SSSS-TTTT-UUUU",
+          "VVVV-WWWW-XXXX",
+          "YYYY-ZZZZ-0000",
+          "1111-2222-3333",
+        ],
+        remainingCodes: 10,
+      });
+      return;
+    }
+
     if (path === "/api/auth/list-sessions" && method === "GET") {
       if (!state.signedIn) {
         await json(route, { error: "Unauthorized" }, 401);

@@ -6,6 +6,7 @@ import {
   authRecoveryVerifyResponseSchema,
   buildDemoChatEvents,
   chatStreamEventSchema,
+  citationSchema,
   conversationListQuerySchema,
   conversationMessageSchema,
   conversationSchema,
@@ -276,5 +277,14 @@ describe("shared contracts", () => {
     );
     expect(memoryProposalResponseSchema.parse({ text: "" }).text).toBe("");
     expect(() => memoryProposalResponseSchema.parse({ text: "x".repeat(501) })).toThrow();
+  });
+
+  it("validates citation URLs", () => {
+    const base = { id: "source-1", index: 1, kind: "web", title: "Example" } as const;
+    expect(citationSchema.parse({ ...base, url: "https://example.com" }).url).toBe(
+      "https://example.com",
+    );
+    expect(() => citationSchema.parse({ ...base, url: "javascript:alert(1)" })).toThrow();
+    expect(() => citationSchema.parse({ ...base, url: "data:text/html,hi" })).toThrow();
   });
 });

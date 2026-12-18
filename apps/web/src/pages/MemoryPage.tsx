@@ -4,7 +4,7 @@ import type {
   MemoryHistoryEntry,
   MemoryStatus,
 } from "@refrisson/shared";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertIcon,
@@ -75,6 +75,7 @@ export function MemoryPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -84,6 +85,12 @@ export function MemoryPage() {
   const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [histories, setHistories] = useState<Record<string, MemoryHistoryEntry[]>>({});
+
+  useEffect(() => {
+    if (!editingId) return undefined;
+    const frame = window.requestAnimationFrame(() => editInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
@@ -279,6 +286,7 @@ export function MemoryPage() {
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search memories"
+              maxLength={200}
             />
             <button type="submit" className="button button--quiet button--compact">
               Search
@@ -387,6 +395,7 @@ export function MemoryPage() {
                           Edit memory text
                         </label>
                         <textarea
+                          ref={editInputRef}
                           id={`memory-edit-${entry.id}`}
                           className="memory-edit__input"
                           value={editText}
@@ -439,6 +448,8 @@ export function MemoryPage() {
                               </time>
                             </span>
                           ) : null}
+                          {entry.epistemic ? <span>Epistemic: {entry.epistemic}</span> : null}
+                          <span>Confidence: {Math.round(entry.confidence * 100)}%</span>
                           {entry.reviewBy ? (
                             <span>
                               Review by{" "}

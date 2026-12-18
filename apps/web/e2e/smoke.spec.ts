@@ -111,8 +111,9 @@ test.describe("chat UI", () => {
 
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     const editBox = page.getByRole("textbox", { name: "Edit message" });
+    await expect(page.getByText("Saving removes 1 later message.")).toBeVisible();
     await editBox.fill("Plan my week");
-    await page.getByRole("button", { name: "Save and send" }).click();
+    await page.getByRole("button", { name: "Save and replace" }).click();
     await expect(page.getByText("Edited reply")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("const answer = 42;")).toHaveCount(0);
 
@@ -587,6 +588,12 @@ test.describe("chat UI", () => {
     await expect(
       passkeysPanel.getByText("Add another passkey before removing this one."),
     ).toBeVisible();
+
+    const recoveryPanel = page.locator('section[aria-labelledby="recovery-title"]');
+    await recoveryPanel.getByRole("button", { name: "Generate recovery codes" }).click();
+    await recoveryPanel.getByRole("button", { name: "Generate codes" }).click();
+    await expect(recoveryPanel.getByText("AAAA-BBBB-CCCC")).toBeVisible();
+    await expect(recoveryPanel.getByText("Save these codes in a safe place.")).toBeVisible();
 
     const providerPanel = page.locator('section[aria-labelledby="provider-title"]');
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();

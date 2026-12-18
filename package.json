@@ -20,8 +20,16 @@
     "e2e": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build && pnpm --filter @refrisson/web e2e",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "verify": "pnpm install --frozen-lockfile && pnpm check && pnpm e2e",
+    "eval": "node evals/run.mjs",
     "container:build": "docker build -t refrisson:local .",
     "db:generate": "pnpm --filter @refrisson/api db:generate"
+  },
+  "pnpm": {
+    "overrides": {
+      "@earendil-works/pi-coding-agent>semver": "7.8.6",
+      "@earendil-works/pi-coding-agent>minimatch": "11.0.10",
+      "@esbuild-kit/core-utils>esbuild": "0.25.12"
+    }
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",

@@ -9,14 +9,18 @@ export function isStandaloneDisplay(): boolean {
   );
 }
 
-export function isIosDevice(userAgent: string): boolean {
-  return /iPhone|iPad|iPod/i.test(userAgent);
+export function isIosDevice(userAgent: string, maxTouchPoints = 0): boolean {
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
+  return /Macintosh/i.test(userAgent) && maxTouchPoints > 1;
 }
 
 export function shouldShowInstallHint(input: {
   userAgent: string;
   standalone: boolean;
   dismissed: boolean;
+  maxTouchPoints?: number;
 }): boolean {
-  return !input.standalone && !input.dismissed && isIosDevice(input.userAgent);
+  return (
+    !input.standalone && !input.dismissed && isIosDevice(input.userAgent, input.maxTouchPoints ?? 0)
+  );
 }

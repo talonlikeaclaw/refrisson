@@ -2,6 +2,7 @@ import type { ProviderCredentialMetadata } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import {
   deleteProviderCredential,
   listProviderCredentials,
@@ -58,6 +59,13 @@ export function SettingsCredentialsPanel() {
       setStatus(null);
       return;
     }
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(trimmedProvider)) {
+      setError(
+        "Provider must be a lowercase name using letters, digits, dots, underscores, or hyphens.",
+      );
+      setStatus(null);
+      return;
+    }
     setSaving(true);
     setError(null);
     setStatus(null);
@@ -71,6 +79,7 @@ export function SettingsCredentialsPanel() {
       setStatus(`Saved ${saved.provider} credential ending in ${saved.lastFour}.`);
       setReloadKey((current) => current + 1);
     } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The credential could not be saved.");
     } finally {
       setSaving(false);
@@ -85,6 +94,7 @@ export function SettingsCredentialsPanel() {
       const result = await testProviderCredential(id);
       setStatus(`Test passed for ${result.provider} ending in ${result.lastFour}.`);
     } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The credential test failed.");
     } finally {
       setTestingId(null);
@@ -101,6 +111,7 @@ export function SettingsCredentialsPanel() {
       setCredentials((current) => current.filter((credential) => credential.id !== id));
       setStatus("Credential removed.");
     } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The credential could not be removed.");
     } finally {
       setDeletingId(null);
@@ -219,6 +230,9 @@ export function SettingsCredentialsPanel() {
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
+              maxLength={64}
+              pattern="[a-z0-9][a-z0-9._-]*"
+              title="Lowercase letters, digits, dots, underscores, or hyphens"
               value={provider}
               onChange={(event) => setProvider(event.target.value)}
               disabled={saving}

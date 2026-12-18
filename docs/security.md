@@ -69,7 +69,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
 - Use the Refrisson assistant prompt instead of Pi's coding-agent prompt. It forbids raw tool-call syntax and unavailable tools, and tool allowlisting is still enforced in code.
 - Untrusted text cannot change tool permissions or system rules.
-- Do not combine private data, untrusted web content, and a write or send action without explicit user approval.
+- Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Search-enabled turns exclude all vault context files so vault data is not sent with web tools.
 - Sensitive memory writes need confirmation or go to the review queue.
 - Show tool calls and results as a collapsed UI step.
 - Run prompt-injection evals before release.
@@ -102,17 +102,28 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Bootstrap checks already in place
 
 - API security headers and CSP.
+- Request bodies on `/api/*` are limited to 512 KiB with a streamed byte check and return `413` when exceeded.
 - The web client disables Zod JIT compilation under the strict CSP. Zod does not call `Function` or `eval` in the browser.
+- Production disables `/api/demo/chat` unless `ENABLE_DEMO=true`.
 - Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
 - `no-store` on `/api/*`.
-- Zod validation for the demo request and shared event schemas.
+- Zod validation for API request bodies and shared event schemas.
 - Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment.
 - Credential responses return metadata only. Audit metadata stores the provider name only.
-- Credential tests use a 10-second timeout and no redirects.
+- Credential tests use a 10-second timeout, no redirects, and an explicit configured base URL.
 - Pi sessions use a per-account `ModelRuntime`, an in-memory session manager, and a temporary runtime file outside the vault. The decrypted credential stays in process memory.
-- The Pi resource loader disables global discovery and loads only account vault context files and skills.
+- The Pi resource loader disables global discovery and loads only account vault context files and skills when context is enabled. Incognito and search-enabled turns disable all vault context.
 - Pi tools use `noTools: "all"` with the V1 allowlist. Error events and tool result text redact credentials and Bearer values.
 - Conversation routes require a session and a trusted origin for mutating calls. Every conversation and message query filters by account ID. Cross-account resource IDs return `403`.
+- Incognito conversation creation returns `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the privacy rules. Legacy incognito rows are hidden from lists, message reads, and writes.
+- First-account setup serializes account creation under a mutex, deletes other unused invites after the first account, and limits setup invite creation to 10 requests per minute.
+- Recovery-code attempts and consumption use one SQLite transaction. Session creation writes an `auth.signin` audit event; invalid, locked, and unknown accounts return the same error shape.
+- Startup finalizes orphan `streaming` messages and requests as errors. Graceful shutdown aborts turns and waits before closing SQLite.
+- Vault and data directories use private permissions. Database files and sidecars use mode `0600`; vault files use atomic `0600` writes.
+- Provider base URLs are explicit configuration. No provider credential test endpoint is hardcoded.
+- The SSRF blocklist includes the NAT64 local-use prefix `64:ff9b:1::/48`.
+- Citation URLs are restricted to HTTP and HTTPS in shared schemas and the source renderer.
+- Memory mutations serialize per account before reading and writing canonical files.
 - Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn.
 - Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
 - Memory proposal generation requires a session and trusted `Origin`, owns the conversation and assistant message, rejects incognito conversations, uses no tools or vault memory, normalizes and caps output at 500 characters, and returns sanitized `502` errors without writing memory. Saving still requires confirmation through `POST /api/memories`.
@@ -121,8 +132,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `Zod` schemas validate conversation inputs, list queries, message sends, message edits, and idempotency keys.
 - Markdown rendering disables raw HTML. Link transforms allow only HTTP, HTTPS, mailto, and internal citation targets.
 - Session cookies stay HttpOnly. Browser storage holds no tokens.
-- Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and Cache Storage, then returns to `/sign-in`.
-- Incognito control stays hidden until T2.5 implements the incognito rules.
+- Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and non-precache caches, then returns to `/sign-in`.
+- Incognito creation is rejected with `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the privacy rules. Legacy incognito rows are hidden from lists, message reads, and writes.
 - Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
 - Memory edit, delete, restore, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.

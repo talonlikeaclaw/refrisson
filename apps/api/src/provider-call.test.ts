@@ -110,6 +110,10 @@ describe("provider call path", () => {
     );
     expect(mock.requests).toHaveLength(1);
     expect(JSON.stringify(mock.requests[0]?.body)).not.toContain(ownerSecret);
+    const credentialRows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(credentialRows.find((row) => row.provider === provider)?.lastUsedAt).toBeInstanceOf(
+      Date,
+    );
     await session.dispose();
   });
 
@@ -300,6 +304,20 @@ describe("provider call path", () => {
     expect(session.systemPrompt).not.toContain("coding assistant");
     expect(session.getActiveToolNames()).toEqual(["memory_search"]);
     await session.dispose();
+
+    const privateSession = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      includeVaultMemory: false,
+    });
+    expect(privateSession.systemPrompt).not.toContain("VAULT_OWNER_CONTEXT");
+    expect(privateSession.systemPrompt).not.toContain("VAULT_OWNER_USER");
+    expect(privateSession.systemPrompt).toContain(
+      "You are Refrisson, a private personal assistant.",
+    );
+    await privateSession.dispose();
   });
 
   it("emits tool events for an allowed tool and sends only that tool to the provider", async () => {

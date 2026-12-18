@@ -114,6 +114,71 @@ describe("first-account setup", () => {
     expect(staleInviteResponse.status).toBe(400);
     expect(await center.db.db.select().from(users)).toHaveLength(1);
   });
+
+  it("allows only one first account when setup registrations race", async () => {
+    const center = await createHarness();
+    const inviteResponses = await Promise.all(
+      ["first@example.test", "second@example.test"].map((email) =>
+        apiRequest(center.app, "/api/setup/invite", {
+          method: "POST",
+          body: { email, name: "Admin" },
+        }),
+      ),
+    );
+    const invitesCreated = await Promise.all(
+      inviteResponses.map(async (response) => {
+        expect(response.status).toBe(201);
+        return inviteCreatedResponseSchema.parse(await response.json());
+      }),
+    );
+    const registrations = await Promise.all(
+      invitesCreated.map(async (created) => {
+        const authenticator = createVirtualAuthenticator();
+        const optionsResponse = await authRequest(
+          center.app,
+          `/passkey/generate-register-options?context=${encodeURIComponent(created.token)}`,
+        );
+        expect(optionsResponse.status).toBe(200);
+        const options = (await optionsResponse.json()) as PasskeyRegistrationOptions;
+        return {
+          authenticator,
+          options,
+          cookie: mergeCookies(undefined, optionsResponse),
+        };
+      }),
+    );
+    const verifyResponses = await Promise.all(
+      registrations.map((registration) =>
+        authRequest(center.app, "/passkey/verify-registration", {
+          method: "POST",
+          cookie: registration.cookie,
+          body: {
+            response: registrationResponse(registration.authenticator, registration.options),
+            name: "Racing passkey",
+          },
+        }),
+      ),
+    );
+    expect(verifyResponses.map((response) => response.status).sort()).toEqual([200, 400]);
+    expect(await center.db.db.select().from(users)).toHaveLength(1);
+  });
+
+  it("throttles setup invite creation", async () => {
+    const center = await createHarness();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const response = await apiRequest(center.app, "/api/setup/invite", {
+        method: "POST",
+        body: { email: `admin${attempt}@example.test`, name: "Admin" },
+      });
+      expect(response.status).toBe(201);
+    }
+    const limited = await apiRequest(center.app, "/api/setup/invite", {
+      method: "POST",
+      body: { email: "admin-last@example.test", name: "Admin" },
+    });
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toMatchObject({ code: "SETUP_RATE_LIMITED" });
+  });
 });
 
 describe("account invites", () => {

@@ -21,6 +21,7 @@ import {
   setupStatusResponseSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
+import { parseRequest } from "./requestValidation";
 
 async function toApiError(response: Response): Promise<ApiError> {
   let message = response.status === 401 ? "Sign in to continue." : "The request failed.";
@@ -60,7 +61,7 @@ export async function getSetupStatus(signal?: AbortSignal): Promise<SetupStatusR
 }
 
 export async function createSetupInvite(input: AccountSetupInput): Promise<InviteCreatedResponse> {
-  const body = accountSetupInputSchema.parse(input);
+  const body = parseRequest(accountSetupInputSchema, input, "Enter a valid name and email.");
   const json = await requestJson("/api/setup/invite", {
     method: "POST",
     headers: jsonHeaders(),
@@ -79,7 +80,11 @@ export async function listProviderCredentials(
 export async function saveProviderCredential(
   input: ProviderCredentialInput,
 ): Promise<ProviderCredentialMetadata> {
-  const body = providerCredentialInputSchema.parse(input);
+  const body = parseRequest(
+    providerCredentialInputSchema,
+    input,
+    "Enter a lowercase provider name and API key.",
+  );
   const json = await requestJson("/api/providers/credentials", {
     method: "POST",
     headers: jsonHeaders(),
@@ -109,7 +114,7 @@ export async function listInvites(signal?: AbortSignal): Promise<InviteListRespo
 }
 
 export async function createInvite(input: InviteCreateInput): Promise<InviteCreatedResponse> {
-  const body = inviteCreateInputSchema.parse(input);
+  const body = parseRequest(inviteCreateInputSchema, input, "Enter a valid email address.");
   const json = await requestJson("/api/invites", {
     method: "POST",
     headers: jsonHeaders(),

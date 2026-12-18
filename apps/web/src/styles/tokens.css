@@ -57,7 +57,7 @@
   /* Sunlit Carafe surfaces stay flat: pale stone ground and paper panels. */
   --app-background: var(--color-ground);
   --shell-background: var(--color-shell);
-  --dock-background: var(--glass-shell-bg);
+  --dock-background: var(--color-shell);
   --auth-background: var(--color-shell);
   --panel-background: var(--color-surface);
   --composer-background: var(--color-surface);

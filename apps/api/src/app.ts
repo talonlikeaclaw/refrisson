@@ -9,6 +9,7 @@ import {
   versionResponseSchema,
 } from "@refrisson/shared";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
@@ -18,14 +19,18 @@ import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 
 export interface AppOptions {
   version: string;
+  appName?: string;
   webRoot?: string;
   demoStreamDelayMs?: number;
+  enableDemo?: boolean;
   auth?: AppAuth;
   setup?: Omit<SetupRoutesOptions, "auth">;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
 }
+
+const REQUEST_BODY_LIMIT_BYTES = 512 * 1024;
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -43,6 +48,7 @@ const CONTENT_SECURITY_POLICY = [
 
 export function createApp(options: AppOptions): Hono {
   const app = new Hono();
+  const enableDemo = options.enableDemo ?? false;
 
   app.use("*", async (c, next) => {
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
@@ -56,53 +62,68 @@ export function createApp(options: AppOptions): Hono {
     await next();
   });
 
+  app.use(
+    "/api/*",
+    bodyLimit({
+      maxSize: REQUEST_BODY_LIMIT_BYTES,
+      onError: (c) => c.json({ error: "Request body is too large", code: "BODY_TOO_LARGE" }, 413),
+    }),
+  );
+
   app.get("/api/health", (c) => {
     return c.json(healthResponseSchema.parse({ status: "ok", service: "refrisson-api" }));
   });
 
   app.get("/api/version", (c) => {
-    return c.json(versionResponseSchema.parse({ name: APP_NAME, version: options.version }));
+    return c.json(
+      versionResponseSchema.parse({
+        name: options.appName ?? APP_NAME,
+        version: options.version,
+      }),
+    );
   });
 
-  app.post("/api/demo/chat", async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = demoChatRequestSchema.safeParse(body);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error: "Invalid request",
-          issues: parsed.error.issues.map((issue) => issue.message),
-        },
-        400,
-      );
-    }
-
-    const delayMs = options.demoStreamDelayMs ?? 35;
-    return streamSSE(c, async (stream) => {
-      let aborted = false;
-      stream.onAbort(() => {
-        aborted = true;
-      });
-
-      for (const event of buildDemoChatEvents(parsed.data)) {
-        if (aborted) return;
-        if (delayMs > 0) {
-          await stream.sleep(delayMs);
-        }
-        if (aborted) return;
-        await stream.writeSSE({
-          event: event.type,
-          data: JSON.stringify(event),
-        });
+  if (enableDemo) {
+    app.post("/api/demo/chat", async (c) => {
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: "Invalid JSON body" }, 400);
       }
+
+      const parsed = demoChatRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json(
+          {
+            error: "Invalid request",
+            issues: parsed.error.issues.map((issue) => issue.message),
+          },
+          400,
+        );
+      }
+
+      const delayMs = options.demoStreamDelayMs ?? 35;
+      return streamSSE(c, async (stream) => {
+        let aborted = false;
+        stream.onAbort(() => {
+          aborted = true;
+        });
+
+        for (const event of buildDemoChatEvents(parsed.data)) {
+          if (aborted) return;
+          if (delayMs > 0) {
+            await stream.sleep(delayMs);
+          }
+          if (aborted) return;
+          await stream.writeSSE({
+            event: event.type,
+            data: JSON.stringify(event),
+          });
+        }
+      });
     });
-  });
+  }
 
   if (options.auth) {
     const auth = options.auth;

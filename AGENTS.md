@@ -25,7 +25,7 @@ Also read the document that applies to your task:
 
 - `PRODUCT.md` — product truth, scope, constraints, and open decisions
 - `DESIGN.md` — visual world, tokens, and design rules
-- `.impeccable/surfaces/` — surface briefs and direction contracts
+- `apps/web/.impeccable/surfaces/` — surface briefs and direction contracts (root `.impeccable/` holds design metadata)
 - `docs/architecture.md` — stack, data model, API, and deployment
 - `docs/deployment.md` — container, HTTPS, health, and update runbook
 - `docs/pwa-checklist.md` — install, offline, push, and real-device checks
@@ -85,11 +85,13 @@ Do not list a command before it exists.
 | `pnpm dev`                                                        | Load the shared dev profile, build shared contracts, and run the watchers    |
 | `pnpm dev:profile`                                                | Create or report the shared `.env.dev` profile and data directory, then exit |
 | `pnpm build`                                                      | Build shared contracts, web app, and API                                     |
+| `pnpm build:shared`                                               | Build shared contracts only                                                  |
 | `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists.  |
 | `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                             |
 | `pnpm lint`                                                       | Run Biome format and lint check                                              |
 | `pnpm format`                                                     | Write Biome formatting                                                       |
 | `pnpm test`                                                       | Run unit and integration tests                                               |
+| `pnpm eval`                                                       | Validate eval cases and run the deterministic eval baseline                  |
 | `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                         |
 | `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                                |
 | `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests           |

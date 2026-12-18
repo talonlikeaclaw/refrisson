@@ -24,10 +24,40 @@ describe("API", () => {
     const app = createApp({ version: "1.2.3", demoStreamDelayMs: 0 });
     const response = await app.request("/api/version");
     expect(await response.json()).toEqual({ name: "Refrisson", version: "1.2.3" });
+    const renamed = createApp({
+      version: "1.2.3",
+      appName: "Home Assistant",
+      demoStreamDelayMs: 0,
+    });
+    expect(await (await renamed.request("/api/version")).json()).toEqual({
+      name: "Home Assistant",
+      version: "1.2.3",
+    });
+  });
+
+  it("rejects oversized request bodies", async () => {
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0, enableDemo: true });
+    const response = await app.request("/api/demo/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "a".repeat(600 * 1024) }),
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ code: "BODY_TOO_LARGE" });
+  });
+
+  it("disables the demo route by default", async () => {
+    const app = createApp({ version: "0.1.0" });
+    const response = await app.request("/api/demo/chat", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "hello" }),
+    });
+    expect(response.status).toBe(404);
   });
 
   it("rejects an invalid demo request", async () => {
-    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0 });
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0, enableDemo: true });
     const response = await app.request("/api/demo/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -37,7 +67,7 @@ describe("API", () => {
   });
 
   it("streams demo events as SSE", async () => {
-    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0 });
+    const app = createApp({ version: "0.1.0", demoStreamDelayMs: 0, enableDemo: true });
     const response = await app.request("/api/demo/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },

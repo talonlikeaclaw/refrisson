@@ -197,6 +197,7 @@ function isBlockedIPv6(address: string): boolean {
   if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     return isBlockedIPv4Groups(g6, g7);
   }
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 1) return true;
   if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
   if (g0 === 0x2001) {
     if (g1 === 0x0000 || g1 === 0x0db8) return true;

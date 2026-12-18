@@ -18,7 +18,7 @@ The API has these routes:
 
 - `GET /api/health` — health response.
 - `GET /api/version` — app name and version.
-- `POST /api/demo/chat` — synthetic SSE reply for UI review. It calls no model, reads no vault, and writes no data.
+- `POST /api/demo/chat` — synthetic SSE reply for UI tests. It calls no model, reads no vault, and writes no data. The route is registered only outside production or when `ENABLE_DEMO=true`.
 - `/api/auth/*` — Better Auth handler for passkeys, recovery codes, sessions, revoke, and sign-out.
 - `GET /api/setup/status` — report whether the instance needs first-account setup.
 - `POST /api/setup/invite` — create a short-lived setup invite while no account exists.
@@ -48,9 +48,9 @@ The conversation API uses the Pi session adapter. Search-enabled turns expose na
 
 Better Auth 1.7.30 uses the Drizzle SQLite adapter and the passkey plugin. Configuration comes from `APP_ORIGIN`, `BETTER_AUTH_SECRET`, `PASSKEY_RP_ID`, `AUTH_TRUSTED_ORIGINS`, and `AUTH_TRUSTED_PROXY_HEADERS`. The passkey RP ID and origin are configuration values, not request headers.
 
-Account creation is invite-only. `createInvite` stores a token hash and signs a short-lived invite JWT. Passkey registration uses the passkey plugin pre-auth flow: `resolveUser` validates the invite token, `afterVerification` creates the account and consumes the invite, and the server forces `createSession: true` so registration creates a session. An invite link alone creates no account or session.
+Account creation is invite-only. `createInvite` stores a token hash and signs a short-lived invite JWT. Passkey registration uses the passkey plugin pre-auth flow: `resolveUser` validates the invite token, `afterVerification` creates the account, consumes the invite, and starts the first-account check under a process mutex, and the server forces `createSession: true` so registration creates a session. The first account deletes other unused invites. An invite link alone creates no account or session.
 
-Recovery codes live in `recovery_codes` as keyed hashes. The custom `/api/auth/recovery-codes/generate` and `/api/auth/recovery-codes/verify` endpoints check the request origin, store only hashes, consume a code once, create a normal Better Auth session, and enforce per-account lockout after five failed attempts. Better Auth rate limits use the `rate_limit` table.
+Recovery codes live in `recovery_codes` as keyed hashes. The custom `/api/auth/recovery-codes/generate` and `/api/auth/recovery-codes/verify` endpoints check the request origin, store only hashes, consume a code once, create a normal Better Auth session, and enforce per-account lockout after five failed attempts. Attempt checks and code consumption run in one SQLite transaction; the same error shape is returned for invalid, locked, or unknown accounts. Better Auth rate limits use the `rate_limit` table. Session creation writes an `auth.signin` audit event.
 
 Session cookies are HttpOnly, Secure on HTTPS, SameSite=Lax, Path=/, and cookie cache is disabled. Better Auth owns `/api/auth/list-sessions`, `/api/auth/revoke-session`, `/api/auth/revoke-other-sessions`, `/api/auth/revoke-sessions`, and `/api/auth/sign-out`.
 
@@ -62,7 +62,7 @@ pnpm --filter @refrisson/api invite:create -- --email person@example.test --name
 
 The command prints a `/onboarding?invite=...` URL. The onboarding UI at `/onboarding` validates this token, registers a passkey, and shows recovery codes once.
 
-For first-account setup, `GET /api/setup/status` reports whether `users` is empty. `POST /api/setup/invite` creates a short-lived invite with a signed `setup: true` claim while no account exists. Registration rejects a setup invite once any user exists. The `/setup` page collects a name and email, then hands off to `/onboarding`. After setup, signed-in accounts create normal invites from Settings. Passkey registration for an existing session adds a passkey without an invite and does not create a new session. Invite list responses contain metadata only; the create response returns the token URL once.
+For first-account setup, `GET /api/setup/status` reports whether `users` is empty. `POST /api/setup/invite` creates a short-lived invite with a signed `setup: true` claim while no account exists and is limited to 10 requests per minute. Registration rejects a setup invite once any user exists. Account creation is serialized; the first account deletes other unused invites so concurrent setup registrations cannot create extra accounts. The `/setup` page collects a name and email, then hands off to `/onboarding`. After setup, signed-in accounts create normal invites from Settings. Passkey registration for an existing session adds a passkey without an invite and does not create a new session. Invite list responses contain metadata only; the create response returns the token URL once.
 
 ## Web app (M1 T1.7)
 
@@ -74,7 +74,7 @@ The chat page uses `/api/conversations` and stores the selected conversation in 
 
 The Memory page loads `/api/memories` and supports search, Active/Deleted/All filters, inline edit, delete confirmation, restore, and a per-entry history disclosure. Deleted entries show a `deleted` status and can be restored. Each entry shows its text, status, saved date, updated date when changed, review date, and a link to the source conversation message.
 
-Incognito controls stay hidden until T2.5 implements the full incognito privacy rules.
+Incognito creation is rejected with `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the full privacy rules. Legacy incognito rows are hidden from lists, message reads, and all write routes. Memory proposals also reject incognito conversations. Both incognito and search-enabled sessions exclude all vault context files so private vault data cannot be combined with untrusted web content.
 
 ## Memory (M1 T1.8)
 
@@ -86,7 +86,7 @@ The `memory_index` table is derived from the file. Create and rebuild operations
 
 Memory change history is canonical in `memory/YYYY-MM-DD.md` files in the account vault. Each file has flat frontmatter `format: refrisson-memory-history-v1`, a `date` field, and a table with `event_id`, `action`, `at`, and the standard memory snapshot columns. Each event stores the entry state before an edit, delete, or restore. `PATCH /api/memories/:id` edits an active entry. `DELETE /api/memories/:id` sets `status` to `superseded`, keeps the provenance row in `MEMORY.md`, appends history, and writes a `memory.deleted` audit event. `POST /api/memories/:id/restore` activates a deleted entry or restores a version by history `eventId`. `GET /api/memories/:id/history` returns events newest first. Every route filters by the signed-in account; cross-account IDs return `403`, and mutating routes require a trusted `Origin`.
 
-The Pi resource loader parses `MEMORY.md` and sends only `active` entries to later sessions. Superseded entries stay in the file for history and restore but leave assistant context. An incognito conversation sets `includeVaultMemory: false` so its session receives no `MEMORY.md` context. Tool-backed memory search and answer citations belong to T2.4.
+The Pi resource loader parses `MEMORY.md` and sends only `active` entries to later sessions. Superseded entries stay in the file for history and restore but leave assistant context. A disabled context flag excludes `AGENTS.md`, `USER.md`, and `MEMORY.md`; incognito conversations and search-enabled turns use that path. Tool-backed memory search and answer citations belong to T2.4.
 
 ## Search and web fetch (M1 T1.9, T1.10, and M2 T2.11)
 
@@ -129,7 +129,7 @@ Tools use `noTools: "all"` with the V1 allowlist. A tool definition with a name 
 
 Conversation and message routes live in `apps/api/src/conversations.ts`. They require a session cookie. Mutating routes also require a trusted `Origin` header. Every query filters by the account ID. A known resource ID owned by another account returns `403`.
 
-Conversations store `title`, `incognito`, `pinned_at`, and `archived_at`. The list route returns active conversations by default and archived conversations when `archived=true`. It supports `q` title search and keyset pagination ordered by `updated_at` desc and `id` desc. Message rows have a per-conversation `sequence` value. Message list pages read newest entries in descending sequence order, return them in ascending order, and support a numeric `cursor`.
+Conversations store `title`, `incognito`, `pinned_at`, and `archived_at`. The list route excludes incognito rows, returns active conversations by default, and returns archived conversations when `archived=true`. It supports `q` title search and keyset pagination ordered by `updated_at` desc and `id` desc. Message rows have a per-conversation `sequence` value. Message list pages read newest entries in descending sequence order, return them in ascending order, and support a numeric `cursor`.
 
 Message sends, retries, and edits use `message_requests` for idempotency. The unique key is `(user_id, scope, idempotency_key)`. A request stores the request hash, user and assistant message IDs, status, error text, and response snapshot. The `Idempotency-Key` header is required on sends, retries, and edits.
 
@@ -139,10 +139,11 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 - A new send stores the user message and an assistant placeholder in one transaction, sets the title from the first message when the title is null, and creates a `streaming` request row.
 - A repeated key after completion returns `200` SSE replay with `X-Idempotent-Replay: true` and no provider call.
 - A repeated key while streaming returns `409 IDEMPOTENCY_IN_PROGRESS`. A different request with the same key returns `409 IDEMPOTENCY_CONFLICT`.
-- One active turn per account and conversation is tracked in memory. Another send, retry, or edit returns `409 CONVERSATION_BUSY`.
+- One active turn per account and conversation is tracked in a shared registry. Another send, retry, edit, or memory proposal returns `409 CONVERSATION_BUSY`.
 - A retry resets the target assistant message and runs again from the preceding user message.
-- An edit updates the target user message, deletes later messages, inserts a new assistant message, and runs from the edited content. It updates an automatic title when the edited message is the first message.
+- An edit updates the target user message, deletes later messages, inserts a new assistant message, and runs from the edited content. It updates an automatic title when the edited message is the first message. Automatic title updates read the current title inside the write transaction so a concurrent rename is not lost.
 - A final stream persists assistant content, status (`complete`, `stopped`, or `error`), model, and request snapshot.
+- Startup finalizes orphan `streaming` messages and requests as errors so idempotency keys do not stay locked after a crash. Graceful shutdown aborts active turns, waits for persistence, then closes SQLite.
 - `stop` aborts the active Pi session. A stopped turn stores partial content with status `stopped` and sends `done`.
 - Provider or session creation failures return a `4xx` JSON error before any message is stored.
 - Conversation deletion aborts an active reply and cascades messages and request rows.
@@ -161,7 +162,7 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 2. Private responses set `Cache-Control: no-store`.
 3. The message stream uses SSE. Event types are `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`.
 4. The client validates each event with the shared Zod schema.
-5. The M0 demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only. It remains for tests. The live chat UI uses the conversation routes.
+5. The optional demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only. It is for tests and local UI review; the live chat UI uses the conversation routes.
 
 ## Target data model (M1)
 
@@ -210,7 +211,7 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 - The API sends a strict Content Security Policy and security headers.
 - The install hint appears only in an iOS browser tab outside standalone mode.
 - Routes: `/` Chat, `/memory` Memory, `/notes` Notes, `/settings` Settings.
-- The M0 UI uses synthetic demo data and labels it.
+- The live UI uses the conversation, memory, auth, and settings APIs. Synthetic demo fixtures are used only in tests.
 
 ## Deployment
 

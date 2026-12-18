@@ -2,6 +2,7 @@ import type { InviteSummary } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { createInvite, listInvites } from "../lib/settingsApi";
 import { AlertIcon, CheckIcon, CopyIcon } from "./Icons";
 
@@ -78,6 +79,7 @@ export function SettingsInvitesPanel() {
       setStatus(`Invite created for ${created.invite.email}. Copy the link now; it is shown once.`);
       setReloadKey((current) => current + 1);
     } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The invite could not be created.");
     } finally {
       setCreating(false);
@@ -180,6 +182,7 @@ export function SettingsInvitesPanel() {
           <span className="sr-only" role="status" aria-live="polite">
             {copyStatus}
           </span>
+          {copyStatus ? <p className="form-hint">{copyStatus}</p> : null}
         </div>
       ) : null}
 

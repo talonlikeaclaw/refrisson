@@ -4,6 +4,7 @@ import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
+import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
@@ -115,6 +116,8 @@ export function SettingsPage() {
         </section>
 
         <SettingsPasskeysPanel />
+
+        <SettingsRecoveryPanel />
 
         <SettingsSessionsPanel />
 

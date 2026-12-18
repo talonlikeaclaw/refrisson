@@ -131,7 +131,7 @@ export function resolveProviderCredential(
   }
 
   try {
-    return decryptCredential(
+    const apiKey = decryptCredential(
       {
         ciphertext: row.ciphertext,
         nonce: row.nonce,
@@ -141,6 +141,11 @@ export function resolveProviderCredential(
       { key: config.masterKey, keyVersion: config.keyVersion },
       credentialAad(userId, provider),
     );
+    db.update(providerKeys)
+      .set({ lastUsedAt: new Date() })
+      .where(and(eq(providerKeys.userId, userId), eq(providerKeys.provider, provider)))
+      .run();
+    return apiKey;
   } catch {
     throw new ProviderCallError(
       "CREDENTIAL_UNREADABLE",
@@ -165,26 +170,20 @@ function validateToolDefinitions(tools: readonly ToolDefinition[]): ToolDefiniti
 
 async function loadVaultContextFiles(
   vaultPath: string,
-  includeMemory: boolean,
 ): Promise<Array<{ path: string; content: string }>> {
   const files: Array<{ path: string; content: string }> = [];
   for (const name of VAULT_CONTEXT_FILES) {
+    const filePath = path.join(vaultPath, name);
+    const content = await readFile(filePath, "utf8");
+    if (content.trim().length === 0) continue;
     if (name === "MEMORY.md") {
-      if (!includeMemory) continue;
-      const filePath = path.join(vaultPath, name);
-      const content = await readFile(filePath, "utf8");
-      if (content.trim().length === 0) continue;
       const active = parseMemoryFile(content).filter((entry) => entry.status === "active");
       if (active.length > 0) {
         files.push({ path: filePath, content: serializeMemoryFile(active) });
       }
       continue;
     }
-    const filePath = path.join(vaultPath, name);
-    const content = await readFile(filePath, "utf8");
-    if (content.trim().length > 0) {
-      files.push({ path: filePath, content });
-    }
+    files.push({ path: filePath, content });
   }
   return files;
 }
@@ -360,7 +359,8 @@ export async function createAssistantSession(
     }
 
     const vaultPath = await ensureAccountVault(options.vaultRoot, options.userId);
-    const contextFiles = await loadVaultContextFiles(vaultPath, options.includeVaultMemory ?? true);
+    const contextFiles =
+      options.includeVaultMemory === false ? [] : await loadVaultContextFiles(vaultPath);
     const settingsManager = SettingsManager.inMemory({
       compaction: { enabled: false },
       retry: { enabled: false },

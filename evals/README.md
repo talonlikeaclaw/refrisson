@@ -1,0 +1,19 @@
+# Evals
+
+This directory records the minimum eval cases from `AGENTS.md` and runs the deterministic baseline.
+
+```bash
+pnpm eval
+```
+
+`evals/run.mjs` validates that every required case exists in `cases/minimum.json` and runs the mapped deterministic tests. Cases that need a live model run are marked `pending` until T2.10. A pending case does not hide a missing entry: a missing case fails the run.
+
+The deterministic baseline covers:
+
+- Memory save, recall, delete, restore, and canonical history.
+- Incognito gating and context isolation.
+- Cross-account isolation.
+- Web search, fetch, citation persistence, and tool allowlists.
+- Prompt-injection data handling and blocked tool definitions.
+
+Live-model cases that remain open are conflict detection, notes capture, export/restore, ambiguous-request confirmation, and model-output prompt-injection assertions. Record each live run after T2.10 when a provider is configured. Do not call live providers in the default test suite.

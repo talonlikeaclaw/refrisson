@@ -15,6 +15,8 @@ import { type CreatedInvite, createInvite } from "./invites.js";
 
 const SETUP_INVITE_TTL_SECONDS = 15 * 60;
 const INVITE_LIST_LIMIT = 50;
+const SETUP_INVITE_WINDOW_MS = 60_000;
+const SETUP_INVITE_MAX = 10;
 
 export interface SetupRoutesOptions {
   auth: AppAuth;
@@ -55,6 +57,7 @@ function createdInviteResponse(
 
 export function registerSetupRoutes(app: Hono, options: SetupRoutesOptions): void {
   const now = options.now ?? (() => new Date());
+  let setupInviteAttempts: number[] = [];
 
   async function setupRequired(): Promise<boolean> {
     const existing = await options.db.select({ id: users.id }).from(users).limit(1);
@@ -99,6 +102,16 @@ export function registerSetupRoutes(app: Hono, options: SetupRoutesOptions): voi
     }
 
     const createdAt = now();
+    setupInviteAttempts = setupInviteAttempts.filter(
+      (timestamp) => createdAt.getTime() - timestamp < SETUP_INVITE_WINDOW_MS,
+    );
+    if (setupInviteAttempts.length >= SETUP_INVITE_MAX) {
+      return c.json(
+        { error: "Too many setup attempts. Try again later.", code: "SETUP_RATE_LIMITED" },
+        429,
+      );
+    }
+    setupInviteAttempts.push(createdAt.getTime());
     const { email, name } = parsed.data;
     const invite = await createInvite(options.db, options.config.secret, {
       email,

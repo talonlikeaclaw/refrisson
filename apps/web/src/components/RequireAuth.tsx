@@ -1,9 +1,11 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { authClient } from "../lib/authClient";
+import { useOnlineStatus } from "../lib/online";
 import { AuthLayout } from "./AuthLayout";
 
 export function RequireAuth() {
   const { data, isPending } = authClient.useSession();
+  const online = useOnlineStatus();
 
   if (isPending) {
     return (
@@ -16,6 +18,9 @@ export function RequireAuth() {
   }
 
   if (!data) {
+    if (!online) {
+      return <Outlet />;
+    }
     return <Navigate to="/sign-in" replace />;
   }
 

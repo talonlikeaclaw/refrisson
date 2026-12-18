@@ -31,9 +31,9 @@
 - Build the web app and start the production server.
 - Load the app once and wait for the service worker to activate.
 - Turn off the network and reload.
-- Confirm the app shell loads, the offline banner shows, and no private API response is served from cache.
+- Confirm the app shell loads, the offline banner shows, and no private API response is served from cache. A signed-in reload without a network connection renders the shell instead of redirecting.
 - Confirm a private API response has `Cache-Control: no-store`.
-- Confirm logout clears client caches when auth lands.
+- Confirm logout clears local storage, session storage, and non-precache caches while keeping the app-shell precache.
 
 ## Layout and accessibility checks
 
@@ -61,4 +61,4 @@
 - Current iOS Safari and WebKit, installed and browser tab.
 - Current Chromium on Android or desktop, installed and browser tab.
 - Desktop wide layout.
-- Shared device with more than one account when auth lands.
+- Shared device with more than one account.

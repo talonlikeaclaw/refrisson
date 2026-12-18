@@ -9,7 +9,9 @@ export async function clearClientCaches(): Promise<void> {
   try {
     if ("caches" in window) {
       const keys = await caches.keys();
-      await Promise.all(keys.map((key) => caches.delete(key)));
+      await Promise.all(
+        keys.filter((key) => !key.startsWith("workbox-precache")).map((key) => caches.delete(key)),
+      );
     }
   } catch {
     // Cache Storage can be unavailable in a restricted context.

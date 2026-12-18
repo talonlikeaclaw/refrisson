@@ -39,3 +39,6 @@ jobs:
 
       - name: Browser smoke tests
         run: pnpm e2e
+
+      - name: Validate container build
+        run: docker build -t refrisson:ci .

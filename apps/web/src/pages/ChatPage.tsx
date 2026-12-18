@@ -99,21 +99,31 @@ export function ChatPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
+  const [conversationReloadKey, setConversationReloadKey] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const threadRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamConversationRef = useRef<string | null>(null);
+  const loadRequestRef = useRef(0);
+  const editInputRef = useRef<HTMLTextAreaElement>(null);
+
+  const selectionMatches = selectedId === null || activeConversation?.id === selectedId;
+  const visibleMessages = selectionMatches ? messages : [];
+  const threadCursor = selectionMatches ? messageCursor : null;
+  const selectionUnavailable = selectedId !== null && !selectionMatches;
+  const selectionLoading = loadingMessages || (selectionUnavailable && !loadFailed);
 
   const latestModel =
-    [...messages].reverse().find((message) => message.role === "assistant" && message.model)
+    [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
       ?.model ?? null;
   const lastAssistantId =
-    [...messages].reverse().find((message) => message.role === "assistant")?.id ?? null;
-  const hasMessages = messages.length > 0;
-  const streamProgress = messages.reduce(
+    [...visibleMessages].reverse().find((message) => message.role === "assistant")?.id ?? null;
+  const hasMessages = visibleMessages.length > 0;
+  const streamProgress = visibleMessages.reduce(
     (total, message) => total + message.content.length,
-    messages.length,
+    visibleMessages.length,
   );
 
   useEffect(() => {
@@ -132,14 +142,22 @@ export function ChatPage() {
   }, [status, streamProgress]);
 
   useEffect(() => {
-    if (!targetMessageId || messages.length === 0) return;
+    if (!targetMessageId || visibleMessages.length === 0) return;
     const frame = window.requestAnimationFrame(() => {
-      document
-        .getElementById(`message-${targetMessageId}`)
-        ?.scrollIntoView({ block: "center", behavior: "smooth" });
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      document.getElementById(`message-${targetMessageId}`)?.scrollIntoView({
+        block: "center",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [targetMessageId, messages.length]);
+  }, [targetMessageId, visibleMessages.length]);
+
+  useEffect(() => {
+    if (!editingId) return undefined;
+    const frame = window.requestAnimationFrame(() => editInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingId]);
 
   useEffect(() => {
     return () => {
@@ -147,6 +165,7 @@ export function ChatPage() {
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: conversationReloadKey retries the conversation load.
   useEffect(() => {
     if (streamConversationRef.current && streamConversationRef.current !== selectedId) {
       abortRef.current?.abort();
@@ -157,16 +176,19 @@ export function ChatPage() {
       return;
     }
 
+    const requestToken = ++loadRequestRef.current;
     setEditingId(null);
     setEditDraft("");
     setError(null);
+    setLoadFailed(false);
     setPendingSend(null);
     setMessageErrors({});
+    setInput("");
+    setMessages([]);
+    setMessageCursor(null);
+    setActiveConversation(null);
 
     if (!selectedId) {
-      setMessages([]);
-      setMessageCursor(null);
-      setActiveConversation(null);
       setLoadingMessages(false);
       return;
     }
@@ -178,21 +200,29 @@ export function ChatPage() {
       listMessages(selectedId, { limit: 100 }, controller.signal),
     ])
       .then(([conversation, page]) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
+        setLoadFailed(false);
         setActiveConversation(conversation);
         setMessages(page.messages.map(toUiMessage));
         setMessageCursor(page.nextCursor);
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted || isAbortError(cause)) return;
+        if (
+          controller.signal.aborted ||
+          loadRequestRef.current !== requestToken ||
+          isAbortError(cause)
+        ) {
+          return;
+        }
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
           return;
         }
+        setLoadFailed(true);
         setError(messageFromCause(cause, "Could not load this conversation."));
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && loadRequestRef.current === requestToken) {
           setLoadingMessages(false);
         }
       });
@@ -200,7 +230,7 @@ export function ChatPage() {
     return () => {
       controller.abort();
     };
-  }, [selectedId]);
+  }, [selectedId, conversationReloadKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: historyRefreshKey reloads history after mutations.
   useEffect(() => {
@@ -543,7 +573,7 @@ export function ChatPage() {
     search: boolean = searchEnabled,
   ) {
     const text = content.trim();
-    if (!text || status === "streaming") return;
+    if (!text || status === "streaming" || selectionLoading || selectionUnavailable) return;
 
     setStatus("streaming");
     setError(null);
@@ -620,7 +650,9 @@ export function ChatPage() {
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = input.trim();
-    if (!text || status === "streaming" || !online) return;
+    if (!text || status === "streaming" || !online || selectionLoading || selectionUnavailable) {
+      return;
+    }
     setInput("");
     void submitSend(text, undefined, undefined, searchEnabled);
   }
@@ -858,7 +890,8 @@ export function ChatPage() {
 
   const canRemember = activeConversation?.incognito !== true;
 
-  const composerDisabled = status === "streaming" || !online;
+  const composerDisabled =
+    status === "streaming" || !online || selectionLoading || selectionUnavailable;
 
   return (
     <section className="chat-page" aria-label="Chat">
@@ -882,7 +915,7 @@ export function ChatPage() {
 
       <div className="thread-scroll" ref={threadRef}>
         <div className="thread">
-          {messageCursor && hasMessages ? (
+          {threadCursor && hasMessages ? (
             <button
               type="button"
               className="button button--quiet load-older"
@@ -893,7 +926,7 @@ export function ChatPage() {
             </button>
           ) : null}
 
-          {loadingMessages && !hasMessages ? (
+          {selectionLoading && !hasMessages ? (
             <div className="message-skeleton" role="status" aria-label="Loading conversation">
               <span className="skeleton skeleton--short" />
               <span className="skeleton skeleton--bubble" />
@@ -920,7 +953,7 @@ export function ChatPage() {
               </div>
             </div>
           ) : (
-            messages.map((message) =>
+            visibleMessages.map((message, messageIndex) =>
               message.role === "user" ? (
                 <div
                   key={message.id}
@@ -936,6 +969,7 @@ export function ChatPage() {
                         Edit message
                       </label>
                       <textarea
+                        ref={editInputRef}
                         id={`edit-message-${message.id}`}
                         className="edit-message__input"
                         value={editDraft}
@@ -943,13 +977,22 @@ export function ChatPage() {
                         maxLength={20000}
                         onChange={(event) => setEditDraft(event.target.value)}
                       />
+                      {messageIndex < visibleMessages.length - 1 ? (
+                        <p className="form-hint">
+                          Saving removes {visibleMessages.length - messageIndex - 1} later{" "}
+                          {visibleMessages.length - messageIndex - 1 === 1 ? "message" : "messages"}
+                          .
+                        </p>
+                      ) : null}
                       <div className="edit-message__actions">
                         <button
                           type="submit"
                           className="button button--primary button--compact"
                           disabled={editDraft.trim().length === 0}
                         >
-                          Save and send
+                          {messageIndex < visibleMessages.length - 1
+                            ? "Save and replace"
+                            : "Save and send"}
                         </button>
                         <button
                           type="button"
@@ -1022,6 +1065,15 @@ export function ChatPage() {
                   >
                     Try again
                   </button>
+                ) : selectedId && loadFailed ? (
+                  <button
+                    type="button"
+                    className="button button--primary button--compact"
+                    onClick={() => setConversationReloadKey((current) => current + 1)}
+                    disabled={status === "streaming"}
+                  >
+                    Try again
+                  </button>
                 ) : null}
                 <button
                   type="button"
@@ -1059,7 +1111,7 @@ export function ChatPage() {
               placeholder="Ask anything"
               rows={1}
               maxLength={20000}
-              disabled={!online}
+              disabled={!online || selectionLoading}
             />
             {status === "streaming" ? (
               <button

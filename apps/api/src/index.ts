@@ -1,3 +1,4 @@
+import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
@@ -9,7 +10,9 @@ import {
   loadDataConfig,
   loadSearchConfig,
 } from "./config.js";
+import { recoverInterruptedTurns } from "./conversations.js";
 import { openAppDatabase } from "./db/index.js";
+import { createTurnRegistry } from "./turns.js";
 import { ensureVaultRoot } from "./vault.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -22,8 +25,12 @@ const authConfig = loadAuthConfig();
 const credentialConfig = loadCredentialConfig();
 const searchConfig = loadSearchConfig();
 
+mkdirSync(data.dataDir, { recursive: true, mode: 0o700 });
+chmodSync(data.dataDir, 0o700);
 const database = openAppDatabase({ databasePath: data.databasePath });
+recoverInterruptedTurns(database.db);
 await ensureVaultRoot(data.vaultRoot);
+const turns = createTurnRegistry();
 const auth = createAuth({
   db: database.db,
   config: authConfig,
@@ -32,6 +39,8 @@ const auth = createAuth({
 
 const app = createApp({
   version,
+  appName: authConfig.appName,
+  enableDemo: process.env.NODE_ENV !== "production" || process.env.ENABLE_DEMO === "true",
   webRoot,
   auth,
   setup: {
@@ -50,6 +59,7 @@ const app = createApp({
     searchConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
+    turns,
   },
   memories: {
     db: database.db,
@@ -63,10 +73,22 @@ const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   console.log(`SQLite: ${data.databasePath}`);
 });
 
-function shutdown(): void {
-  server.close();
+let shuttingDown = false;
+async function shutdown(): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  const serverClosed = Promise.withResolvers<void>();
+  const timeout = Promise.withResolvers<void>();
+  const timer = setTimeout(() => timeout.resolve(), 3000);
+  server.close(() => serverClosed.resolve());
+  await turns.abortAll();
+  await Promise.race([serverClosed.promise, timeout.promise]);
+  clearTimeout(timer);
   database.close();
 }
 
-process.once("SIGINT", shutdown);
-process.once("SIGTERM", shutdown);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    void shutdown().finally(() => process.exit(0));
+  });
+}

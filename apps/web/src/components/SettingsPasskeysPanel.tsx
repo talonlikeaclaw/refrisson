@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { AlertIcon, CheckIcon, KeyIcon, PlusIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 
@@ -33,6 +34,7 @@ export function SettingsPasskeysPanel() {
       .then((result) => {
         if (ignore) return;
         if (result.error) {
+          if (redirectIfUnauthorized(result.error)) return;
           setLoadError(result.error.message ?? "Could not load passkeys.");
           return;
         }
@@ -59,6 +61,7 @@ export function SettingsPasskeysPanel() {
         name: name.trim() || "New passkey",
       });
       if (result.error) {
+        if (redirectIfUnauthorized(result.error)) return;
         const code = "code" in result.error ? result.error.code : undefined;
         setError(
           code === "REGISTRATION_CANCELLED"
@@ -85,6 +88,7 @@ export function SettingsPasskeysPanel() {
     try {
       const result = await authClient.passkey.deletePasskey({ id });
       if (result.error) {
+        if (redirectIfUnauthorized(result.error)) return;
         setError(result.error.message ?? "Passkey could not be removed.");
         return;
       }

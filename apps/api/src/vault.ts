@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 function isNotFound(error: unknown): boolean {
@@ -48,8 +48,9 @@ async function ensureDirectoryComponent(parent: string, name: string): Promise<s
     if (!stat.isDirectory()) throw new Error("Vault path component is not a directory");
   } catch (error) {
     if (!isNotFound(error)) throw error;
-    await mkdir(target);
+    await mkdir(target, { mode: 0o700 });
   }
+  await chmod(target, 0o700);
   return target;
 }
 
@@ -66,7 +67,8 @@ async function ensureEmptyFile(parent: string, name: string): Promise<void> {
 }
 
 export async function ensureVaultRoot(vaultRoot: string): Promise<string> {
-  await mkdir(vaultRoot, { recursive: true });
+  await mkdir(vaultRoot, { recursive: true, mode: 0o700 });
+  await chmod(vaultRoot, 0o700);
   return ensureRealRoot(vaultRoot);
 }
 

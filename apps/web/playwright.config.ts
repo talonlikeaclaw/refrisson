@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,12 +7,12 @@ import { defineConfig, devices } from "@playwright/test";
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(webDir, "../..");
-const repoId = createHash("sha256").update(repoRoot).digest("hex").slice(0, 8);
-const dataDir = path.join(tmpdir(), `refrisson-e2e-${repoId}`);
-rmSync(dataDir, { recursive: true, force: true });
-mkdirSync(dataDir, { recursive: true });
+const dataDir =
+  process.env.REFRISSON_E2E_DATA_DIR ?? mkdtempSync(path.join(tmpdir(), "refrisson-e2e-"));
+process.env.REFRISSON_E2E_DATA_DIR = dataDir;
 
-const port = 3100;
+const port = Number(process.env.REFRISSON_E2E_PORT ?? 20000 + (process.pid % 30000));
+process.env.REFRISSON_E2E_PORT = String(port);
 const origin = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

@@ -11,6 +11,7 @@ export interface AuthConfig {
   origin: string;
   rpID: string;
   rpName: string;
+  appName: string;
   secret: string;
   trustedOrigins: string[];
   useSecureCookies: boolean;
@@ -215,11 +216,13 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
     .map((value) => value.trim())
     .filter((value) => value.length > 0);
 
+  const appName = env.APP_NAME?.trim() || "Refrisson";
   return {
     baseURL,
     origin,
     rpID,
-    rpName: env.APP_NAME?.trim() || "Refrisson",
+    rpName: appName,
+    appName,
     secret,
     trustedOrigins,
     useSecureCookies: originURL.protocol === "https:",

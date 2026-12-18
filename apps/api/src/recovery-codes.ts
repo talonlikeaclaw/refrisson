@@ -6,7 +6,7 @@ import { constantTimeEqual, generateRandomString, makeSignature } from "better-a
 import { and, eq, isNull } from "drizzle-orm";
 import * as z from "zod";
 import type { AppDatabase } from "./db/index.js";
-import { recoveryAttempts, recoveryCodes } from "./db/schema.js";
+import { auditEvents, recoveryAttempts, recoveryCodes } from "./db/schema.js";
 
 const RECOVERY_CODE_COUNT = 10;
 const RECOVERY_CODE_LENGTH = 12;
@@ -82,17 +82,32 @@ export function recoveryCodesPlugin(options: RecoveryPluginOptions): BetterAuthP
           const hashes = await Promise.all(codes.map((code) => hashRecoveryCode(code, secret)));
           const createdAt = now();
 
-          await db
-            .delete(recoveryCodes)
-            .where(and(eq(recoveryCodes.userId, current.user.id), isNull(recoveryCodes.usedAt)));
-          await db.insert(recoveryCodes).values(
-            hashes.map((codeHash) => ({
-              id: randomUUID(),
-              userId: current.user.id,
-              codeHash,
-              createdAt,
-            })),
-          );
+          db.transaction((tx) => {
+            tx.delete(recoveryCodes)
+              .where(and(eq(recoveryCodes.userId, current.user.id), isNull(recoveryCodes.usedAt)))
+              .run();
+            tx.insert(recoveryCodes)
+              .values(
+                hashes.map((codeHash) => ({
+                  id: randomUUID(),
+                  userId: current.user.id,
+                  codeHash,
+                  createdAt,
+                })),
+              )
+              .run();
+            tx.insert(auditEvents)
+              .values({
+                id: randomUUID(),
+                userId: current.user.id,
+                action: "recovery.generated",
+                targetType: "recovery_codes",
+                targetId: null,
+                metadataJson: "{}",
+                createdAt,
+              })
+              .run();
+          });
 
           return ctx.json({ codes, remainingCodes: codes.length });
         },
@@ -130,70 +145,71 @@ export function recoveryCodesPlugin(options: RecoveryPluginOptions): BetterAuthP
           }
           const user = found.user;
 
-          const attempts = await db
-            .select()
-            .from(recoveryAttempts)
-            .where(eq(recoveryAttempts.userId, user.id))
-            .limit(1);
-          const attempt = attempts[0];
-          if (attempt?.lockedUntil && attempt.lockedUntil.getTime() > currentTime.getTime()) {
-            throw APIError.from("TOO_MANY_REQUESTS", {
-              code: "RECOVERY_LOCKED",
-              message: "Too many attempts. Try again later.",
-            });
-          }
-
-          const activeCodes = await db
-            .select()
-            .from(recoveryCodes)
-            .where(and(eq(recoveryCodes.userId, user.id), isNull(recoveryCodes.usedAt)));
-          let matchedId: string | null = null;
-          for (const row of activeCodes) {
-            if (constantTimeEqual(row.codeHash, candidateHash)) {
-              matchedId = row.id;
+          const matched = db.transaction((tx) => {
+            const attempt = tx
+              .select()
+              .from(recoveryAttempts)
+              .where(eq(recoveryAttempts.userId, user.id))
+              .get();
+            if (attempt?.lockedUntil && attempt.lockedUntil.getTime() > currentTime.getTime()) {
+              return false;
             }
-          }
 
-          if (!matchedId) {
-            const lockExpired =
-              attempt?.lockedUntil && attempt.lockedUntil.getTime() <= currentTime.getTime();
-            const failures = (lockExpired ? 0 : (attempt?.failures ?? 0)) + 1;
-            const lockedUntil =
-              failures >= MAX_RECOVERY_FAILURES
-                ? new Date(currentTime.getTime() + RECOVERY_LOCKOUT_MS)
-                : null;
-            if (attempt) {
-              await db
-                .update(recoveryAttempts)
-                .set({ failures, lockedUntil, updatedAt: currentTime })
-                .where(eq(recoveryAttempts.userId, user.id));
-            } else {
-              await db.insert(recoveryAttempts).values({
-                userId: user.id,
-                failures,
-                lockedUntil,
-                updatedAt: currentTime,
-              });
+            const activeCodes = tx
+              .select()
+              .from(recoveryCodes)
+              .where(and(eq(recoveryCodes.userId, user.id), isNull(recoveryCodes.usedAt)))
+              .all();
+            let matchedId: string | null = null;
+            for (const row of activeCodes) {
+              if (constantTimeEqual(row.codeHash, candidateHash)) {
+                matchedId = row.id;
+              }
             }
+
+            if (!matchedId) {
+              const lockExpired =
+                attempt?.lockedUntil && attempt.lockedUntil.getTime() <= currentTime.getTime();
+              const failures = (lockExpired ? 0 : (attempt?.failures ?? 0)) + 1;
+              const lockedUntil =
+                failures >= MAX_RECOVERY_FAILURES
+                  ? new Date(currentTime.getTime() + RECOVERY_LOCKOUT_MS)
+                  : null;
+              if (attempt) {
+                tx.update(recoveryAttempts)
+                  .set({ failures, lockedUntil, updatedAt: currentTime })
+                  .where(eq(recoveryAttempts.userId, user.id))
+                  .run();
+              } else {
+                tx.insert(recoveryAttempts)
+                  .values({
+                    userId: user.id,
+                    failures,
+                    lockedUntil,
+                    updatedAt: currentTime,
+                  })
+                  .run();
+              }
+              return false;
+            }
+
+            const consumed = tx
+              .update(recoveryCodes)
+              .set({ usedAt: currentTime })
+              .where(and(eq(recoveryCodes.id, matchedId), isNull(recoveryCodes.usedAt)))
+              .returning({ id: recoveryCodes.id })
+              .all();
+            if (consumed.length !== 1) return false;
+            tx.delete(recoveryAttempts).where(eq(recoveryAttempts.userId, user.id)).run();
+            return true;
+          });
+          if (!matched) {
             throw APIError.from("UNAUTHORIZED", {
               code: "INVALID_RECOVERY_CODE",
               message: "Invalid recovery code",
             });
           }
 
-          const consumed = await db
-            .update(recoveryCodes)
-            .set({ usedAt: currentTime })
-            .where(and(eq(recoveryCodes.id, matchedId), isNull(recoveryCodes.usedAt)))
-            .returning({ id: recoveryCodes.id });
-          if (consumed.length !== 1) {
-            throw APIError.from("UNAUTHORIZED", {
-              code: "INVALID_RECOVERY_CODE",
-              message: "Invalid recovery code",
-            });
-          }
-
-          await db.delete(recoveryAttempts).where(eq(recoveryAttempts.userId, user.id));
           const session = await ctx.context.internalAdapter.createSession(user.id);
           if (!session) {
             throw APIError.from("INTERNAL_SERVER_ERROR", {

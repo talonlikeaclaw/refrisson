@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { AlertIcon, CheckIcon, LockIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 
@@ -68,6 +69,7 @@ export function SettingsSessionsPanel() {
       .then((result) => {
         if (ignore) return;
         if (result.error) {
+          if (redirectIfUnauthorized(result.error)) return;
           setLoadError(result.error.message ?? "Could not load sessions.");
           return;
         }
@@ -98,6 +100,7 @@ export function SettingsSessionsPanel() {
     try {
       const result = await authClient.revokeSession({ token: session.token });
       if (result.error) {
+        if (redirectIfUnauthorized(result.error)) return;
         setError(result.error.message ?? "Session could not be revoked.");
         return;
       }
@@ -118,6 +121,7 @@ export function SettingsSessionsPanel() {
     try {
       const result = await authClient.revokeOtherSessions();
       if (result.error) {
+        if (redirectIfUnauthorized(result.error)) return;
         setError(result.error.message ?? "Other sessions could not be revoked.");
         return;
       }

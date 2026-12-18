@@ -97,14 +97,26 @@ export function AssistantTurn({
   const turnRef = useRef<HTMLDivElement>(null);
   const shelfRef = useRef<HTMLElement>(null);
   const proposalRef = useRef<HTMLDivElement>(null);
+  const proposalInputRef = useRef<HTMLTextAreaElement>(null);
+  const rememberButtonRef = useRef<HTMLButtonElement>(null);
+  const proposalWasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!proposalOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      proposalRef.current?.scrollIntoView({ block: "end" });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [proposalOpen]);
+    if (proposalOpen) {
+      proposalWasOpenRef.current = true;
+      const frame = window.requestAnimationFrame(() => {
+        proposalRef.current?.scrollIntoView({ block: "end" });
+        if (!proposalLoading) proposalInputRef.current?.focus();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (proposalWasOpenRef.current) {
+      proposalWasOpenRef.current = false;
+      const frame = window.requestAnimationFrame(() => rememberButtonRef.current?.focus());
+      return () => window.cancelAnimationFrame(frame);
+    }
+    return undefined;
+  }, [proposalOpen, proposalLoading]);
 
   useEffect(() => {
     if (activeCitationId && citations.some((citation) => citation.id === activeCitationId)) {
@@ -312,6 +324,8 @@ export function AssistantTurn({
             {citations.map((citation) => {
               const isActive = citation.id === activeCitationId;
               const detailId = `source-detail-${message.id}-${citation.id}`;
+              const sourceUrl =
+                citation.url && /^https?:\/\//i.test(citation.url) ? citation.url : null;
               return (
                 <li
                   key={citation.id}
@@ -344,10 +358,10 @@ export function AssistantTurn({
                     <div className="source-detail" id={detailId}>
                       {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
                       {citation.snippet ? <p>{citation.snippet}</p> : null}
-                      {citation.url ? (
+                      {sourceUrl ? (
                         <a
                           className="source-link"
-                          href={citation.url}
+                          href={sourceUrl}
                           target="_blank"
                           rel="noreferrer noopener"
                         >
@@ -410,6 +424,7 @@ export function AssistantTurn({
           ) : null}
           {showMemoryAction ? (
             <button
+              ref={rememberButtonRef}
               type="button"
               className="message-action"
               onClick={() => void openProposal()}
@@ -428,6 +443,7 @@ export function AssistantTurn({
             Memory proposal
           </label>
           <textarea
+            ref={proposalInputRef}
             id={`memory-proposal-${message.id}`}
             className="memory-proposal__input"
             value={proposalText}

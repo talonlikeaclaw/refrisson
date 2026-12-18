@@ -19,6 +19,7 @@ export function InstallHint() {
     userAgent: navigator.userAgent,
     standalone: isStandaloneDisplay(),
     dismissed,
+    maxTouchPoints: navigator.maxTouchPoints,
   });
 
   if (!show) {

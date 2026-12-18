@@ -156,6 +156,11 @@
   gap: 6px;
 }
 
+.share-status {
+  color: var(--color-shell-muted);
+  font-size: 0.78rem;
+}
+
 .privacy-badge,
 .model-chip {
   display: inline-flex;
@@ -278,6 +283,10 @@
   min-height: 0;
   overflow: hidden;
   background: transparent;
+}
+
+.main:focus {
+  outline: none;
 }
 
 /* Chat surface */
@@ -2678,7 +2687,7 @@
   background: var(--color-surface);
   color: var(--color-ink);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 1rem;
   line-height: 1.4;
 }
 
@@ -3674,6 +3683,34 @@
 
 :root[data-transparency="solid"] .history-dialog::backdrop {
   backdrop-filter: none;
+}
+
+:root[data-transparency="solid"] .brand-mark,
+:root[data-transparency="solid"] .chat-empty__carafe,
+:root[data-transparency="solid"] .user-bubble,
+:root[data-transparency="solid"] .composer,
+:root[data-transparency="solid"] .profile-avatar {
+  box-shadow: none;
+  filter: none;
+}
+
+:root[data-transparency="solid"] .composer:focus-within {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-aqua) 38%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .brand-mark,
+  .chat-empty__carafe,
+  .user-bubble,
+  .composer,
+  .profile-avatar {
+    box-shadow: none;
+    filter: none;
+  }
+
+  .composer:focus-within {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-aqua) 38%, transparent);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

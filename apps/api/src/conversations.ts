@@ -38,18 +38,13 @@ import {
   ProviderCallError,
 } from "./provider-call.js";
 import { SearchError } from "./search.js";
+import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
 type MessageRequestRow = typeof messageRequests.$inferSelect;
 type MessageSourceRow = typeof messageSources.$inferSelect;
-
-interface ActiveTurn {
-  assistantMessageId: string;
-  stop: () => Promise<void>;
-  done: Promise<void>;
-}
 
 const HISTORY_MAX_MESSAGES = 40;
 const HISTORY_MAX_CHARS = 60_000;
@@ -70,7 +65,33 @@ export interface ConversationRoutesOptions {
   vaultRoot: string;
   trustedOrigins: string[];
   fetchPage?: PageFetcher;
+  turns?: TurnRegistry;
   now?: () => Date;
+}
+
+export function recoverInterruptedTurns(
+  db: AppDatabase,
+  now: () => Date = () => new Date(),
+): number {
+  const timestamp = now();
+  let interrupted = 0;
+  db.transaction((tx) => {
+    const updated = tx
+      .update(messages)
+      .set({ status: "error", updatedAt: timestamp })
+      .where(and(eq(messages.role, "assistant"), eq(messages.status, "streaming")))
+      .run();
+    interrupted = updated.changes;
+    tx.update(messageRequests)
+      .set({
+        status: "error",
+        errorMessage: "The reply was interrupted by a server restart.",
+        updatedAt: timestamp,
+      })
+      .where(eq(messageRequests.status, "streaming"))
+      .run();
+  });
+  return interrupted;
 }
 
 function conversationFromRow(row: ConversationRow) {
@@ -229,11 +250,7 @@ function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
 
 export function registerConversationRoutes(app: Hono, options: ConversationRoutesOptions): void {
   const now = options.now ?? (() => new Date());
-  const activeTurns = new Map<string, ActiveTurn>();
-
-  function activeKey(userId: string, conversationId: string): string {
-    return `${userId}:${conversationId}`;
-  }
+  const turns = options.turns ?? createTurnRegistry();
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -387,6 +404,16 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     return c.json({ error: "Conversation has an active reply", code: "CONVERSATION_BUSY" }, 409);
   }
 
+  function incognitoUnavailable(c: Context, status: 400 | 403 = 400): Response {
+    return c.json(
+      {
+        error: "Incognito conversations are not available yet",
+        code: "INCOGNITO_UNAVAILABLE",
+      },
+      status,
+    );
+  }
+
   function sessionErrorResponse(c: Context, error: unknown): Response {
     if (error instanceof ProviderCallError) {
       return c.json({ error: error.message, code: error.code }, 400);
@@ -496,12 +523,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       webTools?: WebToolRun;
     },
   ): Response {
-    const key = activeKey(input.userId, input.conversationId);
     let stopped = false;
-    let resolveDone!: () => void;
-    const done = new Promise<void>((resolve) => {
-      resolveDone = resolve;
-    });
+    const { promise: done, resolve: resolveDone } = Promise.withResolvers<void>();
     const activeTurn: ActiveTurn = {
       assistantMessageId: input.assistantMessageId,
       stop: async () => {
@@ -510,7 +533,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       },
       done,
     };
-    activeTurns.set(key, activeTurn);
+    turns.set(input.userId, input.conversationId, activeTurn);
     c.header("X-User-Message-Id", input.userMessageId);
     c.header("X-Assistant-Message-Id", input.assistantMessageId);
     c.header("X-Model", input.model);
@@ -580,13 +603,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
             // The conversation may have been deleted while the stream was active.
           }
           input.webTools?.setCitationEmitter(undefined);
-          if (activeTurns.get(key) === activeTurn) activeTurns.delete(key);
+          turns.delete(input.userId, input.conversationId, activeTurn);
           await disposeSession(input.session);
           resolveDone();
         }
       });
     } catch (error) {
-      if (activeTurns.get(key) === activeTurn) activeTurns.delete(key);
+      turns.delete(input.userId, input.conversationId, activeTurn);
       void disposeSession(input.session).finally(resolveDone);
       throw error;
     }
@@ -608,7 +631,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     }
     const query = parsedQuery.data;
 
-    const filters = [eq(conversations.userId, userId)];
+    const filters = [eq(conversations.userId, userId), eq(conversations.incognito, false)];
     filters.push(
       query.archived ? isNotNull(conversations.archivedAt) : isNull(conversations.archivedAt),
     );
@@ -665,6 +688,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
 
+    if (parsed.data.incognito) return incognitoUnavailable(c);
+
     const timestamp = now();
     const [created] = await options.db
       .insert(conversations)
@@ -672,7 +697,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         id: randomUUID(),
         userId,
         title: parsed.data.title ?? null,
-        incognito: parsed.data.incognito,
+        incognito: false,
         pinnedAt: null,
         archivedAt: null,
         createdAt: timestamp,
@@ -746,8 +771,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const owned = findOwnedConversation(c, userId, parsedId.data);
     if ("error" in owned) return owned.error;
 
-    const key = activeKey(userId, parsedId.data);
-    const active = activeTurns.get(key);
+    const active = turns.get(userId, parsedId.data);
     if (active) {
       await active.stop().catch(() => undefined);
       await active.done;
@@ -766,6 +790,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
     const owned = findOwnedConversation(c, userId, parsedId.data);
     if ("error" in owned) return owned.error;
+    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const parsedQuery = conversationMessageListQuerySchema.safeParse(c.req.query());
     if (!parsedQuery.success) {
@@ -818,6 +843,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
+    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const idempotency = parseIdempotencyKey(c);
     if ("error" in idempotency) return idempotency.error;
@@ -841,8 +867,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
     if (preResponse) return preResponse;
 
-    const key = activeKey(userId, conversationId);
-    if (activeTurns.has(key)) return activeConflict(c);
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     let webTools: WebToolRun | undefined;
     try {
@@ -860,7 +885,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !owned.row.incognito,
+        includeVaultMemory: !search,
         tools: webTools?.tools,
       });
     } catch (error) {
@@ -873,7 +898,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return postResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -884,7 +909,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return finalResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -897,6 +922,11 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const requestScope = "send";
 
     options.db.transaction((tx) => {
+      const titleRow = tx
+        .select({ title: conversations.title })
+        .from(conversations)
+        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+        .get();
       const last = tx
         .select({ sequence: messages.sequence })
         .from(messages)
@@ -952,7 +982,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         .run();
       tx.update(conversations)
         .set({
-          title: owned.row.title ?? deriveTitle(content),
+          title: titleRow?.title ?? deriveTitle(content),
           updatedAt: timestamp,
         })
         .where(eq(conversations.id, conversationId))
@@ -1005,8 +1035,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (target.role !== "assistant") {
       return c.json({ error: "Only assistant messages can be proposed" }, 400);
     }
-    const key = activeKey(userId, conversationId);
-    if (activeTurns.has(key)) return activeConflict(c);
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     const history = loadConversationHistory(
       options.db,
@@ -1028,6 +1057,24 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     } catch (error) {
       return sessionErrorResponse(c, error);
     }
+    if (turns.has(userId, conversationId)) {
+      await disposeSession(session);
+      return activeConflict(c);
+    }
+
+    const { promise: done, resolve: resolveDone } = Promise.withResolvers<void>();
+    const activeTurn: ActiveTurn = {
+      assistantMessageId: target.id,
+      stop: async () => {
+        await session.abort();
+      },
+      done,
+    };
+    turns.set(userId, conversationId, activeTurn);
+    const onAbort = () => {
+      void session.abort().catch(() => undefined);
+    };
+    c.req.raw.signal.addEventListener("abort", onAbort, { once: true });
 
     let output = "";
     let failure: string | null = null;
@@ -1042,7 +1089,10 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     } catch {
       failure = "Memory proposal failed";
     } finally {
+      c.req.raw.signal.removeEventListener("abort", onAbort);
+      turns.delete(userId, conversationId, activeTurn);
       await disposeSession(session);
+      resolveDone();
     }
     if (failure !== null) {
       return c.json({ error: failure }, 502);
@@ -1063,6 +1113,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
+    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
     if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
@@ -1089,8 +1140,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
     if (preResponse) return preResponse;
 
-    const key = activeKey(userId, conversationId);
-    if (activeTurns.has(key)) return activeConflict(c);
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     const target = options.db
       .select()
@@ -1146,7 +1196,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !owned.row.incognito,
+        includeVaultMemory: !search,
         tools: webTools?.tools,
       });
     } catch (error) {
@@ -1159,7 +1209,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return postResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -1170,7 +1220,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return finalResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -1232,6 +1282,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
+    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
     if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
@@ -1259,8 +1310,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
     if (preResponse) return preResponse;
 
-    const key = activeKey(userId, conversationId);
-    if (activeTurns.has(key)) return activeConflict(c);
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     const target = options.db
       .select()
@@ -1294,7 +1344,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !owned.row.incognito,
+        includeVaultMemory: !search,
         tools: webTools?.tools,
       });
     } catch (error) {
@@ -1307,7 +1357,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return postResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -1318,7 +1368,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await disposeSession(session);
       return finalResponse;
     }
-    if (activeTurns.has(key)) {
+    if (turns.has(userId, conversationId)) {
       await disposeSession(session);
       return activeConflict(c);
     }
@@ -1327,8 +1377,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const model = `${session.provider}/${session.model}`;
     const assistantMessageId = randomUUID();
     const requestId = randomUUID();
-    const oldTitle = owned.row.title;
-    const oldDerivedTitle = deriveTitle(target.content);
 
     options.db.transaction((tx) => {
       tx.delete(messages)
@@ -1375,6 +1423,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
           updatedAt: timestamp,
         })
         .run();
+      const titleRow = tx
+        .select({ title: conversations.title })
+        .from(conversations)
+        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+        .get();
+      const oldTitle = titleRow?.title ?? null;
+      const oldDerivedTitle = deriveTitle(target.content);
       const nextTitle =
         target.sequence === 1 && (oldTitle === null || oldTitle === oldDerivedTitle)
           ? deriveTitle(content)
@@ -1408,7 +1463,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const owned = findOwnedConversation(c, userId, parsedId.data);
     if ("error" in owned) return owned.error;
 
-    const active = activeTurns.get(activeKey(userId, parsedId.data));
+    const active = turns.get(userId, parsedId.data);
     if (!active) {
       return c.json(stopConversationResponseSchema.parse({ ok: true, stopped: false }), 200);
     }

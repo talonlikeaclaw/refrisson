@@ -25,7 +25,8 @@ Set these values in `deploy/.env` before you start the container:
 - `CREDENTIAL_KEY_VERSION`: optional positive integer. Defaults to `1`.
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
-- `PROVIDER_BASE_URLS`: optional JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models`; Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers. The `opencode-go` credential test has a built-in OpenAI-compatible endpoint; set this map for local or custom providers. Do not include credentials, query strings, or hashes in the URLs.
+- `PROVIDER_BASE_URLS`: JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models` and requires an entry for that provider. Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers when an entry is set. No provider URL is hardcoded. Do not include credentials, query strings, or hashes in the URLs.
+- `APP_NAME`: optional instance display name. Defaults to `Refrisson`. It is used for the version response and passkey prompts.
 - `SEARCH_PROVIDER`: optional search provider name. Use `brave` or `searxng`. Defaults to `brave`.
 - `SEARCH_BASE_URL`: optional search provider base URL. Brave defaults to `https://api.search.brave.com/res/v1`. SearXNG requires this value. Do not include credentials, query strings, or hashes in the URL. Brave credentials are stored in Settings; SearXNG needs no credential.
 - `PASSKEY_RP_ID`: optional. Defaults to the `APP_ORIGIN` hostname. Keep it stable.
@@ -36,7 +37,7 @@ Set these values in `deploy/.env` before you start the container:
 
 The container serves the built PWA and the API on port `3000`.
 The Compose file binds the port to `127.0.0.1` by default.
-The `refrisson-data` volume is mounted at `/data`. SQLite, migrations, and account vaults use it.
+The `refrisson-data` volume is mounted at `/data`. SQLite and account vaults use it. Migrations are bundled in the image and run at startup against the configured database. `DATABASE_PATH` and `VAULT_ROOT` override the default paths and must use container paths when set in `deploy/.env`.
 
 Stop the service:
 
@@ -80,7 +81,7 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 
 ## First-account setup
 
-On a fresh data volume, open `/setup`. Enter a name and email, create a passkey, and save the recovery codes. Complete setup before public exposure. The `/setup` route and `/api/setup/invite` become unavailable after the first account exists.
+On a fresh data volume, open `/setup`. Enter a name and email, create a passkey, and save the recovery codes. Complete setup before public exposure and keep the bound port on loopback until the first account exists. Setup account creation is serialized, and the first account invalidates other unused invites. Setup invite creation is limited to 10 requests per minute. The `/setup` route and `/api/setup/invite` become unavailable after the first account exists.
 
 ## Create an invite
 

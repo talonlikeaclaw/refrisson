@@ -22,6 +22,7 @@ import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
 import { auditEvents, conversations, memoryIndex, messages } from "./db/schema.js";
+import { createKeyedMutex } from "./lock.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
 
 export const MEMORY_FILE_PATH = "MEMORY.md";
@@ -242,7 +243,7 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
   const seen = new Set<string>();
   for (let rowIndex = headerIndex + 2; rowIndex < lines.length; rowIndex += 1) {
     const line = lines[rowIndex] ?? "";
-    if (line.trim().length === 0) break;
+    if (line.trim().length === 0) continue;
     if (!line.trim().startsWith("|")) {
       throw new MemoryFileError("Unexpected content after the memory table");
     }
@@ -324,7 +325,7 @@ export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
   const seen = new Set<string>();
   for (let rowIndex = headerIndex + 2; rowIndex < lines.length; rowIndex += 1) {
     const line = lines[rowIndex] ?? "";
-    if (line.trim().length === 0) break;
+    if (line.trim().length === 0) continue;
     if (!line.trim().startsWith("|")) {
       throw new MemoryFileError("Unexpected content after the memory history table");
     }
@@ -519,6 +520,7 @@ function errorResponse(c: Context, error: unknown): Response {
 
 export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): void {
   const now = options.now ?? (() => new Date());
+  const withUserLock = createKeyedMutex<string>();
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -644,9 +646,12 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
           (!status || entry.status === status) &&
           (!query || entry.text.toLowerCase().includes(query)),
       );
-      const sorted = [...filtered].sort((left, right) =>
-        right.createdAt.localeCompare(left.createdAt),
-      );
+      const sorted = [...filtered]
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .map((entry) => ({
+          ...entry,
+          ...resolveIndexSource(options.db, userId, entry),
+        }));
       return c.json(memoryListResponseSchema.parse({ memories: sorted }), 200);
     } catch (error) {
       return errorResponse(c, error);
@@ -669,7 +674,18 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       if (!entries.some((entry) => entry.id === memoryId) && history.length === 0) {
         return c.json({ error: "Memory not found" }, 404);
       }
-      return c.json(memoryHistoryResponseSchema.parse({ history: [...history].reverse() }), 200);
+      return c.json(
+        memoryHistoryResponseSchema.parse({
+          history: [...history].reverse().map((event) => ({
+            ...event,
+            snapshot: {
+              ...event.snapshot,
+              ...resolveIndexSource(options.db, userId, event.snapshot),
+            },
+          })),
+        }),
+        200,
+      );
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -698,49 +714,51 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       );
     }
 
-    const source = resolveSource(c, userId, parsed.data);
-    if ("error" in source) return source.error;
+    return withUserLock(userId, async () => {
+      const source = resolveSource(c, userId, parsed.data);
+      if ("error" in source) return source.error;
 
-    try {
-      const entries = await readMemories(options.vaultRoot, userId);
-      const duplicate = entries.find(
-        (entry) =>
-          entry.status === "active" &&
-          entry.text === parsed.data.text &&
-          entry.sourceMessageId === source.sourceMessageId,
-      );
-      if (duplicate) {
-        return c.json(memoryEntrySchema.parse(duplicate), 200);
+      try {
+        const entries = await readMemories(options.vaultRoot, userId);
+        const duplicate = entries.find(
+          (entry) =>
+            entry.status === "active" &&
+            entry.text === parsed.data.text &&
+            entry.sourceMessageId === source.sourceMessageId,
+        );
+        if (duplicate) {
+          return c.json(memoryEntrySchema.parse(duplicate), 200);
+        }
+
+        const timestamp = now();
+        const entry = memoryEntrySchema.parse({
+          id: randomUUID(),
+          scope: "private",
+          text: parsed.data.text,
+          sourceConversationId: source.sourceConversationId,
+          sourceMessageId: source.sourceMessageId,
+          status: "active",
+          confidence: 1,
+          reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
+          privacy: "private",
+          epistemic: null,
+          filePath: MEMORY_FILE_PATH,
+          createdAt: timestamp.toISOString(),
+          updatedAt: timestamp.toISOString(),
+        });
+        const nextEntries = [...entries, entry];
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        return c.json(entry, 201);
+      } catch (error) {
+        return errorResponse(c, error);
       }
-
-      const timestamp = now();
-      const entry = memoryEntrySchema.parse({
-        id: randomUUID(),
-        scope: "private",
-        text: parsed.data.text,
-        sourceConversationId: source.sourceConversationId,
-        sourceMessageId: source.sourceMessageId,
-        status: "active",
-        confidence: 1,
-        reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
-        privacy: "private",
-        epistemic: null,
-        filePath: MEMORY_FILE_PATH,
-        createdAt: timestamp.toISOString(),
-        updatedAt: timestamp.toISOString(),
-      });
-      const nextEntries = [...entries, entry];
-      await writeVaultFile(
-        options.vaultRoot,
-        userId,
-        MEMORY_FILE_PATH,
-        serializeMemoryFile(nextEntries),
-      );
-      syncMemoryIndex(options.db, userId, nextEntries);
-      return c.json(entry, 201);
-    } catch (error) {
-      return errorResponse(c, error);
-    }
+    });
   });
 
   app.patch("/api/memories/:id", async (c) => {
@@ -770,44 +788,46 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       );
     }
 
-    try {
-      const entries = await readMemories(options.vaultRoot, userId);
-      const current = entries.find((entry) => entry.id === memoryId);
-      if (!current) return c.json({ error: "Memory not found" }, 404);
-      if (current.status !== "active") {
-        return c.json(
-          { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
-          409,
-        );
-      }
-      if (current.text === parsed.data.text) {
-        return c.json(current, 200);
-      }
+    return withUserLock(userId, async () => {
+      try {
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((entry) => entry.id === memoryId);
+        if (!current) return c.json({ error: "Memory not found" }, 404);
+        if (current.status !== "active") {
+          return c.json(
+            { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
+            409,
+          );
+        }
+        if (current.text === parsed.data.text) {
+          return c.json(current, 200);
+        }
 
-      const at = now().toISOString();
-      const updated = memoryEntrySchema.parse({
-        ...current,
-        text: parsed.data.text,
-        updatedAt: at,
-      });
-      await appendMemoryHistory(options.vaultRoot, userId, {
-        action: "edited",
-        at,
-        snapshot: current,
-      });
-      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
-      await writeVaultFile(
-        options.vaultRoot,
-        userId,
-        MEMORY_FILE_PATH,
-        serializeMemoryFile(nextEntries),
-      );
-      syncMemoryIndex(options.db, userId, nextEntries);
-      writeAuditEvent(userId, "memory.edited", memoryId);
-      return c.json(updated, 200);
-    } catch (error) {
-      return errorResponse(c, error);
-    }
+        const at = now().toISOString();
+        const updated = memoryEntrySchema.parse({
+          ...current,
+          text: parsed.data.text,
+          updatedAt: at,
+        });
+        await appendMemoryHistory(options.vaultRoot, userId, {
+          action: "edited",
+          at,
+          snapshot: current,
+        });
+        const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        writeAuditEvent(userId, "memory.edited", memoryId);
+        return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
   });
 
   app.delete("/api/memories/:id", async (c) => {
@@ -820,38 +840,40 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     const ownership = ownershipError(c, userId, memoryId);
     if (ownership) return ownership;
 
-    try {
-      const entries = await readMemories(options.vaultRoot, userId);
-      const current = entries.find((entry) => entry.id === memoryId);
-      if (!current) return c.json({ error: "Memory not found" }, 404);
-      if (current.status === "superseded") {
-        return c.json(current, 200);
-      }
+    return withUserLock(userId, async () => {
+      try {
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((entry) => entry.id === memoryId);
+        if (!current) return c.json({ error: "Memory not found" }, 404);
+        if (current.status === "superseded") {
+          return c.json(current, 200);
+        }
 
-      const at = now().toISOString();
-      const updated = memoryEntrySchema.parse({
-        ...current,
-        status: "superseded",
-        updatedAt: at,
-      });
-      await appendMemoryHistory(options.vaultRoot, userId, {
-        action: "deleted",
-        at,
-        snapshot: current,
-      });
-      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
-      await writeVaultFile(
-        options.vaultRoot,
-        userId,
-        MEMORY_FILE_PATH,
-        serializeMemoryFile(nextEntries),
-      );
-      syncMemoryIndex(options.db, userId, nextEntries);
-      writeAuditEvent(userId, "memory.deleted", memoryId);
-      return c.json(updated, 200);
-    } catch (error) {
-      return errorResponse(c, error);
-    }
+        const at = now().toISOString();
+        const updated = memoryEntrySchema.parse({
+          ...current,
+          status: "superseded",
+          updatedAt: at,
+        });
+        await appendMemoryHistory(options.vaultRoot, userId, {
+          action: "deleted",
+          at,
+          snapshot: current,
+        });
+        const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        writeAuditEvent(userId, "memory.deleted", memoryId);
+        return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
   });
 
   app.post("/api/memories/:id/restore", async (c) => {
@@ -877,53 +899,55 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       );
     }
 
-    try {
-      const entries = await readMemories(options.vaultRoot, userId);
-      const current = entries.find((entry) => entry.id === memoryId);
-      if (!current) return c.json({ error: "Memory not found" }, 404);
+    return withUserLock(userId, async () => {
+      try {
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((entry) => entry.id === memoryId);
+        if (!current) return c.json({ error: "Memory not found" }, 404);
 
-      let target: MemoryEntry | null = null;
-      if (parsed.data.eventId) {
-        const history = await readMemoryHistory(options.vaultRoot, userId);
-        const event = history.find(
-          (candidate) =>
-            candidate.eventId === parsed.data.eventId && candidate.snapshot.id === memoryId,
+        let target: MemoryEntry | null = null;
+        if (parsed.data.eventId) {
+          const history = await readMemoryHistory(options.vaultRoot, userId);
+          const event = history.find(
+            (candidate) =>
+              candidate.eventId === parsed.data.eventId && candidate.snapshot.id === memoryId,
+          );
+          if (!event) return c.json({ error: "History version not found" }, 404);
+          target = event.snapshot;
+        } else if (current.status === "active") {
+          return c.json(current, 200);
+        }
+
+        const at = now().toISOString();
+        const updated = memoryEntrySchema.parse({
+          ...current,
+          text: target?.text ?? current.text,
+          sourceConversationId: target?.sourceConversationId ?? current.sourceConversationId,
+          sourceMessageId: target?.sourceMessageId ?? current.sourceMessageId,
+          status: "active",
+          confidence: target?.confidence ?? current.confidence,
+          reviewBy: target?.reviewBy ?? current.reviewBy,
+          epistemic: target?.epistemic ?? current.epistemic,
+          updatedAt: at,
+        });
+        await appendMemoryHistory(options.vaultRoot, userId, {
+          action: "restored",
+          at,
+          snapshot: current,
+        });
+        const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
         );
-        if (!event) return c.json({ error: "History version not found" }, 404);
-        target = event.snapshot;
-      } else if (current.status === "active") {
-        return c.json(current, 200);
+        syncMemoryIndex(options.db, userId, nextEntries);
+        writeAuditEvent(userId, "memory.restored", memoryId);
+        return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
       }
-
-      const at = now().toISOString();
-      const updated = memoryEntrySchema.parse({
-        ...current,
-        text: target?.text ?? current.text,
-        sourceConversationId: target?.sourceConversationId ?? current.sourceConversationId,
-        sourceMessageId: target?.sourceMessageId ?? current.sourceMessageId,
-        status: "active",
-        confidence: target?.confidence ?? current.confidence,
-        reviewBy: target?.reviewBy ?? current.reviewBy,
-        epistemic: target?.epistemic ?? current.epistemic,
-        updatedAt: at,
-      });
-      await appendMemoryHistory(options.vaultRoot, userId, {
-        action: "restored",
-        at,
-        snapshot: current,
-      });
-      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
-      await writeVaultFile(
-        options.vaultRoot,
-        userId,
-        MEMORY_FILE_PATH,
-        serializeMemoryFile(nextEntries),
-      );
-      syncMemoryIndex(options.db, userId, nextEntries);
-      writeAuditEvent(userId, "memory.restored", memoryId);
-      return c.json(updated, 200);
-    } catch (error) {
-      return errorResponse(c, error);
-    }
+    });
   });
 }

@@ -15,6 +15,7 @@ import {
   memoryUpdateInputSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
+import { parseRequest } from "./requestValidation";
 
 async function toApiError(response: Response): Promise<ApiError> {
   let message = response.status === 401 ? "Sign in to continue." : "The request failed.";
@@ -60,7 +61,7 @@ export async function listMemories(
 }
 
 export async function createMemory(input: MemoryCreateInput): Promise<MemoryEntry> {
-  const body = memoryCreateInputSchema.parse(input);
+  const body = parseRequest(memoryCreateInputSchema, input, "Enter a valid memory.");
   const json = await fetchJson("/api/memories", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -70,7 +71,7 @@ export async function createMemory(input: MemoryCreateInput): Promise<MemoryEntr
 }
 
 export async function updateMemory(id: string, input: MemoryUpdateInput): Promise<MemoryEntry> {
-  const body = memoryUpdateInputSchema.parse(input);
+  const body = parseRequest(memoryUpdateInputSchema, input, "Enter a valid memory.");
   const json = await fetchJson(memoryPath(id), {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -85,7 +86,11 @@ export async function deleteMemory(id: string): Promise<MemoryEntry> {
 }
 
 export async function restoreMemory(id: string, eventId?: string): Promise<MemoryEntry> {
-  const body = memoryRestoreInputSchema.parse(eventId ? { eventId } : {});
+  const body = parseRequest(
+    memoryRestoreInputSchema,
+    eventId ? { eventId } : {},
+    "Choose a valid memory version.",
+  );
   const json = await fetchJson(`${memoryPath(id)}/restore`, {
     method: "POST",
     headers: { "content-type": "application/json" },

@@ -149,6 +149,7 @@ export function ConversationHistory({
           <input
             type="search"
             value={query}
+            maxLength={100}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder="Search conversations"
           />

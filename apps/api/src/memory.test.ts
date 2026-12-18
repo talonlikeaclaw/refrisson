@@ -5,6 +5,7 @@ import {
   memoryEntrySchema,
   memoryHistoryEntrySchema,
   memoryHistoryResponseSchema,
+  memoryListResponseSchema,
 } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -155,6 +156,15 @@ describe("memory format", () => {
     expect(file).toContain("| Fence \\| paint \\\\ sage green |");
     expect(parseMemoryFile(file)).toEqual([entry]);
     expect(parseMemoryFile("  \n")).toEqual([]);
+  });
+
+  it("keeps memory rows after blank lines instead of dropping them", () => {
+    const first = entryFixture({ id: "memory-1", text: "First fact." });
+    const second = entryFixture({ id: "memory-2", text: "Second fact." });
+    const lines = serializeMemoryFile([first, second]).split("\n");
+    const secondRow = lines.findIndex((line) => line.includes("| memory-2 |"));
+    lines.splice(secondRow, 0, "");
+    expect(parseMemoryFile(lines.join("\n"))).toEqual([first, second]);
   });
 
   it("rejects unsupported content, duplicate IDs, and bad rows", () => {
@@ -373,7 +383,7 @@ describe("memory API", () => {
     });
   });
 
-  it("loads memory into later sessions and excludes it from incognito sessions", async () => {
+  it("loads memory into later sessions and rejects incognito conversations", async () => {
     const mock = await startMockProvider((_request, response) => {
       streamText(response, ["ok"]);
     });
@@ -421,21 +431,11 @@ describe("memory API", () => {
       "/api/conversations",
       { method: "POST", body: { title: "Incognito", incognito: true } },
     );
-    const incognito = (await incognitoConversationResponse.json()) as { id: string };
-    const incognitoSend = await requestAs(
-      fixture.harness.app,
-      owner,
-      `/api/conversations/${incognito.id}/messages`,
-      {
-        method: "POST",
-        headers: { "idempotency-key": randomUUID() },
-        body: { content: "What paint for the fence?" },
-      },
-    );
-    expect(incognitoSend.status).toBe(200);
-    await incognitoSend.text();
-    expect(mock.requests).toHaveLength(2);
-    expect(JSON.stringify(mock.requests[1]?.body)).not.toContain(memoryText);
+    expect(incognitoConversationResponse.status).toBe(400);
+    expect(await incognitoConversationResponse.json()).toMatchObject({
+      code: "INCOGNITO_UNAVAILABLE",
+    });
+    expect(mock.requests).toHaveLength(1);
   });
 
   it("edits, deletes, restores, and records canonical history and audit", async () => {
@@ -711,5 +711,51 @@ describe("memory API", () => {
     await restoredSend.text();
     expect(mock.requests).toHaveLength(2);
     expect(JSON.stringify(mock.requests[1]?.body)).toContain(memoryText);
+  });
+
+  it("serializes concurrent memory creates so no entry is lost", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const responses = await Promise.all(
+      ["First fact.", "Second fact.", "Third fact."].map((text) =>
+        postMemory(fixture, owner, { text }),
+      ),
+    );
+    expect(responses.map((response) => response.status)).toEqual([201, 201, 201]);
+    const listResponse = await requestAs(fixture.harness.app, owner, "/api/memories");
+    expect(listResponse.status).toBe(200);
+    const list = memoryListResponseSchema.parse(await listResponse.json());
+    expect(list.memories.map((entry) => entry.text).sort()).toEqual([
+      "First fact.",
+      "Second fact.",
+      "Third fact.",
+    ]);
+  });
+
+  it("redacts memory source references after the source conversation is deleted", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const source = await createSourceMessage(fixture, owner);
+    const createdResponse = await postMemory(fixture, owner, {
+      text: "The fence paint is sage green.",
+      sourceConversationId: source.conversationId,
+      sourceMessageId: source.messageId,
+    });
+    expect(createdResponse.status).toBe(201);
+
+    const deleted = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${source.conversationId}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(200);
+    const listResponse = await requestAs(fixture.harness.app, owner, "/api/memories");
+    const list = memoryListResponseSchema.parse(await listResponse.json());
+    expect(list.memories).toHaveLength(1);
+    expect(list.memories[0]).toMatchObject({
+      sourceConversationId: null,
+      sourceMessageId: null,
+    });
   });
 });

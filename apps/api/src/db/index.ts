@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
@@ -28,11 +28,32 @@ export function applyMigrations(db: AppDatabase, migrationsFolder = defaultMigra
   migrate(db, { migrationsFolder });
 }
 
+function secureDatabaseFiles(databasePath: string): void {
+  for (const candidate of [
+    databasePath,
+    `${databasePath}-wal`,
+    `${databasePath}-shm`,
+    `${databasePath}-journal`,
+  ]) {
+    if (existsSync(candidate)) chmodSync(candidate, 0o600);
+  }
+}
+
+function ensurePrivateDirectory(directory: string): void {
+  if (existsSync(directory)) {
+    mkdirSync(directory, { recursive: true });
+    return;
+  }
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  chmodSync(directory, 0o700);
+}
+
 export function openDatabase(databasePath: string): OpenedDatabase {
   const sqlite = new Database(databasePath);
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("busy_timeout = 5000");
+  secureDatabaseFiles(databasePath);
   const db = drizzle(sqlite, { schema });
 
   return {
@@ -45,7 +66,11 @@ export function openDatabase(databasePath: string): OpenedDatabase {
 }
 
 export function openAppDatabase(options: OpenDatabaseOptions): OpenedDatabase {
-  mkdirSync(path.dirname(options.databasePath), { recursive: true });
+  ensurePrivateDirectory(path.dirname(options.databasePath));
+  if (!existsSync(options.databasePath)) {
+    const fd = openSync(options.databasePath, "a", 0o600);
+    closeSync(fd);
+  }
   const opened = openDatabase(options.databasePath);
   try {
     applyMigrations(opened.db, options.migrationsFolder);

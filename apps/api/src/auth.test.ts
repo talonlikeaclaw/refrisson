@@ -3,7 +3,14 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadAuthConfig } from "./config.js";
-import { invites, passkeys, recoveryAttempts, recoveryCodes, users } from "./db/schema.js";
+import {
+  auditEvents,
+  invites,
+  passkeys,
+  recoveryAttempts,
+  recoveryCodes,
+  users,
+} from "./db/schema.js";
 import { createInvite, resolveInvite } from "./invites.js";
 import {
   authRequest,
@@ -27,10 +34,13 @@ describe("auth configuration", () => {
     const config = loadAuthConfig({
       APP_ORIGIN: "https://assistant.example.test/",
       BETTER_AUTH_SECRET: TEST_SECRET,
+      APP_NAME: "Home Assistant",
       AUTH_TRUSTED_ORIGINS: "https://other.example.test, https://assistant.example.test",
     });
     expect(config.baseURL).toBe("https://assistant.example.test");
     expect(config.rpID).toBe("assistant.example.test");
+    expect(config.appName).toBe("Home Assistant");
+    expect(config.rpName).toBe("Home Assistant");
     expect(config.trustedOrigins).toEqual([
       "https://assistant.example.test",
       "https://other.example.test",
@@ -173,6 +183,8 @@ describe("passkey onboarding and sessions", () => {
     expect(inviteRows[0]?.usedByUserId).toBe(verifyBody.user.id);
     expect(await center.db.db.select().from(passkeys)).toHaveLength(1);
     expect((await stat(path.join(center.vaultRoot, verifyBody.user.id))).isDirectory()).toBe(true);
+    const audits = await center.db.db.select().from(auditEvents);
+    expect(audits.some((event) => event.action === "auth.signin")).toBe(true);
 
     const sessionCookie = mergeCookies(undefined, verifyResponse);
     const sessionResponse = await authRequest(center.app, "/get-session", {
@@ -342,6 +354,8 @@ describe("recovery codes", () => {
     };
     expect(generated.codes).toHaveLength(10);
     expect(generated.remainingCodes).toBe(10);
+    const generatedAudits = await center.db.db.select().from(auditEvents);
+    expect(generatedAudits.some((event) => event.action === "recovery.generated")).toBe(true);
 
     const stored = await center.db.db.select().from(recoveryCodes);
     expect(stored).toHaveLength(10);
@@ -424,7 +438,9 @@ describe("recovery codes", () => {
       method: "POST",
       body: { email, code: "WRONG-CODE-0000" },
     });
-    expect(locked.status).toBe(429);
+    expect(locked.status).toBe(401);
+    const lockedBody = (await locked.json()) as { code?: string };
+    expect(lockedBody.code).toBe("INVALID_RECOVERY_CODE");
     const attempts = await center.db.db.select().from(recoveryAttempts);
     expect(attempts).toHaveLength(1);
     expect(attempts[0]?.failures).toBe(5);

@@ -51,6 +51,25 @@ describe("shouldShowInstallHint", () => {
     ).toBe(false);
   });
 
+  it("shows on an iPadOS browser tab with touch support", () => {
+    expect(
+      shouldShowInstallHint({
+        userAgent: "Mozilla Macintosh",
+        standalone: false,
+        dismissed: false,
+        maxTouchPoints: 5,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowInstallHint({
+        userAgent: "Mozilla Macintosh",
+        standalone: false,
+        dismissed: false,
+        maxTouchPoints: 0,
+      }),
+    ).toBe(false);
+  });
+
   it("hides on desktop", () => {
     expect(
       shouldShowInstallHint({

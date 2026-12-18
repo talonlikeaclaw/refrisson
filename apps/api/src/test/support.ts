@@ -31,6 +31,7 @@ export function testConfig(overrides: Partial<AuthConfig> = {}): AuthConfig {
     origin: TEST_ORIGIN,
     rpID: "refrisson.test",
     rpName: "Refrisson",
+    appName: "Refrisson",
     secret: TEST_SECRET,
     trustedOrigins: [TEST_ORIGIN],
     useSecureCookies: true,

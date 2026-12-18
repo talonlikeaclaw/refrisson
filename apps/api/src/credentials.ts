@@ -231,6 +231,11 @@ export function registerCredentialRoutes(app: Hono, options: CredentialRoutesOpt
       return c.json({ error: "Provider test failed" }, 502);
     }
 
+    options.db
+      .update(providerKeys)
+      .set({ lastUsedAt: now() })
+      .where(and(eq(providerKeys.id, row.id), eq(providerKeys.userId, userId)))
+      .run();
     return c.json(
       providerCredentialTestResponseSchema.parse({
         ok: true,

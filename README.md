@@ -10,7 +10,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 - Invite-only accounts. Each account has a private vault and private data.
 - Passkey sign-in as the primary method, with one-time recovery codes.
 - Chat with streaming replies, stop, retry, edit, regenerate, and readable Markdown.
-- Conversation history with search, rename, pin, archive, delete, and an incognito toggle.
+- Conversation history with search, rename, pin, archive, and delete. Incognito creation is gated until T2.5 implements its privacy rules.
 - Web search with a toggle, model-driven page fetches, bounded excerpts, inline numbered citations, and source cards.
 - Markdown memory with source links, status, confidence, review dates, conflict flags, edit, forget, and export.
 - Memory proposals after chat and explicit "Remember this" actions.
@@ -61,7 +61,7 @@ deploy/            Docker Compose and env example
 .github/           CI workflow
 ```
 
-Planned for later milestones: `skills/` and `evals/`.
+Planned for later milestones: `skills/`. `evals/` holds the minimum eval cases and the deterministic baseline runner.
 
 ## Getting started
 
@@ -72,6 +72,7 @@ pnpm install
 pnpm dev:profile # create or show the shared local dev profile and data dir
 pnpm dev        # shared watcher, API on http://localhost:3000, Vite on http://localhost:5173
 pnpm check      # lint, typecheck, unit/integration tests, build
+pnpm eval       # validate eval cases and run the deterministic baseline
 pnpm db:generate # generate a Drizzle SQL migration from the API schema
 pnpm build
 pnpm e2e        # build shared, web, and API, then run WebKit smoke tests

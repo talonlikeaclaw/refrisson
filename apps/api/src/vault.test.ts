@@ -30,11 +30,13 @@ describe("account vaults", () => {
     const vault = await ensureAccountVault(vaultRoot, "user-a");
 
     expect(vault).toBe(accountVaultPath(await ensureVaultRoot(vaultRoot), "user-a"));
+    expect((await lstat(vault)).mode & 0o777).toBe(0o700);
     for (const directory of ["memory", "notes", "skills"]) {
       expect((await lstat(path.join(vault, directory))).isDirectory()).toBe(true);
     }
     for (const file of ["AGENTS.md", "USER.md", "MEMORY.md"]) {
       expect(await readFile(path.join(vault, file), "utf8")).toBe("");
+      expect((await lstat(path.join(vault, file))).mode & 0o777).toBe(0o600);
     }
   });
 

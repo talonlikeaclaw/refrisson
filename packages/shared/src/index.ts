@@ -9,7 +9,7 @@ export const healthResponseSchema = z.object({
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
 export const versionResponseSchema = z.object({
-  name: z.literal(APP_NAME),
+  name: z.string().trim().min(1).max(120),
   version: z.string().min(1),
 });
 export type VersionResponse = z.infer<typeof versionResponseSchema>;
@@ -230,7 +230,10 @@ export const citationSchema = z.object({
   meta: z.string().optional(),
   snippet: z.string().optional(),
   quote: z.string().optional(),
-  url: z.url().optional(),
+  url: z
+    .url()
+    .refine((value) => /^https?:\/\//i.test(value), "URL must use http or https")
+    .optional(),
 });
 export type Citation = z.infer<typeof citationSchema>;
 

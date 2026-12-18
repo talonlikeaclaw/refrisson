@@ -3,10 +3,12 @@ import { passkey } from "@better-auth/passkey";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getAuthoritativeSessionFromCtx } from "better-auth/api";
+import { isNull } from "drizzle-orm";
 import type { AuthConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import * as schema from "./db/schema.js";
 import { consumeInvite, resolveInvite, type ValidInvite } from "./invites.js";
+import { createMutex } from "./lock.js";
 import { recoveryCodesPlugin } from "./recovery-codes.js";
 import { ensureAccountVault } from "./vault.js";
 
@@ -45,6 +47,7 @@ function registrationPolicyPlugin(): BetterAuthPlugin {
 export function createAuth(options: CreateAuthOptions) {
   const { db, config, vaultRoot } = options;
   const now = options.now ?? (() => new Date());
+  const registrationLock = createMutex();
 
   async function requireInvite(token: string | null | undefined): Promise<ValidInvite> {
     const invite = await resolveInvite(db, config.secret, token, now());
@@ -105,6 +108,29 @@ export function createAuth(options: CreateAuthOptions) {
         "/passkey/verify-registration": { window: 60, max: 10 },
       },
     },
+    databaseHooks: {
+      session: {
+        create: {
+          after: async (session) => {
+            try {
+              db.insert(schema.auditEvents)
+                .values({
+                  id: randomUUID(),
+                  userId: session.userId,
+                  action: "auth.signin",
+                  targetType: "session",
+                  targetId: session.id,
+                  metadataJson: "{}",
+                  createdAt: now(),
+                })
+                .run();
+            } catch {
+              // Authentication must not fail if the audit write fails.
+            }
+          },
+        },
+      },
+    },
     telemetry: { enabled: false },
     plugins: [
       registrationPolicyPlugin(),
@@ -132,37 +158,47 @@ export function createAuth(options: CreateAuthOptions) {
               return { userId: session.user.id };
             }
 
-            const invite = await requireInvite(context);
-            const existing = await ctx.context.internalAdapter.findUserByEmail(invite.email);
-            if (existing) {
-              throw APIError.from("BAD_REQUEST", {
-                code: "ACCOUNT_EXISTS",
-                message: "An account already exists for this invite",
-              });
-            }
+            return registrationLock(async () => {
+              const invite = await requireInvite(context);
+              const existing = await ctx.context.internalAdapter.findUserByEmail(invite.email);
+              if (existing) {
+                throw APIError.from("BAD_REQUEST", {
+                  code: "ACCOUNT_EXISTS",
+                  message: "An account already exists for this invite",
+                });
+              }
 
-            const createdAt = now();
-            const displayName = invite.name?.trim() || invite.email;
-            const user = await ctx.context.internalAdapter.createUser(
-              {
-                id: randomUUID(),
-                email: invite.email,
-                name: displayName,
-                emailVerified: true,
-                createdAt,
-                updatedAt: createdAt,
-              },
-              { method: "passkey" },
-            );
-            try {
-              await ensureAccountVault(vaultRoot, user.id);
-              const consumed = await consumeInvite(db, invite.id, user.id, createdAt);
-              if (!consumed) throw invalidInvite();
-            } catch (error) {
-              await ctx.context.internalAdapter.deleteUser(user.id).catch(() => {});
-              throw error;
-            }
-            return { userId: user.id };
+              const existingUsers = db
+                .select({ id: schema.users.id })
+                .from(schema.users)
+                .limit(1)
+                .all();
+              const createdAt = now();
+              const displayName = invite.name?.trim() || invite.email;
+              const user = await ctx.context.internalAdapter.createUser(
+                {
+                  id: randomUUID(),
+                  email: invite.email,
+                  name: displayName,
+                  emailVerified: true,
+                  createdAt,
+                  updatedAt: createdAt,
+                },
+                { method: "passkey" },
+              );
+              try {
+                await ensureAccountVault(vaultRoot, user.id);
+                const consumed = await consumeInvite(db, invite.id, user.id, createdAt);
+                if (!consumed) throw invalidInvite();
+                if (existingUsers.length === 0) {
+                  db.delete(schema.invites).where(isNull(schema.invites.usedAt)).run();
+                }
+              } catch (error) {
+                await ctx.context.internalAdapter.deleteUser(user.id).catch(() => {});
+                throw error;
+              }
+              return { userId: user.id };
+            });
           },
         },
       }),

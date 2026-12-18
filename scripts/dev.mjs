@@ -1,6 +1,14 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
@@ -25,9 +33,11 @@ const profilePath = path.join(mainRoot, ".env.dev");
 const dataDir = path.join(mainRoot, "data", "dev");
 
 if (!existsSync(profilePath)) {
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  chmodSync(dataDir, 0o700);
+  const tempProfilePath = `${profilePath}.${process.pid}.tmp`;
   writeFileSync(
-    profilePath,
+    tempProfilePath,
     [
       "# Shared local development profile for all Refrisson worktrees.",
       "# Generated once. Keep this file out of version control.",
@@ -37,16 +47,26 @@ if (!existsSync(profilePath)) {
       `CREDENTIAL_MASTER_KEY=${randomBytes(32).toString("base64")}`,
       "",
     ].join("\n"),
-    { mode: 0o600 },
+    { mode: 0o600, flag: "wx" },
   );
+  try {
+    linkSync(tempProfilePath, profilePath);
+  } catch (error) {
+    if (!existsSync(profilePath)) throw error;
+  } finally {
+    rmSync(tempProfilePath, { force: true });
+  }
 }
+chmodSync(profilePath, 0o600);
 
 const profile = parseEnv(readFileSync(profilePath, "utf8"));
 for (const [key, value] of Object.entries(profile)) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
 if (!process.env.DATA_DIR) process.env.DATA_DIR = dataDir;
-mkdirSync(path.resolve(process.env.DATA_DIR), { recursive: true });
+const resolvedDataDir = path.resolve(process.env.DATA_DIR);
+mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });
+chmodSync(resolvedDataDir, 0o700);
 
 console.log(`Refrisson dev profile: ${profilePath}`);
 console.log(`Refrisson dev data: ${path.resolve(process.env.DATA_DIR)}`);
@@ -76,13 +96,24 @@ const child = spawn(
     "@refrisson/web",
     "dev",
   ],
-  { cwd: root, stdio: "inherit", env: process.env },
+  { cwd: root, stdio: "inherit", env: process.env, detached: process.platform !== "win32" },
 );
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.once(signal, () => {
+function stopChild(signal) {
+  if (!child.pid) return;
+  try {
+    if (process.platform !== "win32") process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch {
     if (!child.killed) child.kill(signal);
-  });
+  }
+}
+
+const signalHandlers = new Map();
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  const handler = () => stopChild(signal);
+  signalHandlers.set(signal, handler);
+  process.once(signal, handler);
 }
 
 child.on("error", (error) => {
@@ -90,5 +121,6 @@ child.on("error", (error) => {
   process.exitCode = 1;
 });
 child.on("exit", (code, signal) => {
+  for (const [name, handler] of signalHandlers) process.removeListener(name, handler);
   process.exitCode = code ?? (signal ? 1 : 0);
 });
