@@ -2,10 +2,17 @@ import {
   apiErrorResponseSchema,
   type MemoryCreateInput,
   type MemoryEntry,
+  type MemoryHistoryResponse,
   type MemoryListResponse,
+  type MemoryStatus,
+  type MemoryUpdateInput,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryHistoryResponseSchema,
   memoryListResponseSchema,
+  memoryProposalResponseSchema,
+  memoryRestoreInputSchema,
+  memoryUpdateInputSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
 
@@ -34,10 +41,19 @@ async function fetchJson(path: string, init: RequestInit = {}): Promise<unknown>
   return response.json();
 }
 
-export async function listMemories(query = "", signal?: AbortSignal): Promise<MemoryListResponse> {
+function memoryPath(id: string): string {
+  return `/api/memories/${encodeURIComponent(id)}`;
+}
+
+export async function listMemories(
+  query = "",
+  signal?: AbortSignal,
+  status?: MemoryStatus,
+): Promise<MemoryListResponse> {
   const params = new URLSearchParams();
   const trimmed = query.trim();
   if (trimmed) params.set("q", trimmed);
+  if (status) params.set("status", status);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   const json = await fetchJson(`/api/memories${suffix}`, { signal });
   return memoryListResponseSchema.parse(json);
@@ -51,4 +67,45 @@ export async function createMemory(input: MemoryCreateInput): Promise<MemoryEntr
     body: JSON.stringify(body),
   });
   return memoryEntrySchema.parse(json);
+}
+
+export async function updateMemory(id: string, input: MemoryUpdateInput): Promise<MemoryEntry> {
+  const body = memoryUpdateInputSchema.parse(input);
+  const json = await fetchJson(memoryPath(id), {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return memoryEntrySchema.parse(json);
+}
+
+export async function deleteMemory(id: string): Promise<MemoryEntry> {
+  const json = await fetchJson(memoryPath(id), { method: "DELETE" });
+  return memoryEntrySchema.parse(json);
+}
+
+export async function restoreMemory(id: string, eventId?: string): Promise<MemoryEntry> {
+  const body = memoryRestoreInputSchema.parse(eventId ? { eventId } : {});
+  const json = await fetchJson(`${memoryPath(id)}/restore`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return memoryEntrySchema.parse(json);
+}
+
+export async function proposeMemory(conversationId: string, messageId: string): Promise<string> {
+  const json = await fetchJson(
+    `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/memory-proposal`,
+    { method: "POST" },
+  );
+  return memoryProposalResponseSchema.parse(json).text;
+}
+
+export async function getMemoryHistory(
+  id: string,
+  signal?: AbortSignal,
+): Promise<MemoryHistoryResponse> {
+  const json = await fetchJson(`${memoryPath(id)}/history`, { signal });
+  return memoryHistoryResponseSchema.parse(json);
 }

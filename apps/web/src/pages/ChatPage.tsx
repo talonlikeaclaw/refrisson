@@ -34,7 +34,7 @@ import {
   stopConversation,
   updateConversation,
 } from "../lib/conversationApi";
-import { createMemory } from "../lib/memoryApi";
+import { createMemory, proposeMemory } from "../lib/memoryApi";
 import { useOnlineStatus } from "../lib/online";
 
 const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
@@ -830,6 +830,17 @@ export function ChatPage() {
     composerRef.current?.focus();
   }
 
+  async function handleProposeMemory(message: UiMessage): Promise<string> {
+    try {
+      return await proposeMemory(message.conversationId, message.id);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not create a memory proposal."));
+    }
+  }
+
   async function handleRemember(message: UiMessage, text: string): Promise<MemoryEntry> {
     try {
       return await createMemory({
@@ -987,6 +998,7 @@ export function ChatPage() {
                     isLastAssistant={message.id === lastAssistantId}
                     actionsDisabled={status === "streaming"}
                     onRegenerate={() => void handleRegenerate(message)}
+                    onPropose={canRemember ? handleProposeMemory : undefined}
                     onRemember={canRemember ? handleRemember : undefined}
                   />
                 </div>

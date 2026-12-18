@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, web citation streaming and persistence, source cards after reload, and clear failure states. M2 T2.11 adds native `web_search` and `web_fetch` tools with untrusted result and page boundaries and bounded `safeFetch` excerpts. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. Notes and the remaining assistant tools are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, web citation streaming and persistence, source cards after reload, and clear failure states. M2 T2.11 adds native `web_search` and `web_fetch` tools with untrusted result and page boundaries and bounded `safeFetch` excerpts. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. M2 T2.1 adds memory search, status filters, edit, soft delete, canonical history, restore, memory audit events, and active-only recall. Chat sessions use a Refrisson assistant system prompt that replaces Pi's coding-agent preamble, limits tool use to the supplied allowlist, and forbids raw tool-call syntax. Conversation sends, retries, and edits seed prior account-scoped messages into Pi session context, bounded to recent history. `Remember this` requests a concise server-generated proposal over bounded history with no tools or vault memory; the user confirms before any write. Local development shares an ignored mode-`0600` `.env.dev` profile and `data/dev` across worktrees. Notes and the remaining assistant tools are not implemented yet. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
 
 ## Assets
 
@@ -67,6 +67,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 - Allow only the V1 tools: `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`.
 - Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
+- Use the Refrisson assistant prompt instead of Pi's coding-agent prompt. It forbids raw tool-call syntax and unavailable tools, and tool allowlisting is still enforced in code.
 - Untrusted text cannot change tool permissions or system rules.
 - Do not combine private data, untrusted web content, and a write or send action without explicit user approval.
 - Sensitive memory writes need confirmation or go to the review queue.
@@ -112,7 +113,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - The Pi resource loader disables global discovery and loads only account vault context files and skills.
 - Pi tools use `noTools: "all"` with the V1 allowlist. Error events and tool result text redact credentials and Bearer values.
 - Conversation routes require a session and a trusted origin for mutating calls. Every conversation and message query filters by account ID. Cross-account resource IDs return `403`.
+- Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn.
 - Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
+- Memory proposal generation requires a session and trusted `Origin`, owns the conversation and assistant message, rejects incognito conversations, uses no tools or vault memory, normalizes and caps output at 500 characters, and returns sanitized `502` errors without writing memory. Saving still requires confirmation through `POST /api/memories`.
 - Active turns use an in-memory per-account conversation map. Stop and client disconnect abort the Pi session.
 - The edit route checks conversation and message ownership before any mutation. It deletes later messages in the same transaction.
 - `Zod` schemas validate conversation inputs, list queries, message sends, message edits, and idempotency keys.
@@ -121,7 +124,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and Cache Storage, then returns to `/sign-in`.
 - Incognito control stays hidden until T2.5 implements the incognito rules.
 - Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
+- Memory edit, delete, restore, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
+- Memory history writes use canonical `memory/YYYY-MM-DD.md` files in the account vault with atomic writes, escaped table cells, and event ID duplicate rejection. History events store the prior snapshot; audit metadata stores no memory text.
+- Deleting memory sets `status` to `superseded` and keeps the row and source provenance. The Pi resource loader filters `MEMORY.md` to active entries, so deleted memories stop recall until restore.
 - Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
 - Incognito conversation sessions omit `MEMORY.md` from vault context.
 - `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address, rejects a blocked or mixed answer, and pins the validated address for the request. Each redirect repeats URL and DNS checks. Redirect count, content types, header and streamed body size, and total timeout are limited. Requests send a fixed user agent and no cookies or authorization headers.
@@ -138,7 +144,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Setup invite creation and normal invite creation require a trusted `Origin`. Invite list responses omit tokens and token hashes. Invite lists filter by the creating account.
 - Settings never renders a saved provider key. It clears the key input after save and keeps keys out of local storage and session storage.
 - Passkey add for an existing session does not create a new session. The UI blocks removing the last passkey. Settings lists passkeys and sessions and revokes by session token.
-- `.env` files ignored by git and Docker.
+- `.env` files ignored by git and Docker. Local `pnpm dev` stores generated secrets in the ignored main-repository `.env.dev` with mode `0600`, reuses `data/dev`, and never prints secret values.
 - CI secret scan step.
 - No shell or exec tools.
 
@@ -186,6 +192,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 - Conversation create, read, search, archive, pin, pagination, and delete.
 - Message sends stream SSE deltas, persist user and assistant messages, store the model, and auto-title the conversation.
+- Provider requests receive seeded prior user and assistant history in order; retry and edit exclude replaced or later turns while keeping earlier context. History remains scoped to the same account and conversation.
+- Memory proposal generation uses the owned assistant turn and history, rejects cross-account/user/missing-session/untrusted-origin requests, strips quotes and caps text, and redacts provider secrets in `502` errors.
 - Message list pagination returns pages in ascending sequence order.
 - Idempotent sends replay saved output with no extra provider request. In-progress duplicates and conflicting requests return `409`.
 - A busy conversation rejects a concurrent send or edit.
@@ -202,13 +210,15 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Current memory tests
 
 - Memory file serialization escapes pipes and backslashes and round-trips.
+- Memory history serialization escapes snapshots and round-trips; invalid rows and duplicate event IDs fail with `MemoryFileError`.
 - Unsupported content, duplicate IDs, and invalid rows fail with `MemoryFileError`.
 - Explicit save writes `MEMORY.md`, updates `memory_index`, and stores source IDs.
 - Duplicate saves return the existing entry with no extra row.
-- List and search return only the current account entries.
-- Cross-account source IDs return `403`; missing sessions return `401`; untrusted origins return `403`.
+- List and search return only the current account entries. Status filters return active or deleted entries.
+- Edit updates `MEMORY.md`, `memory_index`, history, and audit. Delete stores history and audit and stops recall. Restore reactivates deleted entries and earlier versions.
+- Cross-account source IDs and memory IDs return `403`; missing sessions return `401`; untrusted origins return `403`; invalid bodies return `400`; editing a deleted entry returns `409`.
 - Index rebuild removes stale rows and nulls vanished source IDs.
-- Later sessions receive saved memory text; incognito sessions omit it.
+- Later sessions receive active memory text; deleted and incognito entries are omitted.
 
 ## Current search and fetch tests
 

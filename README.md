@@ -2,7 +2,7 @@
 
 A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
 
-**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, Pi session adapter, conversation API, auth screens, live chat UI, explicit memory save, Markdown storage, index, recall, and source link flow, search provider client, and SSRF-safe fetcher exist. The Web search toggle drives native `web_search` and `web_fetch` tools with bounded page excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure handling. First-run admin setup, Settings credentials, passkeys, sessions, and invites are wired. Notes and the full memory manager are next.
+**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, Pi session adapter, conversation API, auth screens, live chat UI, explicit memory save, Markdown storage, index, recall, source link flow, a memory manager with search, filters, edit, delete, canonical history, and restore, search provider client, and SSRF-safe fetcher exist. The Web search toggle drives native `web_search` and `web_fetch` tools with bounded page excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure handling. Chat turns include recent persisted conversation history for context, including across retries, edits, and restarts. `Remember this` asks the server model for one concise memory proposal over that context, with user confirmation before saving. First-run admin setup, Settings credentials, passkeys, sessions, and invites are wired. Notes, incognito mode, and memory review tools are next.
 **Name:** Refrisson. The instance name stays configurable per deployment.
 
 ## What V1 includes
@@ -69,7 +69,7 @@ Use Node 24 and pnpm 10.29.3.
 
 ```bash
 pnpm install
-export CREDENTIAL_MASTER_KEY=$(openssl rand -base64 32)
+pnpm dev:profile # create or show the shared local dev profile and data dir
 pnpm dev        # shared watcher, API on http://localhost:3000, Vite on http://localhost:5173
 pnpm check      # lint, typecheck, unit/integration tests, build
 pnpm db:generate # generate a Drizzle SQL migration from the API schema
@@ -78,9 +78,9 @@ pnpm e2e        # build shared, web, and API, then run WebKit smoke tests
 pnpm verify     # install frozen lockfile, run check, then run e2e
 ```
 
-Save the `CREDENTIAL_MASTER_KEY` value if you want stored development credentials to remain readable across restarts. Each new value makes existing credentials unreadable.
+`pnpm dev` creates or reuses `.env.dev` and `data/dev` in the main repository checkout. Every worktree shares them, so the account, passkey, vault, encrypted provider credential, and master key persist across branches. Export your own `DATA_DIR`, `BETTER_AUTH_SECRET`, or `CREDENTIAL_MASTER_KEY` to override the profile. Do not commit `.env.dev`.
 
-Open `/setup` on a fresh instance to create the first account. The setup form creates a passkey and recovery codes. After setup, create invites from Settings. The invite CLI remains available as an operator fallback. Run it in the same checkout or worktree as `pnpm dev`. Each worktree has its own `apps/api/data` database. The command prints the SQLite path it used.
+Open `/setup` on a fresh instance to create the first account. The setup form creates a passkey and recovery codes. After setup, create invites from Settings. The invite CLI remains available as an operator fallback; set the same `DATA_DIR`, `BETTER_AUTH_SECRET`, and `APP_ORIGIN` values as the running app. The command prints the SQLite path it used.
 
 ```bash
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
@@ -97,7 +97,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 curl http://127.0.0.1:3000/api/health
 ```
 
-The auth screens and chat UI use the auth and conversation APIs. Open `/setup` on a fresh data directory to create the first account, or open an invite URL at `/onboarding?invite=...`. Create a passkey and save the recovery codes. Chat needs a stored provider credential before a reply can stream; add it in Settings. Settings also manages passkeys, active sessions, and invite links. Use `Remember this` on a chat reply to save a proposed memory. The Memory screen lists saved entries and links to their source message. Use `Web search` in the composer to let the assistant search, fetch result pages with `safeFetch`, and answer with citations and source cards. Brave search requires a stored credential in Settings; SearXNG needs none. Live tool steps stay collapsed by default and source cards remain after reload. Notes, memory edit and delete, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+The auth screens and chat UI use the auth and conversation APIs. Open `/setup` on a fresh data directory to create the first account, or open an invite URL at `/onboarding?invite=...`. Create a passkey and save the recovery codes. Chat needs a stored provider credential before a reply can stream; add it in Settings. Settings also manages passkeys, active sessions, and invite links. Use `Remember this` on a chat reply to review and save a concise memory proposal. The Memory screen supports search, Active/Deleted/All filters, inline edit, delete, history, restore, and source links. Use `Web search` in the composer to let the assistant search, fetch result pages with `safeFetch`, and answer with citations and source cards. Brave search requires a stored credential in Settings; SearXNG needs none. Live tool steps stay collapsed by default and source cards remain after reload. Notes, incognito mode, memory review tools, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
 
 ## Git workflow
 

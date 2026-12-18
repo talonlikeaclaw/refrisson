@@ -1,24 +1,32 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   type MemoryEntry,
+  type MemoryHistoryAction,
+  type MemoryHistoryEntry,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryHistoryEntrySchema,
+  memoryHistoryResponseSchema,
   memoryListQuerySchema,
   memoryListResponseSchema,
+  memoryRestoreInputSchema,
   memoryStatusSchema,
   memoryTextSchema,
+  memoryUpdateInputSchema,
 } from "@refrisson/shared";
 import { and, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
+import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
-import { conversations, memoryIndex, messages } from "./db/schema.js";
+import { auditEvents, conversations, memoryIndex, messages } from "./db/schema.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
 
 export const MEMORY_FILE_PATH = "MEMORY.md";
 export const MEMORY_FORMAT = "refrisson-memory-v1";
+export const MEMORY_HISTORY_FORMAT = "refrisson-memory-history-v1";
 export const MEMORY_REVIEW_DAYS = 180;
 
 const MEMORY_COLUMNS = [
@@ -36,8 +44,12 @@ const MEMORY_COLUMNS = [
   "epistemic",
 ] as const;
 
+const MEMORY_HISTORY_COLUMNS = ["event_id", "action", "at", ...MEMORY_COLUMNS] as const;
+const MEMORY_HISTORY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}\.md$/;
 const TABLE_SEPARATOR = `| ${MEMORY_COLUMNS.map(() => "---").join(" | ")} |`;
+const HISTORY_TABLE_SEPARATOR = `| ${MEMORY_HISTORY_COLUMNS.map(() => "---").join(" | ")} |`;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const memoryIdSchema = z.string().trim().min(1).max(128);
 
 export class MemoryFileError extends Error {
   constructor(message: string) {
@@ -98,8 +110,8 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
-function memoryRow(entry: MemoryEntry): string {
-  const values = [
+function memoryValues(entry: MemoryEntry): string[] {
+  return [
     entry.id,
     entry.scope,
     entry.text,
@@ -113,27 +125,13 @@ function memoryRow(entry: MemoryEntry): string {
     entry.privacy,
     entry.epistemic ?? "",
   ];
-  return `| ${values.map(escapeCell).join(" | ")} |`;
 }
 
-export function serializeMemoryFile(entries: readonly MemoryEntry[]): string {
-  const lines = [
-    "---",
-    `format: ${MEMORY_FORMAT}`,
-    "---",
-    "",
-    "# Memory",
-    "",
-    `| ${MEMORY_COLUMNS.join(" | ")} |`,
-    TABLE_SEPARATOR,
-    ...entries.map(memoryRow),
-    "",
-  ];
-  return lines.join("\n");
+function memoryRow(entry: MemoryEntry): string {
+  return `| ${memoryValues(entry).map(escapeCell).join(" | ")} |`;
 }
 
-function parseMemoryRow(line: string): MemoryEntry {
-  const cells = splitRow(line);
+function parseMemoryCells(cells: readonly string[]): MemoryEntry {
   if (cells.length !== MEMORY_COLUMNS.length) {
     throw new MemoryFileError("Memory table row has the wrong number of columns");
   }
@@ -180,6 +178,26 @@ function parseMemoryRow(line: string): MemoryEntry {
     throw new MemoryFileError("Memory table row is invalid");
   }
   return parsed.data;
+}
+
+function parseMemoryRow(line: string): MemoryEntry {
+  return parseMemoryCells(splitRow(line));
+}
+
+export function serializeMemoryFile(entries: readonly MemoryEntry[]): string {
+  const lines = [
+    "---",
+    `format: ${MEMORY_FORMAT}`,
+    "---",
+    "",
+    "# Memory",
+    "",
+    `| ${MEMORY_COLUMNS.join(" | ")} |`,
+    TABLE_SEPARATOR,
+    ...entries.map(memoryRow),
+    "",
+  ];
+  return lines.join("\n");
 }
 
 export function parseMemoryFile(content: string): MemoryEntry[] {
@@ -239,10 +257,164 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
   return entries;
 }
 
+function historyRow(event: MemoryHistoryEntry): string {
+  const values = [event.eventId, event.action, event.at, ...memoryValues(event.snapshot)];
+  return `| ${values.map(escapeCell).join(" | ")} |`;
+}
+
+export function serializeMemoryHistoryFile(
+  date: string,
+  events: readonly MemoryHistoryEntry[],
+): string {
+  const lines = [
+    "---",
+    `format: ${MEMORY_HISTORY_FORMAT}`,
+    `date: ${date}`,
+    "---",
+    "",
+    `# Memory history - ${date}`,
+    "",
+    `| ${MEMORY_HISTORY_COLUMNS.join(" | ")} |`,
+    HISTORY_TABLE_SEPARATOR,
+    ...events.map(historyRow),
+    "",
+  ];
+  return lines.join("\n");
+}
+
+export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
+  if (content.trim().length === 0) return [];
+
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  let index = 0;
+
+  if (lines[0]?.trim() === "---") {
+    const closeIndex = lines.findIndex((line, lineIndex) => lineIndex > 0 && line.trim() === "---");
+    if (closeIndex < 1) throw new MemoryFileError("Memory history frontmatter is not closed");
+    const formatLine = lines
+      .slice(1, closeIndex)
+      .map((line) => line.trim())
+      .find((line) => line.startsWith("format:"));
+    if (formatLine && formatLine.slice("format:".length).trim() !== MEMORY_HISTORY_FORMAT) {
+      throw new MemoryFileError("Memory history file format is not supported");
+    }
+    index = closeIndex + 1;
+  }
+
+  const headerIndex = lines.findIndex((line, lineIndex) => {
+    if (lineIndex < index) return false;
+    const trimmed = line.trim();
+    return trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.includes("event_id");
+  });
+  if (headerIndex < 0) {
+    throw new MemoryFileError("Memory history file has content but no history table");
+  }
+
+  const header = splitRow(lines[headerIndex] ?? "");
+  if (header.join(",") !== MEMORY_HISTORY_COLUMNS.join(",")) {
+    throw new MemoryFileError("Memory history table header is not supported");
+  }
+
+  const separator = lines[headerIndex + 1];
+  if (!separator || !/^\|\s*-{3}/.test(separator.trim())) {
+    throw new MemoryFileError("Memory history table separator is missing");
+  }
+
+  const events: MemoryHistoryEntry[] = [];
+  const seen = new Set<string>();
+  for (let rowIndex = headerIndex + 2; rowIndex < lines.length; rowIndex += 1) {
+    const line = lines[rowIndex] ?? "";
+    if (line.trim().length === 0) break;
+    if (!line.trim().startsWith("|")) {
+      throw new MemoryFileError("Unexpected content after the memory history table");
+    }
+    const cells = splitRow(line);
+    if (cells.length !== MEMORY_HISTORY_COLUMNS.length) {
+      throw new MemoryFileError("Memory history row has the wrong number of columns");
+    }
+    const [eventId, action, at, ...snapshotCells] = cells;
+    const parsed = memoryHistoryEntrySchema.safeParse({
+      eventId,
+      action,
+      at,
+      snapshot: parseMemoryCells(snapshotCells),
+    });
+    if (!parsed.success) {
+      throw new MemoryFileError("Memory history row is invalid");
+    }
+    if (seen.has(parsed.data.eventId)) {
+      throw new MemoryFileError("Memory history file contains a duplicate event ID");
+    }
+    seen.add(parsed.data.eventId);
+    events.push(parsed.data);
+  }
+
+  return events;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
 export async function readMemories(vaultRoot: string, userId: string): Promise<MemoryEntry[]> {
   const vault = await ensureAccountVault(vaultRoot, userId);
   const content = await readFile(path.join(vault, MEMORY_FILE_PATH), "utf8");
   return parseMemoryFile(content);
+}
+
+export async function readMemoryHistory(
+  vaultRoot: string,
+  userId: string,
+): Promise<MemoryHistoryEntry[]> {
+  const vault = await ensureAccountVault(vaultRoot, userId);
+  const directory = path.join(vault, "memory");
+  const files = (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && MEMORY_HISTORY_DATE_PATTERN.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const events: MemoryHistoryEntry[] = [];
+  for (const file of files) {
+    const content = await readFile(path.join(directory, file), "utf8");
+    events.push(...parseMemoryHistoryFile(content));
+  }
+  return events;
+}
+
+function historyRelativePath(at: string): string {
+  const date = at.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new MemoryFileError("Memory history date is invalid");
+  }
+  return path.join("memory", `${date}.md`);
+}
+
+export async function appendMemoryHistory(
+  vaultRoot: string,
+  userId: string,
+  input: { action: MemoryHistoryAction; at: string; snapshot: MemoryEntry },
+): Promise<MemoryHistoryEntry> {
+  const event = memoryHistoryEntrySchema.parse({
+    eventId: randomUUID(),
+    action: input.action,
+    at: input.at,
+    snapshot: input.snapshot,
+  });
+  const relativePath = historyRelativePath(event.at);
+  const vault = await ensureAccountVault(vaultRoot, userId);
+  let existing: MemoryHistoryEntry[] = [];
+  try {
+    existing = parseMemoryHistoryFile(await readFile(path.join(vault, relativePath), "utf8"));
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+  existing.push(event);
+  await writeVaultFile(
+    vaultRoot,
+    userId,
+    relativePath,
+    serializeMemoryHistoryFile(event.at.slice(0, 10), existing),
+  );
+  return event;
 }
 
 export function resolveIndexSource(
@@ -360,6 +532,53 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     return null;
   }
 
+  async function readOptionalJson(c: Context): Promise<{ value: unknown } | { error: Response }> {
+    let text: string;
+    try {
+      text = await c.req.text();
+    } catch {
+      return { error: c.json({ error: "Invalid JSON body" }, 400) };
+    }
+    if (text.trim().length === 0) return { value: {} };
+    try {
+      return { value: JSON.parse(text) };
+    } catch {
+      return { error: c.json({ error: "Invalid JSON body" }, 400) };
+    }
+  }
+
+  function memoryIdFrom(c: Context): string | null {
+    const parsed = memoryIdSchema.safeParse(c.req.param("id"));
+    return parsed.success ? parsed.data : null;
+  }
+
+  function ownershipError(c: Context, userId: string, memoryId: string): Response | null {
+    const indexed = options.db
+      .select({ userId: memoryIndex.userId })
+      .from(memoryIndex)
+      .where(eq(memoryIndex.id, memoryId))
+      .get();
+    if (indexed && indexed.userId !== userId) {
+      return c.json({ error: "Forbidden" }, 403);
+    }
+    return null;
+  }
+
+  function writeAuditEvent(userId: string, action: string, memoryId: string): void {
+    options.db
+      .insert(auditEvents)
+      .values({
+        id: randomUUID(),
+        userId,
+        action,
+        targetType: "memory",
+        targetId: memoryId,
+        metadataJson: "{}",
+        createdAt: now(),
+      })
+      .run();
+  }
+
   function resolveSource(
     c: Context,
     userId: string,
@@ -419,13 +638,38 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     try {
       const entries = await readMemories(options.vaultRoot, userId);
       const query = parsedQuery.data.q?.toLowerCase();
-      const filtered = query
-        ? entries.filter((entry) => entry.text.toLowerCase().includes(query))
-        : entries;
+      const status = parsedQuery.data.status;
+      const filtered = entries.filter(
+        (entry) =>
+          (!status || entry.status === status) &&
+          (!query || entry.text.toLowerCase().includes(query)),
+      );
       const sorted = [...filtered].sort((left, right) =>
         right.createdAt.localeCompare(left.createdAt),
       );
       return c.json(memoryListResponseSchema.parse({ memories: sorted }), 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.get("/api/memories/:id/history", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    try {
+      const entries = await readMemories(options.vaultRoot, userId);
+      const history = (await readMemoryHistory(options.vaultRoot, userId)).filter(
+        (event) => event.snapshot.id === memoryId,
+      );
+      if (!entries.some((entry) => entry.id === memoryId) && history.length === 0) {
+        return c.json({ error: "Memory not found" }, 404);
+      }
+      return c.json(memoryHistoryResponseSchema.parse({ history: [...history].reverse() }), 200);
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -494,6 +738,190 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       );
       syncMemoryIndex(options.db, userId, nextEntries);
       return c.json(entry, 201);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.patch("/api/memories/:id", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = memoryUpdateInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    try {
+      const entries = await readMemories(options.vaultRoot, userId);
+      const current = entries.find((entry) => entry.id === memoryId);
+      if (!current) return c.json({ error: "Memory not found" }, 404);
+      if (current.status !== "active") {
+        return c.json(
+          { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
+          409,
+        );
+      }
+      if (current.text === parsed.data.text) {
+        return c.json(current, 200);
+      }
+
+      const at = now().toISOString();
+      const updated = memoryEntrySchema.parse({
+        ...current,
+        text: parsed.data.text,
+        updatedAt: at,
+      });
+      await appendMemoryHistory(options.vaultRoot, userId, {
+        action: "edited",
+        at,
+        snapshot: current,
+      });
+      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+      await writeVaultFile(
+        options.vaultRoot,
+        userId,
+        MEMORY_FILE_PATH,
+        serializeMemoryFile(nextEntries),
+      );
+      syncMemoryIndex(options.db, userId, nextEntries);
+      writeAuditEvent(userId, "memory.edited", memoryId);
+      return c.json(updated, 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.delete("/api/memories/:id", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    try {
+      const entries = await readMemories(options.vaultRoot, userId);
+      const current = entries.find((entry) => entry.id === memoryId);
+      if (!current) return c.json({ error: "Memory not found" }, 404);
+      if (current.status === "superseded") {
+        return c.json(current, 200);
+      }
+
+      const at = now().toISOString();
+      const updated = memoryEntrySchema.parse({
+        ...current,
+        status: "superseded",
+        updatedAt: at,
+      });
+      await appendMemoryHistory(options.vaultRoot, userId, {
+        action: "deleted",
+        at,
+        snapshot: current,
+      });
+      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+      await writeVaultFile(
+        options.vaultRoot,
+        userId,
+        MEMORY_FILE_PATH,
+        serializeMemoryFile(nextEntries),
+      );
+      syncMemoryIndex(options.db, userId, nextEntries);
+      writeAuditEvent(userId, "memory.deleted", memoryId);
+      return c.json(updated, 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.post("/api/memories/:id/restore", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    const body = await readOptionalJson(c);
+    if ("error" in body) return body.error;
+    const parsed = memoryRestoreInputSchema.safeParse(body.value);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    try {
+      const entries = await readMemories(options.vaultRoot, userId);
+      const current = entries.find((entry) => entry.id === memoryId);
+      if (!current) return c.json({ error: "Memory not found" }, 404);
+
+      let target: MemoryEntry | null = null;
+      if (parsed.data.eventId) {
+        const history = await readMemoryHistory(options.vaultRoot, userId);
+        const event = history.find(
+          (candidate) =>
+            candidate.eventId === parsed.data.eventId && candidate.snapshot.id === memoryId,
+        );
+        if (!event) return c.json({ error: "History version not found" }, 404);
+        target = event.snapshot;
+      } else if (current.status === "active") {
+        return c.json(current, 200);
+      }
+
+      const at = now().toISOString();
+      const updated = memoryEntrySchema.parse({
+        ...current,
+        text: target?.text ?? current.text,
+        sourceConversationId: target?.sourceConversationId ?? current.sourceConversationId,
+        sourceMessageId: target?.sourceMessageId ?? current.sourceMessageId,
+        status: "active",
+        confidence: target?.confidence ?? current.confidence,
+        reviewBy: target?.reviewBy ?? current.reviewBy,
+        epistemic: target?.epistemic ?? current.epistemic,
+        updatedAt: at,
+      });
+      await appendMemoryHistory(options.vaultRoot, userId, {
+        action: "restored",
+        at,
+        snapshot: current,
+      });
+      const nextEntries = entries.map((entry) => (entry.id === memoryId ? updated : entry));
+      await writeVaultFile(
+        options.vaultRoot,
+        userId,
+        MEMORY_FILE_PATH,
+        serializeMemoryFile(nextEntries),
+      );
+      syncMemoryIndex(options.db, userId, nextEntries);
+      writeAuditEvent(userId, "memory.restored", memoryId);
+      return c.json(updated, 200);
     } catch (error) {
       return errorResponse(c, error);
     }

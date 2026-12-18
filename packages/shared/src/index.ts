@@ -165,6 +165,7 @@ export type MemoryCreateInput = z.infer<typeof memoryCreateInputSchema>;
 
 export const memoryListQuerySchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
+  status: memoryStatusSchema.optional(),
 });
 export type MemoryListQuery = z.infer<typeof memoryListQuerySchema>;
 
@@ -172,6 +173,37 @@ export const memoryListResponseSchema = z.object({
   memories: z.array(memoryEntrySchema),
 });
 export type MemoryListResponse = z.infer<typeof memoryListResponseSchema>;
+
+export const memoryUpdateInputSchema = z.object({
+  text: memoryTextSchema,
+});
+export type MemoryUpdateInput = z.infer<typeof memoryUpdateInputSchema>;
+
+export const memoryRestoreInputSchema = z.object({
+  eventId: memoryRefSchema.optional(),
+});
+export type MemoryRestoreInput = z.infer<typeof memoryRestoreInputSchema>;
+
+export const memoryHistoryActionSchema = z.enum(["edited", "deleted", "restored"]);
+export type MemoryHistoryAction = z.infer<typeof memoryHistoryActionSchema>;
+
+export const memoryHistoryEntrySchema = z.object({
+  eventId: memoryRefSchema,
+  action: memoryHistoryActionSchema,
+  at: z.iso.datetime(),
+  snapshot: memoryEntrySchema,
+});
+export type MemoryHistoryEntry = z.infer<typeof memoryHistoryEntrySchema>;
+
+export const memoryHistoryResponseSchema = z.object({
+  history: z.array(memoryHistoryEntrySchema),
+});
+export type MemoryHistoryResponse = z.infer<typeof memoryHistoryResponseSchema>;
+
+export const memoryProposalResponseSchema = z.object({
+  text: z.string().max(500),
+});
+export type MemoryProposalResponse = z.infer<typeof memoryProposalResponseSchema>;
 
 export const webSearchResultSchema = z.object({
   title: z

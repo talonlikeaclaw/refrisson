@@ -2151,6 +2151,153 @@
   --source-ink: var(--color-link);
 }
 
+.memory-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memory-feedback {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--source-memory-ink);
+  font-size: 0.86rem;
+  font-weight: 560;
+  line-height: 1.45;
+}
+
+.memory-feedback--error {
+  color: var(--source-note-ink);
+}
+
+.memory-feedback svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.memory-card--deleted {
+  border-color: color-mix(in srgb, var(--source-note) 30%, var(--color-border));
+}
+
+.memory-status--deleted {
+  border-color: color-mix(in srgb, var(--source-note) 45%, var(--color-border));
+  background: color-mix(in srgb, var(--source-note) 10%, var(--color-ground-raised));
+  color: var(--source-note-ink);
+}
+
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.memory-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.memory-edit__label {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.memory-edit__input {
+  width: 100%;
+  min-height: 88px;
+  padding: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-ground-raised);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.memory-edit__input:focus-visible {
+  border-color: var(--color-link);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-aqua) 45%, transparent);
+}
+
+.memory-edit__input:disabled {
+  opacity: 0.65;
+}
+
+.memory-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.memory-history__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.memory-history__item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.memory-history__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+}
+
+.memory-history__action {
+  color: var(--source-memory-ink);
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.memory-history__text {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.memory-history__empty {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
 .message-user-block.is-target,
 .message-row--assistant.is-target {
   outline: 2px solid var(--color-aqua);
@@ -2661,7 +2808,8 @@
   gap: 6px;
 }
 
-.history-search {
+.history-search,
+.memory-search {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2674,13 +2822,15 @@
   box-shadow: inset 0 1px 0 var(--glass-rim-soft);
 }
 
-.history-search svg {
+.history-search svg,
+.memory-search svg {
   flex: none;
   width: 18px;
   height: 18px;
 }
 
-.history-search input {
+.history-search input,
+.memory-search input {
   flex: 1;
   min-width: 0;
   min-height: 44px;
@@ -2691,17 +2841,24 @@
   outline: none;
 }
 
-.history-search input::placeholder {
+.history-search input::placeholder,
+.memory-search input::placeholder {
   color: var(--color-muted);
   opacity: 1;
 }
 
-.history-search:focus-within {
+.memory-search button {
+  flex: none;
+}
+
+.history-search:focus-within,
+.memory-search:focus-within {
   border-color: var(--color-link);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-aqua) 42%, transparent);
 }
 
-.history-tabs {
+.history-tabs,
+.memory-tabs {
   display: flex;
   gap: 4px;
   margin: 0;
@@ -2711,7 +2868,8 @@
   background: var(--color-ground);
 }
 
-.history-tab {
+.history-tab,
+.memory-tab {
   flex: 1;
   min-height: 44px;
   border: 1px solid transparent;
@@ -2727,7 +2885,8 @@
     border-color 140ms ease;
 }
 
-.history-tab[aria-pressed="true"] {
+.history-tab[aria-pressed="true"],
+.memory-tab[aria-pressed="true"] {
   border-color: var(--color-border);
   background: var(--color-surface);
   color: var(--color-ink);

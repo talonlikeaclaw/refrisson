@@ -6,6 +6,8 @@ import type {
   ConversationMessage,
   InviteSummary,
   MemoryEntry,
+  MemoryHistoryAction,
+  MemoryHistoryEntry,
   ProviderCredentialMetadata,
 } from "@refrisson/shared";
 
@@ -63,6 +65,8 @@ export interface MockApiState {
   conversations: MockConversation[];
   messages: Record<string, MockMessage[]>;
   memories: MockMemory[];
+  memoryHistory: Record<string, MemoryHistoryEntry[]>;
+  memoryProposal: string;
   replyText: string;
   editReplyText: string;
   retryReplyText: string;
@@ -111,6 +115,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     conversations: [],
     messages: {},
     memories: [],
+    memoryHistory: {},
+    memoryProposal: "The garden fence paint is sage green.",
     replyText: "Here is a plan.\n\n- First step\n- Second step",
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
@@ -211,6 +217,23 @@ function toolEvents(state: MockApiState): Array<Record<string, unknown>> {
 
 function nextMessageId(state: MockApiState, prefix: string): string {
   return `${prefix}-${tick(state)}`;
+}
+
+function pushMemoryHistory(
+  state: MockApiState,
+  memory: MockMemory,
+  action: MemoryHistoryAction,
+): MemoryHistoryEntry {
+  const event: MemoryHistoryEntry = {
+    eventId: `history-${randomUUID()}`,
+    action,
+    at: tick(state),
+    snapshot: { ...memory },
+  };
+  const list = state.memoryHistory[memory.id] ?? [];
+  list.push(event);
+  state.memoryHistory[memory.id] = list;
+  return event;
 }
 
 export async function installMockApi(page: Page, state: MockApiState): Promise<void> {
@@ -458,7 +481,9 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     if (path === "/api/memories") {
       if (method === "GET") {
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+        const status = url.searchParams.get("status");
         const memories = [...state.memories]
+          .filter((memory) => !status || memory.status === status)
           .filter((memory) => !query || memory.text.toLowerCase().includes(query))
           .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
         await json(route, { memories });
@@ -501,6 +526,101 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         };
         state.memories.push(memory);
         await json(route, memory, 201);
+        return;
+      }
+    }
+
+    const memoryRestoreMatch = /^\/api\/memories\/([^/]+)\/restore$/.exec(path);
+    if (memoryRestoreMatch && method === "POST") {
+      const id = decodeURIComponent(memoryRestoreMatch[1] ?? "");
+      const memory = state.memories.find((item) => item.id === id);
+      if (!memory) {
+        await json(route, { error: "Memory not found" }, 404);
+        return;
+      }
+      let body: { eventId?: string } = {};
+      try {
+        body = (request.postDataJSON() ?? {}) as { eventId?: string };
+      } catch {
+        body = {};
+      }
+      let target: MockMemory | null = null;
+      if (body.eventId) {
+        const event = (state.memoryHistory[id] ?? []).find((item) => item.eventId === body.eventId);
+        if (!event) {
+          await json(route, { error: "History version not found" }, 404);
+          return;
+        }
+        target = event.snapshot;
+      } else if (memory.status === "active") {
+        await json(route, memory);
+        return;
+      }
+      pushMemoryHistory(state, memory, "restored");
+      if (target) {
+        memory.text = target.text;
+        memory.sourceConversationId = target.sourceConversationId;
+        memory.sourceMessageId = target.sourceMessageId;
+        memory.confidence = target.confidence;
+        memory.reviewBy = target.reviewBy;
+        memory.epistemic = target.epistemic;
+      }
+      memory.status = "active";
+      memory.updatedAt = tick(state);
+      await json(route, memory);
+      return;
+    }
+
+    const memoryHistoryMatch = /^\/api\/memories\/([^/]+)\/history$/.exec(path);
+    if (memoryHistoryMatch && method === "GET") {
+      const id = decodeURIComponent(memoryHistoryMatch[1] ?? "");
+      const events = state.memoryHistory[id] ?? [];
+      if (!state.memories.some((item) => item.id === id) && events.length === 0) {
+        await json(route, { error: "Memory not found" }, 404);
+        return;
+      }
+      await json(route, { history: [...events].reverse() });
+      return;
+    }
+
+    const memoryMatch = /^\/api\/memories\/([^/]+)$/.exec(path);
+    if (memoryMatch) {
+      const id = decodeURIComponent(memoryMatch[1] ?? "");
+      const memory = state.memories.find((item) => item.id === id);
+      if (!memory) {
+        await json(route, { error: "Memory not found" }, 404);
+        return;
+      }
+      if (method === "PATCH") {
+        const body = (request.postDataJSON() ?? {}) as { text?: string };
+        const text = (body.text ?? "").replace(/\s+/g, " ").trim();
+        if (!text) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        if (memory.status !== "active") {
+          await json(
+            route,
+            { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
+            409,
+          );
+          return;
+        }
+        if (text !== memory.text) {
+          pushMemoryHistory(state, memory, "edited");
+          memory.text = text;
+          memory.updatedAt = tick(state);
+        }
+        await json(route, memory);
+        return;
+      }
+      if (method === "DELETE") {
+        if (memory.status !== "superseded") {
+          pushMemoryHistory(state, memory, "deleted");
+          memory.status = "superseded";
+          memory.updatedAt = tick(state);
+        }
+        await json(route, memory);
         return;
       }
     }
@@ -669,6 +789,33 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         );
         return;
       }
+    }
+
+    const memoryProposalMatch =
+      /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/memory-proposal$/.exec(path);
+    if (memoryProposalMatch && method === "POST") {
+      const id = decodeURIComponent(memoryProposalMatch[1] ?? "");
+      const messageId = decodeURIComponent(memoryProposalMatch[2] ?? "");
+      const conversation = state.conversations.find((item) => item.id === id);
+      const target = (state.messages[id] ?? []).find((message) => message.id === messageId);
+      if (!conversation || !target) {
+        await json(route, { error: "Message not found" }, 404);
+        return;
+      }
+      if (conversation.incognito) {
+        await json(
+          route,
+          { error: "Memory proposals are not available in incognito conversations" },
+          403,
+        );
+        return;
+      }
+      if (target.role !== "assistant") {
+        await json(route, { error: "Only assistant messages can be proposed" }, 400);
+        return;
+      }
+      await json(route, { text: state.memoryProposal });
+      return;
     }
 
     const retryMatch = /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/retry$/.exec(path);

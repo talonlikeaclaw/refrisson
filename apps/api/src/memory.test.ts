@@ -1,16 +1,23 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { memoryEntrySchema } from "@refrisson/shared";
-import { eq } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
-import { conversations, memoryIndex, messages } from "./db/schema.js";
 import {
+  memoryEntrySchema,
+  memoryHistoryEntrySchema,
+  memoryHistoryResponseSchema,
+} from "@refrisson/shared";
+import { and, eq } from "drizzle-orm";
+import { afterEach, describe, expect, it } from "vitest";
+import { auditEvents, conversations, memoryIndex, messages } from "./db/schema.js";
+import {
+  MEMORY_HISTORY_FORMAT,
   MEMORY_REVIEW_DAYS,
   MemoryFileError,
   parseMemoryFile,
+  parseMemoryHistoryFile,
   rebuildMemoryIndex,
   serializeMemoryFile,
+  serializeMemoryHistoryFile,
 } from "./memory.js";
 import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
 import {
@@ -88,6 +95,54 @@ function postMemory(
   });
 }
 
+function patchMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  body: unknown,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}`, {
+    method: "PATCH",
+    body,
+    ...extra,
+  });
+}
+
+function deleteMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}`, {
+    method: "DELETE",
+    ...extra,
+  });
+}
+
+function restoreMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  body: unknown = {},
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}/restore`, {
+    method: "POST",
+    body,
+    ...extra,
+  });
+}
+
+function memoryHistory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}/history`);
+}
+
 afterEach(async () => {
   await closeMockProviders();
   await cleanupHarnesses();
@@ -108,6 +163,26 @@ describe("memory format", () => {
     expect(() => parseMemoryFile(serializeMemoryFile([entry, entry]))).toThrow(MemoryFileError);
     const file = serializeMemoryFile([entry]).replace("| active |", "| unknown |");
     expect(() => parseMemoryFile(file)).toThrow(MemoryFileError);
+  });
+
+  it("round-trips history snapshots and rejects invalid history rows", () => {
+    const entry = entryFixture();
+    const event = memoryHistoryEntrySchema.parse({
+      eventId: "event-1",
+      action: "edited",
+      at: "2026-12-17T12:00:00.000Z",
+      snapshot: entry,
+    });
+    const file = serializeMemoryHistoryFile("2026-12-17", [event]);
+    expect(file).toContain(`format: ${MEMORY_HISTORY_FORMAT}`);
+    expect(parseMemoryHistoryFile(file)).toEqual([event]);
+    expect(parseMemoryHistoryFile("")).toEqual([]);
+    expect(() =>
+      parseMemoryHistoryFile(serializeMemoryHistoryFile("2026-12-17", [event, event])),
+    ).toThrow(MemoryFileError);
+    expect(() => parseMemoryHistoryFile(file.replace("| edited |", "| unknown |"))).toThrow(
+      MemoryFileError,
+    );
   });
 });
 
@@ -361,5 +436,280 @@ describe("memory API", () => {
     await incognitoSend.text();
     expect(mock.requests).toHaveLength(2);
     expect(JSON.stringify(mock.requests[1]?.body)).not.toContain(memoryText);
+  });
+
+  it("edits, deletes, restores, and records canonical history and audit", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-17T12:00:00.000Z");
+    const source = await createSourceMessage(fixture, owner);
+    const createdResponse = await postMemory(fixture, owner, {
+      text: "The fence paint is sage green.",
+      sourceConversationId: source.conversationId,
+      sourceMessageId: source.messageId,
+    });
+    expect(createdResponse.status).toBe(201);
+    const created = memoryEntrySchema.parse(await createdResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-17T13:00:00.000Z");
+    const editResponse = await patchMemory(fixture, owner, created.id, {
+      text: "The fence paint is forest green.",
+    });
+    expect(editResponse.status).toBe(200);
+    const edited = memoryEntrySchema.parse(await editResponse.json());
+    expect(edited.text).toBe("The fence paint is forest green.");
+    expect(edited.updatedAt).toBe("2026-12-17T13:00:00.000Z");
+    expect(edited.createdAt).toBe(created.createdAt);
+    expect(edited.sourceMessageId).toBe(source.messageId);
+
+    const vaultFile = path.join(fixture.harness.vaultRoot, owner.id, "MEMORY.md");
+    expect(parseMemoryFile(await readFile(vaultFile, "utf8"))).toEqual([edited]);
+    const indexed = fixture.harness.db.db
+      .select()
+      .from(memoryIndex)
+      .where(eq(memoryIndex.id, created.id))
+      .get();
+    expect(indexed).toMatchObject({ text: edited.text, status: "active" });
+
+    const firstHistoryResponse = await memoryHistory(fixture, owner, created.id);
+    expect(firstHistoryResponse.status).toBe(200);
+    const firstHistory = memoryHistoryResponseSchema.parse(await firstHistoryResponse.json());
+    expect(firstHistory.history).toHaveLength(1);
+    expect(firstHistory.history[0]).toMatchObject({ action: "edited", at: edited.updatedAt });
+    expect(firstHistory.history[0]?.snapshot).toEqual(created);
+    const editedEventId = firstHistory.history[0]?.eventId ?? "";
+
+    fixture.harness.clock.now = new Date("2026-12-17T14:00:00.000Z");
+    const deleteResponse = await deleteMemory(fixture, owner, created.id);
+    expect(deleteResponse.status).toBe(200);
+    const deleted = memoryEntrySchema.parse(await deleteResponse.json());
+    expect(deleted).toMatchObject({ status: "superseded", text: edited.text });
+    expect(parseMemoryFile(await readFile(vaultFile, "utf8"))).toEqual([deleted]);
+
+    const activeResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/memories?status=active",
+    );
+    expect(await activeResponse.json()).toEqual({ memories: [] });
+    const deletedListResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/memories?status=superseded&q=forest",
+    );
+    expect(await deletedListResponse.json()).toEqual({ memories: [deleted] });
+
+    const deleteEditResponse = await patchMemory(fixture, owner, created.id, { text: "Nope" });
+    expect(deleteEditResponse.status).toBe(409);
+    expect(await deleteEditResponse.json()).toMatchObject({ code: "MEMORY_NOT_ACTIVE" });
+
+    const secondHistoryResponse = await memoryHistory(fixture, owner, created.id);
+    const secondHistory = memoryHistoryResponseSchema.parse(await secondHistoryResponse.json());
+    expect(secondHistory.history.map((event) => event.action)).toEqual(["deleted", "edited"]);
+    expect(secondHistory.history[0]?.snapshot).toEqual(edited);
+
+    fixture.harness.clock.now = new Date("2026-12-17T15:00:00.000Z");
+    const restoreResponse = await restoreMemory(fixture, owner, created.id);
+    expect(restoreResponse.status).toBe(200);
+    const restored = memoryEntrySchema.parse(await restoreResponse.json());
+    expect(restored).toMatchObject({ status: "active", text: edited.text });
+
+    fixture.harness.clock.now = new Date("2026-12-17T16:00:00.000Z");
+    const blueResponse = await patchMemory(fixture, owner, created.id, {
+      text: "The fence paint is blue.",
+    });
+    expect(blueResponse.status).toBe(200);
+    const restoreVersionResponse = await restoreMemory(fixture, owner, created.id, {
+      eventId: editedEventId,
+    });
+    expect(restoreVersionResponse.status).toBe(200);
+    const versionRestored = memoryEntrySchema.parse(await restoreVersionResponse.json());
+    expect(versionRestored).toMatchObject({
+      status: "active",
+      text: created.text,
+      updatedAt: "2026-12-17T16:00:00.000Z",
+    });
+    expect(parseMemoryFile(await readFile(vaultFile, "utf8"))).toEqual([versionRestored]);
+
+    const historyFile = path.join(fixture.harness.vaultRoot, owner.id, "memory", "2026-12-17.md");
+    const historyContent = await readFile(historyFile, "utf8");
+    expect(historyContent).toContain(`format: ${MEMORY_HISTORY_FORMAT}`);
+    const storedEvents = parseMemoryHistoryFile(historyContent);
+    expect(storedEvents.map((event) => event.action)).toEqual([
+      "edited",
+      "deleted",
+      "restored",
+      "edited",
+      "restored",
+    ]);
+
+    const auditRows = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, owner.id), eq(auditEvents.targetId, created.id)))
+      .all();
+    expect(auditRows.map((row) => row.action).sort()).toEqual(
+      [
+        "memory.deleted",
+        "memory.edited",
+        "memory.edited",
+        "memory.restored",
+        "memory.restored",
+      ].sort(),
+    );
+    for (const row of auditRows) {
+      expect(row.targetType).toBe("memory");
+      expect(row.metadataJson).not.toContain("fence");
+    }
+  });
+
+  it("filters memories and enforces ownership, sessions, origins, and validation", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { owner, other } = fixture;
+    fixture.harness.clock.now = new Date("2026-12-17T12:00:00.000Z");
+    const firstResponse = await postMemory(fixture, owner, {
+      text: "The fence paint is sage green.",
+    });
+    expect(firstResponse.status).toBe(201);
+    const first = memoryEntrySchema.parse(await firstResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-17T12:01:00.000Z");
+    const secondResponse = await postMemory(fixture, owner, { text: "Bins go out on Tuesday." });
+    expect(secondResponse.status).toBe(201);
+    const second = memoryEntrySchema.parse(await secondResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-17T12:02:00.000Z");
+    expect((await deleteMemory(fixture, owner, second.id)).status).toBe(200);
+
+    const active = await requestAs(fixture.harness.app, owner, "/api/memories?status=active");
+    expect(await active.json()).toEqual({ memories: [first] });
+    const superseded = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/memories?status=superseded",
+    );
+    const supersededBody = (await superseded.json()) as { memories: Array<{ id: string }> };
+    expect(supersededBody.memories.map((entry) => entry.id)).toEqual([second.id]);
+    const search = await requestAs(fixture.harness.app, owner, "/api/memories?q=SAGE");
+    expect(await search.json()).toEqual({ memories: [first] });
+    expect(
+      (await requestAs(fixture.harness.app, owner, "/api/memories?status=deleted")).status,
+    ).toBe(400);
+
+    expect((await patchMemory(fixture, owner, first.id, { text: "   " })).status).toBe(400);
+    expect(
+      (
+        await patchMemory(
+          fixture,
+          owner,
+          first.id,
+          { text: "Updated" },
+          { origin: "https://evil.test" },
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await deleteMemory(fixture, owner, first.id, { origin: "https://evil.test" })).status,
+    ).toBe(403);
+    expect(
+      (await restoreMemory(fixture, owner, first.id, {}, { origin: "https://evil.test" })).status,
+    ).toBe(403);
+
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/memories/${first.id}`, {
+          method: "PATCH",
+          body: { text: "No session" },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (await apiRequest(fixture.harness.app, `/api/memories/${first.id}/history`)).status,
+    ).toBe(401);
+
+    expect((await patchMemory(fixture, other, first.id, { text: "Steal" })).status).toBe(403);
+    expect((await deleteMemory(fixture, other, first.id)).status).toBe(403);
+    expect((await restoreMemory(fixture, other, first.id)).status).toBe(403);
+    expect((await memoryHistory(fixture, other, first.id)).status).toBe(403);
+
+    const missing = randomUUID();
+    expect((await patchMemory(fixture, owner, missing, { text: "Missing" })).status).toBe(404);
+    expect((await deleteMemory(fixture, owner, missing)).status).toBe(404);
+    expect((await restoreMemory(fixture, owner, missing)).status).toBe(404);
+    expect((await memoryHistory(fixture, owner, missing)).status).toBe(404);
+    expect(
+      (await restoreMemory(fixture, owner, first.id, { eventId: "missing-event" })).status,
+    ).toBe(404);
+
+    const otherList = await requestAs(fixture.harness.app, other, "/api/memories");
+    expect(await otherList.json()).toEqual({ memories: [] });
+  });
+
+  it("keeps deleted memories out of later assistant context until restored", async () => {
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, ["ok"]);
+    });
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+    });
+    const owner = fixture.owner;
+    const credentialResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+
+    const memoryText = "The spare key hides under the blue pot.";
+    const createResponse = await postMemory(fixture, owner, { text: memoryText });
+    expect(createResponse.status).toBe(201);
+    const entry = memoryEntrySchema.parse(await createResponse.json());
+    expect((await deleteMemory(fixture, owner, entry.id)).status).toBe(200);
+
+    const deleteConversationResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/conversations",
+      { method: "POST", body: { title: "Deleted memory" } },
+    );
+    const deletedConversation = (await deleteConversationResponse.json()) as { id: string };
+    const deletedSend = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${deletedConversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": randomUUID() },
+        body: { content: "Where is the spare key?" },
+      },
+    );
+    expect(deletedSend.status).toBe(200);
+    await deletedSend.text();
+    expect(mock.requests).toHaveLength(1);
+    expect(JSON.stringify(mock.requests[0]?.body)).not.toContain(memoryText);
+
+    expect((await restoreMemory(fixture, owner, entry.id)).status).toBe(200);
+    const restoreConversationResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/conversations",
+      { method: "POST", body: { title: "Restored memory" } },
+    );
+    const restoredConversation = (await restoreConversationResponse.json()) as { id: string };
+    const restoredSend = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${restoredConversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": randomUUID() },
+        body: { content: "Where is the spare key?" },
+      },
+    );
+    expect(restoredSend.status).toBe(200);
+    await restoredSend.text();
+    expect(mock.requests).toHaveLength(2);
+    expect(JSON.stringify(mock.requests[1]?.body)).toContain(memoryText);
   });
 });

@@ -18,7 +18,12 @@ import {
   inviteCreateInputSchema,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryHistoryEntrySchema,
+  memoryListQuerySchema,
   memoryListResponseSchema,
+  memoryProposalResponseSchema,
+  memoryRestoreInputSchema,
+  memoryUpdateInputSchema,
   messageEditInputSchema,
   messageRetryInputSchema,
   messageSendInputSchema,
@@ -251,5 +256,25 @@ describe("shared contracts", () => {
       "Fence paint is sage green.",
     );
     expect(() => memoryEntrySchema.parse({ ...entry, status: "unknown" })).toThrow();
+    expect(memoryListQuerySchema.parse({ status: "active" }).status).toBe("active");
+    expect(memoryListQuerySchema.parse({ status: "superseded" }).status).toBe("superseded");
+    expect(() => memoryListQuerySchema.parse({ status: "deleted" })).toThrow();
+    expect(memoryUpdateInputSchema.parse({ text: "  Fence\tpaint  " }).text).toBe("Fence paint");
+    expect(() => memoryUpdateInputSchema.parse({ text: "  " })).toThrow();
+    expect(memoryRestoreInputSchema.parse({})).toEqual({});
+    expect(memoryRestoreInputSchema.parse({ eventId: "event-1" }).eventId).toBe("event-1");
+    const history = memoryHistoryEntrySchema.parse({
+      eventId: "event-1",
+      action: "edited",
+      at: "2026-12-17T13:00:00.000Z",
+      snapshot: entry,
+    });
+    expect(history.snapshot.text).toBe("Fence paint is sage green.");
+    expect(() => memoryHistoryEntrySchema.parse({ ...history, action: "forgotten" })).toThrow();
+    expect(memoryProposalResponseSchema.parse({ text: "The fence is sage green." }).text).toBe(
+      "The fence is sage green.",
+    );
+    expect(memoryProposalResponseSchema.parse({ text: "" }).text).toBe("");
+    expect(() => memoryProposalResponseSchema.parse({ text: "x".repeat(501) })).toThrow();
   });
 });

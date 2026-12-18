@@ -122,7 +122,12 @@ test.describe("chat UI", () => {
   });
 
   test("saves a reply to memory and links back to its source message", async ({ page }) => {
-    const state = createMockApiState({ replyText: "The fence paint is sage green." });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState({
+      replyText:
+        "Sage green it is — a soft, muted choice that sits well against most foliage. It feels calm and natural next to timber.",
+      memoryProposal: "The garden fence is sage green.",
+    });
     await installMockApi(page, state);
 
     await page.goto("/");
@@ -130,13 +135,14 @@ test.describe("chat UI", () => {
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("What paint for the fence?");
     await page.getByRole("button", { name: "Send message" }).click();
-    await expect(page.getByText("The fence paint is sage green.")).toBeVisible({
+    await expect(page.getByText(/Sage green it is/i)).toBeVisible({
       timeout: 10_000,
     });
 
     await page.getByRole("button", { name: "Remember this" }).click();
     const proposal = page.getByRole("textbox", { name: "Memory proposal" });
-    await expect(proposal).toHaveValue("The fence paint is sage green.");
+    await expect(proposal).toHaveValue("The garden fence is sage green.");
+    await expect(page.getByRole("button", { name: "Save memory" })).toBeInViewport();
     await proposal.fill("The garden fence paint is sage green.");
     await page.getByRole("button", { name: "Save memory" }).click();
     await expect(page.getByText("Saved to memory.")).toBeVisible();
@@ -144,12 +150,105 @@ test.describe("chat UI", () => {
     await page.getByRole("link", { name: "Open memory" }).click();
     await expect(page).toHaveURL(/\/memory$/);
     await expect(page.getByText("The garden fence paint is sage green.")).toBeVisible();
-    await expect(page.getByText("active")).toBeVisible();
+    await expect(page.getByText("active", { exact: true })).toBeVisible();
 
     await page.getByRole("link", { name: "Open source message" }).click();
     await expect(page).toHaveURL(/conversation=conversation-1/);
     await expect(page).toHaveURL(/message=assistant-/);
     await expect(page.locator(".message-row--assistant.is-target")).toBeVisible();
+  });
+
+  test("searches, edits, deletes, and restores memories with history", async ({ page }) => {
+    const state = createMockApiState({
+      memories: [
+        {
+          id: "memory-fence",
+          scope: "private",
+          text: "The fence paint is sage green.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-17T12:00:00.000Z",
+          updatedAt: "2026-12-17T12:00:00.000Z",
+        },
+        {
+          id: "memory-bins",
+          scope: "private",
+          text: "Bins go out on Tuesday.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-17T11:00:00.000Z",
+          updatedAt: "2026-12-17T11:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/memory");
+    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+    await expect(page.getByText("Bins go out on Tuesday.")).toBeVisible();
+
+    const search = page.getByLabel("Search memories");
+    await search.fill("sage");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+    await expect(page.getByText("Bins go out on Tuesday.")).toHaveCount(0);
+
+    await search.fill("");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByText("Bins go out on Tuesday.")).toBeVisible();
+
+    const fenceCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The fence paint is sage green." });
+    await fenceCard.getByRole("button", { name: "Edit", exact: true }).click();
+    await page.getByLabel("Edit memory text").fill("The fence paint is forest green.");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Memory updated.")).toBeVisible();
+    await expect(page.getByText("The fence paint is forest green.")).toBeVisible();
+
+    const editedCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The fence paint is forest green." });
+    await editedCard.getByRole("button", { name: "History", exact: true }).click();
+    const historyPanel = editedCard.locator(".memory-history");
+    await expect(historyPanel.getByText("Before edit")).toBeVisible();
+    await expect(historyPanel.getByText("The fence paint is sage green.")).toBeVisible();
+    await historyPanel.getByRole("button", { name: "Restore this version" }).click();
+    await expect(page.getByText("Memory restored.")).toBeVisible();
+    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+
+    const restoredCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The fence paint is sage green." });
+    await restoredCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await restoredCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
+    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Deleted", exact: true }).click();
+    const deletedCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The fence paint is sage green." });
+    await expect(deletedCard).toBeVisible();
+    await expect(deletedCard.locator(".memory-status")).toHaveText("deleted");
+    await deletedCard.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(page.getByText("Memory restored.")).toBeVisible();
+    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Active", exact: true }).click();
+    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
   });
 
   test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {

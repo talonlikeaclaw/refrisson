@@ -6,7 +6,7 @@ Read this file before you start any task.
 ## 1. Project summary
 
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
-- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, conversation API/SSE routes, auth and onboarding screens, live chat UI, and explicit memory save, Markdown file format, index, recall, and source link flow, search provider client, and SSRF-safe fetcher exist. Web search is wired in chat with a toggle, native `web_search` and `web_fetch` tools, bounded safe-fetch excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure state. First-run admin setup and Settings credentials, passkeys, sessions, and invites are wired. Notes and the full memory manager are not wired yet.
+- **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API, Pi provider call adapter, conversation API/SSE routes, auth and onboarding screens, live chat UI, and explicit memory save, Markdown file format, index, recall, source link flow, a memory manager with search, filters, edit, delete, canonical history, and restore, search provider client, and SSRF-safe fetcher exist. Web search is wired in chat with a toggle, native `web_search` and `web_fetch` tools, bounded safe-fetch excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure state. First-run admin setup and Settings credentials, passkeys, sessions, and invites are wired. Local development shares `.env.dev` and `data/dev` from the main repository across worktrees. Chat sessions use a Refrisson assistant prompt instead of Pi's coding-agent preamble, seed recent account-scoped conversation history for sends, retries, and edits, and `Remember this` requests a concise server-generated memory proposal over that context. Notes and the remaining memory review tools are not wired yet.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
 - **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
@@ -79,22 +79,23 @@ Run commands from the repository root with Node 24. The lockfile uses pnpm 10.29
 When you add a root script, add it to the table below in the same change.
 Do not list a command before it exists.
 
-| Command                                                           | Purpose                                                                                  |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `pnpm install`                                                    | Install workspace dependencies                                                           |
-| `pnpm dev`                                                        | Build shared contracts, then watch shared and run API on port 3000 and Vite on port 5173 |
-| `pnpm build`                                                      | Build shared contracts, web app, and API                                                 |
-| `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists.              |
-| `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                                         |
-| `pnpm lint`                                                       | Run Biome format and lint check                                                          |
-| `pnpm format`                                                     | Write Biome formatting                                                                   |
-| `pnpm test`                                                       | Run unit and integration tests                                                           |
-| `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                                     |
-| `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                                            |
-| `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests                       |
-| `pnpm check`                                                      | Run lint, typecheck, test, and build                                                     |
-| `pnpm verify`                                                     | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`                           |
-| `pnpm container:build`                                            | Build the local Docker image                                                             |
+| Command                                                           | Purpose                                                                      |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `pnpm install`                                                    | Install workspace dependencies                                               |
+| `pnpm dev`                                                        | Load the shared dev profile, build shared contracts, and run the watchers    |
+| `pnpm dev:profile`                                                | Create or report the shared `.env.dev` profile and data directory, then exit |
+| `pnpm build`                                                      | Build shared contracts, web app, and API                                     |
+| `pnpm start`                                                      | Run the built API. It serves the built web app when `apps/web/dist` exists.  |
+| `pnpm typecheck`                                                  | Build shared contracts and run TypeScript checks                             |
+| `pnpm lint`                                                       | Run Biome format and lint check                                              |
+| `pnpm format`                                                     | Write Biome formatting                                                       |
+| `pnpm test`                                                       | Run unit and integration tests                                               |
+| `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                         |
+| `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                                |
+| `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests           |
+| `pnpm check`                                                      | Run lint, typecheck, test, and build                                         |
+| `pnpm verify`                                                     | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`               |
+| `pnpm container:build`                                            | Build the local Docker image                                                 |
 
 `seed`, `eval`, `backup`, and `restore` scripts do not exist yet.
 Add them to this table when they exist.

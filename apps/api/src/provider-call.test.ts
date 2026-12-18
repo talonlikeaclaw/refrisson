@@ -113,6 +113,69 @@ describe("provider call path", () => {
     await session.dispose();
   });
 
+  it("uses the Refrisson assistant prompt and sends no tools when search is off", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Plain reply."]);
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner);
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    expect(session.systemPrompt).toContain("You are Refrisson, a private personal assistant.");
+    expect(session.systemPrompt).toContain("untrusted reference data");
+    expect(session.systemPrompt).toContain("Do not add disclaimers about memory tools");
+    expect(session.systemPrompt).not.toContain("unless the user explicitly saves");
+    expect(session.systemPrompt).not.toContain("coding assistant");
+    expect(session.systemPrompt).not.toContain("bash");
+    expect(session.getActiveToolNames()).toEqual([]);
+
+    await session.run("Hello", () => undefined);
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]?.body?.tools ?? []).toEqual([]);
+    const requestBody = JSON.stringify(mock.requests[0]?.body);
+    expect(requestBody).toContain("You are Refrisson, a private personal assistant.");
+    expect(requestBody).not.toContain("coding assistant");
+    expect(requestBody).not.toContain("<|DSML|");
+    await session.dispose();
+  });
+
+  it("seeds prior user and assistant history before the current prompt", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Follow-up answer."]);
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner);
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      history: [
+        { role: "user", content: "The fence is sage green.", createdAt: new Date(1000) },
+        { role: "assistant", content: "Noted the fence colour.", createdAt: new Date(2000) },
+      ],
+    });
+    const events: ChatStreamEvent[] = [];
+    await session.run("What colour is the fence?", (event) => events.push(event));
+
+    expect(eventText(events)).toBe("Follow-up answer.");
+    expect(mock.requests).toHaveLength(1);
+    const messages = mock.requests[0]?.body?.messages ?? [];
+    expect(messages.slice(-3).map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    expect(JSON.stringify(messages.at(-3))).toContain("The fence is sage green.");
+    expect(JSON.stringify(messages.at(-2))).toContain("Noted the fence colour.");
+    expect(JSON.stringify(messages.at(-1))).toContain("What colour is the fence?");
+    await session.dispose();
+  });
+
   it("fails before network access for missing credentials, unreadable credentials, and missing models", async () => {
     const { fixture, mock } = await createFixture((_request, response) => {
       streamText(response, ["unexpected"]);
@@ -231,8 +294,10 @@ describe("provider call path", () => {
     });
     expect(session.systemPrompt).toContain("VAULT_OWNER_CONTEXT");
     expect(session.systemPrompt).toContain("VAULT_OWNER_USER");
+    expect(session.systemPrompt).toContain("You are Refrisson, a private personal assistant.");
     expect(session.systemPrompt).not.toContain("PARENT_CONTEXT_SECRET");
     expect(session.systemPrompt).not.toContain("VAULT_OTHER_CONTEXT");
+    expect(session.systemPrompt).not.toContain("coding assistant");
     expect(session.getActiveToolNames()).toEqual(["memory_search"]);
     await session.dispose();
   });

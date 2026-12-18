@@ -15,6 +15,7 @@ import {
   deleteConversationResponseSchema,
   idempotencyKeySchema,
   type MessageStatus,
+  memoryProposalResponseSchema,
   messageEditInputSchema,
   messageRetryInputSchema,
   messageSendInputSchema,
@@ -29,8 +30,11 @@ import type { CredentialConfig, SearchConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import {
+  type AssistantHistoryMessage,
   type AssistantSession,
   createAssistantSession,
+  MEMORY_PROPOSAL_PROMPT,
+  MEMORY_PROPOSAL_SYSTEM_PROMPT,
   ProviderCallError,
 } from "./provider-call.js";
 import { SearchError } from "./search.js";
@@ -46,6 +50,10 @@ interface ActiveTurn {
   stop: () => Promise<void>;
   done: Promise<void>;
 }
+
+const HISTORY_MAX_MESSAGES = 40;
+const HISTORY_MAX_CHARS = 60_000;
+const MEMORY_PROPOSAL_MAX_CHARS = 500;
 
 const conversationIdSchema = z.uuid();
 const messageIdSchema = z.uuid();
@@ -106,6 +114,50 @@ function citationFromSourceRow(row: MessageSourceRow): Citation | null {
   return parsed.success ? parsed.data : null;
 }
 
+function loadConversationHistory(
+  db: AppDatabase,
+  userId: string,
+  conversationId: string,
+  beforeSequence?: number,
+): AssistantHistoryMessage[] {
+  const filters = [eq(messages.conversationId, conversationId), eq(messages.userId, userId)];
+  if (beforeSequence !== undefined) {
+    filters.push(lt(messages.sequence, beforeSequence));
+  }
+  const rows = db
+    .select({
+      role: messages.role,
+      content: messages.content,
+      status: messages.status,
+      createdAt: messages.createdAt,
+    })
+    .from(messages)
+    .where(and(...filters))
+    .orderBy(asc(messages.sequence))
+    .all();
+
+  const selected: AssistantHistoryMessage[] = [];
+  let selectedChars = 0;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (!row || selected.length >= HISTORY_MAX_MESSAGES) break;
+    if (row.role !== "user" && row.role !== "assistant") continue;
+    if (row.status === "streaming" || row.content.trim().length === 0) continue;
+    if (selected.length > 0 && selectedChars + row.content.length > HISTORY_MAX_CHARS) break;
+    selected.push({
+      role: row.role,
+      content: row.content,
+      createdAt: row.createdAt,
+    });
+    selectedChars += row.content.length;
+  }
+  selected.reverse();
+  while (selected[0]?.role === "assistant") {
+    selected.shift();
+  }
+  return selected;
+}
+
 function loadCitationsForMessages(
   db: AppDatabase,
   userId: string,
@@ -157,6 +209,17 @@ function decodeConversationCursor(value: string): { updatedAt: Date; id: string 
   } catch {
     return null;
   }
+}
+
+function normalizeMemoryProposal(value: string): string {
+  return value
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .trim()
+    .slice(0, MEMORY_PROPOSAL_MAX_CHARS)
+    .trim();
 }
 
 function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
@@ -788,6 +851,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return turnSetupErrorResponse(c, error);
     }
 
+    const history = loadConversationHistory(options.db, userId, conversationId);
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -795,6 +859,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        history,
         includeVaultMemory: !owned.row.incognito,
         tools: webTools?.tools,
       });
@@ -907,6 +972,87 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     });
   });
 
+  app.post("/api/conversations/:id/messages/:messageId/memory-proposal", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const parsedId = conversationIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
+    const conversationId = parsedId.data;
+    const owned = findOwnedConversation(c, userId, conversationId);
+    if ("error" in owned) return owned.error;
+    if (owned.row.incognito) {
+      return c.json(
+        { error: "Memory proposals are not available in incognito conversations" },
+        403,
+      );
+    }
+    const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
+    if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
+    const target = options.db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, parsedMessageId.data),
+          eq(messages.conversationId, conversationId),
+          eq(messages.userId, userId),
+        ),
+      )
+      .get();
+    if (!target) return c.json({ error: "Message not found" }, 404);
+    if (target.role !== "assistant") {
+      return c.json({ error: "Only assistant messages can be proposed" }, 400);
+    }
+    const key = activeKey(userId, conversationId);
+    if (activeTurns.has(key)) return activeConflict(c);
+
+    const history = loadConversationHistory(
+      options.db,
+      userId,
+      conversationId,
+      target.sequence + 1,
+    );
+    let session: AssistantSession;
+    try {
+      session = await createAssistantSession({
+        db: options.db,
+        credentialConfig: options.credentialConfig,
+        vaultRoot: options.vaultRoot,
+        userId,
+        history,
+        systemPrompt: MEMORY_PROPOSAL_SYSTEM_PROMPT,
+        includeVaultMemory: false,
+      });
+    } catch (error) {
+      return sessionErrorResponse(c, error);
+    }
+
+    let output = "";
+    let failure: string | null = null;
+    try {
+      await session.run(MEMORY_PROPOSAL_PROMPT, (event) => {
+        if (event.type === "message.delta") {
+          output += event.delta;
+        } else if (event.type === "error" && failure === null) {
+          failure = event.message;
+        }
+      });
+    } catch {
+      failure = "Memory proposal failed";
+    } finally {
+      await disposeSession(session);
+    }
+    if (failure !== null) {
+      return c.json({ error: failure }, 502);
+    }
+    return c.json(
+      memoryProposalResponseSchema.parse({ text: normalizeMemoryProposal(output) }),
+      200,
+    );
+  });
+
   app.post("/api/conversations/:id/messages/:messageId/retry", async (c) => {
     const originError = rejectUntrustedOrigin(c);
     if (originError) return originError;
@@ -979,6 +1125,12 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return c.json({ error: "No user message precedes this reply" }, 400);
     }
 
+    const history = loadConversationHistory(
+      options.db,
+      userId,
+      conversationId,
+      previousUser.sequence,
+    );
     let webTools: WebToolRun | undefined;
     try {
       webTools = createTurnWebTools(userId, search);
@@ -993,6 +1145,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        history,
         includeVaultMemory: !owned.row.incognito,
         tools: webTools?.tools,
       });
@@ -1125,6 +1278,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return c.json({ error: "Only user messages can be edited" }, 400);
     }
 
+    const history = loadConversationHistory(options.db, userId, conversationId, target.sequence);
     let webTools: WebToolRun | undefined;
     try {
       webTools = createTurnWebTools(userId, search);
@@ -1139,6 +1293,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         credentialConfig: options.credentialConfig,
         vaultRoot: options.vaultRoot,
         userId,
+        history,
         includeVaultMemory: !owned.row.incognito,
         tools: webTools?.tools,
       });

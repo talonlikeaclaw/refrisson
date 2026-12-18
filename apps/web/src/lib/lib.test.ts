@@ -127,11 +127,40 @@ describe("chat helpers", () => {
     expect(idempotencyKeySchema.parse(key)).toBe(key);
   });
 
-  it("prepares memory proposal text and formats review dates", () => {
+  it("prepares a concise memory proposal and formats review dates", () => {
     expect(memoryProposalText("  The fence\n\npaint is  sage green.  ")).toBe(
       "The fence paint is sage green.",
     );
-    expect(memoryProposalText("x".repeat(2100))).toHaveLength(2000);
+    expect(
+      memoryProposalText(
+        "Noted — the garden fence paint is sage green. Want me to save that to a memory/file, or is there something else you'd like done with it?",
+      ),
+    ).toBe("The garden fence paint is sage green.");
+    expect(
+      memoryProposalText(
+        "Noted — garden fence paint: sage green. I don't have a memory tool in this session, so I can't store it permanently; if you'd like it kept, tell me and I'll flag it for saving when a memory tool is available.",
+      ),
+    ).toBe("Garden fence paint: sage green.");
+    expect(
+      memoryProposalText(
+        "The fence paint is sage green, but I don't have a memory tool in this session.",
+      ),
+    ).toBe("The fence paint is sage green.");
+    expect(
+      memoryProposalText("I don't have a memory tool in this session, so I can't store it."),
+    ).toBe("");
+    expect(memoryProposalText("You can store it permanently in the freezer.")).toBe(
+      "You can store it permanently in the freezer.",
+    );
+    expect(
+      memoryProposalText(
+        "```ts\nconst x = 1;\n```\nThe spare key is under the blue pot. Let me know if you need anything else.",
+      ),
+    ).toBe("The spare key is under the blue pot.");
+    expect(memoryProposalText("The fence is green. Bins go out on Tuesday. Extra sentence.")).toBe(
+      "The fence is green. Bins go out on Tuesday.",
+    );
+    expect(memoryProposalText("x".repeat(2100))).toHaveLength(500);
     expect(formatMemoryDate("2026-12-17T12:00:00.000Z")).toMatch(/2026/);
     expect(formatMemoryDate("not-a-date")).toBe("not-a-date");
   });

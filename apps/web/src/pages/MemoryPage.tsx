@@ -1,10 +1,38 @@
-import type { MemoryEntry } from "@refrisson/shared";
-import { useEffect, useState } from "react";
+import type {
+  MemoryEntry,
+  MemoryHistoryAction,
+  MemoryHistoryEntry,
+  MemoryStatus,
+} from "@refrisson/shared";
+import { type FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertIcon, ExternalLinkIcon, MemoryIcon } from "../components/Icons";
-import { formatMemoryDate } from "../lib/chat";
+import {
+  AlertIcon,
+  CheckIcon,
+  ExternalLinkIcon,
+  HistoryIcon,
+  MemoryIcon,
+  RefreshIcon,
+  SearchIcon,
+} from "../components/Icons";
+import { InlineConfirm } from "../components/InlineConfirm";
+import { formatDateTime, formatMemoryDate } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
-import { listMemories } from "../lib/memoryApi";
+import {
+  deleteMemory,
+  getMemoryHistory,
+  listMemories,
+  restoreMemory,
+  updateMemory,
+} from "../lib/memoryApi";
+
+type StatusFilter = MemoryStatus | "all";
+
+const statusTabs: Array<{ value: StatusFilter; label: string }> = [
+  { value: "active", label: "Active" },
+  { value: "superseded", label: "Deleted" },
+  { value: "all", label: "All" },
+];
 
 function sourceHref(entry: MemoryEntry): string {
   const params = new URLSearchParams({ conversation: entry.sourceConversationId ?? "" });
@@ -12,40 +40,277 @@ function sourceHref(entry: MemoryEntry): string {
   return `/?${params.toString()}`;
 }
 
+function statusLabel(entry: MemoryEntry): string {
+  return entry.status === "active" ? "active" : "deleted";
+}
+
+function historyActionLabel(action: MemoryHistoryAction): string {
+  if (action === "edited") return "Before edit";
+  if (action === "deleted") return "Before delete";
+  return "Before restore";
+}
+
+function redirectIfUnauthorized(cause: unknown): boolean {
+  if (cause instanceof ApiError && cause.status === 401) {
+    window.location.assign("/sign-in");
+    return true;
+  }
+  return false;
+}
+
+function listTitle(statusFilter: StatusFilter, query: string): string {
+  if (query.trim()) return "Search results";
+  if (statusFilter === "superseded") return "Deleted memories";
+  if (statusFilter === "all") return "All memories";
+  return "Active memories";
+}
+
 export function MemoryPage() {
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [workingId, setWorkingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
+  const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [histories, setHistories] = useState<Record<string, MemoryHistoryEntry[]>>({});
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    listMemories("", controller.signal)
+    const status = statusFilter === "all" ? undefined : statusFilter;
+    listMemories(appliedQuery, controller.signal, status)
       .then((response) => {
         if (controller.signal.aborted) return;
         setMemories(response.memories);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
-          return;
-        }
+        if (redirectIfUnauthorized(cause)) return;
         setError(cause instanceof Error ? cause.message : "Could not load memory.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey]);
+  }, [reloadKey, appliedQuery, statusFilter]);
+
+  function clearHistoryCache(id: string) {
+    setHistories((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
+  function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppliedQuery(query);
+    setConfirmDeleteId(null);
+    setEditingId(null);
+    setHistoryOpenId(null);
+    setHistoryError(null);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  function clearSearch() {
+    setQuery("");
+    setAppliedQuery("");
+    setConfirmDeleteId(null);
+    setEditingId(null);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  function selectStatusFilter(next: StatusFilter) {
+    setStatusFilter(next);
+    setConfirmDeleteId(null);
+    setEditingId(null);
+    setHistoryOpenId(null);
+    setHistoryError(null);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  function startEdit(entry: MemoryEntry) {
+    setEditingId(entry.id);
+    setEditText(entry.text);
+    setConfirmDeleteId(null);
+    setHistoryOpenId(null);
+    setHistoryError(null);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  async function handleSaveEdit(event: FormEvent<HTMLFormElement>, entry: MemoryEntry) {
+    event.preventDefault();
+    const text = editText.trim();
+    if (!text) {
+      setActionError("Enter memory text.");
+      return;
+    }
+    setSavingId(entry.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const updated = await updateMemory(entry.id, { text });
+      setMemories((current) => current.map((item) => (item.id === entry.id ? updated : item)));
+      clearHistoryCache(entry.id);
+      setEditingId(null);
+      setActionMessage("Memory updated.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not update this memory.");
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleDelete(entry: MemoryEntry) {
+    setWorkingId(entry.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const updated = await deleteMemory(entry.id);
+      setConfirmDeleteId(null);
+      setEditingId(null);
+      setHistoryOpenId((current) => (current === entry.id ? null : current));
+      clearHistoryCache(entry.id);
+      setMemories((current) => {
+        if (statusFilter === "active") {
+          return current.filter((item) => item.id !== entry.id);
+        }
+        return current.map((item) => (item.id === entry.id ? updated : item));
+      });
+      setActionMessage("Memory moved to Deleted.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not delete this memory.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
+  async function handleRestore(entry: MemoryEntry, eventId?: string) {
+    setWorkingId(entry.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const updated = await restoreMemory(entry.id, eventId);
+      setConfirmDeleteId(null);
+      setEditingId(null);
+      setHistoryOpenId((current) => (current === entry.id ? null : current));
+      setHistoryError(null);
+      clearHistoryCache(entry.id);
+      setMemories((current) => {
+        if (statusFilter === "superseded") {
+          return current.filter((item) => item.id !== entry.id);
+        }
+        return current.map((item) => (item.id === entry.id ? updated : item));
+      });
+      setActionMessage("Memory restored.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not restore this memory.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
+  async function toggleHistory(entry: MemoryEntry) {
+    if (historyOpenId === entry.id) {
+      setHistoryOpenId(null);
+      setHistoryError(null);
+      return;
+    }
+    setHistoryOpenId(entry.id);
+    setHistoryError(null);
+    if (histories[entry.id]) return;
+    setHistoryLoadingId(entry.id);
+    try {
+      const response = await getMemoryHistory(entry.id);
+      setHistories((current) => ({ ...current, [entry.id]: response.history }));
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setHistoryError(cause instanceof Error ? cause.message : "Could not load history.");
+    } finally {
+      setHistoryLoadingId((current) => (current === entry.id ? null : current));
+    }
+  }
+
+  const emptyTitle = appliedQuery.trim()
+    ? "No matching memories"
+    : statusFilter === "superseded"
+      ? "No deleted memories"
+      : "No saved memories";
+  const emptyBody = appliedQuery.trim()
+    ? "Try a different search or clear the search."
+    : statusFilter === "superseded"
+      ? "Deleted memories stay here for restore."
+      : "Open a chat reply and select Remember this to save a fact here.";
 
   return (
     <div className="page-scroll">
       <div className="page-column">
         <p className="page-intro">These are notes the assistant can use in chat.</p>
+
+        <section className="memory-toolbar" aria-label="Memory filters">
+          <form className="memory-search" onSubmit={handleSearch}>
+            <SearchIcon />
+            <label className="sr-only" htmlFor="memory-search-input">
+              Search memories
+            </label>
+            <input
+              id="memory-search-input"
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search memories"
+            />
+            <button type="submit" className="button button--quiet button--compact">
+              Search
+            </button>
+          </form>
+          <fieldset className="memory-tabs">
+            <legend className="sr-only">Memory status</legend>
+            {statusTabs.map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                className="memory-tab"
+                aria-pressed={statusFilter === tab.value}
+                onClick={() => selectStatusFilter(tab.value)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </fieldset>
+          {actionMessage ? (
+            <p className="memory-feedback" role="status">
+              <CheckIcon />
+              <span>{actionMessage}</span>
+            </p>
+          ) : null}
+          {actionError ? (
+            <p className="memory-feedback memory-feedback--error" role="alert">
+              <AlertIcon />
+              <span>{actionError}</span>
+            </p>
+          ) : null}
+        </section>
 
         {loading ? (
           <section className="panel" role="status" aria-label="Loading memory">
@@ -76,46 +341,225 @@ export function MemoryPage() {
             <span className="empty-feature__icon" aria-hidden="true">
               <MemoryIcon />
             </span>
-            <h2 id="memory-empty-title">No saved memories</h2>
-            <p>Open a chat reply and select Remember this to save a fact here.</p>
+            <h2 id="memory-empty-title">{emptyTitle}</h2>
+            <p>{emptyBody}</p>
             <div className="empty-feature__action">
-              <Link className="button button--primary" to="/">
-                Open chat
-              </Link>
+              {appliedQuery.trim() ? (
+                <button type="button" className="button button--primary" onClick={clearSearch}>
+                  Clear search
+                </button>
+              ) : statusFilter === "superseded" ? (
+                <button
+                  type="button"
+                  className="button button--primary"
+                  onClick={() => selectStatusFilter("active")}
+                >
+                  View active memories
+                </button>
+              ) : (
+                <Link className="button button--primary" to="/">
+                  Open chat
+                </Link>
+              )}
             </div>
           </section>
         ) : (
           <section aria-labelledby="memory-list-title">
             <h2 id="memory-list-title" className="memory-list-title">
-              Saved memories
+              {listTitle(statusFilter, appliedQuery)}
             </h2>
             <ul className="memory-list">
-              {memories.map((entry) => (
-                <li key={entry.id} className="memory-card">
-                  <p className="memory-card__text">{entry.text}</p>
-                  <div className="memory-card__meta">
-                    <span className="memory-status">{entry.status}</span>
-                    <span>
-                      Saved{" "}
-                      <time dateTime={entry.createdAt}>{formatMemoryDate(entry.createdAt)}</time>
-                    </span>
-                    {entry.reviewBy ? (
-                      <span>
-                        Review by{" "}
-                        <time dateTime={entry.reviewBy}>{formatMemoryDate(entry.reviewBy)}</time>
-                      </span>
-                    ) : null}
-                  </div>
-                  {entry.sourceConversationId ? (
-                    <Link className="source-link memory-source-link" to={sourceHref(entry)}>
-                      <span>
-                        {entry.sourceMessageId ? "Open source message" : "Open source conversation"}
-                      </span>
-                      <ExternalLinkIcon />
-                    </Link>
-                  ) : null}
-                </li>
-              ))}
+              {memories.map((entry) => {
+                const editing = editingId === entry.id;
+                const historyOpen = historyOpenId === entry.id;
+                const history = histories[entry.id];
+                return (
+                  <li
+                    key={entry.id}
+                    className={`memory-card${entry.status === "superseded" ? " memory-card--deleted" : ""}`}
+                  >
+                    {editing ? (
+                      <form
+                        className="memory-edit"
+                        onSubmit={(event) => void handleSaveEdit(event, entry)}
+                      >
+                        <label className="memory-edit__label" htmlFor={`memory-edit-${entry.id}`}>
+                          Edit memory text
+                        </label>
+                        <textarea
+                          id={`memory-edit-${entry.id}`}
+                          className="memory-edit__input"
+                          value={editText}
+                          onChange={(event) => setEditText(event.target.value)}
+                          maxLength={2000}
+                          required
+                          disabled={savingId === entry.id}
+                        />
+                        <div className="memory-actions">
+                          <button
+                            type="submit"
+                            className="button button--primary button--compact"
+                            disabled={savingId === entry.id || editText.trim().length === 0}
+                          >
+                            {savingId === entry.id ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--quiet button--compact"
+                            onClick={() => {
+                              setEditingId(null);
+                              setActionError(null);
+                            }}
+                            disabled={savingId === entry.id}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <p className="memory-card__text">{entry.text}</p>
+                        <div className="memory-card__meta">
+                          <span
+                            className={`memory-status${entry.status === "superseded" ? " memory-status--deleted" : ""}`}
+                          >
+                            {statusLabel(entry)}
+                          </span>
+                          <span>
+                            Saved{" "}
+                            <time dateTime={entry.createdAt}>
+                              {formatMemoryDate(entry.createdAt)}
+                            </time>
+                          </span>
+                          {entry.updatedAt !== entry.createdAt ? (
+                            <span>
+                              Updated{" "}
+                              <time dateTime={entry.updatedAt}>
+                                {formatMemoryDate(entry.updatedAt)}
+                              </time>
+                            </span>
+                          ) : null}
+                          {entry.reviewBy ? (
+                            <span>
+                              Review by{" "}
+                              <time dateTime={entry.reviewBy}>
+                                {formatMemoryDate(entry.reviewBy)}
+                              </time>
+                            </span>
+                          ) : null}
+                        </div>
+                        {entry.sourceConversationId ? (
+                          <Link className="source-link memory-source-link" to={sourceHref(entry)}>
+                            <span>
+                              {entry.sourceMessageId
+                                ? "Open source message"
+                                : "Open source conversation"}
+                            </span>
+                            <ExternalLinkIcon />
+                          </Link>
+                        ) : null}
+                        <div className="memory-actions">
+                          {entry.status === "active" ? (
+                            <>
+                              <button
+                                type="button"
+                                className="button button--quiet button--compact"
+                                onClick={() => startEdit(entry)}
+                              >
+                                Edit
+                              </button>
+                              {confirmDeleteId === entry.id ? (
+                                <InlineConfirm
+                                  message="Delete this memory?"
+                                  confirmLabel="Delete"
+                                  busy={workingId === entry.id}
+                                  onConfirm={() => void handleDelete(entry)}
+                                  onCancel={() => setConfirmDeleteId(null)}
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="button button--danger button--compact"
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setActionMessage(null);
+                                    setEditingId(null);
+                                    setConfirmDeleteId(entry.id);
+                                  }}
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button--primary button--compact"
+                              onClick={() => void handleRestore(entry)}
+                              disabled={workingId === entry.id}
+                            >
+                              <RefreshIcon />
+                              <span>{workingId === entry.id ? "Restoring…" : "Restore"}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button button--quiet button--compact"
+                            aria-expanded={historyOpen}
+                            aria-controls={`memory-history-${entry.id}`}
+                            onClick={() => void toggleHistory(entry)}
+                          >
+                            <HistoryIcon />
+                            <span>History</span>
+                          </button>
+                        </div>
+                        {historyOpen ? (
+                          <div className="memory-history" id={`memory-history-${entry.id}`}>
+                            {historyLoadingId === entry.id ? (
+                              <span
+                                className="skeleton skeleton--short"
+                                role="status"
+                                aria-label="Loading memory history"
+                              />
+                            ) : historyError ? (
+                              <p className="memory-proposal__error" role="alert">
+                                <AlertIcon />
+                                <span>{historyError}</span>
+                              </p>
+                            ) : !history || history.length === 0 ? (
+                              <p className="memory-history__empty">
+                                No earlier versions for this memory.
+                              </p>
+                            ) : (
+                              <ul className="memory-history__list">
+                                {history.map((event) => (
+                                  <li key={event.eventId} className="memory-history__item">
+                                    <div className="memory-history__meta">
+                                      <span className="memory-history__action">
+                                        {historyActionLabel(event.action)}
+                                      </span>
+                                      <time dateTime={event.at}>{formatDateTime(event.at)}</time>
+                                    </div>
+                                    <p className="memory-history__text">{event.snapshot.text}</p>
+                                    <button
+                                      type="button"
+                                      className="button button--quiet button--compact"
+                                      onClick={() => void handleRestore(entry, event.eventId)}
+                                      disabled={workingId === entry.id}
+                                    >
+                                      Restore this version
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}

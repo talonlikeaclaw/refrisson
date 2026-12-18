@@ -9,7 +9,8 @@
   },
   "scripts": {
     "build:shared": "pnpm --filter @refrisson/shared build",
-    "dev": "pnpm build:shared && pnpm --parallel --filter @refrisson/shared --filter @refrisson/api --filter @refrisson/web dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:profile": "node scripts/dev.mjs --prepare",
     "build": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build",
     "start": "pnpm --filter @refrisson/api start",
     "typecheck": "pnpm build:shared && pnpm -r typecheck",

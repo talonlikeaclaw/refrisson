@@ -61,8 +61,69 @@ export function sortConversations(conversations: Conversation[]): Conversation[]
   });
 }
 
+const MEMORY_PROPOSAL_MAX_CHARS = 500;
+const MEMORY_PROPOSAL_MAX_SENTENCES = 2;
+const conversationalLead =
+  /^(?:noted|sure|of course|okay|ok|got it|understood|thanks|happy to help|here(?:'s| is)|i(?:'ve| have)? (?:noted|saved|remembered))(?:\s*[,;:!—–-]+\s*|\s+)/i;
+const conversationalTail =
+  /^(?:let me know|feel free|i hope|hope (?:this|that)|would you like|want me to|do you want|is there anything|if you(?:'d| would) like|anything else)\b/i;
+const assistantMemoryLimit =
+  /\b(?:and|but|so)?\s*i\s+(?:don't|do not|can't|cannot|can not|am unable to|have no|haven't|have not)\b[^.!?]*\b(?:memory|remember|store|save|persist|retain|flag)\b/i;
+const assistantMemoryMeta =
+  /\b(?:when a memory tool is available|flag (?:it|this|that) for saving)\b/i;
+
+function stripConversationalLead(text: string): string {
+  return text.replace(conversationalLead, "").trim();
+}
+
+function withoutAssistantMemoryLimit(text: string): string {
+  const match = assistantMemoryLimit.exec(text);
+  if (!match || match.index === undefined) return text;
+  if (match.index === 0) return "";
+  const ending = /[.!?]\s*$/.exec(text)?.[0].trim() ?? ".";
+  const prefix = text
+    .slice(0, match.index)
+    .replace(/[\s,;:—–-]+(?:and|but|so)?[\s,;:—–-]*$/i, "")
+    .trim()
+    .replace(/[.!?]+$/, "");
+  return prefix ? `${prefix}${ending}` : "";
+}
+
 export function memoryProposalText(content: string): string {
-  return content.replace(/\s+/g, " ").trim().slice(0, 2000);
+  const normalized = content
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return "";
+
+  const sentences = normalized.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [normalized];
+  const selected: string[] = [];
+  let length = 0;
+  for (const sentence of sentences) {
+    if (selected.length >= MEMORY_PROPOSAL_MAX_SENTENCES) break;
+    const cleaned = withoutAssistantMemoryLimit(stripConversationalLead(sentence.trim()));
+    if (
+      !cleaned ||
+      /\?\s*$/.test(cleaned) ||
+      conversationalTail.test(cleaned) ||
+      assistantMemoryMeta.test(cleaned)
+    ) {
+      continue;
+    }
+    const capitalized = cleaned[0]?.toUpperCase() + cleaned.slice(1);
+    if (length + capitalized.length > MEMORY_PROPOSAL_MAX_CHARS) {
+      if (selected.length === 0)
+        selected.push(capitalized.slice(0, MEMORY_PROPOSAL_MAX_CHARS).trim());
+      break;
+    }
+    selected.push(capitalized);
+    length += capitalized.length + 1;
+  }
+
+  return selected.join(" ").slice(0, MEMORY_PROPOSAL_MAX_CHARS).trim();
 }
 
 export function formatMemoryDate(value: string): string {

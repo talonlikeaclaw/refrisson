@@ -68,6 +68,7 @@ interface AssistantTurnProps {
   isLastAssistant: boolean;
   actionsDisabled: boolean;
   onRegenerate: () => void;
+  onPropose?: (message: UiMessage) => Promise<string>;
   onRemember?: (message: UiMessage, text: string) => Promise<MemoryEntry>;
 }
 
@@ -78,6 +79,7 @@ export function AssistantTurn({
   isLastAssistant,
   actionsDisabled,
   onRegenerate,
+  onPropose,
   onRemember,
 }: AssistantTurnProps) {
   const citations = message.citations;
@@ -88,11 +90,21 @@ export function AssistantTurn({
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [proposalOpen, setProposalOpen] = useState(false);
   const [proposalText, setProposalText] = useState("");
+  const [proposalLoading, setProposalLoading] = useState(false);
   const [savingMemory, setSavingMemory] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [savedMemory, setSavedMemory] = useState<MemoryEntry | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
   const shelfRef = useRef<HTMLElement>(null);
+  const proposalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!proposalOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      proposalRef.current?.scrollIntoView({ block: "end" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [proposalOpen]);
 
   useEffect(() => {
     if (activeCitationId && citations.some((citation) => citation.id === activeCitationId)) {
@@ -168,14 +180,29 @@ export function AssistantTurn({
     }
   }
 
-  function openProposal() {
-    setProposalText(memoryProposalText(message.content));
-    setMemoryError(null);
+  async function openProposal() {
     setProposalOpen(true);
+    setProposalText("");
+    setMemoryError(null);
+    if (!onPropose) {
+      setProposalText(memoryProposalText(message.content));
+      return;
+    }
+    setProposalLoading(true);
+    try {
+      setProposalText(await onPropose(message));
+    } catch (cause) {
+      setMemoryError(
+        cause instanceof Error ? cause.message : "Could not create a memory proposal.",
+      );
+    } finally {
+      setProposalLoading(false);
+    }
   }
 
   function closeProposal() {
     setProposalOpen(false);
+    setProposalLoading(false);
     setMemoryError(null);
   }
 
@@ -385,7 +412,7 @@ export function AssistantTurn({
             <button
               type="button"
               className="message-action"
-              onClick={openProposal}
+              onClick={() => void openProposal()}
               disabled={actionsDisabled}
             >
               <MemoryIcon />
@@ -396,7 +423,7 @@ export function AssistantTurn({
       ) : null}
 
       {proposalOpen ? (
-        <div className="memory-proposal">
+        <div className="memory-proposal" ref={proposalRef} aria-busy={proposalLoading}>
           <label className="memory-proposal__label" htmlFor={`memory-proposal-${message.id}`}>
             Memory proposal
           </label>
@@ -404,10 +431,11 @@ export function AssistantTurn({
             id={`memory-proposal-${message.id}`}
             className="memory-proposal__input"
             value={proposalText}
+            placeholder={proposalLoading ? "Drafting a concise memory…" : undefined}
             rows={3}
             maxLength={2000}
             onChange={(event) => setProposalText(event.target.value)}
-            disabled={savingMemory}
+            disabled={savingMemory || proposalLoading}
           />
           {memoryError ? (
             <p className="memory-proposal__error" role="alert">
@@ -428,7 +456,7 @@ export function AssistantTurn({
               type="button"
               className="button button--primary button--compact"
               onClick={() => void handleSaveMemory()}
-              disabled={savingMemory || proposalText.trim().length === 0}
+              disabled={savingMemory || proposalLoading || proposalText.trim().length === 0}
             >
               {savingMemory ? "Saving…" : "Save memory"}
             </button>
