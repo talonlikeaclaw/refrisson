@@ -75,6 +75,7 @@ export interface MockApiState {
   editReplyText: string;
   retryReplyText: string;
   citations: MockCitation[];
+  memoryCitations: MockCitation[];
   toolEvents: MockToolEvent[];
   searchFailure: { status: number; error: string; code: string } | null;
   searchRequests: Array<{ path: string; search: boolean }>;
@@ -135,6 +136,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
     citations: [],
+    memoryCitations: [],
     toolEvents: [],
     searchFailure: null,
     searchRequests: [],
@@ -211,8 +213,8 @@ function deltaEvents(content: string): Array<Record<string, unknown>> {
   ];
 }
 
-function citationEvents(state: MockApiState): Array<Record<string, unknown>> {
-  return state.citations.map((citation) => ({ type: "citation", citation }));
+function citationEvents(citations: MockCitation[]): Array<Record<string, unknown>> {
+  return citations.map((citation) => ({ type: "citation", citation }));
 }
 
 function toolEvents(state: MockApiState): Array<Record<string, unknown>> {
@@ -851,6 +853,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           return;
         }
         const timestamp = tick(state);
+        const activeCitations = search ? state.citations : state.memoryCitations;
         const existing = state.messages[id] ?? [];
         const sequence = existing.reduce((max, message) => Math.max(max, message.sequence), 0) + 1;
         const userId = nextMessageId(state, "user");
@@ -864,6 +867,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           model: null,
           sequence,
           citations: [],
+          feedback: null,
           createdAt: tick(state),
           updatedAt: tick(state),
         };
@@ -875,7 +879,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           status: "streaming",
           model: "opencode-go/deepseek-v4.1-flash",
           sequence: sequence + 1,
-          citations: search ? state.citations : [],
+          citations: activeCitations,
+          feedback: null,
           createdAt: tick(state),
           updatedAt: tick(state),
         };
@@ -901,8 +906,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await sse(
           route,
           [
-            ...(search ? toolEvents(state) : []),
-            ...(search ? citationEvents(state) : []),
+            ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+            ...citationEvents(activeCitations),
             ...deltaEvents(reply),
           ],
           {
@@ -969,9 +974,11 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const reply = state.retryReplyText;
+      const activeCitations = search ? state.citations : state.memoryCitations;
       target.content = reply;
       target.status = "complete";
-      target.citations = search ? state.citations : [];
+      target.citations = activeCitations;
+      target.feedback = null;
       target.updatedAt = tick(state);
       conversation.updatedAt = tick(state);
       const preceding = [...(state.messages[id] ?? [])]
@@ -980,8 +987,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       await sse(
         route,
         [
-          ...(search ? toolEvents(state) : []),
-          ...(search ? citationEvents(state) : []),
+          ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+          ...citationEvents(activeCitations),
           ...deltaEvents(reply),
         ],
         {
@@ -1017,6 +1024,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const timestamp = tick(state);
+      const activeCitations = search ? state.citations : state.memoryCitations;
       target.content = content;
       target.citations = [];
       target.status = "complete";
@@ -1031,7 +1039,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
         sequence: target.sequence + 1,
-        citations: search ? state.citations : [],
+        citations: activeCitations,
+        feedback: null,
         createdAt: timestamp,
         updatedAt: timestamp,
       };
@@ -1041,8 +1050,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       await sse(
         route,
         [
-          ...(search ? toolEvents(state) : []),
-          ...(search ? citationEvents(state) : []),
+          ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+          ...citationEvents(activeCitations),
           ...deltaEvents(state.editReplyText),
         ],
         {
@@ -1051,6 +1060,39 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           "x-model": "opencode-go/deepseek-v4.1-flash",
         },
       );
+      return;
+    }
+
+    const feedbackMatch = /^\/api\/conversations\/([^/]+)\/messages\/([^/]+)\/feedback$/.exec(path);
+    if (feedbackMatch && method === "PUT") {
+      const id = decodeURIComponent(feedbackMatch[1] ?? "");
+      const messageId = decodeURIComponent(feedbackMatch[2] ?? "");
+      const conversation = state.conversations.find((item) => item.id === id);
+      const target = (state.messages[id] ?? []).find((message) => message.id === messageId);
+      if (!conversation || !target) {
+        await json(route, { error: "Message not found" }, 404);
+        return;
+      }
+      if (conversation.incognito) {
+        await json(route, { error: "Incognito conversations are not available yet" }, 403);
+        return;
+      }
+      if (target.role !== "assistant") {
+        await json(route, { error: "Only assistant messages can receive feedback" }, 400);
+        return;
+      }
+      const body = (request.postDataJSON() ?? {}) as { feedback?: unknown };
+      if (
+        body.feedback !== "helpful" &&
+        body.feedback !== "not_helpful" &&
+        body.feedback !== null
+      ) {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      target.feedback = body.feedback;
+      target.updatedAt = tick(state);
+      await json(route, { messageId: target.id, feedback: target.feedback });
       return;
     }
 

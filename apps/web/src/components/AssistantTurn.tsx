@@ -1,4 +1,4 @@
-import type { Citation, MemoryEntry } from "@refrisson/shared";
+import type { Citation, MemoryEntry, MessageFeedback } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { memoryProposalText, type UiMessage, type UiToolStepStatus } from "../lib/chat";
@@ -9,6 +9,8 @@ import {
   ExternalLinkIcon,
   MemoryIcon,
   RefreshIcon,
+  ThumbDownIcon,
+  ThumbUpIcon,
 } from "./Icons";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 
@@ -25,7 +27,10 @@ const kindLabels: Record<Citation["kind"], string> = {
 };
 
 const webToolNames = new Set(["web_search", "web_fetch"]);
+const memoryToolNames = new Set(["memory_search", "memory_get"]);
 const toolLabels: Record<string, string> = {
+  memory_search: "Search memory",
+  memory_get: "Read memory",
   web_search: "Web search",
   web_fetch: "Read page",
 };
@@ -42,7 +47,9 @@ function toolArgsSummary(args: unknown): string {
       ? record.query
       : typeof record.url === "string"
         ? record.url
-        : null;
+        : typeof record.id === "string"
+          ? record.id
+          : null;
   if (candidate) {
     return candidate.length > 80 ? `${candidate.slice(0, 80)}…` : candidate;
   }
@@ -68,6 +75,7 @@ interface AssistantTurnProps {
   isLastAssistant: boolean;
   actionsDisabled: boolean;
   onRegenerate: () => void;
+  onFeedback?: (message: UiMessage, feedback: MessageFeedback | null) => Promise<void>;
   onPropose?: (message: UiMessage) => Promise<string>;
   onRemember?: (message: UiMessage, text: string) => Promise<MemoryEntry>;
 }
@@ -79,6 +87,7 @@ export function AssistantTurn({
   isLastAssistant,
   actionsDisabled,
   onRegenerate,
+  onFeedback,
   onPropose,
   onRemember,
 }: AssistantTurnProps) {
@@ -94,6 +103,8 @@ export function AssistantTurn({
   const [savingMemory, setSavingMemory] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [savedMemory, setSavedMemory] = useState<MemoryEntry | null>(null);
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
   const shelfRef = useRef<HTMLElement>(null);
   const proposalRef = useRef<HTMLDivElement>(null);
@@ -234,12 +245,28 @@ export function AssistantTurn({
     }
   }
 
+  async function handleFeedback(next: MessageFeedback) {
+    if (!onFeedback || feedbackBusy) return;
+    setFeedbackBusy(true);
+    setFeedbackError(null);
+    try {
+      await onFeedback(message, message.feedback === next ? null : next);
+    } catch (cause) {
+      setFeedbackError(cause instanceof Error ? cause.message : "Could not save answer feedback.");
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+
   const showMemoryAction =
     onRemember !== undefined &&
     message.status !== "error" &&
     message.content.length > 0 &&
     !proposalOpen &&
     savedMemory === null;
+
+  const showFeedbackAction =
+    onFeedback !== undefined && message.status !== "error" && message.content.length > 0;
 
   const showActions =
     !streaming &&
@@ -257,7 +284,9 @@ export function AssistantTurn({
             <span>
               {message.tools.every((tool) => webToolNames.has(tool.toolName))
                 ? "Web tools"
-                : "Tools"}
+                : message.tools.every((tool) => memoryToolNames.has(tool.toolName))
+                  ? "Memory tools"
+                  : "Tools"}
             </span>
             <span className="tool-steps__count">{message.tools.length}</span>
             <ChevronIcon className="tool-steps__chevron" />
@@ -422,6 +451,30 @@ export function AssistantTurn({
               <span>{message.status === "error" ? "Try again" : "Regenerate"}</span>
             </button>
           ) : null}
+          {showFeedbackAction ? (
+            <>
+              <button
+                type="button"
+                className={`message-action${message.feedback === "helpful" ? " is-active" : ""}`}
+                aria-pressed={message.feedback === "helpful"}
+                onClick={() => void handleFeedback("helpful")}
+                disabled={actionsDisabled || feedbackBusy}
+              >
+                <ThumbUpIcon />
+                <span>Helpful</span>
+              </button>
+              <button
+                type="button"
+                className={`message-action${message.feedback === "not_helpful" ? " is-active" : ""}`}
+                aria-pressed={message.feedback === "not_helpful"}
+                onClick={() => void handleFeedback("not_helpful")}
+                disabled={actionsDisabled || feedbackBusy}
+              >
+                <ThumbDownIcon />
+                <span>Not helpful</span>
+              </button>
+            </>
+          ) : null}
           {showMemoryAction ? (
             <button
               ref={rememberButtonRef}
@@ -435,6 +488,13 @@ export function AssistantTurn({
             </button>
           ) : null}
         </fieldset>
+      ) : null}
+
+      {feedbackError ? (
+        <p className="message-error" role="alert">
+          <AlertIcon />
+          <span>{feedbackError}</span>
+        </p>
       ) : null}
 
       {proposalOpen ? (

@@ -1,4 +1,4 @@
-import type { Conversation, MemoryEntry } from "@refrisson/shared";
+import type { Conversation, MemoryEntry, MessageFeedback } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
@@ -31,6 +31,7 @@ import {
   retryMessage,
   type StreamRequestOptions,
   sendMessage,
+  setMessageFeedback,
   stopConversation,
   updateConversation,
 } from "../lib/conversationApi";
@@ -615,6 +616,7 @@ export function ChatPage() {
         model: null,
         sequence: sequenceBase + 1,
         citations: [],
+        feedback: null,
         tools: [],
       },
       {
@@ -626,6 +628,7 @@ export function ChatPage() {
         model: null,
         sequence: sequenceBase + 2,
         citations: [],
+        feedback: null,
         tools: [],
       },
     ]);
@@ -696,7 +699,14 @@ export function ChatPage() {
     setMessages((current) =>
       current.map((item) =>
         item.id === message.id
-          ? { ...item, content: "", status: "streaming", citations: [], tools: [] }
+          ? {
+              ...item,
+              content: "",
+              status: "streaming",
+              citations: [],
+              feedback: null,
+              tools: [],
+            }
           : item,
       ),
     );
@@ -738,6 +748,7 @@ export function ChatPage() {
       model: null,
       sequence: message.sequence + 1,
       citations: [],
+      feedback: null,
       tools: [],
     };
     setMessages([...messages.slice(0, index), nextUser, placeholder]);
@@ -885,6 +896,26 @@ export function ChatPage() {
         window.location.assign("/sign-in");
       }
       throw new Error(messageFromCause(cause, "Could not save this memory."));
+    }
+  }
+
+  async function handleFeedback(
+    message: UiMessage,
+    feedback: MessageFeedback | null,
+  ): Promise<void> {
+    try {
+      const result = await setMessageFeedback(message.conversationId, message.id, feedback);
+      setMessages((current) =>
+        current.map((item) =>
+          item.id === message.id ? { ...item, feedback: result.feedback } : item,
+        ),
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      throw new Error(messageFromCause(cause, "Could not save answer feedback."));
     }
   }
 
@@ -1041,6 +1072,7 @@ export function ChatPage() {
                     isLastAssistant={message.id === lastAssistantId}
                     actionsDisabled={status === "streaming"}
                     onRegenerate={() => void handleRegenerate(message)}
+                    onFeedback={handleFeedback}
                     onPropose={canRemember ? handleProposeMemory : undefined}
                     onRemember={canRemember ? handleRemember : undefined}
                   />

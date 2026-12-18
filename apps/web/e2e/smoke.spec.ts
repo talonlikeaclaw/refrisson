@@ -434,6 +434,80 @@ test.describe("chat UI", () => {
     await expect(page.locator(".ribbon--memory.is-active")).toHaveCount(1);
   });
 
+  test("shows memory and note provenance and persists answer feedback", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "The fence paint is sage green [1]. Notes say bins go out Tuesday [2].",
+      memoryCitations: [
+        {
+          id: "memory-1",
+          index: 1,
+          kind: "memory",
+          title: "The garden fence paint is sage green.",
+          meta: "Review by 2027-06-17",
+        },
+        {
+          id: "note-1",
+          index: 2,
+          kind: "note",
+          title: "Bins go out on Tuesday",
+          meta: "Garden notes",
+        },
+      ],
+      toolEvents: [
+        {
+          toolCallId: "call-memory-search",
+          toolName: "memory_search",
+          args: { query: "garden fence paint" },
+          output: "Account memory results",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("What paint did I choose?");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const shelf = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelf).toBeVisible();
+    await expect(shelf.locator(".ribbon")).toHaveCount(2);
+    const memoryRow = shelf.locator(".source-row--memory");
+    const noteRow = shelf.locator(".source-row--note");
+    await expect(memoryRow).toContainText("Memory");
+    await expect(memoryRow).toContainText("The garden fence paint is sage green.");
+    await expect(noteRow).toContainText("Note");
+    await expect(noteRow).toContainText("Bins go out on Tuesday");
+    await expect(memoryRow).toHaveClass(/is-active/);
+    await expect(noteRow).not.toHaveClass(/is-active/);
+
+    await noteRow.locator(".source-row__toggle").click();
+    await expect(noteRow).toHaveClass(/is-active/);
+    await expect(memoryRow).not.toHaveClass(/is-active/);
+
+    const toolSteps = page.locator(".tool-steps");
+    await expect(toolSteps.locator("summary")).toContainText("Memory tools");
+
+    const helpful = page.getByRole("button", { name: "Helpful", exact: true });
+    const notHelpful = page.getByRole("button", { name: "Not helpful", exact: true });
+    await expect(helpful).toHaveAttribute("aria-pressed", "false");
+    await expect(notHelpful).toHaveAttribute("aria-pressed", "false");
+    await helpful.click();
+    await expect(helpful).toHaveAttribute("aria-pressed", "true");
+
+    await page.reload();
+    await expect(helpful).toHaveAttribute("aria-pressed", "true");
+    await notHelpful.click();
+    await expect(notHelpful).toHaveAttribute("aria-pressed", "true");
+
+    await page.reload();
+    await expect(notHelpful).toHaveAttribute("aria-pressed", "true");
+    await notHelpful.click();
+    await page.reload();
+    await expect(notHelpful).toHaveAttribute("aria-pressed", "false");
+  });
+
   test("toggles web search and keeps source cards after reload", async ({ page }) => {
     const citation = {
       id: "web-1",
@@ -617,6 +691,7 @@ test.describe("chat UI", () => {
         model: null,
         sequence: 1,
         citations: [],
+        feedback: null,
         createdAt: "2026-12-16T10:00:00.000Z",
         updatedAt: "2026-12-16T10:00:00.000Z",
       },
@@ -629,6 +704,7 @@ test.describe("chat UI", () => {
         model: "opencode-go/deepseek-v4.1-flash",
         sequence: 2,
         citations: [],
+        feedback: null,
         createdAt: "2026-12-16T10:00:00.000Z",
         updatedAt: "2026-12-16T10:00:00.000Z",
       } satisfies MockMessage,

@@ -11,6 +11,8 @@ import {
   conversationMessageListResponseSchema,
   conversationSchema,
   deleteConversationResponseSchema,
+  type MessageFeedback,
+  messageFeedbackResponseSchema,
   stopConversationResponseSchema,
 } from "@refrisson/shared";
 import { parseSseChunk, type SseFrame } from "./sse";
@@ -120,6 +122,22 @@ export async function deleteConversation(id: string): Promise<void> {
     method: "DELETE",
   });
   deleteConversationResponseSchema.parse(json);
+}
+
+export async function setMessageFeedback(
+  conversationId: string,
+  messageId: string,
+  feedback: MessageFeedback | null,
+): Promise<{ messageId: string; feedback: MessageFeedback | null }> {
+  const json = await fetchJson(
+    `/api/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/feedback`,
+    {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ feedback }),
+    },
+  );
+  return messageFeedbackResponseSchema.parse(json);
 }
 
 export async function listMessages(

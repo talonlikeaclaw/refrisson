@@ -196,6 +196,24 @@ export function CopyIcon({ className }: IconProps) {
   );
 }
 
+export function ThumbUpIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M7.5 10.5 11 5.5a1.5 1.5 0 0 1 2.7.9l-.4 3.1h4.2a1.5 1.5 0 0 1 1.45 1.9l-1.3 4.8a2 2 0 0 1-1.9 1.5H7.5" />
+      <path d="M4.5 10.5h3v8h-3z" />
+    </svg>
+  );
+}
+
+export function ThumbDownIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M16.5 13.5 13 18.5a1.5 1.5 0 0 1-2.7-.9l.4-3.1H6.5a1.5 1.5 0 0 1-1.45-1.9l1.3-4.8a2 2 0 0 1 1.9-1.5h8.25" />
+      <path d="M16.5 5.5h3v8h-3z" />
+    </svg>
+  );
+}
+
 export function MoreIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>

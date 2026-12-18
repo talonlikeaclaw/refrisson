@@ -15,6 +15,7 @@ The deterministic baseline covers:
 - Incognito gating and context isolation.
 - Cross-account isolation.
 - Web search, fetch, citation persistence, and tool allowlists.
+- Active-only memory tool citations, persisted memory source rows, and answer feedback persistence.
 - Prompt-injection data handling and blocked tool definitions.
 
 Live-model cases that remain open are notes capture, export/restore, ambiguous-request confirmation, and model-output prompt-injection assertions. Record each live run after T2.10 when a provider is configured. Do not call live providers in the default test suite.

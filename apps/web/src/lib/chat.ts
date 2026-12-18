@@ -3,6 +3,7 @@ import type {
   Citation,
   Conversation,
   ConversationMessage,
+  MessageFeedback,
   MessageStatus,
 } from "@refrisson/shared";
 
@@ -25,6 +26,7 @@ export interface UiMessage {
   model: string | null;
   sequence: number;
   citations: Citation[];
+  feedback: MessageFeedback | null;
   tools: UiToolStep[];
 }
 
@@ -38,6 +40,7 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     model: message.model,
     sequence: message.sequence,
     citations: message.citations,
+    feedback: message.feedback,
     tools: [],
   };
 }

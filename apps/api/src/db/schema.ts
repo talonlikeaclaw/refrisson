@@ -66,6 +66,7 @@ export const messages = sqliteTable(
     content: text("content").notNull().default(""),
     status: text("status").notNull().default("complete"),
     model: text("model"),
+    feedback: text("feedback"),
     sequence: integer("sequence").notNull().default(0),
     ...timestamps,
   },

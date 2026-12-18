@@ -509,6 +509,20 @@ export type ConversationListQuery = z.infer<typeof conversationListQuerySchema>;
 export const messageStatusSchema = z.enum(["streaming", "complete", "stopped", "error"]);
 export type MessageStatus = z.infer<typeof messageStatusSchema>;
 
+export const messageFeedbackSchema = z.enum(["helpful", "not_helpful"]);
+export type MessageFeedback = z.infer<typeof messageFeedbackSchema>;
+
+export const messageFeedbackInputSchema = z.object({
+  feedback: messageFeedbackSchema.nullable(),
+});
+export type MessageFeedbackInput = z.infer<typeof messageFeedbackInputSchema>;
+
+export const messageFeedbackResponseSchema = z.object({
+  messageId: z.string().min(1),
+  feedback: messageFeedbackSchema.nullable(),
+});
+export type MessageFeedbackResponse = z.infer<typeof messageFeedbackResponseSchema>;
+
 export const conversationMessageSchema = z.object({
   id: z.string().min(1),
   conversationId: z.string().min(1),
@@ -518,6 +532,7 @@ export const conversationMessageSchema = z.object({
   model: z.string().nullable(),
   sequence: z.number().int().min(0),
   citations: z.array(citationSchema).default([]),
+  feedback: messageFeedbackSchema.nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

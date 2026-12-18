@@ -69,7 +69,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
 - Use the Refrisson assistant prompt instead of Pi's coding-agent prompt. It forbids raw tool-call syntax and unavailable tools, and tool allowlisting is still enforced in code.
 - Untrusted text cannot change tool permissions or system rules.
-- Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Search-enabled turns exclude all vault context files so vault data is not sent with web tools.
+- Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Search-enabled turns exclude all vault context files and expose only web tools; search-disabled turns expose only memory tools. No turn combines private vault data with untrusted web content.
 - Sensitive memory writes need confirmation or go to the review queue.
 - Show tool calls and results as a collapsed UI step.
 - Run prompt-injection evals before release.
@@ -147,12 +147,15 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Incognito conversation sessions omit `MEMORY.md` from vault context.
 - `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address, rejects a blocked or mixed answer, and pins the validated address for the request. Each redirect repeats URL and DNS checks. Redirect count, content types, header and streamed body size, and total timeout are limited. Requests send a fixed user agent and no cookies or authorization headers.
 - The search provider client validates the query, rejects redirects, enforces a timeout and response size limit, and validates provider JSON. Result URLs must use HTTP or HTTPS and must not contain credentials. Error messages never include the search credential. Brave sends the credential only in its provider header. SearXNG sends an optional Bearer credential.
-- Search-enabled turns expose only the allowlisted `web_search` and `web_fetch` custom tools through Pi. Search-disabled turns expose no tools.
+- Search-enabled turns expose only the allowlisted `web_search` and `web_fetch` custom tools through Pi. Search-disabled turns expose only the allowlisted `memory_search` and `memory_get` custom tools.
+- Memory tools read only active entries from the signed-in account vault. `memory_search` validates query length and tokens, caps results at 5, and limits 4 calls per turn. `memory_get` accepts an active account memory ID and limits 6 calls per turn. Superseded, forgotten, missing, and other-account memories return tool errors and emit no citations. Aborted calls stop without citations.
+- Answer feedback requires a session and trusted `Origin`, owns the conversation and assistant message, and accepts `helpful`, `not_helpful`, or `null`. Invalid values and user messages return `400`; missing messages return `404`; cross-account IDs return `403`. Retry resets feedback to `null`.
 - `createWebTools` resolves the account credential for `SEARCH_PROVIDER` once per turn. Missing or unreadable Brave credentials return `SEARCH_NOT_CONFIGURED` before any message or request row is stored. SearXNG needs no credential. The credential stays in the tool closure and never enters prompts, tool output, events, logs, or errors.
 - Search results and fetched pages are untrusted reference data. Both tools mark output as untrusted and tell the model not to follow instructions inside it. `web_fetch` accepts only HTTPS URLs returned by `web_search` in the same turn and calls `safeFetch` for SSRF checks, DNS pinning, redirect checks, content-type checks, body limits, and timeouts.
 - Page extraction strips HTML comments, scripts, styles, and tags, decodes common entities, and caps readable excerpts at 2000 characters. Citation quotes cap at 400 characters.
 - Per-turn limits are 4 `web_search` calls, 6 `web_fetch` calls, and 5 results per search. Search and fetch failures become tool error results, and no citation is fabricated. Caller abort signals pass to search and fetch.
-- Citations persist in `message_sources` with the assistant message and account ID. Every source read and write filters by `user_id`. Retry replaces old source rows. Edit removes later sources through the message cascade. Idempotent replays read stored citations without another search or provider call.
+- Citations persist in `message_sources` with the assistant message and account ID. Every source read and write filters by `user_id`. Retry replaces old source rows. Edit removes later sources through the message cascade. Idempotent replays read stored citations without another search or provider call. Memory tool citations use the same source rows with `kind: "memory"`.
+- Answer feedback persists on the owned message row with account-scoped reads and writes. Feedback is reset on retry and starts as `null` on edited replies.
 - Live web tool steps render in a collapsed UI disclosure. Tool steps are not persisted across reload; persisted source cards and quotes remain.
 - Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
 - The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
@@ -216,7 +219,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Provider errors persist error status and stream a sanitized error. Missing credentials create no stored messages.
 - Retry updates an assistant message in place and replays saved output.
 - Edit updates a user message, deletes later messages, adds a new assistant reply, updates an automatic title, and replays saved output. Conflicts, invalid targets, and missing credentials fail without a change.
-- Cross-account list, conversation, message, send, retry, edit, and stop requests are isolated or return `403`.
+- Cross-account list, conversation, message, send, retry, edit, feedback, and stop requests are isolated or return `403`.
+- Non-search turns send only `memory_search` and `memory_get`, stream memory tool events and numbered memory citations, persist source rows, replay citations idempotently, and replace them on retry and edit. Search-enabled turns send only web tools and no memory citations.
+- Answer feedback accepts helpful, not helpful, and null; persists on assistant messages; rejects user messages, invalid values, missing messages, other accounts, missing sessions, and untrusted origins; and resets on retry.
 - Missing session returns `401`. Missing or untrusted origins return `403` on mutating routes. Invalid JSON and missing idempotency keys return `400`.
 - Conversation deletion cascades messages and request rows.
 - Markdown URL transforms reject dangerous or relative links and keep citation links internal.

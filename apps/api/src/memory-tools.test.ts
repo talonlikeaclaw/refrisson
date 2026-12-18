@@ -1,0 +1,211 @@
+import { memoryEntrySchema } from "@refrisson/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createMemoryTools,
+  MEMORY_GET_TOOL_NAME,
+  MEMORY_SEARCH_MAX_CALLS,
+  MEMORY_SEARCH_MAX_LIMIT,
+  MEMORY_SEARCH_TOOL_NAME,
+  type MemoryToolRun,
+} from "./memory-tools.js";
+import {
+  cleanupHarnesses,
+  createTwoAccountFixture,
+  requestAs,
+  type TestAccount,
+  type TwoAccountFixture,
+} from "./test/support.js";
+
+async function postMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  text: string,
+): Promise<{ id: string; text: string }> {
+  const response = await requestAs(fixture.harness.app, account, "/api/memories", {
+    method: "POST",
+    body: { text },
+  });
+  expect(response.status).toBe(201);
+  return memoryEntrySchema.parse(await response.json());
+}
+
+async function deleteMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+): Promise<void> {
+  const response = await requestAs(fixture.harness.app, account, `/api/memories/${id}`, {
+    method: "DELETE",
+  });
+  expect(response.status).toBe(200);
+}
+
+async function invokeTool(
+  run: MemoryToolRun,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
+  const tool = run.tools.find((item) => item.name === name);
+  if (!tool) throw new Error(`Missing tool ${name}`);
+  return tool.execute("call-1", args as never, signal, undefined, {} as never);
+}
+
+function resultText(result: { content: Array<{ type: string; text?: string }> }): string {
+  return result.content.map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("");
+}
+
+afterEach(async () => {
+  await cleanupHarnesses();
+});
+
+describe("memory tools", () => {
+  it("searches active account memories, emits stable citations, and reads by ID", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const fence = await postMemory(fixture, fixture.owner, "The garden fence paint is sage green.");
+    const bins = await postMemory(fixture, fixture.owner, "Bins go out on Tuesday.");
+    const otherMemory = await postMemory(
+      fixture,
+      fixture.other,
+      "The garden fence paint is purple.",
+    );
+
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const first = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, {
+      query: "garden fence paint",
+    });
+    expect(first.isError).toBe(false);
+    const firstText = resultText(first);
+    expect(firstText).toContain(`Memory ID: ${fence.id}`);
+    expect(firstText).toContain("[1]");
+    expect(firstText).toContain("The garden fence paint is sage green.");
+    expect(firstText).toContain("Do not invent memory citations");
+    expect(firstText).not.toContain("purple");
+
+    expect(run.citations()).toEqual([
+      {
+        id: `memory-${fence.id}`,
+        index: 1,
+        kind: "memory",
+        title: "The garden fence paint is sage green.",
+        meta: "Review by 2027-06-17",
+      },
+    ]);
+    expect(emitted).toHaveLength(1);
+
+    const repeated = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, {
+      query: "paint",
+    });
+    expect(resultText(repeated)).toContain(`Memory ID: ${fence.id}`);
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const read = await invokeTool(run, MEMORY_GET_TOOL_NAME, { id: bins.id });
+    expect(read.isError).toBe(false);
+    expect(resultText(read)).toContain("[2]");
+    expect(resultText(read)).toContain("Bins go out on Tuesday.");
+    expect(run.citations()[1]).toMatchObject({
+      id: `memory-${bins.id}`,
+      index: 2,
+      kind: "memory",
+      title: "Bins go out on Tuesday.",
+    });
+    expect(emitted).toHaveLength(2);
+
+    const readAgain = await invokeTool(run, MEMORY_GET_TOOL_NAME, { id: fence.id });
+    expect(resultText(readAgain)).toContain("[1]");
+    expect(run.citations()).toHaveLength(2);
+    expect(emitted).toHaveLength(2);
+
+    const noMatches = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, {
+      query: "spare key",
+    });
+    expect(noMatches.isError).toBe(false);
+    expect(resultText(noMatches)).toContain("No active memories matched");
+    expect(run.citations()).toHaveLength(2);
+
+    const otherRun = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.other.id,
+    });
+    const otherSearch = await invokeTool(otherRun, MEMORY_SEARCH_TOOL_NAME, {
+      query: "garden fence",
+    });
+    expect(resultText(otherSearch)).toContain("purple");
+    expect(resultText(otherSearch)).not.toContain("sage green");
+    expect(otherRun.citations()).toHaveLength(1);
+
+    await deleteMemory(fixture, fixture.owner, bins.id);
+    const deleted = await invokeTool(run, MEMORY_GET_TOOL_NAME, { id: bins.id });
+    expect(deleted.isError).toBe(true);
+    expect(resultText(deleted)).toBe("Memory not found");
+    expect(run.citations()).toHaveLength(2);
+
+    const otherOwned = await invokeTool(run, MEMORY_GET_TOOL_NAME, { id: otherMemory.id });
+    expect(otherOwned.isError).toBe(true);
+    expect(resultText(otherOwned)).toBe("Memory not found");
+  });
+
+  it("caps search results and enforces validation, abort, and call limits", async () => {
+    const fixture = await createTwoAccountFixture();
+    for (let index = 1; index <= 6; index += 1) {
+      await postMemory(fixture, fixture.owner, `Paint sample number ${index}.`);
+    }
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+
+    const capped = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, {
+      query: "paint",
+      limit: MEMORY_SEARCH_MAX_LIMIT + 10,
+    });
+    expect(capped.isError).toBe(false);
+    expect(run.citations()).toHaveLength(MEMORY_SEARCH_MAX_LIMIT);
+    expect(resultText(capped)).toContain("[5]");
+    expect(resultText(capped)).not.toContain("[6]");
+
+    const invalid = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, { query: "   !!!   " });
+    expect(invalid.isError).toBe(true);
+    expect(resultText(invalid)).toBe("Memory search query is invalid");
+    const tooLong = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, {
+      query: "x".repeat(201),
+    });
+    expect(tooLong.isError).toBe(true);
+    expect(resultText(tooLong)).toBe("Memory search query is invalid");
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const abortedSearch = await invokeTool(
+      run,
+      MEMORY_SEARCH_TOOL_NAME,
+      { query: "paint" },
+      aborted.signal,
+    );
+    expect(abortedSearch.isError).toBe(true);
+    expect(resultText(abortedSearch)).toBe("Memory search was aborted");
+    const abortedRead = await invokeTool(
+      run,
+      MEMORY_GET_TOOL_NAME,
+      { id: "memory-1" },
+      aborted.signal,
+    );
+    expect(abortedRead.isError).toBe(true);
+    expect(resultText(abortedRead)).toBe("Memory read was aborted");
+
+    for (let index = 1; index < MEMORY_SEARCH_MAX_CALLS; index += 1) {
+      const result = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, { query: "paint" });
+      expect(result.isError).toBe(false);
+    }
+    const exhausted = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, { query: "paint" });
+    expect(exhausted.isError).toBe(true);
+    expect(resultText(exhausted)).toContain("call limit reached");
+  });
+});

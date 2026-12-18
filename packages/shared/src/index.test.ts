@@ -32,6 +32,9 @@ import {
   memoryReviewResponseSchema,
   memoryUpdateInputSchema,
   messageEditInputSchema,
+  messageFeedbackInputSchema,
+  messageFeedbackResponseSchema,
+  messageFeedbackSchema,
   messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
@@ -111,6 +114,7 @@ describe("shared contracts", () => {
       updatedAt: "2026-12-16T10:00:00.000Z",
     });
     expect(message.citations).toEqual([]);
+    expect(message.feedback).toBeNull();
     expect(
       conversationMessageSchema.parse({
         ...message,
@@ -123,8 +127,18 @@ describe("shared contracts", () => {
             url: "https://example.com/",
           },
         ],
-      }).citations,
-    ).toHaveLength(1);
+        feedback: "helpful",
+      }),
+    ).toMatchObject({ feedback: "helpful", citations: [{ id: "web-1" }] });
+    expect(messageFeedbackSchema.options).toEqual(["helpful", "not_helpful"]);
+    expect(messageFeedbackInputSchema.parse({ feedback: null })).toEqual({ feedback: null });
+    expect(messageFeedbackInputSchema.parse({ feedback: "not_helpful" })).toEqual({
+      feedback: "not_helpful",
+    });
+    expect(() => messageFeedbackInputSchema.parse({ feedback: "meh" })).toThrow();
+    expect(
+      messageFeedbackResponseSchema.parse({ messageId: "message-1", feedback: "helpful" }),
+    ).toEqual({ messageId: "message-1", feedback: "helpful" });
     expect(() => idempotencyKeySchema.parse("short")).toThrow();
     expect(idempotencyKeySchema.parse("send-key-0001")).toBe("send-key-0001");
     expect(messageStatusSchema.options).toContain("streaming");

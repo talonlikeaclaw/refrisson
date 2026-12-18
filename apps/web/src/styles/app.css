@@ -605,6 +605,12 @@
   color: var(--color-ink);
 }
 
+.message-action.is-active {
+  border-color: var(--color-border-strong);
+  background: var(--color-ground-raised);
+  color: var(--color-ink);
+}
+
 .message-action svg {
   width: 17px;
   height: 17px;

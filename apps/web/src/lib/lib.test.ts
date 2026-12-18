@@ -102,12 +102,14 @@ describe("chat helpers", () => {
           url: "https://example.com/",
         },
       ],
+      feedback: null,
       createdAt: "2026-12-16T10:00:00.000Z",
       updatedAt: "2026-12-16T10:00:00.000Z",
     });
     expect(message.content).toBe("Hello");
     expect(message.citations).toHaveLength(1);
     expect(message.citations[0]?.kind).toBe("web");
+    expect(message.feedback).toBeNull();
   });
 
   it("sorts pinned conversations first and then by update time", () => {
