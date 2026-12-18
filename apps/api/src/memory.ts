@@ -7,6 +7,7 @@ import {
   type MemoryHistoryEntry,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryForgetResponseSchema,
   memoryHistoryEntrySchema,
   memoryHistoryResponseSchema,
   memoryListQuerySchema,
@@ -363,22 +364,46 @@ export async function readMemories(vaultRoot: string, userId: string): Promise<M
   return parseMemoryFile(content);
 }
 
+async function historyFileNames(vault: string): Promise<string[]> {
+  const directory = path.join(vault, "memory");
+  return (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && MEMORY_HISTORY_DATE_PATTERN.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+}
+
 export async function readMemoryHistory(
   vaultRoot: string,
   userId: string,
 ): Promise<MemoryHistoryEntry[]> {
   const vault = await ensureAccountVault(vaultRoot, userId);
   const directory = path.join(vault, "memory");
-  const files = (await readdir(directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && MEMORY_HISTORY_DATE_PATTERN.test(entry.name))
-    .map((entry) => entry.name)
-    .sort();
   const events: MemoryHistoryEntry[] = [];
-  for (const file of files) {
+  for (const file of await historyFileNames(vault)) {
     const content = await readFile(path.join(directory, file), "utf8");
     events.push(...parseMemoryHistoryFile(content));
   }
   return events;
+}
+
+export async function removeMemoryHistory(
+  vaultRoot: string,
+  userId: string,
+  memoryId: string,
+): Promise<void> {
+  const vault = await ensureAccountVault(vaultRoot, userId);
+  const directory = path.join(vault, "memory");
+  for (const file of await historyFileNames(vault)) {
+    const events = parseMemoryHistoryFile(await readFile(path.join(directory, file), "utf8"));
+    const remaining = events.filter((event) => event.snapshot.id !== memoryId);
+    if (remaining.length === events.length) continue;
+    await writeVaultFile(
+      vaultRoot,
+      userId,
+      path.join("memory", file),
+      serializeMemoryHistoryFile(file.slice(0, 10), remaining),
+    );
+  }
 }
 
 function historyRelativePath(at: string): string {
@@ -870,6 +895,53 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
         syncMemoryIndex(options.db, userId, nextEntries);
         writeAuditEvent(userId, "memory.deleted", memoryId);
         return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/memories/:id/forget", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const memoryId = memoryIdFrom(c);
+    if (!memoryId) return c.json({ error: "Memory not found" }, 404);
+    const ownership = ownershipError(c, userId, memoryId);
+    if (ownership) return ownership;
+
+    return withUserLock(userId, async () => {
+      try {
+        const forgottenAudit = options.db
+          .select({ id: auditEvents.id })
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.userId, userId),
+              eq(auditEvents.action, "memory.forgotten"),
+              eq(auditEvents.targetId, memoryId),
+            ),
+          )
+          .get();
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((entry) => entry.id === memoryId);
+        if (!current) {
+          if (forgottenAudit) return c.json(memoryForgetResponseSchema.parse({ ok: true }), 200);
+          return c.json({ error: "Memory not found" }, 404);
+        }
+
+        const nextEntries = entries.filter((entry) => entry.id !== memoryId);
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        await removeMemoryHistory(options.vaultRoot, userId, memoryId);
+        if (!forgottenAudit) writeAuditEvent(userId, "memory.forgotten", memoryId);
+        return c.json(memoryForgetResponseSchema.parse({ ok: true }), 200);
       } catch (error) {
         return errorResponse(c, error);
       }

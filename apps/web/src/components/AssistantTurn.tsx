@@ -462,11 +462,11 @@ export function AssistantTurn({
           <div className="memory-proposal__actions">
             <button
               type="button"
-              className="button button--quiet button--compact"
+              className="button button--danger button--compact"
               onClick={closeProposal}
               disabled={savingMemory}
             >
-              Cancel
+              Forget
             </button>
             <button
               type="button"

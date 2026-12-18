@@ -8,6 +8,7 @@ import {
   type MemoryUpdateInput,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryForgetResponseSchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
   memoryProposalResponseSchema,
@@ -83,6 +84,11 @@ export async function updateMemory(id: string, input: MemoryUpdateInput): Promis
 export async function deleteMemory(id: string): Promise<MemoryEntry> {
   const json = await fetchJson(memoryPath(id), { method: "DELETE" });
   return memoryEntrySchema.parse(json);
+}
+
+export async function forgetMemory(id: string): Promise<void> {
+  const json = await fetchJson(`${memoryPath(id)}/forget`, { method: "POST" });
+  memoryForgetResponseSchema.parse(json);
 }
 
 export async function restoreMemory(id: string, eventId?: string): Promise<MemoryEntry> {

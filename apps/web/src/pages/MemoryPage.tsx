@@ -20,6 +20,7 @@ import { formatDateTime, formatMemoryDate } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import {
   deleteMemory,
+  forgetMemory,
   getMemoryHistory,
   listMemories,
   restoreMemory,
@@ -79,6 +80,7 @@ export function MemoryPage() {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmForgetId, setConfirmForgetId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
@@ -126,6 +128,7 @@ export function MemoryPage() {
     event.preventDefault();
     setAppliedQuery(query);
     setConfirmDeleteId(null);
+    setConfirmForgetId(null);
     setEditingId(null);
     setHistoryOpenId(null);
     setHistoryError(null);
@@ -137,6 +140,7 @@ export function MemoryPage() {
     setQuery("");
     setAppliedQuery("");
     setConfirmDeleteId(null);
+    setConfirmForgetId(null);
     setEditingId(null);
     setActionError(null);
     setActionMessage(null);
@@ -145,6 +149,7 @@ export function MemoryPage() {
   function selectStatusFilter(next: StatusFilter) {
     setStatusFilter(next);
     setConfirmDeleteId(null);
+    setConfirmForgetId(null);
     setEditingId(null);
     setHistoryOpenId(null);
     setHistoryError(null);
@@ -156,6 +161,7 @@ export function MemoryPage() {
     setEditingId(entry.id);
     setEditText(entry.text);
     setConfirmDeleteId(null);
+    setConfirmForgetId(null);
     setHistoryOpenId(null);
     setHistoryError(null);
     setActionError(null);
@@ -193,6 +199,7 @@ export function MemoryPage() {
     try {
       const updated = await deleteMemory(entry.id);
       setConfirmDeleteId(null);
+      setConfirmForgetId(null);
       setEditingId(null);
       setHistoryOpenId((current) => (current === entry.id ? null : current));
       clearHistoryCache(entry.id);
@@ -211,6 +218,28 @@ export function MemoryPage() {
     }
   }
 
+  async function handleForget(entry: MemoryEntry) {
+    setWorkingId(entry.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await forgetMemory(entry.id);
+      setConfirmForgetId(null);
+      setConfirmDeleteId(null);
+      setEditingId(null);
+      setHistoryOpenId((current) => (current === entry.id ? null : current));
+      setHistoryError(null);
+      clearHistoryCache(entry.id);
+      setMemories((current) => current.filter((item) => item.id !== entry.id));
+      setActionMessage("Memory forgotten.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not forget this memory.");
+    } finally {
+      setWorkingId(null);
+    }
+  }
+
   async function handleRestore(entry: MemoryEntry, eventId?: string) {
     setWorkingId(entry.id);
     setActionError(null);
@@ -218,6 +247,7 @@ export function MemoryPage() {
     try {
       const updated = await restoreMemory(entry.id, eventId);
       setConfirmDeleteId(null);
+      setConfirmForgetId(null);
       setEditingId(null);
       setHistoryOpenId((current) => (current === entry.id ? null : current));
       setHistoryError(null);
@@ -490,11 +520,12 @@ export function MemoryPage() {
                               ) : (
                                 <button
                                   type="button"
-                                  className="button button--danger button--compact"
+                                  className="button button--quiet button--compact"
                                   onClick={() => {
                                     setActionError(null);
                                     setActionMessage(null);
                                     setEditingId(null);
+                                    setConfirmForgetId(null);
                                     setConfirmDeleteId(entry.id);
                                   }}
                                 >
@@ -523,6 +554,29 @@ export function MemoryPage() {
                             <HistoryIcon />
                             <span>History</span>
                           </button>
+                          {confirmForgetId === entry.id ? (
+                            <InlineConfirm
+                              message="Forget this memory permanently? It stops recall and removes its history."
+                              confirmLabel="Forget"
+                              busy={workingId === entry.id}
+                              onConfirm={() => void handleForget(entry)}
+                              onCancel={() => setConfirmForgetId(null)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              className="button button--danger button--compact"
+                              onClick={() => {
+                                setActionError(null);
+                                setActionMessage(null);
+                                setEditingId(null);
+                                setConfirmDeleteId(null);
+                                setConfirmForgetId(entry.id);
+                              }}
+                            >
+                              Forget
+                            </button>
+                          )}
                         </div>
                         {historyOpen ? (
                           <div className="memory-history" id={`memory-history-${entry.id}`}>

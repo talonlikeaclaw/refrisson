@@ -10,7 +10,7 @@ pnpm eval
 
 The deterministic baseline covers:
 
-- Memory save, recall, delete, restore, and canonical history.
+- Memory save, recall, delete, restore, permanent forget, audit, and canonical history.
 - Incognito gating and context isolation.
 - Cross-account isolation.
 - Web search, fetch, citation persistence, and tool allowlists.

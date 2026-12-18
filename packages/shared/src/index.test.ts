@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   accountSetupInputSchema,
   apiErrorResponseSchema,
+  auditEventSchema,
+  auditListQuerySchema,
+  auditListResponseSchema,
   authRecoveryCodesResponseSchema,
   authRecoveryVerifyResponseSchema,
   buildDemoChatEvents,
@@ -19,6 +22,7 @@ import {
   inviteCreateInputSchema,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryForgetResponseSchema,
   memoryHistoryEntrySchema,
   memoryListQuerySchema,
   memoryListResponseSchema,
@@ -277,6 +281,24 @@ describe("shared contracts", () => {
     );
     expect(memoryProposalResponseSchema.parse({ text: "" }).text).toBe("");
     expect(() => memoryProposalResponseSchema.parse({ text: "x".repeat(501) })).toThrow();
+    expect(memoryForgetResponseSchema.parse({ ok: true }).ok).toBe(true);
+    expect(() => memoryForgetResponseSchema.parse({ ok: false })).toThrow();
+    const auditEvent = auditEventSchema.parse({
+      id: "audit-1",
+      action: "memory.forgotten",
+      targetType: "memory",
+      targetId: "memory-1",
+      metadata: {},
+      createdAt: "2026-12-17T13:00:00.000Z",
+    });
+    expect(auditListResponseSchema.parse({ events: [auditEvent] }).events[0]?.action).toBe(
+      "memory.forgotten",
+    );
+    expect(auditListQuerySchema.parse({}).limit).toBe(50);
+    expect(auditListQuerySchema.parse({ limit: "25" }).limit).toBe(25);
+    expect(() => auditListQuerySchema.parse({ limit: "0" })).toThrow();
+    expect(() => auditListQuerySchema.parse({ limit: "101" })).toThrow();
+    expect(() => auditEventSchema.parse({ ...auditEvent, metadata: ["bad"] })).toThrow();
   });
 
   it("validates citation URLs", () => {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type {
+  AuditEvent,
   Citation,
   Conversation,
   ConversationMessage,
@@ -15,6 +16,7 @@ export type MockConversation = Conversation;
 export type MockMessage = ConversationMessage;
 export type MockCitation = Citation;
 export type MockMemory = MemoryEntry;
+export type MockAuditEvent = AuditEvent;
 
 export interface MockPasskey {
   id: string;
@@ -66,6 +68,7 @@ export interface MockApiState {
   messages: Record<string, MockMessage[]>;
   memories: MockMemory[];
   memoryHistory: Record<string, MemoryHistoryEntry[]>;
+  auditEvents: MockAuditEvent[];
   memoryProposal: string;
   replyText: string;
   editReplyText: string;
@@ -116,6 +119,16 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     messages: {},
     memories: [],
     memoryHistory: {},
+    auditEvents: [
+      {
+        id: "audit-signin-1",
+        action: "auth.signin",
+        targetType: "session",
+        targetId: "session-1",
+        metadata: {},
+        createdAt: "2026-12-16T09:00:00.000Z",
+      },
+    ],
     memoryProposal: "The garden fence paint is sage green.",
     replyText: "Here is a plan.\n\n- First step\n- Second step",
     editReplyText: "Edited reply",
@@ -233,6 +246,24 @@ function pushMemoryHistory(
   const list = state.memoryHistory[memory.id] ?? [];
   list.push(event);
   state.memoryHistory[memory.id] = list;
+  return event;
+}
+
+function pushAuditEvent(
+  state: MockApiState,
+  action: string,
+  targetType: string,
+  targetId: string,
+): MockAuditEvent {
+  const event: MockAuditEvent = {
+    id: `audit-${state.auditEvents.length + 1}`,
+    action,
+    targetType,
+    targetId,
+    metadata: {},
+    createdAt: tick(state),
+  };
+  state.auditEvents.push(event);
   return event;
 }
 
@@ -501,6 +532,38 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       return;
     }
 
+    if (path === "/api/audit-events" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const rawLimit = url.searchParams.get("limit") ?? "50";
+      const limit = Number(rawLimit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        await json(route, { error: "Invalid query" }, 400);
+        return;
+      }
+      const events = [...state.auditEvents]
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .slice(0, limit);
+      await json(route, { events });
+      return;
+    }
+
+    const memoryForgetMatch = /^\/api\/memories\/([^/]+)\/forget$/.exec(path);
+    if (memoryForgetMatch && method === "POST") {
+      const id = decodeURIComponent(memoryForgetMatch[1] ?? "");
+      if (!state.memories.some((memory) => memory.id === id)) {
+        await json(route, { error: "Memory not found" }, 404);
+        return;
+      }
+      state.memories = state.memories.filter((memory) => memory.id !== id);
+      delete state.memoryHistory[id];
+      pushAuditEvent(state, "memory.forgotten", "memory", id);
+      await json(route, { ok: true });
+      return;
+    }
+
     if (path === "/api/memories") {
       if (method === "GET") {
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
@@ -590,6 +653,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
       memory.status = "active";
       memory.updatedAt = tick(state);
+      pushAuditEvent(state, "memory.restored", "memory", id);
       await json(route, memory);
       return;
     }
@@ -633,6 +697,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           pushMemoryHistory(state, memory, "edited");
           memory.text = text;
           memory.updatedAt = tick(state);
+          pushAuditEvent(state, "memory.edited", "memory", id);
         }
         await json(route, memory);
         return;
@@ -642,6 +707,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           pushMemoryHistory(state, memory, "deleted");
           memory.status = "superseded";
           memory.updatedAt = tick(state);
+          pushAuditEvent(state, "memory.deleted", "memory", id);
         }
         await json(route, memory);
         return;

@@ -1,7 +1,9 @@
 import {
   type AccountSetupInput,
+  type AuditListResponse,
   accountSetupInputSchema,
   apiErrorResponseSchema,
+  auditListResponseSchema,
   type InviteCreatedResponse,
   type InviteCreateInput,
   type InviteListResponse,
@@ -75,6 +77,15 @@ export async function listProviderCredentials(
 ): Promise<ProviderCredentialListResponse> {
   const json = await requestJson("/api/providers/credentials", { signal });
   return providerCredentialListResponseSchema.parse(json);
+}
+
+export async function listAuditEvents(
+  limit = 25,
+  signal?: AbortSignal,
+): Promise<AuditListResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  const json = await requestJson(`/api/audit-events?${params.toString()}`, { signal });
+  return auditListResponseSchema.parse(json);
 }
 
 export async function saveProviderCredential(

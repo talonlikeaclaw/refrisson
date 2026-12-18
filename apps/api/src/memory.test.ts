@@ -136,6 +136,18 @@ function restoreMemory(
   });
 }
 
+function forgetMemory(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/memories/${id}/forget`, {
+    method: "POST",
+    ...extra,
+  });
+}
+
 function memoryHistory(
   fixture: TwoAccountFixture,
   account: TestAccount,
@@ -597,6 +609,9 @@ describe("memory API", () => {
     ).toBe(400);
 
     expect((await patchMemory(fixture, owner, first.id, { text: "   " })).status).toBe(400);
+    const missingOrigin = await forgetMemory(fixture, owner, first.id, { origin: null });
+    expect(missingOrigin.status).toBe(403);
+    expect(await missingOrigin.json()).toEqual({ error: "Invalid origin" });
     expect(
       (
         await patchMemory(
@@ -614,6 +629,9 @@ describe("memory API", () => {
     expect(
       (await restoreMemory(fixture, owner, first.id, {}, { origin: "https://evil.test" })).status,
     ).toBe(403);
+    expect(
+      (await forgetMemory(fixture, owner, first.id, { origin: "https://evil.test" })).status,
+    ).toBe(403);
 
     expect(
       (
@@ -626,16 +644,25 @@ describe("memory API", () => {
     expect(
       (await apiRequest(fixture.harness.app, `/api/memories/${first.id}/history`)).status,
     ).toBe(401);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/memories/${first.id}/forget`, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
 
     expect((await patchMemory(fixture, other, first.id, { text: "Steal" })).status).toBe(403);
     expect((await deleteMemory(fixture, other, first.id)).status).toBe(403);
     expect((await restoreMemory(fixture, other, first.id)).status).toBe(403);
+    expect((await forgetMemory(fixture, other, first.id)).status).toBe(403);
     expect((await memoryHistory(fixture, other, first.id)).status).toBe(403);
 
     const missing = randomUUID();
     expect((await patchMemory(fixture, owner, missing, { text: "Missing" })).status).toBe(404);
     expect((await deleteMemory(fixture, owner, missing)).status).toBe(404);
     expect((await restoreMemory(fixture, owner, missing)).status).toBe(404);
+    expect((await forgetMemory(fixture, owner, missing)).status).toBe(404);
     expect((await memoryHistory(fixture, owner, missing)).status).toBe(404);
     expect(
       (await restoreMemory(fixture, owner, first.id, { eventId: "missing-event" })).status,
@@ -643,6 +670,96 @@ describe("memory API", () => {
 
     const otherList = await requestAs(fixture.harness.app, other, "/api/memories");
     expect(await otherList.json()).toEqual({ memories: [] });
+  });
+
+  it("forgets a memory permanently, scrubs history, records audit, and is idempotent", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const firstResponse = await postMemory(fixture, owner, {
+      text: "The fence paint is sage green.",
+    });
+    expect(firstResponse.status).toBe(201);
+    const first = memoryEntrySchema.parse(await firstResponse.json());
+
+    fixture.harness.clock.now = new Date("2026-12-19T12:01:00.000Z");
+    const secondResponse = await postMemory(fixture, owner, { text: "Bins go out on Tuesday." });
+    expect(secondResponse.status).toBe(201);
+    const second = memoryEntrySchema.parse(await secondResponse.json());
+    expect(
+      (
+        await patchMemory(fixture, owner, second.id, {
+          text: "Bins go out on Wednesday.",
+        })
+      ).status,
+    ).toBe(200);
+
+    fixture.harness.clock.now = new Date("2026-12-19T13:00:00.000Z");
+    expect(
+      (await patchMemory(fixture, owner, first.id, { text: "The fence paint is forest green." }))
+        .status,
+    ).toBe(200);
+    expect((await deleteMemory(fixture, owner, first.id)).status).toBe(200);
+
+    fixture.harness.clock.now = new Date("2026-12-19T14:00:00.000Z");
+    const forgetResponse = await forgetMemory(fixture, owner, first.id);
+    expect(forgetResponse.status).toBe(200);
+    expect(await forgetResponse.json()).toEqual({ ok: true });
+
+    const vaultFile = path.join(fixture.harness.vaultRoot, owner.id, "MEMORY.md");
+    expect(parseMemoryFile(await readFile(vaultFile, "utf8"))).toEqual([
+      memoryEntrySchema.parse({ ...second, text: "Bins go out on Wednesday." }),
+    ]);
+    const indexed = fixture.harness.db.db
+      .select()
+      .from(memoryIndex)
+      .where(eq(memoryIndex.userId, owner.id))
+      .all();
+    expect(indexed.map((entry) => entry.id)).toEqual([second.id]);
+
+    const historyFile = path.join(fixture.harness.vaultRoot, owner.id, "memory", "2026-12-19.md");
+    const historyContent = await readFile(historyFile, "utf8");
+    expect(historyContent).not.toContain("fence");
+    expect(historyContent).not.toContain("forest");
+    const remainingHistory = parseMemoryHistoryFile(historyContent);
+    expect(remainingHistory).toHaveLength(1);
+    expect(remainingHistory[0]?.snapshot.id).toBe(second.id);
+    expect(remainingHistory[0]?.snapshot.text).toBe("Bins go out on Tuesday.");
+    expect((await memoryHistory(fixture, owner, first.id)).status).toBe(404);
+    const secondHistory = memoryHistoryResponseSchema.parse(
+      await (await memoryHistory(fixture, owner, second.id)).json(),
+    );
+    expect(secondHistory.history).toHaveLength(1);
+
+    const auditRows = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, owner.id), eq(auditEvents.targetId, first.id)))
+      .all();
+    expect(auditRows.map((row) => row.action).sort()).toEqual(
+      ["memory.deleted", "memory.edited", "memory.forgotten"].sort(),
+    );
+    expect(JSON.stringify(auditRows)).not.toContain("fence");
+    expect(JSON.stringify(auditRows)).not.toContain("forest");
+    const forgottenRow = auditRows.find((row) => row.action === "memory.forgotten");
+    expect(forgottenRow?.metadataJson).toBe("{}");
+    expect(forgottenRow?.targetType).toBe("memory");
+
+    const repeatResponse = await forgetMemory(fixture, owner, first.id);
+    expect(repeatResponse.status).toBe(200);
+    expect(await repeatResponse.json()).toEqual({ ok: true });
+    const repeatAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.userId, owner.id),
+          eq(auditEvents.targetId, first.id),
+          eq(auditEvents.action, "memory.forgotten"),
+        ),
+      )
+      .all();
+    expect(repeatAudits).toHaveLength(1);
   });
 
   it("keeps deleted memories out of later assistant context until restored", async () => {
@@ -711,6 +828,54 @@ describe("memory API", () => {
     await restoredSend.text();
     expect(mock.requests).toHaveLength(2);
     expect(JSON.stringify(mock.requests[1]?.body)).toContain(memoryText);
+  });
+
+  it("keeps forgotten memories out of later assistant context", async () => {
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, ["ok"]);
+    });
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+    });
+    const owner = fixture.owner;
+    const credentialResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+
+    const memoryText = "The spare key hides under the blue pot.";
+    const createResponse = await postMemory(fixture, owner, { text: memoryText });
+    expect(createResponse.status).toBe(201);
+    const entry = memoryEntrySchema.parse(await createResponse.json());
+    expect((await forgetMemory(fixture, owner, entry.id)).status).toBe(200);
+    expect(
+      parseMemoryFile(
+        await readFile(path.join(fixture.harness.vaultRoot, owner.id, "MEMORY.md"), "utf8"),
+      ),
+    ).toEqual([]);
+
+    const conversationResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: { title: "Forgotten memory" },
+    });
+    const conversation = (await conversationResponse.json()) as { id: string };
+    const send = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": randomUUID() },
+        body: { content: "Where is the spare key?" },
+      },
+    );
+    expect(send.status).toBe(200);
+    await send.text();
+    expect(mock.requests).toHaveLength(1);
+    expect(JSON.stringify(mock.requests[0]?.body)).not.toContain(memoryText);
   });
 
   it("serializes concurrent memory creates so no entry is lost", async () => {

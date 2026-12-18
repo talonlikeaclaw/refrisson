@@ -1,6 +1,7 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
 import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
+import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
@@ -193,6 +194,8 @@ export function SettingsPage() {
         <SettingsCredentialsPanel />
 
         <SettingsInvitesPanel />
+
+        <SettingsAuditPanel />
 
         <section className="panel" aria-labelledby="about-title">
           <div className="panel__head">

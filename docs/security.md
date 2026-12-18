@@ -135,10 +135,12 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and non-precache caches, then returns to `/sign-in`.
 - Incognito creation is rejected with `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the privacy rules. Legacy incognito rows are hidden from lists, message reads, and writes.
 - Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
-- Memory edit, delete, restore, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
+- Memory edit, delete, forget, restore, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
 - Memory history writes use canonical `memory/YYYY-MM-DD.md` files in the account vault with atomic writes, escaped table cells, and event ID duplicate rejection. History events store the prior snapshot; audit metadata stores no memory text.
 - Deleting memory sets `status` to `superseded` and keeps the row and source provenance. The Pi resource loader filters `MEMORY.md` to active entries, so deleted memories stop recall until restore.
+- Forgetting memory removes the canonical row, derives the index from the updated file, and scrubs that memory from `memory/YYYY-MM-DD.md` under the per-account lock. It writes one `memory.forgotten` audit event with empty metadata. A repeated forget returns `200` only when the same account already has that audit event.
+- `GET /api/audit-events` requires a session and filters by the signed-in account. It returns bounded rows, newest first, with parsed metadata. Audit metadata never contains memory text or credential secrets. Settings renders the recent events as plain text.
 - Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
 - Incognito conversation sessions omit `MEMORY.md` from vault context.
 - `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address, rejects a blocked or mixed answer, and pins the validated address for the request. Each redirect repeats URL and DNS checks. Redirect count, content types, header and streamed body size, and total timeout are limited. Requests send a fixed user agent and no cookies or authorization headers.
@@ -216,7 +218,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Missing session returns `401`. Missing or untrusted origins return `403` on mutating routes. Invalid JSON and missing idempotency keys return `400`.
 - Conversation deletion cascades messages and request rows.
 - Markdown URL transforms reject dangerous or relative links and keep citation links internal.
-- WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, memory proposal save and source link, sign-out cache clearing, and the offline shell.
+- WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, memory proposal save and source link, memory forget, Settings audit log, sign-out cache clearing, and the offline shell.
 
 ## Current memory tests
 
@@ -227,7 +229,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Duplicate saves return the existing entry with no extra row.
 - List and search return only the current account entries. Status filters return active or deleted entries.
 - Edit updates `MEMORY.md`, `memory_index`, history, and audit. Delete stores history and audit and stops recall. Restore reactivates deleted entries and earlier versions.
-- Cross-account source IDs and memory IDs return `403`; missing sessions return `401`; untrusted origins return `403`; invalid bodies return `400`; editing a deleted entry returns `409`.
+- Forget removes the memory from `MEMORY.md`, `memory_index`, and history, writes one audit row with empty metadata, is idempotent, and stops later recall. Other memories keep their history.
+- Audit API tests cover session requirement, limit validation, newest-first order, metadata parsing, account isolation, and absent memory text and secrets.
+- Cross-account source IDs and memory IDs return `403`; missing sessions return `401`; missing or untrusted origins return `403 Invalid origin`; invalid bodies return `400`; editing a deleted entry returns `409`.
 - Index rebuild removes stale rows and nulls vanished source IDs.
 - Later sessions receive active memory text; deleted and incognito entries are omitted.
 

@@ -200,10 +200,35 @@ export const memoryHistoryResponseSchema = z.object({
 });
 export type MemoryHistoryResponse = z.infer<typeof memoryHistoryResponseSchema>;
 
+export const memoryForgetResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type MemoryForgetResponse = z.infer<typeof memoryForgetResponseSchema>;
+
 export const memoryProposalResponseSchema = z.object({
   text: z.string().max(500),
 });
 export type MemoryProposalResponse = z.infer<typeof memoryProposalResponseSchema>;
+
+export const auditEventSchema = z.object({
+  id: memoryRefSchema,
+  action: z.string().trim().min(1).max(100),
+  targetType: z.string().trim().min(1).max(100).nullable(),
+  targetId: memoryRefSchema.nullable(),
+  metadata: z.record(z.string(), z.unknown()),
+  createdAt: z.iso.datetime(),
+});
+export type AuditEvent = z.infer<typeof auditEventSchema>;
+
+export const auditListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type AuditListQuery = z.infer<typeof auditListQuerySchema>;
+
+export const auditListResponseSchema = z.object({
+  events: z.array(auditEventSchema),
+});
+export type AuditListResponse = z.infer<typeof auditListResponseSchema>;
 
 export const webSearchResultSchema = z.object({
   title: z

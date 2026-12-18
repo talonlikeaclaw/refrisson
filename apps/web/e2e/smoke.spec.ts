@@ -250,6 +250,16 @@ test.describe("chat UI", () => {
 
     await page.getByRole("button", { name: "Active", exact: true }).click();
     await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+
+    const activeFenceCard = page
+      .locator(".memory-card")
+      .filter({ hasText: "The fence paint is sage green." });
+    await activeFenceCard.getByRole("button", { name: "Forget", exact: true }).click();
+    await activeFenceCard.getByRole("button", { name: "Forget", exact: true }).click();
+    await expect(page.getByText("Memory forgotten.")).toBeVisible();
+    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+    await page.getByRole("button", { name: "Deleted", exact: true }).click();
+    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
   });
 
   test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {
@@ -635,6 +645,11 @@ test.describe("chat UI", () => {
     await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
     await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
     await expect(sessionsPanel.getByText("Safari on iOS")).toHaveCount(0);
+
+    const auditPanel = page.locator('section[aria-labelledby="audit-log-title"]');
+    await expect(auditPanel.getByText("Signed in")).toBeVisible();
+    await auditPanel.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(auditPanel.getByText("Signed in")).toBeVisible();
   });
 
   test("signs out from settings and clears local data", async ({ page }) => {

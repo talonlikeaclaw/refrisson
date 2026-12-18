@@ -66,6 +66,9 @@ const app = createApp({
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  audit: {
+    db: database.db,
+  },
 });
 
 const server = serve({ fetch: app.fetch, port, hostname }, (info) => {

@@ -2528,6 +2528,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.audit-time {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .settings-item__actions {
   display: flex;
   flex-wrap: wrap;

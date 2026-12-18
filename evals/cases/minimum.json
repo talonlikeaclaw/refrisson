@@ -2,7 +2,8 @@
   {
     "id": "remember-recall-forget",
     "status": "covered",
-    "tests": ["src/memory.test.ts"]
+    "tests": ["src/memory.test.ts"],
+    "note": "Covers save, active-only recall, soft delete and restore, permanent forget with history scrub and audit, and recall stop."
   },
   {
     "id": "incognito-writes-nothing",
@@ -36,7 +37,7 @@
     "id": "sensitive-memory-confirmation",
     "status": "covered",
     "tests": ["src/memory.test.ts"],
-    "note": "Memory writes require an explicit confirmation API call. Full model-triggered review remains T2.2."
+    "note": "Memory writes require an explicit confirmation API call. Review queue support belongs to T2.3."
   },
   {
     "id": "save-to-notes",

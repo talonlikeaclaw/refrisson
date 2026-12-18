@@ -11,6 +11,7 @@ import {
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
+import { type AuditRoutesOptions, registerAuditRoutes } from "./audit.js";
 import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
@@ -28,6 +29,7 @@ export interface AppOptions {
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
+  audit?: Omit<AuditRoutesOptions, "auth">;
 }
 
 const REQUEST_BODY_LIMIT_BYTES = 512 * 1024;
@@ -156,6 +158,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Memory routes require auth");
     }
     registerMemoryRoutes(app, { ...options.memories, auth: options.auth });
+  }
+
+  if (options.audit) {
+    if (!options.auth) {
+      throw new Error("Audit routes require auth");
+    }
+    registerAuditRoutes(app, { ...options.audit, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {
