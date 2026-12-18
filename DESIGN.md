@@ -50,6 +50,7 @@ rounded:
   panel: "16px"
   composer: "18px"
   send: "14px"
+  chrome: "20px"
   pill: "999px"
 spacing:
   space-1: "4px"
@@ -113,9 +114,11 @@ Name: Refrisson
 Colors: primary: shell #123B2E; interaction: aqua #4FB3BF; secondary: amber #E0A83A; tertiary: rose #C25B73; surface: surface #FFFEFA; neutral: ground #F4F1EA; accent: ink #15201D
 Fonts: Work Sans Variable (headline, body); JetBrains Mono Variable (label)
 Spacing: space-1 4px, space-2 8px, space-3 12px, space-4 16px, space-5 24px, space-6 32px
-Radius: control 12px, panel 16px, composer 18px, send 14px, pill 999px
+Radius: control 12px, panel 16px, composer 18px, send 14px, chrome 20px, pill 999px
 North Star: "The Sunlit Carafe"
 Rules:
+- The Flat Ground Rule. The Stone ground, paper surfaces, panels, and auth screens use flat colour. Do not add ambient blobs, radial highlights, or decorative gradients to the ground or reading surfaces.
+- The Liquid Glass Chrome Rule. Only the top bar and mobile bottom dock carry the translucent Bottle Green glass material: blur, a 1px specular rim, and soft depth shadow. Solid fallbacks replace it when transparency is reduced.
 - The Signal-Only Colour Rule. Aqua, amber, and rose appear only where they carry meaning: a source kind, active state, review status, conflict, or focus.
 - The Solid Text Rule. Body text, composer input, and button labels never sit on a translucent or blurred surface without an opaque backing that meets contrast.
 - The Fixed-Figure Rule. Dates, citation numbers, and review windows use tabular figures so an updating row never reflows.
@@ -127,9 +130,13 @@ Don't:
 - Don't let glass, shimmer, or caustic motion obscure state, delay reading, or run when reduced motion is set.
 - Don't render conflicts by colour alone; add a visible mark and text.
 - Don't turn the working chat shell into a decorative glass object; the world serves the task.
+- Don't add gradient fills to panels, buttons, user bubbles, composer, or the brand mark.
+- Don't put content or controls in a two-row gradient header. The top bar is one row of glass chrome.
 Do:
 - Do keep controls standard and familiar: buttons, tabs, inputs, selects, and navigation read as web/PWA controls.
 - Do keep Bottle Green as the shell and Stone as the working ground in the light theme.
+- Do keep the desktop side rail full height with the brand at the top, navigation below, and the carafe anchored at the bottom. The glass top bar sits in the main column.
+- Do let the desktop side rail collapse to a 76px icon rail. Remember the choice in local storage. Keep 44px targets, labels for assistive technology, and the carafe as a small bottom anchor.
 - Do pair every colour signal with a text label or icon: source kind, review due, conflict, Forget.
 - Do provide solid fallbacks for reduced transparency and a dark counterpart that preserves contrast.
 - Do draw provenance as caustic ribbons tied to numbered inline citation beads, with one active trace at a time.

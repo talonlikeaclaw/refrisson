@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { formatModelLabel } from "../lib/chat";
 import { useOnlineStatus } from "../lib/online";
+import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
 import { isStandaloneDisplay } from "../lib/pwa";
 import {
   BackIcon,
@@ -12,6 +13,7 @@ import {
   RefreshIcon,
   SettingsIcon,
   ShareIcon,
+  SidebarIcon,
 } from "./Icons";
 import { SunlitCarafe } from "./SunlitCarafe";
 
@@ -51,6 +53,15 @@ export function AppShell() {
   const standalone = isStandaloneDisplay();
   const [chatMeta, setChatMeta] = useState<ChatMeta>({ title: "New chat", model: null });
   const [shareStatus, setShareStatus] = useState("");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+
+  function toggleSidebar() {
+    setSidebarCollapsed((current) => {
+      const next = !current;
+      saveSidebarCollapsed(next);
+      return next;
+    });
+  }
 
   async function handleShare() {
     if (navigator.share) {
@@ -84,46 +95,59 @@ export function AppShell() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className="app-frame">
-        <header className="topbar">
-          <div className="topbar__brand-row">
-            <Link className="brand" to="/" aria-label="Refrisson home">
+      <div className={`app-frame${sidebarCollapsed ? " app-frame--rail-collapsed" : ""}`}>
+        <aside className="side-rail">
+          <div className="side-rail__head">
+            <Link className="side-brand" to="/" aria-label="Refrisson home">
               <span className="brand-mark" aria-hidden="true">
                 R
               </span>
-              <span className="brand-name">Refrisson</span>
+              <span className="side-brand__name">Refrisson</span>
             </Link>
-            {standalone ? (
-              <div className="standalone-controls">
-                <button
-                  type="button"
-                  className="icon-button"
-                  onClick={handleBack}
-                  aria-label="Back"
-                >
-                  <BackIcon />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  onClick={() => window.location.reload()}
-                  aria-label="Refresh"
-                >
-                  <RefreshIcon />
-                </button>
-                <button
-                  type="button"
-                  className="icon-button"
-                  onClick={() => void handleShare()}
-                  aria-label="Share"
-                >
-                  <ShareIcon />
-                </button>
-              </div>
-            ) : null}
+            <button
+              type="button"
+              className="side-toggle"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="side-navigation"
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              <SidebarIcon />
+            </button>
           </div>
-          <div className="topbar__title-row">
-            <h1 className="page-title">{pageTitle(location.pathname, chatMeta)}</h1>
+          <nav className="side-nav" id="side-navigation" aria-label="Side navigation">
+            {navItems.map(({ to, label, Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className="side-link"
+                aria-label={label}
+                title={sidebarCollapsed ? label : undefined}
+              >
+                <Icon />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+          <div className="side-rail__art" aria-hidden="true">
+            <SunlitCarafe />
+          </div>
+        </aside>
+
+        <div className="app-column">
+          <header className="topbar">
+            <div className="topbar__start">
+              <Link className="brand" to="/" aria-label="Refrisson home">
+                <span className="brand-mark" aria-hidden="true">
+                  R
+                </span>
+                <span className="brand-name">Refrisson</span>
+              </Link>
+              <span className="topbar__divider" aria-hidden="true" />
+              <h1 className="page-title">{pageTitle(location.pathname, chatMeta)}</h1>
+            </div>
             <div className="topbar__meta">
               <span className="privacy-badge">
                 <LockIcon />
@@ -132,47 +156,62 @@ export function AppShell() {
               <span className="model-chip" title={chatMeta.model ?? "Default model"}>
                 {formatModelLabel(chatMeta.model)}
               </span>
+              {standalone ? (
+                <div className="standalone-controls">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={handleBack}
+                    aria-label="Back"
+                  >
+                    <BackIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => window.location.reload()}
+                    aria-label="Refresh"
+                  >
+                    <RefreshIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    onClick={() => void handleShare()}
+                    aria-label="Share"
+                  >
+                    <ShareIcon />
+                  </button>
+                </div>
+              ) : null}
             </div>
-          </div>
-        </header>
+          </header>
 
-        {!online ? (
-          <div className="offline-banner" role="status">
-            <span>You are offline. Replies need a connection.</span>
-          </div>
-        ) : null}
-
-        <div className="app-body">
-          <aside className="side-rail">
-            <nav className="side-nav" aria-label="Side navigation">
-              {navItems.map(({ to, label, Icon, end }) => (
-                <NavLink key={to} to={to} end={end} className="side-link">
-                  <Icon />
-                  <span>{label}</span>
-                </NavLink>
-              ))}
-            </nav>
-            <div className="side-rail__art" aria-hidden="true">
-              <SunlitCarafe />
+          {!online ? (
+            <div className="offline-banner" role="status">
+              <span>You are offline. Replies need a connection.</span>
             </div>
-          </aside>
-          <main className="main" id="main">
-            <Outlet context={{ setChatMeta } satisfies ShellContext} />
-          </main>
+          ) : null}
+
+          <div className="app-body">
+            <main className="main" id="main">
+              <Outlet context={{ setChatMeta } satisfies ShellContext} />
+            </main>
+          </div>
+
+          <nav className="bottom-dock" aria-label="Primary navigation">
+            {navItems.map(({ to, label, Icon, end }) => (
+              <NavLink key={to} to={to} end={end} className="dock-link">
+                <Icon className="dock-icon" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+
+          <span className="sr-only" role="status" aria-live="polite">
+            {shareStatus}
+          </span>
         </div>
-
-        <nav className="bottom-dock" aria-label="Primary navigation">
-          {navItems.map(({ to, label, Icon, end }) => (
-            <NavLink key={to} to={to} end={end} className="dock-link">
-              <Icon className="dock-icon" />
-              <span>{label}</span>
-            </NavLink>
-          ))}
-        </nav>
-
-        <span className="sr-only" role="status" aria-live="polite">
-          {shareStatus}
-        </span>
       </div>
     </>
   );

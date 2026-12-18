@@ -2,6 +2,7 @@ export type ThemePreference = "system" | "light" | "dark";
 
 const THEME_KEY = "refrisson.theme";
 const TRANSPARENCY_KEY = "refrisson.transparency";
+const SIDEBAR_KEY = "refrisson.sidebar";
 
 function readStorage(key: string): string | null {
   try {
@@ -58,4 +59,12 @@ export function saveThemePreference(theme: ThemePreference): void {
 export function saveReducedTransparency(reduced: boolean): void {
   writeStorage(TRANSPARENCY_KEY, reduced ? "solid" : "translucent");
   applyPreferences(readThemePreference(), reduced);
+}
+
+export function readSidebarCollapsed(): boolean {
+  return readStorage(SIDEBAR_KEY) === "collapsed";
+}
+
+export function saveSidebarCollapsed(collapsed: boolean): void {
+  writeStorage(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
 }

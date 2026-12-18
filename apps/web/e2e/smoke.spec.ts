@@ -656,3 +656,32 @@ test("app shell loads offline after the service worker is ready", async ({ page,
   await expect(page.getByText("You are offline")).toBeVisible();
   await context.setOffline(false);
 });
+
+test.describe("desktop shell", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("collapses and restores the desktop sidebar", async ({ page }) => {
+    await installMockApi(page, createMockApiState());
+
+    await page.goto("/");
+    const rail = page.locator(".side-rail");
+    await expect(rail).toBeVisible();
+    const expandedWidth = await rail.evaluate((element) => element.getBoundingClientRect().width);
+
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await expect(page.locator(".side-brand__name")).toBeHidden();
+    const memoryLink = page.getByRole("link", { name: "Memory", exact: true });
+    await expect(memoryLink).toBeVisible();
+    await expect(memoryLink).toHaveAttribute("title", "Memory");
+    await expect
+      .poll(async () => rail.evaluate((element) => element.getBoundingClientRect().width))
+      .toBeLessThan(expandedWidth - 100);
+
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+    await page.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
+    await expect(page.locator(".side-brand__name")).toBeVisible();
+  });
+});

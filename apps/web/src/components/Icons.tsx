@@ -54,6 +54,15 @@ export function SettingsIcon({ className }: IconProps) {
   );
 }
 
+export function SidebarIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+      <path d="M9.5 4.5v15M16 9.5 13.5 12l2.5 2.5" />
+    </svg>
+  );
+}
+
 export function SearchIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>
