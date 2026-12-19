@@ -828,6 +828,117 @@ test.describe("chat UI", () => {
     await expect.poll(() => state.notes.map((note) => note.title)).toEqual(["Bins schedule"]);
   });
 
+  test("saves a chat reply to notes with an editable draft", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState({
+      replyText: "## Paint plan\n\nUse sage green paint on the fence.",
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("What paint for the fence?");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText(/Use sage green paint/i)).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole("button", { name: "Save to notes" }).click();
+    await expect(page.getByRole("textbox", { name: "Note title" })).toHaveValue("Paint plan");
+    await expect(page.getByRole("textbox", { name: "Note body" })).toHaveValue(
+      "## Paint plan\n\nUse sage green paint on the fence.",
+    );
+    await page.getByRole("textbox", { name: "Note title" }).fill("Fence paint");
+    await page.getByRole("textbox", { name: "Tags" }).fill("garden");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Saved to notes.")).toBeVisible();
+    await expect
+      .poll(() => state.notes.map((note) => ({ title: note.title, tags: note.tags })))
+      .toEqual([{ title: "Fence paint", tags: ["garden"] }]);
+
+    await page.getByRole("link", { name: "Open notes" }).click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-card").filter({ hasText: "Fence paint" })).toBeVisible();
+  });
+
+  test("captures URL and text notes from the Notes page", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Capture note" })).toBeVisible();
+    await page.getByLabel("Page URL").fill("https://example.test/garden");
+    await page.getByLabel("Title (optional)").fill("Garden article");
+    await page.getByLabel("Tags").fill("garden");
+    await page.getByRole("button", { name: "Capture note" }).click();
+    await expect(page.getByText("Note captured.")).toBeVisible();
+    await expect(page.getByLabel("Note title")).toHaveValue("Garden article");
+    await expect(page.getByRole("link", { name: "example.test" })).toHaveAttribute(
+      "href",
+      "https://example.test/garden",
+    );
+    await expect(page.getByLabel("Note body")).toHaveValue(
+      [
+        "## Summary",
+        "",
+        "Captured page text from example.test.",
+        "",
+        "## Key points",
+        "",
+        "- Structured with headings and lists.",
+        "",
+        "## Benchmarks",
+        "",
+        "| Quant | Overall |",
+        "| --- | --- |",
+        "| UD-Q4_K_M | 0.953 |",
+        "",
+        "## Command",
+        "",
+        "```",
+        "./llama.cpp/llama-server --model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --temp 1.0",
+        "```",
+      ].join("\n"),
+    );
+    await page.locator(".note-preview-disclosure summary").click();
+    await expect(page.locator(".note-preview table")).toContainText("UD-Q4_K_M");
+    await expect(page.locator(".note-preview pre")).toContainText(
+      "--model unsloth/Qwen4-35B-A3B-GGUF/",
+    );
+    const previewOverflow = await page.locator(".note-preview").evaluate((preview) => {
+      const pre = preview.querySelector("pre");
+      return {
+        previewScrollWidth: preview.scrollWidth,
+        previewClientWidth: preview.clientWidth,
+        preScrollWidth: pre?.scrollWidth ?? 0,
+        preClientWidth: pre?.clientWidth ?? 0,
+      };
+    });
+    expect(previewOverflow.previewScrollWidth).toBeLessThanOrEqual(
+      previewOverflow.previewClientWidth + 1,
+    );
+    expect(previewOverflow.preScrollWidth).toBeGreaterThan(previewOverflow.preClientWidth);
+    await expect
+      .poll(() => state.notes.map((note) => note.sourceUrl))
+      .toEqual(["https://example.test/garden"]);
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden article" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Capture", exact: true }).click();
+    await page.getByRole("radio", { name: "Text" }).check();
+    await page.getByLabel("Captured text").fill("Bins schedule\n\nBins go out on Tuesday.");
+    await page.getByLabel("Tags").fill("home");
+    await page.getByRole("button", { name: "Capture note" }).click();
+    await expect(page.getByText("Note captured.")).toBeVisible();
+    await expect(page.getByLabel("Note title")).toHaveValue("Bins schedule");
+    await expect(page.getByLabel("Note body")).toHaveValue(
+      "Bins schedule\n\nBins go out on Tuesday.",
+    );
+    await expect(page.getByRole("link", { name: "example.test" })).toHaveCount(0);
+    await expect.poll(() => state.notes.map((note) => note.title)).toContain("Bins schedule");
+  });
+
   test("runs incognito chats without saving history or memory traces", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Replied without saved sources.",
@@ -872,6 +983,7 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
     await expect(page.locator(".tool-steps")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Remember this" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save to notes" })).toHaveCount(0);
     await expect(page.locator(".source-row--memory")).toHaveCount(0);
 
     await page.getByRole("button", { name: "History" }).click();

@@ -14,6 +14,7 @@ const ALLOWED_CONTENT_TYPES: Record<string, true> = {
   "text/html": true,
   "text/plain": true,
   "text/markdown": true,
+  "application/json": true,
   "application/xhtml+xml": true,
 };
 const REDIRECT_STATUSES: Record<number, true> = {

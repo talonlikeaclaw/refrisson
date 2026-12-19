@@ -139,6 +139,50 @@ export function formatMemoryDate(value: string): string {
   }).format(date);
 }
 
+export function parseNoteTags(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(",")
+        .map((tag) => tag.trim().replace(/\s+/g, " ").toLowerCase())
+        .filter((tag) => tag.length > 0),
+    ),
+  ];
+}
+
+export function noteTitleFromText(text: string, fallback: string): string {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const heading = lines.find((line) => /^#{1,6}\s+/.test(line));
+  const firstLine = heading ?? lines[0] ?? "";
+  const sentence = (firstLine.split(/(?<=[.!?])\s+/)[0] ?? firstLine).trim();
+  const clause = (sentence.split(/\s+[—–]\s+/)[0] ?? sentence).trim();
+  const cleaned = clause
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^>\s+/, "")
+    .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+    .replace(/[*_~`]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?。！？:;]+$/g, "")
+    .trim();
+  const selected = cleaned || fallback;
+  const limit = 80;
+  if (selected.length <= limit) return selected;
+  const slice = selected.slice(0, limit);
+  const cut = slice.lastIndexOf(" ");
+  return `${(cut > limit * 0.5 ? slice.slice(0, cut) : slice).trimEnd()}…`;
+}
+
+export function noteDraftFromMessage(content: string): { title: string; body: string } {
+  return {
+    title: noteTitleFromText(content, "Chat note"),
+    body: content,
+  };
+}
+
 export function formatDateTime(value: string | Date): string {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";

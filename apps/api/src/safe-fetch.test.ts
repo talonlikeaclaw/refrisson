@@ -354,6 +354,16 @@ describe("safeFetch URL and DNS checks", () => {
       "UNSUPPORTED_CONTENT_TYPE",
     );
 
+    const jsonOk = makeTransport((_url, _options, respond) => {
+      respond(fakeResponse(200, { "content-type": "application/json" }, ['{"ok":true}']));
+    });
+    const jsonResult = await safeFetch("https://public.test/data", {
+      transport: jsonOk.transport,
+      lookup: publicLookup,
+    });
+    expect(jsonResult.status).toBe(200);
+    expect(jsonResult.body).toBe('{"ok":true}');
+
     const headerSize = makeTransport((_url, _options, respond) => {
       respond(fakeResponse(200, { "content-type": "text/plain", "content-length": "100" }, ["ok"]));
     });

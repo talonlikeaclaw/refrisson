@@ -393,6 +393,7 @@ export const noteIdSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Note ID is invalid");
 export type NoteId = z.infer<typeof noteIdSchema>;
 
+export const NOTE_BODY_MAX_CHARS = 1_000_000;
 const noteTitleSchema = z
   .string()
   .trim()
@@ -401,7 +402,7 @@ const noteTitleSchema = z
   .transform((value) => value.replace(/\s+/g, " "));
 const noteBodySchema = z
   .string()
-  .max(50_000)
+  .max(NOTE_BODY_MAX_CHARS)
   .transform((value) => value.replace(/\r\n?/g, "\n"));
 const noteTagSchema = z
   .string()
@@ -415,11 +416,28 @@ const noteTagsSchema = z
   .max(20)
   .transform((tags) => [...new Set(tags)]);
 
+export const noteSourceUrlSchema = z
+  .url()
+  .max(2048)
+  .refine((value) => {
+    if (!/^https:\/\//i.test(value)) return false;
+    const authority = value.slice("https://".length).split(/[/?#]/, 1)[0] ?? "";
+    return !authority.includes("@");
+  }, "Source URL must be a valid HTTPS URL without credentials");
+export type NoteSourceUrl = z.infer<typeof noteSourceUrlSchema>;
+
+const noteCaptureTextSchema = z
+  .string()
+  .max(NOTE_BODY_MAX_CHARS)
+  .transform((value) => value.replace(/\r\n?/g, "\n"))
+  .refine((value) => value.trim().length > 0, "Captured text is required");
+
 export const noteSchema = z.object({
   id: noteIdSchema,
   title: noteTitleSchema,
   body: noteBodySchema,
   tags: noteTagsSchema,
+  sourceUrl: noteSourceUrlSchema.nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -452,6 +470,34 @@ export const noteUpdateInputSchema = z
     message: "At least one field is required",
   });
 export type NoteUpdateInput = z.infer<typeof noteUpdateInputSchema>;
+
+export const noteIngestInputSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("url"),
+    url: noteSourceUrlSchema,
+    title: noteTitleSchema.optional(),
+    tags: noteTagsSchema.optional().default([]),
+  }),
+  z.object({
+    kind: z.literal("text"),
+    text: noteCaptureTextSchema,
+    title: noteTitleSchema.optional(),
+    tags: noteTagsSchema.optional().default([]),
+  }),
+]);
+export type NoteIngestInput = z.infer<typeof noteIngestInputSchema>;
+
+export const noteDraftRequestSchema = z.object({
+  text: noteCaptureTextSchema,
+});
+export type NoteDraftRequest = z.infer<typeof noteDraftRequestSchema>;
+
+export const noteDraftResponseSchema = z.object({
+  title: noteTitleSchema,
+  body: noteBodySchema.refine((value) => value.trim().length > 0, "Note body is required"),
+  curated: z.boolean(),
+});
+export type NoteDraftResponse = z.infer<typeof noteDraftResponseSchema>;
 
 export const noteListQuerySchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),

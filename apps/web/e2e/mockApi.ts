@@ -15,7 +15,10 @@ import type {
 import {
   buildMemoryReviewResponse,
   noteCreateInputSchema,
+  noteDraftRequestSchema,
+  noteDraftResponseSchema,
   noteExcerpt,
+  noteIngestInputSchema,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
 
@@ -609,6 +612,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           title: parsed.data.title,
           body: parsed.data.body,
           tags: parsed.data.tags,
+          sourceUrl: null,
           createdAt,
           updatedAt: createdAt,
         };
@@ -616,6 +620,105 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, note, 201);
         return;
       }
+    }
+
+    if (path === "/api/notes/draft" && method === "POST") {
+      const parsed = noteDraftRequestSchema.safeParse(request.postDataJSON() ?? {});
+      if (!parsed.success) {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      const lines = parsed.data.text
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const heading = lines.find((line) => /^#{1,6}\s+/.test(line));
+      const firstLine = heading ?? lines[0] ?? "";
+      const sentence = (firstLine.split(/(?<=[.!?])\s+/)[0] ?? firstLine).trim();
+      const clause = (sentence.split(/\s+[—–]\s+/)[0] ?? sentence).trim();
+      const cleaned = clause
+        .replace(/^#{1,6}\s+/, "")
+        .replace(/^>\s+/, "")
+        .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+        .replace(/[*_~`]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/[.!?。！？:;]+$/g, "");
+      const title = (cleaned || "Chat note").slice(0, 80).trimEnd();
+      await json(
+        route,
+        noteDraftResponseSchema.parse({
+          title,
+          body: parsed.data.text,
+          curated: false,
+        }),
+      );
+      return;
+    }
+
+    if (path === "/api/notes/ingest" && method === "POST") {
+      const parsed = noteIngestInputSchema.safeParse(request.postDataJSON() ?? {});
+      if (!parsed.success) {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      const createdAt = tick(state);
+      let title: string;
+      let body: string;
+      let sourceUrl: string | null = null;
+      if (parsed.data.kind === "url") {
+        const hostname = new URL(parsed.data.url).hostname;
+        title = parsed.data.title ?? `Captured from ${hostname}`;
+        body = [
+          "## Summary",
+          "",
+          `Captured page text from ${hostname}.`,
+          "",
+          "## Key points",
+          "",
+          "- Structured with headings and lists.",
+          "",
+          "## Benchmarks",
+          "",
+          "| Quant | Overall |",
+          "| --- | --- |",
+          "| UD-Q4_K_M | 0.953 |",
+          "",
+          "## Command",
+          "",
+          "```",
+          "./llama.cpp/llama-server --model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf --temp 1.0",
+          "```",
+        ].join("\n");
+        sourceUrl = parsed.data.url;
+      } else {
+        const firstLine =
+          parsed.data.text
+            .split("\n")
+            .map((line) => line.trim())
+            .find((line) => line.length > 0) ?? "";
+        const cleaned = firstLine
+          .replace(/^#{1,6}\s+/, "")
+          .replace(/^>\s+/, "")
+          .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+          .replace(/[*_~`]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        title = parsed.data.title ?? (cleaned.slice(0, 200).trimEnd() || "Captured note");
+        body = parsed.data.text;
+      }
+      const note: MockNote = {
+        id: `note-${randomUUID()}`,
+        title,
+        body,
+        tags: parsed.data.tags,
+        sourceUrl,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      state.notes.push(note);
+      await json(route, note, 201);
+      return;
     }
 
     const noteMatch = /^\/api\/notes\/([^/]+)$/.exec(path);

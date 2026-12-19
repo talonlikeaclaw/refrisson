@@ -1,4 +1,5 @@
 import type { Note, NoteSummary } from "@refrisson/shared";
+import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -6,16 +7,24 @@ import {
   AlertIcon,
   CheckIcon,
   ChevronIcon,
+  ExternalLinkIcon,
   NotesIcon,
   PlusIcon,
   SearchIcon,
   TrashIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
-import { formatMemoryDate } from "../lib/chat";
+import { formatMemoryDate, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { safeMarkdownUrl } from "../lib/markdown";
-import { createNote, deleteNote, getNote, listNotes, updateNote } from "../lib/notesApi";
+import {
+  createNote,
+  deleteNote,
+  getNote,
+  ingestNote,
+  listNotes,
+  updateNote,
+} from "../lib/notesApi";
 
 function redirectIfUnauthorized(cause: unknown): boolean {
   if (cause instanceof ApiError && cause.status === 401) {
@@ -31,16 +40,15 @@ function collectTags(notes: readonly NoteSummary[]): string[] {
   );
 }
 
-function parseTagsInput(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(",")
-        .map((tag) => tag.trim().replace(/\s+/g, " ").toLowerCase())
-        .filter((tag) => tag.length > 0),
-    ),
-  ];
+function captureSourceLabel(sourceUrl: string): string {
+  try {
+    return new URL(sourceUrl).hostname;
+  } catch {
+    return sourceUrl;
+  }
 }
+
+type CaptureKind = "url" | "text";
 
 function NotePreview({ content }: { content: string }) {
   return (
@@ -58,6 +66,11 @@ function NotePreview({ content }: { content: string }) {
             ) : (
               <span>{children}</span>
             ),
+          table: ({ children }) => (
+            <div className="table-scroll">
+              <table>{children}</table>
+            </div>
+          ),
         }}
       >
         {content}
@@ -83,6 +96,14 @@ export function NotesPage() {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
 
   const [creating, setCreating] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureKind, setCaptureKind] = useState<CaptureKind>("url");
+  const [captureUrl, setCaptureUrl] = useState("");
+  const [captureText, setCaptureText] = useState("");
+  const [captureTitle, setCaptureTitle] = useState("");
+  const [captureTags, setCaptureTags] = useState("");
+  const [capturing, setCapturing] = useState(false);
+  const [captureError, setCaptureError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [activeNote, setActiveNote] = useState<Note | null>(null);
   const [title, setTitle] = useState("");
@@ -177,6 +198,8 @@ export function NotesPage() {
 
   function startCreate() {
     setCreating(true);
+    setCaptureOpen(false);
+    setCaptureError(null);
     setEditingId(null);
     setActiveNote(null);
     setTitle("");
@@ -189,8 +212,33 @@ export function NotesPage() {
     setActionMessage(null);
   }
 
+  function startCapture() {
+    setCaptureOpen(true);
+    setCreating(false);
+    setEditingId(null);
+    setActiveNote(null);
+    setCaptureKind("url");
+    setCaptureUrl("");
+    setCaptureText("");
+    setCaptureTitle("");
+    setCaptureTags("");
+    setCaptureError(null);
+    setNoteLoading(false);
+    setNoteError(null);
+    setConfirmDelete(false);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  function closeCapture() {
+    setCaptureOpen(false);
+    setCaptureError(null);
+  }
+
   function openNote(note: NoteSummary) {
     setCreating(false);
+    setCaptureOpen(false);
+    setCaptureError(null);
     setEditingId(note.id);
     setActiveNote(null);
     setNoteError(null);
@@ -201,6 +249,8 @@ export function NotesPage() {
 
   function closeEditor() {
     setCreating(false);
+    setCaptureOpen(false);
+    setCaptureError(null);
     setEditingId(null);
     setActiveNote(null);
     setNoteLoading(false);
@@ -215,7 +265,7 @@ export function NotesPage() {
       setActionError("Enter a note title.");
       return;
     }
-    const tags = parseTagsInput(tagsInput);
+    const tags = parseNoteTags(tagsInput);
     if (tags.length > 20) {
       setActionError("Use 20 tags or fewer.");
       return;
@@ -250,6 +300,63 @@ export function NotesPage() {
     }
   }
 
+  async function handleCapture(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const normalizedTitle = captureTitle.trim().replace(/\s+/g, " ");
+    const tags = parseNoteTags(captureTags);
+    if (tags.length > 20) {
+      setCaptureError("Use 20 tags or fewer.");
+      return;
+    }
+    if (captureKind === "url" && captureUrl.trim().length === 0) {
+      setCaptureError("Enter a page URL.");
+      return;
+    }
+    if (captureKind === "text" && captureText.trim().length === 0) {
+      setCaptureError("Enter text to capture.");
+      return;
+    }
+    setCapturing(true);
+    setCaptureError(null);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      let saved: Note;
+      if (captureKind === "url") {
+        saved = await ingestNote({
+          kind: "url",
+          url: captureUrl.trim(),
+          ...(normalizedTitle ? { title: normalizedTitle } : {}),
+          tags,
+        });
+      } else {
+        saved = await ingestNote({
+          kind: "text",
+          text: captureText,
+          ...(normalizedTitle ? { title: normalizedTitle } : {}),
+          tags,
+        });
+      }
+      setCaptureOpen(false);
+      setCreating(false);
+      setEditingId(saved.id);
+      setActiveNote(saved);
+      setTitle(saved.title);
+      setTagsInput(saved.tags.join(", "));
+      setBody(saved.body);
+      setAllTags((current) =>
+        [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
+      );
+      setReloadKey((current) => current + 1);
+      setActionMessage("Note captured.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setCaptureError(cause instanceof Error ? cause.message : "Could not capture this note.");
+    } finally {
+      setCapturing(false);
+    }
+  }
+
   async function handleDelete() {
     if (!editingId) return;
     setDeleting(true);
@@ -272,7 +379,7 @@ export function NotesPage() {
     }
   }
 
-  const editorOpen = creating || editingId !== null;
+  const editorOpen = creating || editingId !== null || captureOpen;
   const filtered = appliedQuery.trim().length > 0 || tagFilter !== null;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
@@ -283,7 +390,7 @@ export function NotesPage() {
     <div className="page-scroll page-scroll--wide">
       <div className="page-column page-column--wide">
         <div className={`notes-top${editorOpen ? "" : " notes-top--single"}`}>
-          <p className="page-intro">Private Markdown notes with tags and search.</p>
+          <p className="page-intro">Private Markdown notes with tags, search, and capture.</p>
 
           {actionMessage ? (
             <p className="note-feedback" role="status">
@@ -322,6 +429,14 @@ export function NotesPage() {
                     Search
                   </button>
                 </form>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact notes-capture-button"
+                  onClick={startCapture}
+                >
+                  <NotesIcon />
+                  <span>Capture</span>
+                </button>
                 <button
                   type="button"
                   className="button button--primary button--compact notes-new-button"
@@ -446,7 +561,150 @@ export function NotesPage() {
             )}
           </section>
 
-          {editorOpen ? (
+          {captureOpen ? (
+            <section className="panel note-editor-pane" aria-labelledby="note-capture-title">
+              <div className="note-editor__head">
+                <div className="note-editor__heading">
+                  <span className="panel__icon" aria-hidden="true">
+                    <NotesIcon />
+                  </span>
+                  <div>
+                    <h2 id="note-capture-title">Capture note</h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={closeCapture}
+                  disabled={capturing}
+                >
+                  Close capture
+                </button>
+              </div>
+              <form className="note-editor__form" onSubmit={(event) => void handleCapture(event)}>
+                <fieldset className="note-field note-capture-modes">
+                  <legend className="note-field__label">Source</legend>
+                  <div className="choice-row">
+                    <label className="choice">
+                      <input
+                        type="radio"
+                        name="note-capture-kind"
+                        checked={captureKind === "url"}
+                        onChange={() => setCaptureKind("url")}
+                        disabled={capturing}
+                      />
+                      <span>URL</span>
+                    </label>
+                    <label className="choice">
+                      <input
+                        type="radio"
+                        name="note-capture-kind"
+                        checked={captureKind === "text"}
+                        onChange={() => setCaptureKind("text")}
+                        disabled={capturing}
+                      />
+                      <span>Text</span>
+                    </label>
+                  </div>
+                </fieldset>
+                {captureKind === "url" ? (
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-capture-url">
+                      Page URL
+                    </label>
+                    <input
+                      id="note-capture-url"
+                      className="note-field__input"
+                      type="url"
+                      inputMode="url"
+                      value={captureUrl}
+                      onChange={(event) => setCaptureUrl(event.target.value)}
+                      placeholder="https://example.com/article"
+                      required
+                      disabled={capturing}
+                    />
+                    <p className="note-field__hint">
+                      Extracts the main article as Markdown and organizes it with your configured
+                      model.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-capture-text">
+                      Captured text
+                    </label>
+                    <textarea
+                      id="note-capture-text"
+                      className="note-field__textarea note-capture__textarea"
+                      value={captureText}
+                      onChange={(event) => setCaptureText(event.target.value)}
+                      placeholder="Paste text to save as a note..."
+                      maxLength={NOTE_BODY_MAX_CHARS}
+                      rows={8}
+                      required
+                      disabled={capturing}
+                    />
+                  </div>
+                )}
+                <div className="note-field">
+                  <label className="note-field__label" htmlFor="note-capture-title-input">
+                    Title (optional)
+                  </label>
+                  <input
+                    id="note-capture-title-input"
+                    className="note-field__input"
+                    value={captureTitle}
+                    onChange={(event) => setCaptureTitle(event.target.value)}
+                    placeholder="Derived automatically"
+                    maxLength={200}
+                    disabled={capturing}
+                  />
+                </div>
+                <div className="note-field">
+                  <label className="note-field__label" htmlFor="note-capture-tags">
+                    Tags
+                  </label>
+                  <input
+                    id="note-capture-tags"
+                    className="note-field__input"
+                    value={captureTags}
+                    onChange={(event) => setCaptureTags(event.target.value)}
+                    placeholder="garden, home"
+                    disabled={capturing}
+                  />
+                  <p className="note-field__hint">Separate tags with commas.</p>
+                </div>
+                {captureError ? (
+                  <p className="note-feedback note-feedback--error" role="alert">
+                    <AlertIcon />
+                    <span>{captureError}</span>
+                  </p>
+                ) : null}
+                <div className="note-editor__actions">
+                  <button
+                    type="submit"
+                    className="button button--primary button--compact"
+                    disabled={
+                      capturing ||
+                      (captureKind === "url"
+                        ? captureUrl.trim().length === 0
+                        : captureText.trim().length === 0)
+                    }
+                  >
+                    {capturing ? "Capturing…" : "Capture note"}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button--quiet button--compact"
+                    onClick={closeCapture}
+                    disabled={capturing}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            </section>
+          ) : editorOpen ? (
             <section className="panel note-editor-pane" aria-labelledby="note-editor-title">
               <div className="note-editor__head">
                 <div className="note-editor__heading">
@@ -461,6 +719,14 @@ export function NotesPage() {
                         <time dateTime={activeNote.updatedAt}>
                           {formatMemoryDate(activeNote.updatedAt)}
                         </time>
+                      </p>
+                    ) : null}
+                    {!creating && activeNote?.sourceUrl ? (
+                      <p className="note-editor__source">
+                        <ExternalLinkIcon />
+                        <a href={activeNote.sourceUrl} target="_blank" rel="noreferrer noopener">
+                          {captureSourceLabel(activeNote.sourceUrl)}
+                        </a>
                       </p>
                     ) : null}
                   </div>
@@ -546,7 +812,7 @@ export function NotesPage() {
                       value={body}
                       onChange={(event) => setBody(event.target.value)}
                       placeholder="Write Markdown..."
-                      maxLength={50_000}
+                      maxLength={NOTE_BODY_MAX_CHARS}
                       rows={12}
                       disabled={saving || deleting}
                     />

@@ -68,6 +68,7 @@ const app = createApp({
   },
   notes: {
     db: database.db,
+    credentialConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },

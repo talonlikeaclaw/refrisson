@@ -38,12 +38,17 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
+  NOTE_BODY_MAX_CHARS,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
+  noteDraftRequestSchema,
+  noteDraftResponseSchema,
   noteExcerpt,
+  noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
   noteSchema,
+  noteSourceUrlSchema,
   noteSummarySchema,
   noteUpdateInputSchema,
   providerCredentialInputSchema,
@@ -341,7 +346,7 @@ describe("shared contracts", () => {
     expect(() => noteCreateInputSchema.parse({ title: "  " })).toThrow();
     expect(() => noteCreateInputSchema.parse({ title: "x".repeat(201) })).toThrow();
     expect(() =>
-      noteCreateInputSchema.parse({ title: "Plan", body: "x".repeat(50_001) }),
+      noteCreateInputSchema.parse({ title: "Plan", body: "x".repeat(NOTE_BODY_MAX_CHARS + 1) }),
     ).toThrow();
     expect(noteCreateInputSchema.parse({ title: "Plan", body: "a\r\nb\rc" }).body).toBe("a\nb\nc");
     expect(() => noteCreateInputSchema.parse({ title: "Plan", tags: ["a,b"] })).toThrow();
@@ -358,6 +363,58 @@ describe("shared contracts", () => {
       updatedAt: "2026-12-18T12:00:00.000Z",
     });
     expect(note.body).toContain("## Tasks");
+    expect(note.sourceUrl).toBeNull();
+    expect(noteSourceUrlSchema.parse("https://example.test/page")).toBe(
+      "https://example.test/page",
+    );
+    expect(() => noteSourceUrlSchema.parse("http://example.test/page")).toThrow();
+    expect(() => noteSourceUrlSchema.parse("https://user:pass@example.test/page")).toThrow();
+    expect(
+      noteSchema.parse({ ...note, sourceUrl: "https://example.test/captured" }).sourceUrl,
+    ).toBe("https://example.test/captured");
+    expect(() => noteSchema.parse({ ...note, sourceUrl: "http://example.test/page" })).toThrow();
+    const urlCapture = noteIngestInputSchema.parse({
+      kind: "url",
+      url: "https://example.test/article",
+      tags: [" Reference "],
+    });
+    expect(urlCapture).toMatchObject({
+      kind: "url",
+      url: "https://example.test/article",
+      tags: ["reference"],
+    });
+    expect(() =>
+      noteIngestInputSchema.parse({ kind: "url", url: "http://example.test/article" }),
+    ).toThrow();
+    const textCapture = noteIngestInputSchema.parse({
+      kind: "text",
+      text: "Line one\r\nLine two",
+      title: "  Captured\ttext  ",
+      tags: [" Home ", "home"],
+    });
+    expect(textCapture).toMatchObject({
+      kind: "text",
+      text: "Line one\nLine two",
+      title: "Captured text",
+      tags: ["home"],
+    });
+    expect(() => noteIngestInputSchema.parse({ kind: "text", text: "   " })).toThrow();
+    expect(noteDraftRequestSchema.parse({ text: "Reply\r\nline" }).text).toBe("Reply\nline");
+    expect(() => noteDraftRequestSchema.parse({ text: "   " })).toThrow();
+    expect(
+      noteDraftResponseSchema.parse({
+        title: "  Garden\tpaint  ",
+        body: "## Summary\r\nUse sage.",
+        curated: true,
+      }),
+    ).toEqual({
+      title: "Garden paint",
+      body: "## Summary\nUse sage.",
+      curated: true,
+    });
+    expect(() =>
+      noteDraftResponseSchema.parse({ title: "Garden", body: "  ", curated: false }),
+    ).toThrow();
     expect(() => noteSchema.parse({ ...note, id: "../outside" })).toThrow();
     expect(() => noteUpdateInputSchema.parse({})).toThrow();
     expect(noteUpdateInputSchema.parse({ tags: [" Home "] }).tags).toEqual(["home"]);

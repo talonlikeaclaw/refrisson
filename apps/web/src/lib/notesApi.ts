@@ -2,10 +2,15 @@ import {
   apiErrorResponseSchema,
   type Note,
   type NoteCreateInput,
+  type NoteDraftResponse,
+  type NoteIngestInput,
   type NoteListResponse,
   type NoteUpdateInput,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
+  noteDraftRequestSchema,
+  noteDraftResponseSchema,
+  noteIngestInputSchema,
   noteListResponseSchema,
   noteSchema,
   noteUpdateInputSchema,
@@ -69,6 +74,26 @@ export async function createNote(input: NoteCreateInput): Promise<Note> {
     body: JSON.stringify(body),
   });
   return noteSchema.parse(json);
+}
+
+export async function ingestNote(input: NoteIngestInput): Promise<Note> {
+  const body = parseRequest(noteIngestInputSchema, input, "Enter a valid capture.");
+  const json = await fetchJson("/api/notes/ingest", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return noteSchema.parse(json);
+}
+
+export async function draftNote(text: string): Promise<NoteDraftResponse> {
+  const body = parseRequest(noteDraftRequestSchema, { text }, "Enter a reply to save.");
+  const json = await fetchJson("/api/notes/draft", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return noteDraftResponseSchema.parse(json);
 }
 
 export async function updateNote(id: string, input: NoteUpdateInput): Promise<Note> {

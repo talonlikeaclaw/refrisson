@@ -1,13 +1,26 @@
-import type { Citation, MemoryEntry, MessageFeedback } from "@refrisson/shared";
+import type {
+  Citation,
+  MemoryEntry,
+  MessageFeedback,
+  Note,
+  NoteDraftResponse,
+} from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { memoryProposalText, type UiMessage, type UiToolStepStatus } from "../lib/chat";
+import {
+  memoryProposalText,
+  noteDraftFromMessage,
+  parseNoteTags,
+  type UiMessage,
+  type UiToolStepStatus,
+} from "../lib/chat";
 import {
   AlertIcon,
   ChevronIcon,
   CopyIcon,
   ExternalLinkIcon,
   MemoryIcon,
+  NotesIcon,
   RefreshIcon,
   ThumbDownIcon,
   ThumbUpIcon,
@@ -78,6 +91,11 @@ interface AssistantTurnProps {
   onFeedback?: (message: UiMessage, feedback: MessageFeedback | null) => Promise<void>;
   onPropose?: (message: UiMessage) => Promise<string>;
   onRemember?: (message: UiMessage, text: string) => Promise<MemoryEntry>;
+  onDraftNote?: (message: UiMessage) => Promise<NoteDraftResponse>;
+  onSaveNote?: (
+    message: UiMessage,
+    input: { title: string; body: string; tags: string[] },
+  ) => Promise<Note>;
 }
 
 export function AssistantTurn({
@@ -90,6 +108,8 @@ export function AssistantTurn({
   onFeedback,
   onPropose,
   onRemember,
+  onDraftNote,
+  onSaveNote,
 }: AssistantTurnProps) {
   const citations = message.citations;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(() => {
@@ -103,6 +123,14 @@ export function AssistantTurn({
   const [savingMemory, setSavingMemory] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [savedMemory, setSavedMemory] = useState<MemoryEntry | null>(null);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteTags, setNoteTags] = useState("");
+  const [noteBody, setNoteBody] = useState("");
+  const [noteDrafting, setNoteDrafting] = useState(false);
+  const [noteSaving, setNoteSaving] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [savedNote, setSavedNote] = useState<Note | null>(null);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
@@ -111,6 +139,10 @@ export function AssistantTurn({
   const proposalInputRef = useRef<HTMLTextAreaElement>(null);
   const rememberButtonRef = useRef<HTMLButtonElement>(null);
   const proposalWasOpenRef = useRef(false);
+  const noteCardRef = useRef<HTMLDivElement>(null);
+  const noteButtonRef = useRef<HTMLButtonElement>(null);
+  const noteTitleRef = useRef<HTMLInputElement>(null);
+  const noteWasOpenRef = useRef(false);
 
   useEffect(() => {
     if (proposalOpen) {
@@ -128,6 +160,19 @@ export function AssistantTurn({
     }
     return undefined;
   }, [proposalOpen, proposalLoading]);
+
+  useLayoutEffect(() => {
+    if (noteOpen) {
+      noteWasOpenRef.current = true;
+      noteCardRef.current?.scrollIntoView({ block: "end" });
+      noteTitleRef.current?.focus();
+      return;
+    }
+    if (noteWasOpenRef.current) {
+      noteWasOpenRef.current = false;
+      noteButtonRef.current?.focus();
+    }
+  }, [noteOpen]);
 
   useEffect(() => {
     if (activeCitationId && citations.some((citation) => citation.id === activeCitationId)) {
@@ -245,6 +290,61 @@ export function AssistantTurn({
     }
   }
 
+  async function openNoteDraft() {
+    if (noteDrafting) return;
+    const fallback = noteDraftFromMessage(message.content);
+    setNoteError(null);
+    if (!onDraftNote) {
+      setNoteTitle(fallback.title);
+      setNoteBody(fallback.body);
+      setNoteTags("");
+      setNoteOpen(true);
+      return;
+    }
+    setNoteDrafting(true);
+    try {
+      const draft = await onDraftNote(message);
+      setNoteTitle(draft.title);
+      setNoteBody(draft.body);
+      setNoteTags("");
+      setNoteOpen(true);
+    } catch (cause) {
+      setNoteTitle(fallback.title);
+      setNoteBody(fallback.body);
+      setNoteTags("");
+      setNoteError(cause instanceof Error ? cause.message : "Could not organize this note.");
+      setNoteOpen(true);
+    } finally {
+      setNoteDrafting(false);
+    }
+  }
+
+  function closeNoteDraft() {
+    setNoteOpen(false);
+    setNoteError(null);
+  }
+
+  async function handleSaveNote() {
+    const title = noteTitle.trim();
+    if (!onSaveNote || !title || noteSaving) return;
+    const tags = parseNoteTags(noteTags);
+    if (tags.length > 20) {
+      setNoteError("Use 20 tags or fewer.");
+      return;
+    }
+    setNoteSaving(true);
+    setNoteError(null);
+    try {
+      const saved = await onSaveNote(message, { title, body: noteBody, tags });
+      setSavedNote(saved);
+      setNoteOpen(false);
+    } catch (cause) {
+      setNoteError(cause instanceof Error ? cause.message : "Could not save this note.");
+    } finally {
+      setNoteSaving(false);
+    }
+  }
+
   async function handleFeedback(next: MessageFeedback) {
     if (!onFeedback || feedbackBusy) return;
     setFeedbackBusy(true);
@@ -265,6 +365,13 @@ export function AssistantTurn({
     !proposalOpen &&
     savedMemory === null;
 
+  const showNoteAction =
+    onSaveNote !== undefined &&
+    message.status !== "error" &&
+    message.content.length > 0 &&
+    !noteOpen &&
+    savedNote === null;
+
   const showFeedbackAction =
     onFeedback !== undefined && message.status !== "error" && message.content.length > 0;
 
@@ -274,7 +381,10 @@ export function AssistantTurn({
       isLastAssistant ||
       proposalOpen ||
       savedMemory !== null ||
-      memoryError !== null);
+      noteOpen ||
+      savedNote !== null ||
+      memoryError !== null ||
+      noteError !== null);
 
   return (
     <div className="assistant-turn" ref={turnRef}>
@@ -487,6 +597,19 @@ export function AssistantTurn({
               <span>Remember this</span>
             </button>
           ) : null}
+          {showNoteAction ? (
+            <button
+              ref={noteButtonRef}
+              type="button"
+              className="message-action"
+              onClick={() => void openNoteDraft()}
+              disabled={actionsDisabled || noteDrafting}
+              aria-busy={noteDrafting}
+            >
+              <NotesIcon />
+              <span>{noteDrafting ? "Drafting note…" : "Save to notes"}</span>
+            </button>
+          ) : null}
         </fieldset>
       ) : null}
 
@@ -545,6 +668,85 @@ export function AssistantTurn({
           <MemoryIcon />
           <span>Saved to memory.</span>
           <Link to="/memory">Open memory</Link>
+        </p>
+      ) : null}
+
+      {noteOpen ? (
+        <div className="memory-proposal note-capture" ref={noteCardRef} aria-busy={noteSaving}>
+          <div className="note-field">
+            <label className="memory-proposal__label" htmlFor={`note-title-${message.id}`}>
+              Note title
+            </label>
+            <input
+              ref={noteTitleRef}
+              id={`note-title-${message.id}`}
+              className="note-field__input"
+              value={noteTitle}
+              onChange={(event) => setNoteTitle(event.target.value)}
+              maxLength={200}
+              required
+              disabled={noteSaving}
+            />
+          </div>
+          <div className="note-field">
+            <label className="memory-proposal__label" htmlFor={`note-tags-${message.id}`}>
+              Tags
+            </label>
+            <input
+              id={`note-tags-${message.id}`}
+              className="note-field__input"
+              value={noteTags}
+              onChange={(event) => setNoteTags(event.target.value)}
+              placeholder="garden, home"
+              disabled={noteSaving}
+            />
+          </div>
+          <div className="note-field">
+            <label className="memory-proposal__label" htmlFor={`note-body-${message.id}`}>
+              Note body
+            </label>
+            <textarea
+              id={`note-body-${message.id}`}
+              className="note-field__textarea note-capture__textarea"
+              value={noteBody}
+              onChange={(event) => setNoteBody(event.target.value)}
+              maxLength={50_000}
+              rows={6}
+              disabled={noteSaving}
+            />
+          </div>
+          {noteError ? (
+            <p className="memory-proposal__error" role="alert">
+              <AlertIcon />
+              <span>{noteError}</span>
+            </p>
+          ) : null}
+          <div className="memory-proposal__actions">
+            <button
+              type="button"
+              className="button button--quiet button--compact"
+              onClick={closeNoteDraft}
+              disabled={noteSaving}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="button button--primary button--compact"
+              onClick={() => void handleSaveNote()}
+              disabled={noteSaving || noteTitle.trim().length === 0}
+            >
+              {noteSaving ? "Saving…" : "Save note"}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {savedNote ? (
+        <p className="memory-saved note-saved" role="status">
+          <NotesIcon />
+          <span>Saved to notes.</span>
+          <Link to="/notes">Open notes</Link>
         </p>
       ) : null}
     </div>

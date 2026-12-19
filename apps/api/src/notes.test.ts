@@ -1,10 +1,18 @@
+import { randomBytes } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { noteDeleteResponseSchema, noteListResponseSchema, noteSchema } from "@refrisson/shared";
+import {
+  noteDeleteResponseSchema,
+  noteDraftResponseSchema,
+  noteListResponseSchema,
+  noteSchema,
+} from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { notes as notesTable } from "./db/schema.js";
 import { NoteFileError, parseNoteFile, rebuildNoteIndex, serializeNoteFile } from "./notes.js";
+import { SafeFetchError } from "./safe-fetch.js";
+import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
 import {
   apiRequest,
   cleanupHarnesses,
@@ -13,6 +21,9 @@ import {
   type TestAccount,
   type TwoAccountFixture,
 } from "./test/support.js";
+
+const provider = "opencode-go";
+const ownerSecret = `test-owner-${randomBytes(12).toString("hex")}`;
 
 function noteFixture(overrides: Record<string, unknown> = {}) {
   return noteSchema.parse({
@@ -85,23 +96,56 @@ function deleteNote(
   });
 }
 
+function ingestNote(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  body: unknown,
+  extra: { origin?: string | null; rawBody?: string } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/notes/ingest", {
+    method: "POST",
+    body,
+    ...extra,
+  });
+}
+
+function draftNote(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  body: unknown,
+  extra: { origin?: string | null; rawBody?: string } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/notes/draft", {
+    method: "POST",
+    body,
+    ...extra,
+  });
+}
+
 afterEach(async () => {
+  await closeMockProviders();
   await cleanupHarnesses();
 });
 
 describe("note format", () => {
-  it("round-trips titles, tags, and bodies with delimiter-like content", () => {
+  it("round-trips titles, tags, source URLs, and bodies with delimiter-like content", () => {
     const note = noteFixture({
       title: "Garden: plan | spring",
       tags: ["garden", "home projects"],
+      sourceUrl: "https://example.test/garden?ref=1",
       body: "\n---\n\n- Paint the fence\n- Buy sage green paint\n",
     });
     const file = serializeNoteFile(note);
     expect(file).toContain("format: refrisson-note-v1");
     expect(file).toContain("title: Garden: plan | spring");
     expect(file).toContain("tags: garden, home projects");
+    expect(file).toContain("source_url: https://example.test/garden?ref=1");
     expect(parseNoteFile(file)).toEqual(note);
     expect(parseNoteFile(file, note.id)).toEqual(note);
+    const legacy = parseNoteFile(
+      file.replace("source_url: https://example.test/garden?ref=1\n", ""),
+    );
+    expect(legacy.sourceUrl).toBeNull();
   });
 
   it("rejects empty, malformed, unsupported, and mismatched files", () => {
@@ -244,6 +288,530 @@ describe("notes API", () => {
 
     expect((await listNotes(fixture, owner, "?q=")).status).toBe(400);
     expect((await listNotes(fixture, owner, "?tag=a,b")).status).toBe(400);
+  });
+
+  it("captures URL pages and text with derived titles and source URLs", async () => {
+    const fetchedUrls: string[] = [];
+    const fixture = await createTwoAccountFixture({
+      fetchPage: async (url) => {
+        fetchedUrls.push(url);
+        return {
+          url: "https://public.test/final",
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: `<html>
+            <head><title>Garden &amp; fence</title><style>.hidden{}</style></head>
+            <body><script>alert("ignore")</script><h1>Ignored heading</h1><p>Use sage green paint.</p></body>
+          </html>`,
+        };
+      },
+    });
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+
+    const urlResponse = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/start",
+      tags: [" Garden ", "home", "garden"],
+    });
+    expect(urlResponse.status).toBe(201);
+    const urlNote = noteSchema.parse(await urlResponse.json());
+    expect(urlNote).toMatchObject({
+      title: "Garden & fence",
+      body: "## Ignored heading\n\nUse sage green paint.",
+      tags: ["garden", "home"],
+      sourceUrl: "https://public.test/final",
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    });
+    expect(fetchedUrls.slice(0, 2)).toEqual([
+      "https://public.test/start",
+      "https://archive.org/wayback/available?url=https%3A%2F%2Fpublic.test%2Ffinal",
+    ]);
+    expect(fetchedUrls).toHaveLength(5);
+    for (const probedUrl of fetchedUrls.slice(2)) {
+      expect(probedUrl).toMatch(
+        /^https:\/\/archive\.org\/wayback\/available\?url=https%3A%2F%2Fpublic\.test%2Ffinal&timestamp=\d{8}$/,
+      );
+    }
+    const file = await readFile(notePath(fixture, owner, urlNote.id), "utf8");
+    expect(file).toContain("source_url: https://public.test/final");
+    expect(file).toContain("title: Garden & fence");
+    expect(file).not.toContain("alert(");
+    const row = fixture.harness.db.db
+      .select()
+      .from(notesTable)
+      .where(eq(notesTable.id, urlNote.id))
+      .get();
+    expect(row?.sourceUrl).toBe("https://public.test/final");
+    expect(
+      noteSchema.parse(await (await readNoteRequest(fixture, owner, urlNote.id)).json()),
+    ).toEqual(urlNote);
+
+    fixture.harness.clock.now = new Date("2026-12-19T12:01:00.000Z");
+    const textResponse = await ingestNote(fixture, owner, {
+      kind: "text",
+      text: "## Bins schedule\r\n\r\nBins go out on Tuesday.",
+      tags: ["home"],
+    });
+    expect(textResponse.status).toBe(201);
+    const textNote = noteSchema.parse(await textResponse.json());
+    expect(textNote).toMatchObject({
+      title: "Bins schedule",
+      body: "## Bins schedule\n\nBins go out on Tuesday.",
+      tags: ["home"],
+      sourceUrl: null,
+    });
+    expect((await readFile(notePath(fixture, owner, textNote.id), "utf8")).startsWith("---")).toBe(
+      true,
+    );
+
+    const titledResponse = await ingestNote(fixture, owner, {
+      kind: "text",
+      text: "Body text",
+      title: "  Custom\tcapture  ",
+    });
+    expect(titledResponse.status).toBe(201);
+    expect(noteSchema.parse(await titledResponse.json())).toMatchObject({
+      title: "Custom capture",
+      tags: [],
+    });
+  });
+
+  it("curates URL captures with the configured model and falls back on invalid output", async () => {
+    const modelBody = [
+      "Use **sage green** exterior paint for a calm fence finish.",
+      "",
+      "## Key points",
+      "",
+      "- Pick an exterior-rated paint.",
+      "- Apply two coats.",
+    ].join("\n");
+    let modelReply = JSON.stringify({
+      title: "Sage green fence paint",
+      body: modelBody,
+    });
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, [modelReply]);
+    });
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+      fetchPage: async (url) => ({
+        url,
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: `<html><head><title>Garden fence guide</title></head><body><article>
+          <h1>Garden fence guide</h1>
+          <p>Use sage green exterior paint on wooden fences for a calm garden look.</p>
+          <h2>Steps</h2>
+          <ul><li>Clean the fence.</li><li>Apply two coats.</li></ul>
+        </article></body></html>`,
+      }),
+    });
+    const owner = fixture.owner;
+    const credentialResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+
+    const curatedResponse = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/garden",
+      tags: ["garden"],
+    });
+    expect(curatedResponse.status).toBe(201);
+    const curated = noteSchema.parse(await curatedResponse.json());
+    expect(curated).toMatchObject({
+      title: "Sage green fence paint",
+      body: modelBody,
+      tags: ["garden"],
+      sourceUrl: "https://public.test/garden",
+    });
+    expect(mock.requests).toHaveLength(1);
+    const modelRequest = JSON.stringify(mock.requests[0]?.body);
+    expect(modelRequest).toContain("Create the note JSON for this clipped web page.");
+    expect(modelRequest).toContain("Garden fence guide");
+    expect(modelRequest).toContain("Apply two coats.");
+    expect(modelRequest).toContain("https://public.test/garden");
+
+    modelReply = "not json";
+    const fallbackResponse = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/fallback",
+      title: "My fence notes",
+    });
+    expect(fallbackResponse.status).toBe(201);
+    const fallback = noteSchema.parse(await fallbackResponse.json());
+    expect(fallback).toMatchObject({
+      title: "My fence notes",
+      body: [
+        "Use sage green exterior paint on wooden fences for a calm garden look.",
+        "",
+        "## Steps",
+        "",
+        "- Clean the fence.",
+        "- Apply two coats.",
+      ].join("\n"),
+      sourceUrl: "https://public.test/fallback",
+    });
+  });
+
+  it("restores protected tables and code blocks after model curation", async () => {
+    let modelReply = JSON.stringify({
+      title: "Vision benchmark quantizations",
+      body: [
+        "The page compares quantized variants on vision benchmarks.",
+        "",
+        "## Benchmarks",
+        "",
+        "[[REFRISSON_PROTECTED_BLOCK_1]]",
+        "",
+        "## Command",
+        "",
+        "[[REFRISSON_PROTECTED_BLOCK_2]]",
+      ].join("\n"),
+    });
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, [modelReply]);
+    });
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+      fetchPage: async (url) => ({
+        url,
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: `<html><head><title>Vision benchmarks</title></head><body><article>
+          <h1>Vision benchmarks</h1>
+          <p>We tested quantized variants on an A100 80GB.</p>
+          <table>
+            <thead><tr><th>Quant</th><th>ChartQA</th><th>Overall</th></tr></thead>
+            <tbody><tr><td>UD-Q4_K_M</td><td>0.880</td><td>0.953</td></tr></tbody>
+          </table>
+          <pre><code>./llama.cpp/llama-server \\
+  --model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf \\
+  --temp 1.0</code></pre>
+        </article></body></html>`,
+      }),
+    });
+    const owner = fixture.owner;
+    const credentialResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+
+    const curatedResponse = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/benchmarks",
+    });
+    expect(curatedResponse.status).toBe(201);
+    const curated = noteSchema.parse(await curatedResponse.json());
+    expect(curated.title).toBe("Vision benchmark quantizations");
+    expect(curated.body).toContain("UD-Q4\\_K\\_M | 0.880 | 0.953");
+    expect(curated.body).toContain("--model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/");
+    expect(curated.body).not.toContain("REFRISSON_PROTECTED_BLOCK");
+    const modelRequest = JSON.stringify(mock.requests[0]?.body);
+    expect(modelRequest).toContain("[[REFRISSON_PROTECTED_BLOCK_1]]");
+    expect(modelRequest).toContain("[[REFRISSON_PROTECTED_BLOCK_2]]");
+    expect(modelRequest).not.toContain("UD-Q4_K_M");
+    expect(modelRequest).not.toContain("--model unsloth/Qwen4-35B-A3B-GGUF");
+
+    modelReply = JSON.stringify({
+      title: "Incomplete curation",
+      body: "Summary only.\n\n[[REFRISSON_PROTECTED_BLOCK_1]]",
+    });
+    const fallbackResponse = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/benchmarks-fallback",
+    });
+    expect(fallbackResponse.status).toBe(201);
+    const fallback = noteSchema.parse(await fallbackResponse.json());
+    expect(fallback.title).toBe("Vision benchmarks");
+    expect(fallback.body).toContain("UD-Q4\\_K\\_M | 0.880 | 0.953");
+    expect(fallback.body).toContain("--model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/");
+    expect(fallback.body).not.toContain("Summary only.");
+    expect(fallback.body).not.toContain("REFRISSON_PROTECTED_BLOCK");
+  });
+
+  it("skips model curation for over-long pages and keeps the full extraction", async () => {
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, [
+        JSON.stringify({ title: "Short summary title", body: "Abridged summary." }),
+      ]);
+    });
+    const longParagraph = "This section explains the release in detail for completeness. ".repeat(
+      500,
+    );
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+      fetchPage: async (url) => ({
+        url,
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: `<html><head><title>Long guide</title></head><body><article>
+          <h1>Long guide</h1>
+          <p>${longParagraph}</p>
+          <p>FinalSectionMarker appears at the very end of the guide.</p>
+        </article></body></html>`,
+      }),
+    });
+    const owner = fixture.owner;
+    const credentialResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+    const response = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/long-guide",
+    });
+    expect(response.status).toBe(201);
+    const note = noteSchema.parse(await response.json());
+    expect(note.title).toBe("Long guide");
+    expect(note.body).toContain("FinalSectionMarker");
+    expect(note.body.length).toBeGreaterThan(24_000);
+    expect(note.body).not.toContain("Abridged summary.");
+    expect(mock.requests).toHaveLength(0);
+  });
+
+  it("falls back to an archived snapshot when extraction ends mid-fence", async () => {
+    const tutorial = [
+      "## Introduction",
+      "",
+      "Docker simplifies managing containers. ".repeat(80),
+      "",
+      "```bash",
+      "sudo apt update",
+    ].join("\n");
+    const flight = `5c:T${tutorial.length},${tutorial}`;
+    const primaryHtml = `<!doctype html>
+      <html><head><title>Install Docker</title></head><body>
+        <header><nav><ul><li><a href="/login">Log in</a></li></ul></nav></header>
+        <main><p>Welcome to the community home page.</p></main>
+        <script>self.__next_f.push([1,${JSON.stringify(flight)}])</script>
+      </body></html>`;
+    const archivedHtml = `<!doctype html>
+      <html><head><title>Install Docker</title></head><body><main><article>
+        <h1>Install Docker</h1>
+        <p>${"Docker simplifies managing containers for development teams. ".repeat(60)}</p>
+        <p>${"Push finished images to a repository so others can run them anywhere. ".repeat(60)}</p>
+        <h2>Step 8 — Pushing Docker Images</h2>
+        <p>ArchivedStep8Marker documents the push command for this tutorial.</p>
+        <pre>docker push example/image</pre>
+      </article></main></body></html>`;
+    const fixture = await createTwoAccountFixture({
+      fetchPage: async (url) => {
+        if (url.startsWith("https://archive.org/wayback/available")) {
+          return {
+            url,
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              archived_snapshots: {
+                closest: {
+                  available: true,
+                  url: "http://web.archive.org/web/20260101000000/https://public.test/tutorial",
+                  timestamp: "20260101000000",
+                },
+              },
+            }),
+          };
+        }
+        if (url.startsWith("https://web.archive.org/web/20260101000000/")) {
+          return { url, status: 200, contentType: "text/html; charset=utf-8", body: archivedHtml };
+        }
+        return { url, status: 200, contentType: "text/html; charset=utf-8", body: primaryHtml };
+      },
+    });
+    const response = await ingestNote(fixture, fixture.owner, {
+      kind: "url",
+      url: "https://public.test/tutorial",
+    });
+    expect(response.status).toBe(201);
+    const note = noteSchema.parse(await response.json());
+    expect(note.sourceUrl).toBe("https://public.test/tutorial");
+    expect(note.body).toContain("ArchivedStep8Marker");
+    expect(note.body).toContain("Step 8 — Pushing Docker Images");
+    expect(note.body).not.toContain("Log in");
+  });
+
+  it("drafts curated chat notes without writing and falls back when curation is unavailable", async () => {
+    const mock = await startMockProvider((_request, response) => {
+      streamText(response, [
+        JSON.stringify({
+          title: "Fence paint advice",
+          body: "Use **sage green** exterior paint.\n\n## Why\n\n- It hides dust well.",
+        }),
+      ]);
+    });
+    const withModel = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+    });
+    const owner = withModel.owner;
+    const credentialResponse = await requestAs(
+      withModel.harness.app,
+      owner,
+      "/api/providers/credentials",
+      { method: "POST", body: { provider, apiKey: ownerSecret } },
+    );
+    expect(credentialResponse.status).toBe(201);
+
+    const reply =
+      "Sage green is a good pick for a fence — soft, garden-friendly, and it hides dust well.\n\nA few practical notes:\n\n- Hides dust.";
+    const draftedResponse = await draftNote(withModel, owner, { text: reply });
+    expect(draftedResponse.status).toBe(200);
+    expect(noteDraftResponseSchema.parse(await draftedResponse.json())).toEqual({
+      title: "Fence paint advice",
+      body: "Use **sage green** exterior paint.\n\n## Why\n\n- It hides dust well.",
+      curated: true,
+    });
+    expect(mock.requests).toHaveLength(1);
+    expect(JSON.stringify(mock.requests[0]?.body)).toContain(
+      "Create the note JSON from this chat reply.",
+    );
+    expect(JSON.stringify(mock.requests[0]?.body)).toContain("Hides dust.");
+    const listed = noteListResponseSchema.parse(await (await listNotes(withModel, owner)).json());
+    expect(listed.notes).toHaveLength(0);
+
+    expect(
+      (
+        await apiRequest(withModel.harness.app, "/api/notes/draft", {
+          method: "POST",
+          body: { text: reply },
+        })
+      ).status,
+    ).toBe(401);
+    expect((await draftNote(withModel, owner, { text: reply }, { origin: null })).status).toBe(403);
+    expect(
+      (await draftNote(withModel, owner, { text: reply }, { origin: "https://evil.test" })).status,
+    ).toBe(403);
+    expect((await draftNote(withModel, owner, { text: "   " })).status).toBe(400);
+    expect((await draftNote(withModel, owner, {}, { rawBody: "{" })).status).toBe(400);
+
+    const fallbackFixture = await createTwoAccountFixture();
+    const fallbackResponse = await draftNote(fallbackFixture, fallbackFixture.owner, {
+      text: reply,
+    });
+    expect(fallbackResponse.status).toBe(200);
+    expect(noteDraftResponseSchema.parse(await fallbackResponse.json())).toEqual({
+      title: "Sage green is a good pick for a fence",
+      body: reply,
+      curated: false,
+    });
+  });
+
+  it("maps capture failures to safe errors and writes no note", async () => {
+    let mode: "blocked" | "timeout" | "empty" | "http" = "blocked";
+    const fixture = await createTwoAccountFixture({
+      fetchPage: async (url) => {
+        if (mode === "blocked") {
+          throw new SafeFetchError("BLOCKED_ADDRESS", "Host resolves to a blocked address");
+        }
+        if (mode === "timeout") throw new SafeFetchError("TIMEOUT", "Fetch timed out");
+        if (mode === "http") {
+          throw new SafeFetchError("HTTP_ERROR", "Fetch failed with HTTP 404", 404);
+        }
+        return {
+          url,
+          status: 200,
+          contentType: "text/html",
+          body: "<script>only script</script>",
+        };
+      },
+    });
+    const owner = fixture.owner;
+
+    const blocked = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://private.test/",
+    });
+    expect(blocked.status).toBe(400);
+    expect(await blocked.json()).toMatchObject({ code: "BLOCKED_ADDRESS" });
+
+    mode = "timeout";
+    const timeout = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/slow",
+    });
+    expect(timeout.status).toBe(504);
+    expect(await timeout.json()).toMatchObject({ code: "TIMEOUT" });
+
+    mode = "http";
+    const httpError = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/missing",
+    });
+    expect(httpError.status).toBe(502);
+    expect(await httpError.json()).toMatchObject({ code: "HTTP_ERROR" });
+
+    mode = "empty";
+    const empty = await ingestNote(fixture, owner, {
+      kind: "url",
+      url: "https://public.test/empty",
+    });
+    expect(empty.status).toBe(422);
+    expect(await empty.json()).toMatchObject({ code: "NOTE_INGEST_EMPTY" });
+
+    expect(
+      (
+        await ingestNote(fixture, owner, {
+          kind: "url",
+          url: "http://public.test/insecure",
+        })
+      ).status,
+    ).toBe(400);
+    expect((await ingestNote(fixture, owner, { kind: "other" })).status).toBe(400);
+    expect((await ingestNote(fixture, owner, { kind: "text", text: "   " })).status).toBe(400);
+    const listed = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
+    expect(listed.notes).toHaveLength(0);
+  });
+
+  it("enforces capture sessions, origins, and account isolation", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+
+    expect(
+      (
+        await apiRequest(fixture.harness.app, "/api/notes/ingest", {
+          method: "POST",
+          body: { kind: "text", text: "No session" },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (await ingestNote(fixture, owner, { kind: "text", text: "No origin" }, { origin: null }))
+        .status,
+    ).toBe(403);
+    expect(
+      (
+        await ingestNote(
+          fixture,
+          owner,
+          { kind: "text", text: "Bad origin" },
+          { origin: "https://evil.test" },
+        )
+      ).status,
+    ).toBe(403);
+    expect((await ingestNote(fixture, owner, {}, { rawBody: "{" })).status).toBe(400);
+
+    const ownerNote = noteSchema.parse(
+      await (await ingestNote(fixture, owner, { kind: "text", text: "Owner capture" })).json(),
+    );
+    const otherNote = noteSchema.parse(
+      await (await ingestNote(fixture, other, { kind: "text", text: "Other capture" })).json(),
+    );
+    const ownerList = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
+    expect(ownerList.notes.map((note) => note.id)).toEqual([ownerNote.id]);
+    const otherList = noteListResponseSchema.parse(await (await listNotes(fixture, other)).json());
+    expect(otherList.notes.map((note) => note.id)).toEqual([otherNote.id]);
   });
 
   it("reads one note, updates supplied fields, and preserves omitted fields", async () => {

@@ -2,27 +2,110 @@ import { randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
+  NOTE_BODY_MAX_CHARS,
   type Note,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
+  noteDraftRequestSchema,
+  noteDraftResponseSchema,
   noteExcerpt,
   noteIdSchema,
+  noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
   noteSchema,
+  noteSourceUrlSchema,
   noteSummarySchema,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
 import { and, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
+import type { CredentialConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { notes as notesTable } from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
+import { curateCapturedPage, draftChatNote, noteTitleFromText } from "./note-curation.js";
+import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
+import { SafeFetchError, type SafeFetchResult, safeFetch } from "./safe-fetch.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
+import type { PageFetcher } from "./web-tools.js";
 
 export const NOTE_FORMAT = "refrisson-note-v1";
 const NOTE_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/;
+
+function fetchErrorStatus(error: SafeFetchError): 400 | 502 | 504 {
+  if (error.code === "TIMEOUT") return 504;
+  if (
+    error.code === "INVALID_URL" ||
+    error.code === "BLOCKED_HOST" ||
+    error.code === "BLOCKED_ADDRESS" ||
+    error.code === "DNS_FAILED" ||
+    error.code === "UNSUPPORTED_CONTENT_TYPE"
+  ) {
+    return 400;
+  }
+  return 502;
+}
+
+function hasUnbalancedFence(markdown: string): boolean {
+  return (markdown.match(/```/g)?.length ?? 0) % 2 === 1;
+}
+
+function restoreArchivedLinks(markdown: string): string {
+  return markdown
+    .replace(/https:\/\/web\.archive\.org\/web\/\d+(?:[a-z]+_)?\//g, "")
+    .replace(/\(\/web\/\d+(?:[a-z]+_)?\//g, "(");
+}
+
+async function extractViaArchive(
+  fetchPage: PageFetcher,
+  originalUrl: string,
+  signal: AbortSignal,
+): Promise<ExtractedPageContent | null> {
+  const timestamps = [undefined, 2, 4, 6].map((yearsAgo) =>
+    yearsAgo === undefined
+      ? undefined
+      : new Date(Date.now() - yearsAgo * 365 * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .slice(0, 10)
+          .replaceAll("-", ""),
+  );
+  let best: ExtractedPageContent | null = null;
+  for (const timestamp of timestamps) {
+    try {
+      const availabilityUrl = `https://archive.org/wayback/available?url=${encodeURIComponent(originalUrl)}${timestamp ? `&timestamp=${timestamp}` : ""}`;
+      const availability = await fetchPage(availabilityUrl, { signal });
+      if (availability.status < 200 || availability.status >= 300) continue;
+      const parsed: unknown = JSON.parse(availability.body);
+      if (!parsed || typeof parsed !== "object" || !("archived_snapshots" in parsed)) continue;
+      const snapshots = parsed.archived_snapshots;
+      if (!snapshots || typeof snapshots !== "object" || !("closest" in snapshots)) continue;
+      const closest = snapshots.closest;
+      if (!closest || typeof closest !== "object" || !("url" in closest)) continue;
+      if (typeof closest.url !== "string" || closest.url.length === 0) continue;
+      const snapshotUrl = closest.url.replace(/^http:\/\//, "https://");
+      const snapshot = await fetchPage(snapshotUrl, { signal });
+      if (snapshot.status < 200 || snapshot.status >= 300) continue;
+      const extracted = extractPageContent(
+        snapshot.body,
+        snapshot.contentType,
+        NOTE_BODY_MAX_CHARS,
+      );
+      if (extracted.markdown.length === 0) continue;
+      const restored: ExtractedPageContent = {
+        title: extracted.title,
+        markdown: restoreArchivedLinks(extracted.markdown),
+        text: restoreArchivedLinks(extracted.text),
+      };
+      if (!best || restored.markdown.length > best.markdown.length) best = restored;
+      if (restored.markdown.length >= 8000 && !hasUnbalancedFence(restored.markdown)) break;
+    } catch {
+      // Try the next snapshot.
+    }
+  }
+  return best;
+}
 
 export class NoteFileError extends Error {
   constructor(message: string) {
@@ -45,6 +128,7 @@ export function serializeNoteFile(note: Note): string {
     `id: ${parsed.id}`,
     `title: ${parsed.title}`,
     `tags: ${parsed.tags.join(", ")}`,
+    `source_url: ${parsed.sourceUrl ?? ""}`,
     `created_at: ${parsed.createdAt}`,
     `updated_at: ${parsed.updatedAt}`,
     "---",
@@ -86,6 +170,7 @@ export function parseNoteFile(content: string, expectedId?: string): Note {
     title: fields.get("title"),
     body: bodyLines.join("\n"),
     tags,
+    sourceUrl: fields.get("source_url") || null,
     createdAt: fields.get("created_at"),
     updatedAt: fields.get("updated_at"),
   });
@@ -175,7 +260,7 @@ export function syncNoteIndex(db: AppDatabase, userId: string, notes: readonly N
         title: note.title,
         body: note.body,
         tagsJson: JSON.stringify(note.tags),
-        sourceUrl: null,
+        sourceUrl: note.sourceUrl,
         createdAt: new Date(note.createdAt),
         updatedAt: new Date(note.updatedAt),
       };
@@ -211,8 +296,10 @@ function noteSummary(note: Note) {
 export interface NoteRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
+  credentialConfig: CredentialConfig;
   vaultRoot: string;
   trustedOrigins: string[];
+  fetchPage?: PageFetcher;
   now?: () => Date;
 }
 
@@ -230,6 +317,15 @@ function errorResponse(c: Context, error: unknown): Response {
 export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const withUserLock = createKeyedMutex<string>();
+  const fetchPage: PageFetcher =
+    options.fetchPage ?? ((url, fetchOptions) => safeFetch(url, { signal: fetchOptions?.signal }));
+
+  function fetchFailureResponse(c: Context, error: unknown): Response {
+    if (error instanceof SafeFetchError) {
+      return c.json({ error: error.message, code: error.code }, fetchErrorStatus(error));
+    }
+    return c.json({ error: "URL capture failed", code: "NOTE_INGEST_FAILED" }, 502);
+  }
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -358,6 +454,145 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         return errorResponse(c, error);
       }
     });
+  });
+
+  app.post("/api/notes/ingest", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteIngestInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    let noteTitle: string;
+    let noteBody: string;
+    let sourceUrl: string | null = null;
+    if (parsed.data.kind === "url") {
+      let page: SafeFetchResult;
+      try {
+        page = await fetchPage(parsed.data.url, { signal: c.req.raw.signal });
+      } catch (error) {
+        return fetchFailureResponse(c, error);
+      }
+      if (page.status < 200 || page.status >= 300) {
+        return c.json({ error: `Fetch failed with HTTP ${page.status}`, code: "HTTP_ERROR" }, 502);
+      }
+      const parsedSourceUrl = noteSourceUrlSchema.safeParse(page.url);
+      if (!parsedSourceUrl.success) {
+        return c.json({ error: "Page URL is invalid", code: "NOTE_INGEST_SOURCE_INVALID" }, 502);
+      }
+      let extracted = extractPageContent(page.body, page.contentType, NOTE_BODY_MAX_CHARS);
+      if (extracted.markdown.length === 0) {
+        return c.json(
+          {
+            error: "No readable text could be extracted from this page",
+            code: "NOTE_INGEST_EMPTY",
+          },
+          422,
+        );
+      }
+      if (extracted.markdown.length < 2000 || hasUnbalancedFence(extracted.markdown)) {
+        const archived = await extractViaArchive(fetchPage, parsedSourceUrl.data, c.req.raw.signal);
+        if (archived && archived.markdown.length > extracted.markdown.length) {
+          extracted = archived;
+        }
+      }
+      const hostname = new URL(parsedSourceUrl.data).hostname;
+      const curated = await curateCapturedPage(
+        {
+          db: options.db,
+          credentialConfig: options.credentialConfig,
+          vaultRoot: options.vaultRoot,
+          userId,
+          signal: c.req.raw.signal,
+        },
+        {
+          markdown: extracted.markdown,
+          pageTitle: extracted.title,
+          sourceUrl: parsedSourceUrl.data,
+          hostname,
+          requestedTitle: parsed.data.title,
+        },
+      );
+      noteTitle = curated.title;
+      noteBody = curated.body;
+      sourceUrl = parsedSourceUrl.data;
+    } else {
+      noteTitle = parsed.data.title ?? noteTitleFromText(parsed.data.text, "Captured note");
+      noteBody = parsed.data.text;
+    }
+
+    return withUserLock(userId, async () => {
+      try {
+        const existing = await readNotes(options.vaultRoot, userId);
+        const timestamp = now().toISOString();
+        const note = noteSchema.parse({
+          id: randomUUID(),
+          title: noteTitle,
+          body: noteBody,
+          tags: parsed.data.tags,
+          sourceUrl,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        await writeNoteFile(options.vaultRoot, userId, note);
+        syncNoteIndex(options.db, userId, [...existing, note]);
+        return c.json(note, 201);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/notes/draft", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteDraftRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    const draft = await draftChatNote(
+      {
+        db: options.db,
+        credentialConfig: options.credentialConfig,
+        vaultRoot: options.vaultRoot,
+        userId,
+        signal: c.req.raw.signal,
+      },
+      parsed.data.text,
+    );
+    return c.json(noteDraftResponseSchema.parse(draft), 200);
   });
 
   app.patch("/api/notes/:id", async (c) => {

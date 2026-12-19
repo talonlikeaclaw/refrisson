@@ -122,8 +122,10 @@ export async function createHarness(
     },
     notes: {
       db: db.db,
+      credentialConfig,
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
+      fetchPage: options.fetchPage,
       now: () => clock.now,
     },
     audit: {

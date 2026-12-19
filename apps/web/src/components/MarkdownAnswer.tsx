@@ -68,6 +68,11 @@ export function MarkdownAnswer({
 }: MarkdownAnswerProps) {
   const components: Components = {
     pre: CodeBlock,
+    table: ({ children }) => (
+      <div className="table-scroll">
+        <table>{children}</table>
+      </div>
+    ),
     a: ({ href, children }) => {
       const citationIndex = href ? citationIndexFromHref(href) : null;
       if (citationIndex !== null) {

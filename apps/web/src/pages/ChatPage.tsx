@@ -1,4 +1,10 @@
-import type { Conversation, MemoryEntry, MessageFeedback } from "@refrisson/shared";
+import type {
+  Conversation,
+  MemoryEntry,
+  MessageFeedback,
+  Note,
+  NoteDraftResponse,
+} from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
@@ -37,6 +43,7 @@ import {
   updateConversation,
 } from "../lib/conversationApi";
 import { createMemory, proposeMemory } from "../lib/memoryApi";
+import { createNote, draftNote } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 
 const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
@@ -974,6 +981,31 @@ export function ChatPage() {
     }
   }
 
+  async function handleDraftNote(message: UiMessage): Promise<NoteDraftResponse> {
+    try {
+      return await draftNote(message.content);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not organize this note."));
+    }
+  }
+
+  async function handleSaveNote(
+    _message: UiMessage,
+    input: { title: string; body: string; tags: string[] },
+  ): Promise<Note> {
+    try {
+      return await createNote(input);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not save this note."));
+    }
+  }
+
   async function handleFeedback(
     message: UiMessage,
     feedback: MessageFeedback | null,
@@ -995,6 +1027,7 @@ export function ChatPage() {
   }
 
   const canRemember = !incognitoActive;
+  const canSaveNote = !incognitoActive;
 
   const composerDisabled =
     status === "streaming" || !online || selectionLoading || selectionUnavailable;
@@ -1154,6 +1187,8 @@ export function ChatPage() {
                     onFeedback={handleFeedback}
                     onPropose={canRemember ? handleProposeMemory : undefined}
                     onRemember={canRemember ? handleRemember : undefined}
+                    onDraftNote={canSaveNote ? handleDraftNote : undefined}
+                    onSaveNote={canSaveNote ? handleSaveNote : undefined}
                   />
                 </div>
               ),

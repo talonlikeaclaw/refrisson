@@ -42,9 +42,9 @@
   },
   {
     "id": "save-to-notes",
-    "status": "pending",
-    "tests": [],
-    "note": "Notes APIs and editor land in T2.6; Save to notes from chat arrives in T2.7."
+    "status": "covered",
+    "tests": ["src/notes.test.ts", "src/page-extract.test.ts"],
+    "note": "Covers structured Markdown extraction including semantic span-normalized and ARIA role=table GFM tables, boilerplate and noexcerpt stripping, hidden tab panel unhiding, bare-pre fencing, prose-candidate, React flight, and Wayback archive fallbacks (latest, then 2/4/6 years back), the 1,000,000-character body cap with over-long curation skip, protected table/code curation placeholders with fallback, model curation and fallbacks, chat note drafts without writes, safeFetch failure mapping, source URL storage, derived titles, origin/session checks, and account isolation. The Save to notes UI is covered by WebKit smoke."
   },
   {
     "id": "export-restore-roundtrip",
