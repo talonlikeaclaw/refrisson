@@ -182,6 +182,12 @@
   height: 14px;
 }
 
+.privacy-badge.is-incognito {
+  border-color: color-mix(in srgb, var(--source-note) 62%, transparent);
+  background: color-mix(in srgb, var(--source-note) 24%, var(--color-shell-deep));
+  color: var(--color-shell-ink);
+}
+
 .model-chip {
   color: var(--color-shell-ink);
   font-family: var(--font-mono);
@@ -1707,6 +1713,16 @@
 .search-toggle:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.incognito-toggle.is-active {
+  border-color: var(--source-note);
+  background: color-mix(in srgb, var(--source-note) 14%, var(--color-surface));
+}
+
+.incognito-toggle.is-active svg,
+.incognito-toggle.is-active .search-toggle__state {
+  color: var(--source-note-ink);
 }
 
 .composer__input {
@@ -3510,6 +3526,10 @@
 @media (max-width: 599px) {
   .privacy-badge {
     display: none;
+  }
+
+  .privacy-badge.is-incognito {
+    display: inline-flex;
   }
 
   .topbar {

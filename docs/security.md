@@ -43,6 +43,12 @@ The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery code
 
 An incognito conversation must not read or write memory, notes, search history, or conversation history.
 
+- Incognito state lives only in per-app process memory and writes no SQLite conversation, message, request, source, memory, note, or search-history row.
+- Incognito lookups are account-scoped and return `403` for another account. Records expire after one hour without activity and disappear on restart.
+- Incognito turns disable vault context and expose no tools unless web search is enabled. Only web tools are exposed for search-enabled incognito turns.
+- Memory proposal generation rejects incognito conversations before any provider call.
+- The browser omits incognito conversation IDs from URLs and requests deletion when the page hides or the chat tears down.
+
 ### Vault paths
 
 - Resolve paths under the account vault root.
@@ -115,7 +121,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - The Pi resource loader disables global discovery and loads only account vault context files and skills when context is enabled. Incognito and search-enabled turns disable all vault context.
 - Pi tools use `noTools: "all"` with the V1 allowlist. Error events and tool result text redact credentials and Bearer values.
 - Conversation routes require a session and a trusted origin for mutating calls. Every conversation and message query filters by account ID. Cross-account resource IDs return `403`.
-- Incognito conversation creation returns `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the privacy rules. Legacy incognito rows are hidden from lists, message reads, and writes.
+- Incognito conversations use per-app process memory with no SQLite rows. Creation, reads, message pages, sends, retries, edits, feedback, stop, and deletion are account-scoped and return `403` for another account. Legacy database rows with `incognito = true` return `403 INCOGNITO_UNAVAILABLE` and stay out of lists.
 - First-account setup serializes account creation under a mutex, deletes other unused invites after the first account, and limits setup invite creation to 10 requests per minute.
 - Recovery-code attempts and consumption use one SQLite transaction. Session creation writes an `auth.signin` audit event; invalid, locked, and unknown accounts return the same error shape.
 - Startup finalizes orphan `streaming` messages and requests as errors. Graceful shutdown aborts turns and waits before closing SQLite.
@@ -124,7 +130,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - The SSRF blocklist includes the NAT64 local-use prefix `64:ff9b:1::/48`.
 - Citation URLs are restricted to HTTP and HTTPS in shared schemas and the source renderer.
 - Memory mutations serialize per account before reading and writing canonical files.
-- Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn.
+- Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn. Incognito history reads only current in-memory conversation messages and never queries stored messages.
 - Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
 - Memory proposal generation requires a session and trusted `Origin`, owns the conversation and assistant message, rejects incognito conversations, uses no tools or vault memory, normalizes and caps output at 500 characters, and returns sanitized `502` errors without writing memory. Saving still requires confirmation through `POST /api/memories`.
 - Active turns use an in-memory per-account conversation map. Stop and client disconnect abort the Pi session.
@@ -133,7 +139,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Markdown rendering disables raw HTML. Link transforms allow only HTTP, HTTPS, mailto, and internal citation targets.
 - Session cookies stay HttpOnly. Browser storage holds no tokens.
 - Sign-out calls `/api/auth/sign-out`, clears local storage, session storage, and non-precache caches, then returns to `/sign-in`.
-- Incognito creation is rejected with `400 INCOGNITO_UNAVAILABLE` until T2.5 implements the privacy rules. Legacy incognito rows are hidden from lists, message reads, and writes.
+- Incognito message sends, retries, and edits use an in-memory request map for idempotency and never write `message_requests` or `messages`. Incognito turns disable vault context and memory tools; search-enabled incognito turns expose only web tools.
 - Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
 - Memory edit, delete, forget, restore, review, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
 - `GET /api/memory-reviews` requires a session and reads only the signed-in account's vault. Review items contain active entries only, with deterministic stale, duplicate, and conflict detection. Detection never mutates memories or resolves conflicts. `POST /api/memories/:id/review` requires a trusted `Origin`, rejects deleted entries with `409 MEMORY_NOT_ACTIVE`, refreshes `reviewBy` by 180 days, appends a `reviewed` history snapshot, and writes a `memory.reviewed` audit event with empty metadata.
@@ -144,10 +150,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Forgetting memory removes the canonical row, derives the index from the updated file, and scrubs that memory from `memory/YYYY-MM-DD.md` under the per-account lock. It writes one `memory.forgotten` audit event with empty metadata. A repeated forget returns `200` only when the same account already has that audit event.
 - `GET /api/audit-events` requires a session and filters by the signed-in account. It returns bounded rows, newest first, with parsed metadata. Audit metadata never contains memory text or credential secrets. Settings renders the recent events as plain text.
 - Memory index rows filter by `user_id`. The index rebuild nulls deleted source IDs and removes stale rows.
-- Incognito conversation sessions omit `MEMORY.md` from vault context.
+- Incognito conversation sessions omit all vault context files and memory tools. Non-search incognito turns expose no tools; search-enabled incognito turns expose only web tools.
 - `safeFetch` allows HTTPS only. It rejects URL credentials, `localhost` names, and invalid URLs. DNS checks every resolved address, rejects a blocked or mixed answer, and pins the validated address for the request. Each redirect repeats URL and DNS checks. Redirect count, content types, header and streamed body size, and total timeout are limited. Requests send a fixed user agent and no cookies or authorization headers.
 - The search provider client validates the query, rejects redirects, enforces a timeout and response size limit, and validates provider JSON. Result URLs must use HTTP or HTTPS and must not contain credentials. Error messages never include the search credential. Brave sends the credential only in its provider header. SearXNG sends an optional Bearer credential.
-- Search-enabled turns expose only the allowlisted `web_search` and `web_fetch` custom tools through Pi. Search-disabled turns expose only the allowlisted `memory_search` and `memory_get` custom tools.
+- Search-enabled turns expose only the allowlisted `web_search` and `web_fetch` custom tools through Pi. Search-disabled persistent turns expose only the allowlisted `memory_search` and `memory_get` custom tools. Search-disabled incognito turns expose no tools.
 - Memory tools read only active entries from the signed-in account vault. `memory_search` validates query length and tokens, caps results at 5, and limits 4 calls per turn. `memory_get` accepts an active account memory ID and limits 6 calls per turn. Superseded, forgotten, missing, and other-account memories return tool errors and emit no citations. Aborted calls stop without citations.
 - Answer feedback requires a session and trusted `Origin`, owns the conversation and assistant message, and accepts `helpful`, `not_helpful`, or `null`. Invalid values and user messages return `400`; missing messages return `404`; cross-account IDs return `403`. Retry resets feedback to `null`.
 - `createWebTools` resolves the account credential for `SEARCH_PROVIDER` once per turn. Missing or unreadable Brave credentials return `SEARCH_NOT_CONFIGURED` before any message or request row is stored. SearXNG needs no credential. The credential stays in the tool closure and never enters prompts, tool output, events, logs, or errors.

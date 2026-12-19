@@ -752,6 +752,65 @@ test.describe("chat UI", () => {
     await expect(dialog.getByText("Garden plan")).toHaveCount(0);
   });
 
+  test("runs incognito chats without saving history or memory traces", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "Replied without saved sources.",
+      memoryCitations: [
+        {
+          id: "memory-1",
+          index: 1,
+          kind: "memory",
+          title: "The garden fence paint is sage green.",
+          meta: "Review by 2027-06-17",
+        },
+      ],
+      toolEvents: [
+        {
+          toolCallId: "call-memory-search",
+          toolName: "memory_search",
+          args: { query: "garden fence paint" },
+          output: "Account memory results",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const toggle = page.getByRole("button", { name: "Incognito chat" });
+    const badge = page.locator(".privacy-badge");
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(badge).toContainText("Private");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(badge).toContainText("Incognito");
+    await expect(page.getByRole("heading", { name: "Start an incognito chat" })).toBeVisible();
+    await expect(
+      page.getByText("This chat is not saved and does not use memory or notes."),
+    ).toBeVisible();
+
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Replied without saved sources.")).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("conversation")).toBeNull();
+    await expect(badge).toContainText("Incognito");
+    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
+    await expect(page.locator(".tool-steps")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Remember this" })).toHaveCount(0);
+    await expect(page.locator(".source-row--memory")).toHaveCount(0);
+
+    await page.getByRole("button", { name: "History" }).click();
+    const dialog = page.getByRole("dialog", { name: "Conversation history" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("No conversations yet. Start a new chat.")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close history" }).click();
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(badge).toContainText("Private");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect.poll(() => state.conversations.length).toBe(0);
+  });
+
   test("manages credentials, passkeys, sessions, and invites in settings", async ({ page }) => {
     const state = createMockApiState();
     state.passkeys.push({

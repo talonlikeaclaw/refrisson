@@ -563,7 +563,7 @@ describe("memory API", () => {
     });
   });
 
-  it("loads memory into later sessions and rejects incognito conversations", async () => {
+  it("loads memory into later sessions and excludes it from incognito conversations", async () => {
     const mock = await startMockProvider((_request, response) => {
       streamText(response, ["ok"]);
     });
@@ -605,17 +605,63 @@ describe("memory API", () => {
     expect(mock.requests).toHaveLength(1);
     expect(JSON.stringify(mock.requests[0]?.body)).toContain(memoryText);
 
+    const indexBefore = fixture.harness.db.db
+      .select()
+      .from(memoryIndex)
+      .where(eq(memoryIndex.userId, owner.id))
+      .all();
     const incognitoConversationResponse = await requestAs(
       fixture.harness.app,
       owner,
       "/api/conversations",
       { method: "POST", body: { title: "Incognito", incognito: true } },
     );
-    expect(incognitoConversationResponse.status).toBe(400);
-    expect(await incognitoConversationResponse.json()).toMatchObject({
-      code: "INCOGNITO_UNAVAILABLE",
+    expect(incognitoConversationResponse.status).toBe(201);
+    const incognito = (await incognitoConversationResponse.json()) as { id: string };
+    const incognitoSend = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${incognito.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": randomUUID() },
+        body: { content: "What paint for the fence?" },
+      },
+    );
+    expect(incognitoSend.status).toBe(200);
+    const assistantMessageId = incognitoSend.headers.get("x-assistant-message-id");
+    expect(assistantMessageId).toBeTruthy();
+    await incognitoSend.text();
+    expect(mock.requests).toHaveLength(2);
+    const incognitoBody = JSON.stringify(mock.requests[1]?.body);
+    expect(incognitoBody).not.toContain(memoryText);
+    expect(mock.requests[1]?.body?.tools ?? []).toEqual([]);
+
+    const proposal = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${incognito.id}/messages/${assistantMessageId ?? ""}/memory-proposal`,
+      { method: "POST" },
+    );
+    expect(proposal.status).toBe(403);
+    expect(await proposal.json()).toMatchObject({
+      error: "Memory proposals are not available in incognito conversations",
     });
-    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests).toHaveLength(2);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, incognito.id))
+        .get(),
+    ).toBeUndefined();
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(memoryIndex)
+        .where(eq(memoryIndex.userId, owner.id))
+        .all(),
+    ).toHaveLength(indexBefore.length);
   });
 
   it("edits, deletes, restores, and records canonical history and audit", async () => {

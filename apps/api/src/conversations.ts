@@ -14,6 +14,7 @@ import {
   conversationUpdateInputSchema,
   deleteConversationResponseSchema,
   idempotencyKeySchema,
+  type MessageFeedback,
   type MessageStatus,
   memoryProposalResponseSchema,
   messageEditInputSchema,
@@ -49,10 +50,58 @@ type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
 type MessageRequestRow = typeof messageRequests.$inferSelect;
 type MessageSourceRow = typeof messageSources.$inferSelect;
+type RequestScope = "send" | "retry" | "edit";
+
+interface EphemeralMessage {
+  id: string;
+  conversationId: string;
+  userId: string;
+  role: "user" | "assistant";
+  content: string;
+  status: MessageStatus;
+  model: string | null;
+  feedback: MessageFeedback | null;
+  sequence: number;
+  citations: Citation[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface EphemeralRequest {
+  id: string;
+  userId: string;
+  conversationId: string;
+  scope: RequestScope;
+  idempotencyKey: string;
+  requestHash: string;
+  userMessageId: string | null;
+  assistantMessageId: string | null;
+  status: MessageStatus;
+  errorMessage: string | null;
+  responseContent: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface EphemeralConversation {
+  id: string;
+  userId: string;
+  title: string | null;
+  pinnedAt: Date | null;
+  archivedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  messages: EphemeralMessage[];
+}
+
+type OwnedConversation =
+  | { kind: "persistent"; row: ConversationRow }
+  | { kind: "ephemeral"; record: EphemeralConversation };
 
 const HISTORY_MAX_MESSAGES = 40;
 const HISTORY_MAX_CHARS = 60_000;
 const MEMORY_PROPOSAL_MAX_CHARS = 500;
+const INCOGNITO_IDLE_MS = 60 * 60 * 1000;
 
 const conversationIdSchema = z.uuid();
 const messageIdSchema = z.uuid();
@@ -110,6 +159,18 @@ function conversationFromRow(row: ConversationRow) {
   });
 }
 
+function conversationFromEphemeral(record: EphemeralConversation) {
+  return conversationSchema.parse({
+    id: record.id,
+    title: record.title,
+    incognito: true,
+    pinnedAt: record.pinnedAt?.toISOString() ?? null,
+    archivedAt: record.archivedAt?.toISOString() ?? null,
+    createdAt: record.createdAt.toISOString(),
+    updatedAt: record.updatedAt.toISOString(),
+  });
+}
+
 function messageFromRow(row: MessageRow, citations: Citation[] = []) {
   return conversationMessageSchema.parse({
     id: row.id,
@@ -126,6 +187,22 @@ function messageFromRow(row: MessageRow, citations: Citation[] = []) {
   });
 }
 
+function messageFromEphemeral(message: EphemeralMessage) {
+  return conversationMessageSchema.parse({
+    id: message.id,
+    conversationId: message.conversationId,
+    role: message.role,
+    content: message.content,
+    status: message.status,
+    model: message.model,
+    sequence: message.sequence,
+    citations: message.citations,
+    feedback: message.feedback,
+    createdAt: message.createdAt.toISOString(),
+    updatedAt: message.updatedAt.toISOString(),
+  });
+}
+
 function citationFromSourceRow(row: MessageSourceRow): Citation | null {
   const parsed = citationSchema.safeParse({
     id: row.refId ?? `source-${row.position}`,
@@ -138,6 +215,36 @@ function citationFromSourceRow(row: MessageSourceRow): Citation | null {
     ...(row.url ? { url: row.url } : {}),
   });
   return parsed.success ? parsed.data : null;
+}
+
+function buildConversationHistory(
+  rows: ReadonlyArray<{
+    role: string;
+    content: string;
+    status: string;
+    createdAt: Date;
+  }>,
+): AssistantHistoryMessage[] {
+  const selected: AssistantHistoryMessage[] = [];
+  let selectedChars = 0;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (!row || selected.length >= HISTORY_MAX_MESSAGES) break;
+    if (row.role !== "user" && row.role !== "assistant") continue;
+    if (row.status === "streaming" || row.content.trim().length === 0) continue;
+    if (selected.length > 0 && selectedChars + row.content.length > HISTORY_MAX_CHARS) break;
+    selected.push({
+      role: row.role,
+      content: row.content,
+      createdAt: row.createdAt,
+    });
+    selectedChars += row.content.length;
+  }
+  selected.reverse();
+  while (selected[0]?.role === "assistant") {
+    selected.shift();
+  }
+  return selected;
 }
 
 function loadConversationHistory(
@@ -161,27 +268,18 @@ function loadConversationHistory(
     .where(and(...filters))
     .orderBy(asc(messages.sequence))
     .all();
+  return buildConversationHistory(rows);
+}
 
-  const selected: AssistantHistoryMessage[] = [];
-  let selectedChars = 0;
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-    if (!row || selected.length >= HISTORY_MAX_MESSAGES) break;
-    if (row.role !== "user" && row.role !== "assistant") continue;
-    if (row.status === "streaming" || row.content.trim().length === 0) continue;
-    if (selected.length > 0 && selectedChars + row.content.length > HISTORY_MAX_CHARS) break;
-    selected.push({
-      role: row.role,
-      content: row.content,
-      createdAt: row.createdAt,
-    });
-    selectedChars += row.content.length;
-  }
-  selected.reverse();
-  while (selected[0]?.role === "assistant") {
-    selected.shift();
-  }
-  return selected;
+function loadEphemeralHistory(
+  record: EphemeralConversation,
+  beforeSequence?: number,
+): AssistantHistoryMessage[] {
+  const rows =
+    beforeSequence === undefined
+      ? record.messages
+      : record.messages.filter((message) => message.sequence < beforeSequence);
+  return buildConversationHistory(rows);
 }
 
 function loadCitationsForMessages(
@@ -256,6 +354,24 @@ function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
 export function registerConversationRoutes(app: Hono, options: ConversationRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const turns = options.turns ?? createTurnRegistry();
+  const ephemeralConversations = new Map<string, EphemeralConversation>();
+  const ephemeralRequests = new Map<string, EphemeralRequest>();
+
+  function ephemeralRequestKey(userId: string, scope: RequestScope, key: string): string {
+    return `${userId}:${scope}:${key}`;
+  }
+
+  function sweepEphemeralConversations(): void {
+    const cutoff = now().getTime() - INCOGNITO_IDLE_MS;
+    for (const [id, record] of ephemeralConversations) {
+      if (record.updatedAt.getTime() > cutoff) continue;
+      if (turns.has(record.userId, id)) continue;
+      ephemeralConversations.delete(id);
+      for (const [key, request] of ephemeralRequests) {
+        if (request.conversationId === id) ephemeralRequests.delete(key);
+      }
+    }
+  }
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -296,7 +412,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     c: Context,
     userId: string,
     conversationId: string,
-  ): { row: ConversationRow } | { error: Response } {
+  ): OwnedConversation | { error: Response } {
+    sweepEphemeralConversations();
+    const ephemeral = ephemeralConversations.get(conversationId);
+    if (ephemeral) {
+      if (ephemeral.userId !== userId) return { error: c.json({ error: "Forbidden" }, 403) };
+      return { kind: "ephemeral", record: ephemeral };
+    }
     const row = options.db
       .select()
       .from(conversations)
@@ -304,7 +426,18 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       .get();
     if (!row) return { error: c.json({ error: "Conversation not found" }, 404) };
     if (row.userId !== userId) return { error: c.json({ error: "Forbidden" }, 403) };
-    return { row };
+    if (row.incognito) {
+      return {
+        error: c.json(
+          {
+            error: "Incognito conversation is not available",
+            code: "INCOGNITO_UNAVAILABLE",
+          },
+          403,
+        ),
+      };
+    }
+    return { kind: "persistent", row };
   }
 
   function parseIdempotencyKey(c: Context): { key: string } | { error: Response } {
@@ -325,7 +458,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
   function findRequest(
     userId: string,
-    scope: "send" | "retry" | "edit",
+    scope: RequestScope,
     key: string,
   ): MessageRequestRow | undefined {
     return options.db
@@ -339,6 +472,18 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         ),
       )
       .get();
+  }
+
+  function findRequestFor(
+    owned: OwnedConversation,
+    userId: string,
+    scope: RequestScope,
+    key: string,
+  ): MessageRequestRow | EphemeralRequest | undefined {
+    if (owned.kind === "ephemeral") {
+      return ephemeralRequests.get(ephemeralRequestKey(userId, scope, key));
+    }
+    return findRequest(userId, scope, key);
   }
 
   function replayRequest(c: Context, request: MessageRequestRow): Response {
@@ -380,11 +525,44 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     });
   }
 
+  function replayEphemeralRequest(c: Context, request: EphemeralRequest): Response {
+    const record = ephemeralConversations.get(request.conversationId);
+    const assistant = request.assistantMessageId
+      ? record?.messages.find((message) => message.id === request.assistantMessageId)
+      : undefined;
+    if (request.userMessageId) c.header("X-User-Message-Id", request.userMessageId);
+    if (request.assistantMessageId) {
+      c.header("X-Assistant-Message-Id", request.assistantMessageId);
+      if (assistant?.model) c.header("X-Model", assistant.model);
+    }
+    c.header("X-Idempotent-Replay", "true");
+    return streamSSE(c, async (stream) => {
+      for (const citation of assistant?.citations ?? []) {
+        await stream.writeSSE(ssePayload({ type: "citation", citation }));
+      }
+      if (request.status === "error") {
+        const event = ssePayload({
+          type: "error",
+          message: request.errorMessage || "Provider request failed",
+        });
+        await stream.writeSSE(event);
+        return;
+      }
+      if (request.responseContent.length > 0) {
+        await stream.writeSSE(
+          ssePayload({ type: "message.delta", delta: request.responseContent }),
+        );
+      }
+      await stream.writeSSE(ssePayload({ type: "done" }));
+    });
+  }
+
   function existingRequestResponse(
     c: Context,
-    existing: MessageRequestRow | undefined,
+    existing: MessageRequestRow | EphemeralRequest | undefined,
     conversationId: string,
     hash: string,
+    ephemeral: boolean,
   ): Response | null {
     if (!existing) return null;
     if (existing.conversationId !== conversationId || existing.requestHash !== hash) {
@@ -402,21 +580,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         409,
       );
     }
-    return replayRequest(c, existing);
+    return ephemeral
+      ? replayEphemeralRequest(c, existing as EphemeralRequest)
+      : replayRequest(c, existing as MessageRequestRow);
   }
 
   function activeConflict(c: Context): Response {
     return c.json({ error: "Conversation has an active reply", code: "CONVERSATION_BUSY" }, 409);
-  }
-
-  function incognitoUnavailable(c: Context, status: 400 | 403 = 400): Response {
-    return c.json(
-      {
-        error: "Incognito conversations are not available yet",
-        code: "INCOGNITO_UNAVAILABLE",
-      },
-      status,
-    );
   }
 
   function sessionErrorResponse(c: Context, error: unknown): Response {
@@ -441,7 +611,11 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     return sessionErrorResponse(c, error);
   }
 
-  function createTurnTools(userId: string, search: boolean): TurnToolRun {
+  function createTurnTools(
+    userId: string,
+    search: boolean,
+    incognito: boolean,
+  ): TurnToolRun | undefined {
     if (search) {
       return createWebTools({
         db: options.db,
@@ -451,6 +625,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         fetchPage: options.fetchPage,
       });
     }
+    if (incognito) return undefined;
     return createMemoryTools({ vaultRoot: options.vaultRoot, userId });
   }
 
@@ -516,6 +691,33 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     });
   }
 
+  function persistEphemeralTurn(
+    record: EphemeralConversation,
+    requestId: string,
+    assistantMessageId: string,
+    status: MessageStatus,
+    content: string,
+    errorMessage: string | null,
+    citations: Citation[],
+  ): void {
+    const timestamp = now();
+    const assistant = record.messages.find((message) => message.id === assistantMessageId);
+    if (assistant) {
+      assistant.content = content;
+      assistant.status = status;
+      assistant.citations = citations;
+      assistant.updatedAt = timestamp;
+    }
+    for (const request of ephemeralRequests.values()) {
+      if (request.id !== requestId) continue;
+      request.status = status;
+      request.responseContent = content;
+      request.errorMessage = errorMessage;
+      request.updatedAt = timestamp;
+    }
+    record.updatedAt = timestamp;
+  }
+
   function streamTurn(
     c: Context,
     input: {
@@ -528,6 +730,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       prompt: string;
       model: string;
       toolRun?: TurnToolRun;
+      ephemeral?: EphemeralConversation;
     },
   ): Response {
     let stopped = false;
@@ -596,16 +799,29 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
           status = sawError ? "error" : stopped ? "stopped" : "complete";
         } finally {
           try {
-            persistTurn(
-              input.requestId,
-              input.userId,
-              input.conversationId,
-              input.assistantMessageId,
-              status,
-              content,
-              errorMessage,
-              input.toolRun?.citations() ?? [],
-            );
+            const citations = input.toolRun?.citations() ?? [];
+            if (input.ephemeral) {
+              persistEphemeralTurn(
+                input.ephemeral,
+                input.requestId,
+                input.assistantMessageId,
+                status,
+                content,
+                errorMessage,
+                citations,
+              );
+            } else {
+              persistTurn(
+                input.requestId,
+                input.userId,
+                input.conversationId,
+                input.assistantMessageId,
+                status,
+                content,
+                errorMessage,
+                citations,
+              );
+            }
           } catch {
             // The conversation may have been deleted while the stream was active.
           }
@@ -695,9 +911,23 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
 
-    if (parsed.data.incognito) return incognitoUnavailable(c);
-
     const timestamp = now();
+    if (parsed.data.incognito) {
+      sweepEphemeralConversations();
+      const record: EphemeralConversation = {
+        id: randomUUID(),
+        userId,
+        title: parsed.data.title ?? null,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        messages: [],
+      };
+      ephemeralConversations.set(record.id, record);
+      return c.json(conversationFromEphemeral(record), 201);
+    }
+
     const [created] = await options.db
       .insert(conversations)
       .values({
@@ -722,7 +952,12 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
     const owned = findOwnedConversation(c, userId, parsedId.data);
     if ("error" in owned) return owned.error;
-    return c.json(conversationFromRow(owned.row), 200);
+    return c.json(
+      owned.kind === "ephemeral"
+        ? conversationFromEphemeral(owned.record)
+        : conversationFromRow(owned.row),
+      200,
+    );
   });
 
   app.patch("/api/conversations/:id", async (c) => {
@@ -749,6 +984,18 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     }
 
     const timestamp = now();
+    if (owned.kind === "ephemeral") {
+      const record = owned.record;
+      if (parsed.data.title !== undefined) record.title = parsed.data.title;
+      if (parsed.data.pinned !== undefined) {
+        record.pinnedAt = parsed.data.pinned ? timestamp : null;
+      }
+      if (parsed.data.archived !== undefined) {
+        record.archivedAt = parsed.data.archived ? timestamp : null;
+      }
+      record.updatedAt = timestamp;
+      return c.json(conversationFromEphemeral(record), 200);
+    }
     const updates: Partial<typeof conversations.$inferInsert> = {
       updatedAt: timestamp,
     };
@@ -783,6 +1030,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       await active.stop().catch(() => undefined);
       await active.done;
     }
+    if (owned.kind === "ephemeral") {
+      ephemeralConversations.delete(owned.record.id);
+      for (const [key, request] of ephemeralRequests) {
+        if (request.conversationId === owned.record.id) ephemeralRequests.delete(key);
+      }
+      return c.json(deleteConversationResponseSchema.parse({ ok: true }), 200);
+    }
     options.db
       .delete(conversations)
       .where(and(eq(conversations.id, parsedId.data), eq(conversations.userId, userId)))
@@ -797,7 +1051,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
     const owned = findOwnedConversation(c, userId, parsedId.data);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const parsedQuery = conversationMessageListQuerySchema.safeParse(c.req.query());
     if (!parsedQuery.success) {
@@ -810,6 +1063,26 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
     const query = parsedQuery.data;
+    if (owned.kind === "ephemeral") {
+      const candidates = owned.record.messages.filter(
+        (message) => query.cursor === undefined || message.sequence < query.cursor,
+      );
+      const rowsDesc = [...candidates]
+        .sort((left, right) => right.sequence - left.sequence)
+        .slice(0, query.limit + 1);
+      const hasMore = rowsDesc.length > query.limit;
+      const pageDesc = rowsDesc.slice(0, query.limit);
+      const oldestPageMessage = pageDesc[pageDesc.length - 1];
+      const nextCursor = hasMore && oldestPageMessage ? String(oldestPageMessage.sequence) : null;
+      const pageAsc = pageDesc.reverse();
+      return c.json(
+        conversationMessageListResponseSchema.parse({
+          messages: pageAsc.map(messageFromEphemeral),
+          nextCursor,
+        }),
+        200,
+      );
+    }
     const filters = [eq(messages.conversationId, parsedId.data), eq(messages.userId, userId)];
     if (query.cursor !== undefined) {
       filters.push(lt(messages.sequence, query.cursor));
@@ -850,7 +1123,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) return incognitoUnavailable(c, 403);
+    const ephemeral = owned.kind === "ephemeral";
 
     const idempotency = parseIdempotencyKey(c);
     if ("error" in idempotency) return idempotency.error;
@@ -870,20 +1143,23 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const search = parsed.data.search;
     const hash = requestHash(["send", conversationId, content, search]);
 
-    const preExisting = findRequest(userId, "send", idempotency.key);
-    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
+    const preExisting = findRequestFor(owned, userId, "send", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
     if (preResponse) return preResponse;
 
     if (turns.has(userId, conversationId)) return activeConflict(c);
 
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search);
+      toolRun = createTurnTools(userId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
 
-    const history = loadConversationHistory(options.db, userId, conversationId);
+    const history =
+      owned.kind === "ephemeral"
+        ? loadEphemeralHistory(owned.record)
+        : loadConversationHistory(options.db, userId, conversationId);
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -892,15 +1168,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !search,
+        includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
     }
 
-    const postExisting = findRequest(userId, "send", idempotency.key);
-    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash);
+    const postExisting = findRequestFor(owned, userId, "send", idempotency.key);
+    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash, ephemeral);
     if (postResponse) {
       await disposeSession(session);
       return postResponse;
@@ -910,8 +1186,14 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return activeConflict(c);
     }
 
-    const finalExisting = findRequest(userId, "send", idempotency.key);
-    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    const finalExisting = findRequestFor(owned, userId, "send", idempotency.key);
+    const finalResponse = existingRequestResponse(
+      c,
+      finalExisting,
+      conversationId,
+      hash,
+      ephemeral,
+    );
     if (finalResponse) {
       await disposeSession(session);
       return finalResponse;
@@ -928,73 +1210,129 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const requestId = randomUUID();
     const requestScope = "send";
 
-    options.db.transaction((tx) => {
-      const titleRow = tx
-        .select({ title: conversations.title })
-        .from(conversations)
-        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
-        .get();
-      const last = tx
-        .select({ sequence: messages.sequence })
-        .from(messages)
-        .where(eq(messages.conversationId, conversationId))
-        .orderBy(desc(messages.sequence))
-        .limit(1)
-        .get();
-      const sequence = (last?.sequence ?? 0) + 1;
-      tx.insert(messages)
-        .values([
-          {
-            id: userMessageId,
-            conversationId,
-            userId,
-            role: "user",
-            content,
-            status: "complete",
-            model: null,
-            sequence,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          },
-          {
-            id: assistantMessageId,
-            conversationId,
-            userId,
-            role: "assistant",
-            content: "",
-            status: "streaming",
-            model,
-            sequence: sequence + 1,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          },
-        ])
-        .run();
-      tx.insert(messageRequests)
-        .values({
-          id: requestId,
-          userId,
+    if (owned.kind === "ephemeral") {
+      const record = owned.record;
+      const last = record.messages.reduce(
+        (maximum, message) => Math.max(maximum, message.sequence),
+        0,
+      );
+      const sequence = last + 1;
+      record.messages.push(
+        {
+          id: userMessageId,
           conversationId,
-          scope: requestScope,
-          idempotencyKey: idempotency.key,
-          requestHash: hash,
-          userMessageId,
-          assistantMessageId,
-          status: "streaming",
-          errorMessage: null,
-          responseContent: "",
+          userId,
+          role: "user",
+          content,
+          status: "complete",
+          model: null,
+          feedback: null,
+          sequence,
+          citations: [],
           createdAt: timestamp,
           updatedAt: timestamp,
-        })
-        .run();
-      tx.update(conversations)
-        .set({
-          title: titleRow?.title ?? deriveTitle(content),
+        },
+        {
+          id: assistantMessageId,
+          conversationId,
+          userId,
+          role: "assistant",
+          content: "",
+          status: "streaming",
+          model,
+          feedback: null,
+          sequence: sequence + 1,
+          citations: [],
+          createdAt: timestamp,
           updatedAt: timestamp,
-        })
-        .where(eq(conversations.id, conversationId))
-        .run();
-    });
+        },
+      );
+      record.title = record.title ?? deriveTitle(content);
+      record.updatedAt = timestamp;
+      ephemeralRequests.set(ephemeralRequestKey(userId, requestScope, idempotency.key), {
+        id: requestId,
+        userId,
+        conversationId,
+        scope: requestScope,
+        idempotencyKey: idempotency.key,
+        requestHash: hash,
+        userMessageId,
+        assistantMessageId,
+        status: "streaming",
+        errorMessage: null,
+        responseContent: "",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    } else {
+      options.db.transaction((tx) => {
+        const titleRow = tx
+          .select({ title: conversations.title })
+          .from(conversations)
+          .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+          .get();
+        const last = tx
+          .select({ sequence: messages.sequence })
+          .from(messages)
+          .where(eq(messages.conversationId, conversationId))
+          .orderBy(desc(messages.sequence))
+          .limit(1)
+          .get();
+        const sequence = (last?.sequence ?? 0) + 1;
+        tx.insert(messages)
+          .values([
+            {
+              id: userMessageId,
+              conversationId,
+              userId,
+              role: "user",
+              content,
+              status: "complete",
+              model: null,
+              sequence,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+            {
+              id: assistantMessageId,
+              conversationId,
+              userId,
+              role: "assistant",
+              content: "",
+              status: "streaming",
+              model,
+              sequence: sequence + 1,
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+          ])
+          .run();
+        tx.insert(messageRequests)
+          .values({
+            id: requestId,
+            userId,
+            conversationId,
+            scope: requestScope,
+            idempotencyKey: idempotency.key,
+            requestHash: hash,
+            userMessageId,
+            assistantMessageId,
+            status: "streaming",
+            errorMessage: null,
+            responseContent: "",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        tx.update(conversations)
+          .set({
+            title: titleRow?.title ?? deriveTitle(content),
+            updatedAt: timestamp,
+          })
+          .where(eq(conversations.id, conversationId))
+          .run();
+      });
+    }
 
     return streamTurn(c, {
       session,
@@ -1006,6 +1344,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       prompt: content,
       toolRun,
       model,
+      ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,
     });
   });
 
@@ -1019,7 +1358,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) {
+    if (owned.kind === "ephemeral") {
       return c.json(
         { error: "Memory proposals are not available in incognito conversations" },
         403,
@@ -1120,7 +1459,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) return incognitoUnavailable(c, 403);
+    const ephemeral = owned.kind === "ephemeral";
 
     const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
     if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
@@ -1143,54 +1482,65 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const search = parsedBody.data.search;
     const hash = requestHash(["retry", conversationId, messageId, search]);
 
-    const preExisting = findRequest(userId, "retry", idempotency.key);
-    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
+    const preExisting = findRequestFor(owned, userId, "retry", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
     if (preResponse) return preResponse;
 
     if (turns.has(userId, conversationId)) return activeConflict(c);
 
-    const target = options.db
-      .select()
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.conversationId, conversationId),
-          eq(messages.userId, userId),
-        ),
-      )
-      .get();
+    let target: MessageRow | EphemeralMessage | undefined;
+    if (owned.kind === "ephemeral") {
+      target = owned.record.messages.find((message) => message.id === messageId);
+    } else {
+      target = options.db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, messageId),
+            eq(messages.conversationId, conversationId),
+            eq(messages.userId, userId),
+          ),
+        )
+        .get();
+    }
     if (!target) return c.json({ error: "Message not found" }, 404);
     if (target.role !== "assistant") {
       return c.json({ error: "Only assistant messages can be retried" }, 400);
     }
-    const previousUser = options.db
-      .select()
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, conversationId),
-          eq(messages.userId, userId),
-          eq(messages.role, "user"),
-          lt(messages.sequence, target.sequence),
-        ),
-      )
-      .orderBy(desc(messages.sequence))
-      .limit(1)
-      .get();
+    let previousUser: MessageRow | EphemeralMessage | undefined;
+    if (owned.kind === "ephemeral") {
+      previousUser = owned.record.messages
+        .filter((message) => message.role === "user" && message.sequence < target.sequence)
+        .sort((left, right) => right.sequence - left.sequence)[0];
+    } else {
+      previousUser = options.db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            eq(messages.userId, userId),
+            eq(messages.role, "user"),
+            lt(messages.sequence, target.sequence),
+          ),
+        )
+        .orderBy(desc(messages.sequence))
+        .limit(1)
+        .get();
+    }
     if (!previousUser) {
       return c.json({ error: "No user message precedes this reply" }, 400);
     }
+    const precedingUser = previousUser;
 
-    const history = loadConversationHistory(
-      options.db,
-      userId,
-      conversationId,
-      previousUser.sequence,
-    );
+    const history =
+      owned.kind === "ephemeral"
+        ? loadEphemeralHistory(owned.record, precedingUser.sequence)
+        : loadConversationHistory(options.db, userId, conversationId, precedingUser.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search);
+      toolRun = createTurnTools(userId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1203,15 +1553,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !search,
+        includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
     }
 
-    const postExisting = findRequest(userId, "retry", idempotency.key);
-    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash);
+    const postExisting = findRequestFor(owned, userId, "retry", idempotency.key);
+    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash, ephemeral);
     if (postResponse) {
       await disposeSession(session);
       return postResponse;
@@ -1221,8 +1571,14 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return activeConflict(c);
     }
 
-    const finalExisting = findRequest(userId, "retry", idempotency.key);
-    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    const finalExisting = findRequestFor(owned, userId, "retry", idempotency.key);
+    const finalResponse = existingRequestResponse(
+      c,
+      finalExisting,
+      conversationId,
+      hash,
+      ephemeral,
+    );
     if (finalResponse) {
       await disposeSession(session);
       return finalResponse;
@@ -1235,47 +1591,75 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const timestamp = now();
     const model = `${session.provider}/${session.model}`;
     const requestId = randomUUID();
-    options.db.transaction((tx) => {
-      tx.delete(messageSources)
-        .where(and(eq(messageSources.messageId, messageId), eq(messageSources.userId, userId)))
-        .run();
-      tx.update(messages)
-        .set({ content: "", status: "streaming", model, feedback: null, updatedAt: timestamp })
-        .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
-        .run();
-      tx.insert(messageRequests)
-        .values({
-          id: requestId,
-          userId,
-          conversationId,
-          scope: "retry",
-          idempotencyKey: idempotency.key,
-          requestHash: hash,
-          userMessageId: previousUser.id,
-          assistantMessageId: messageId,
-          status: "streaming",
-          errorMessage: null,
-          responseContent: "",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        })
-        .run();
-      tx.update(conversations)
-        .set({ updatedAt: timestamp })
-        .where(eq(conversations.id, conversationId))
-        .run();
-    });
+    if (owned.kind === "ephemeral") {
+      const record = owned.record;
+      const targetMessage = target as EphemeralMessage;
+      targetMessage.content = "";
+      targetMessage.status = "streaming";
+      targetMessage.model = model;
+      targetMessage.feedback = null;
+      targetMessage.citations = [];
+      targetMessage.updatedAt = timestamp;
+      record.updatedAt = timestamp;
+      ephemeralRequests.set(ephemeralRequestKey(userId, "retry", idempotency.key), {
+        id: requestId,
+        userId,
+        conversationId,
+        scope: "retry",
+        idempotencyKey: idempotency.key,
+        requestHash: hash,
+        userMessageId: precedingUser.id,
+        assistantMessageId: messageId,
+        status: "streaming",
+        errorMessage: null,
+        responseContent: "",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    } else {
+      options.db.transaction((tx) => {
+        tx.delete(messageSources)
+          .where(and(eq(messageSources.messageId, messageId), eq(messageSources.userId, userId)))
+          .run();
+        tx.update(messages)
+          .set({ content: "", status: "streaming", model, feedback: null, updatedAt: timestamp })
+          .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
+          .run();
+        tx.insert(messageRequests)
+          .values({
+            id: requestId,
+            userId,
+            conversationId,
+            scope: "retry",
+            idempotencyKey: idempotency.key,
+            requestHash: hash,
+            userMessageId: precedingUser.id,
+            assistantMessageId: messageId,
+            status: "streaming",
+            errorMessage: null,
+            responseContent: "",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        tx.update(conversations)
+          .set({ updatedAt: timestamp })
+          .where(eq(conversations.id, conversationId))
+          .run();
+      });
+    }
 
     return streamTurn(c, {
       session,
       userId,
       conversationId,
-      userMessageId: previousUser.id,
+      userMessageId: precedingUser.id,
       assistantMessageId: messageId,
       requestId,
-      prompt: previousUser.content,
+      prompt: precedingUser.content,
       toolRun,
       model,
+      ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,
     });
   });
 
@@ -1289,7 +1673,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) return incognitoUnavailable(c, 403);
+    const ephemeral = owned.kind === "ephemeral";
 
     const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
     if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
@@ -1313,32 +1697,41 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const search = parsed.data.search;
     const hash = requestHash(["edit", conversationId, messageId, content, search]);
 
-    const preExisting = findRequest(userId, "edit", idempotency.key);
-    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash);
+    const preExisting = findRequestFor(owned, userId, "edit", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
     if (preResponse) return preResponse;
 
     if (turns.has(userId, conversationId)) return activeConflict(c);
 
-    const target = options.db
-      .select()
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.conversationId, conversationId),
-          eq(messages.userId, userId),
-        ),
-      )
-      .get();
+    let target: MessageRow | EphemeralMessage | undefined;
+    if (owned.kind === "ephemeral") {
+      target = owned.record.messages.find((message) => message.id === messageId);
+    } else {
+      target = options.db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, messageId),
+            eq(messages.conversationId, conversationId),
+            eq(messages.userId, userId),
+          ),
+        )
+        .get();
+    }
     if (!target) return c.json({ error: "Message not found" }, 404);
     if (target.role !== "user") {
       return c.json({ error: "Only user messages can be edited" }, 400);
     }
+    const matchedTarget = target;
 
-    const history = loadConversationHistory(options.db, userId, conversationId, target.sequence);
+    const history =
+      owned.kind === "ephemeral"
+        ? loadEphemeralHistory(owned.record, matchedTarget.sequence)
+        : loadConversationHistory(options.db, userId, conversationId, matchedTarget.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search);
+      toolRun = createTurnTools(userId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1351,15 +1744,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         vaultRoot: options.vaultRoot,
         userId,
         history,
-        includeVaultMemory: !search,
+        includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
     }
 
-    const postExisting = findRequest(userId, "edit", idempotency.key);
-    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash);
+    const postExisting = findRequestFor(owned, userId, "edit", idempotency.key);
+    const postResponse = existingRequestResponse(c, postExisting, conversationId, hash, ephemeral);
     if (postResponse) {
       await disposeSession(session);
       return postResponse;
@@ -1369,8 +1762,14 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       return activeConflict(c);
     }
 
-    const finalExisting = findRequest(userId, "edit", idempotency.key);
-    const finalResponse = existingRequestResponse(c, finalExisting, conversationId, hash);
+    const finalExisting = findRequestFor(owned, userId, "edit", idempotency.key);
+    const finalResponse = existingRequestResponse(
+      c,
+      finalExisting,
+      conversationId,
+      hash,
+      ephemeral,
+    );
     if (finalResponse) {
       await disposeSession(session);
       return finalResponse;
@@ -1385,67 +1784,112 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const assistantMessageId = randomUUID();
     const requestId = randomUUID();
 
-    options.db.transaction((tx) => {
-      tx.delete(messages)
-        .where(
-          and(
-            eq(messages.conversationId, conversationId),
-            eq(messages.userId, userId),
-            gt(messages.sequence, target.sequence),
-          ),
-        )
-        .run();
-      tx.update(messages)
-        .set({ content, updatedAt: timestamp })
-        .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
-        .run();
-      tx.insert(messages)
-        .values({
-          id: assistantMessageId,
-          conversationId,
-          userId,
-          role: "assistant",
-          content: "",
-          status: "streaming",
-          model,
-          sequence: target.sequence + 1,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        })
-        .run();
-      tx.insert(messageRequests)
-        .values({
-          id: requestId,
-          userId,
-          conversationId,
-          scope: "edit",
-          idempotencyKey: idempotency.key,
-          requestHash: hash,
-          userMessageId: messageId,
-          assistantMessageId,
-          status: "streaming",
-          errorMessage: null,
-          responseContent: "",
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        })
-        .run();
-      const titleRow = tx
-        .select({ title: conversations.title })
-        .from(conversations)
-        .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
-        .get();
-      const oldTitle = titleRow?.title ?? null;
-      const oldDerivedTitle = deriveTitle(target.content);
-      const nextTitle =
-        target.sequence === 1 && (oldTitle === null || oldTitle === oldDerivedTitle)
-          ? deriveTitle(content)
-          : oldTitle;
-      tx.update(conversations)
-        .set({ title: nextTitle, updatedAt: timestamp })
-        .where(eq(conversations.id, conversationId))
-        .run();
-    });
+    if (owned.kind === "ephemeral") {
+      const record = owned.record;
+      const targetMessage = matchedTarget as EphemeralMessage;
+      const oldTitle = record.title;
+      const oldDerivedTitle = deriveTitle(targetMessage.content);
+      record.messages = record.messages.filter(
+        (message) => message.sequence <= targetMessage.sequence,
+      );
+      targetMessage.content = content;
+      targetMessage.updatedAt = timestamp;
+      record.messages.push({
+        id: assistantMessageId,
+        conversationId,
+        userId,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+        model,
+        feedback: null,
+        sequence: targetMessage.sequence + 1,
+        citations: [],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+      if (targetMessage.sequence === 1 && (oldTitle === null || oldTitle === oldDerivedTitle)) {
+        record.title = deriveTitle(content);
+      }
+      record.updatedAt = timestamp;
+      ephemeralRequests.set(ephemeralRequestKey(userId, "edit", idempotency.key), {
+        id: requestId,
+        userId,
+        conversationId,
+        scope: "edit",
+        idempotencyKey: idempotency.key,
+        requestHash: hash,
+        userMessageId: messageId,
+        assistantMessageId,
+        status: "streaming",
+        errorMessage: null,
+        responseContent: "",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      });
+    } else {
+      options.db.transaction((tx) => {
+        tx.delete(messages)
+          .where(
+            and(
+              eq(messages.conversationId, conversationId),
+              eq(messages.userId, userId),
+              gt(messages.sequence, matchedTarget.sequence),
+            ),
+          )
+          .run();
+        tx.update(messages)
+          .set({ content, updatedAt: timestamp })
+          .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
+          .run();
+        tx.insert(messages)
+          .values({
+            id: assistantMessageId,
+            conversationId,
+            userId,
+            role: "assistant",
+            content: "",
+            status: "streaming",
+            model,
+            sequence: matchedTarget.sequence + 1,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        tx.insert(messageRequests)
+          .values({
+            id: requestId,
+            userId,
+            conversationId,
+            scope: "edit",
+            idempotencyKey: idempotency.key,
+            requestHash: hash,
+            userMessageId: messageId,
+            assistantMessageId,
+            status: "streaming",
+            errorMessage: null,
+            responseContent: "",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        const titleRow = tx
+          .select({ title: conversations.title })
+          .from(conversations)
+          .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+          .get();
+        const oldTitle = titleRow?.title ?? null;
+        const oldDerivedTitle = deriveTitle(matchedTarget.content);
+        const nextTitle =
+          matchedTarget.sequence === 1 && (oldTitle === null || oldTitle === oldDerivedTitle)
+            ? deriveTitle(content)
+            : oldTitle;
+        tx.update(conversations)
+          .set({ title: nextTitle, updatedAt: timestamp })
+          .where(eq(conversations.id, conversationId))
+          .run();
+      });
+    }
 
     return streamTurn(c, {
       session,
@@ -1457,6 +1901,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       prompt: content,
       toolRun,
       model,
+      ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,
     });
   });
 
@@ -1470,7 +1915,6 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     const conversationId = parsedId.data;
     const owned = findOwnedConversation(c, userId, conversationId);
     if ("error" in owned) return owned.error;
-    if (owned.row.incognito) return incognitoUnavailable(c, 403);
 
     const parsedMessageId = messageIdSchema.safeParse(c.req.param("messageId"));
     if (!parsedMessageId.success) return c.json({ error: "Message not found" }, 404);
@@ -1489,27 +1933,39 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       );
     }
 
-    const target = options.db
-      .select({ id: messages.id, role: messages.role })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.id, messageId),
-          eq(messages.conversationId, conversationId),
-          eq(messages.userId, userId),
-        ),
-      )
-      .get();
-    if (!target) return c.json({ error: "Message not found" }, 404);
-    if (target.role !== "assistant") {
-      return c.json({ error: "Only assistant messages can receive feedback" }, 400);
-    }
+    if (owned.kind === "ephemeral") {
+      const target = owned.record.messages.find((message) => message.id === messageId);
+      if (!target) return c.json({ error: "Message not found" }, 404);
+      if (target.role !== "assistant") {
+        return c.json({ error: "Only assistant messages can receive feedback" }, 400);
+      }
+      const timestamp = now();
+      target.feedback = parsed.data.feedback;
+      target.updatedAt = timestamp;
+      owned.record.updatedAt = timestamp;
+    } else {
+      const target = options.db
+        .select({ id: messages.id, role: messages.role })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.id, messageId),
+            eq(messages.conversationId, conversationId),
+            eq(messages.userId, userId),
+          ),
+        )
+        .get();
+      if (!target) return c.json({ error: "Message not found" }, 404);
+      if (target.role !== "assistant") {
+        return c.json({ error: "Only assistant messages can receive feedback" }, 400);
+      }
 
-    options.db
-      .update(messages)
-      .set({ feedback: parsed.data.feedback, updatedAt: now() })
-      .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
-      .run();
+      options.db
+        .update(messages)
+        .set({ feedback: parsed.data.feedback, updatedAt: now() })
+        .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
+        .run();
+    }
     return c.json(
       messageFeedbackResponseSchema.parse({
         messageId,

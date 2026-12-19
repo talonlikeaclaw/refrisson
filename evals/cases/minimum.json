@@ -9,7 +9,7 @@
     "id": "incognito-writes-nothing",
     "status": "covered",
     "tests": ["src/conversations.test.ts", "src/memory.test.ts"],
-    "note": "Incognito creation is rejected with 400 INCOGNITO_UNAVAILABLE until T2.5."
+    "note": "Covers incognito in-memory conversations with no stored conversation, message, request, source, or memory rows, no memory context or tools, memory-proposal rejection, legacy row hiding, and cross-account isolation."
   },
   {
     "id": "cross-account-isolation",

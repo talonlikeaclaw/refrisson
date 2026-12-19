@@ -302,8 +302,16 @@ describe("conversation API", () => {
       method: "POST",
       body: { title: "Private", incognito: true },
     });
-    expect(incognitoResponse.status).toBe(400);
-    expect(await incognitoResponse.json()).toMatchObject({ code: "INCOGNITO_UNAVAILABLE" });
+    expect(incognitoResponse.status).toBe(201);
+    const incognito = conversationSchema.parse(await incognitoResponse.json());
+    expect(incognito.incognito).toBe(true);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, incognito.id))
+        .get(),
+    ).toBeUndefined();
 
     const firstPage = await requestAs(fixture.harness.app, account, "/api/conversations?limit=2");
     expect(firstPage.status).toBe(200);
@@ -468,6 +476,291 @@ describe("conversation API", () => {
     );
     expect(conversationConflict.status).toBe(409);
     expect(await conversationConflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("runs incognito conversations only in memory and isolates them", async () => {
+    let call = 0;
+    const { fixture, mock } = await createFixture((_request, response) => {
+      call += 1;
+      streamText(response, [
+        call === 1 ? "Private answer" : call === 2 ? "Retried answer" : "Edited answer",
+      ]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const incognito = await createConversation(fixture, fixture.owner, {
+      title: "Private",
+      incognito: true,
+    });
+    expect(incognito.incognito).toBe(true);
+
+    const listed = await requestAs(fixture.harness.app, fixture.owner, "/api/conversations");
+    const listedBody = (await listed.json()) as { conversations: Conversation[] };
+    expect(listedBody.conversations.map((conversation) => conversation.id)).not.toContain(
+      incognito.id,
+    );
+
+    const sendKey = "incognito-send-0001";
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      "Private question",
+      sendKey,
+    );
+    expect(sent.status).toBe(200);
+    const userId = sent.headers.get("x-user-message-id");
+    const assistantId = sent.headers.get("x-assistant-message-id");
+    expect(userId).toBeTruthy();
+    expect(assistantId).toBeTruthy();
+    expect(eventText(parseSseEvents(await sent.text()))).toBe("Private answer");
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]?.body?.tools ?? []).toEqual([]);
+
+    const replay = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      "Private question",
+      sendKey,
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    expect(eventText(parseSseEvents(await replay.text()))).toBe("Private answer");
+    expect(mock.requests).toHaveLength(1);
+
+    const conflict = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      "Different content",
+      sendKey,
+    );
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+
+    const initialMessages = await listMessages(fixture, fixture.owner, incognito.id);
+    expect(initialMessages.messages).toHaveLength(2);
+    expect(initialMessages.messages[0]).toMatchObject({
+      id: userId,
+      role: "user",
+      content: "Private question",
+      sequence: 1,
+    });
+    expect(initialMessages.messages[1]).toMatchObject({
+      id: assistantId,
+      role: "assistant",
+      content: "Private answer",
+      sequence: 2,
+    });
+
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, incognito.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, incognito.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageRequests)
+        .where(eq(messageRequests.conversationId, incognito.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageSources)
+        .where(eq(messageSources.userId, fixture.owner.id))
+        .all(),
+    ).toHaveLength(0);
+
+    const feedback = await feedbackMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      assistantId ?? "",
+      "helpful",
+    );
+    expect(feedback.status).toBe(200);
+    expect(await feedback.json()).toEqual({ messageId: assistantId, feedback: "helpful" });
+    expect((await listMessages(fixture, fixture.owner, incognito.id)).messages[1]?.feedback).toBe(
+      "helpful",
+    );
+
+    const retryKey = "incognito-retry-0001";
+    const retried = await retryMessage(fixture, fixture.owner, incognito.id, assistantId ?? "", {
+      idempotencyKey: retryKey,
+    });
+    expect(retried.status).toBe(200);
+    expect(eventText(parseSseEvents(await retried.text()))).toBe("Retried answer");
+    expect(mock.requests).toHaveLength(2);
+    const afterRetry = await listMessages(fixture, fixture.owner, incognito.id);
+    expect(afterRetry.messages[1]).toMatchObject({
+      id: assistantId,
+      content: "Retried answer",
+      feedback: null,
+    });
+
+    const retryReplay = await retryMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      assistantId ?? "",
+      {
+        idempotencyKey: retryKey,
+      },
+    );
+    expect(retryReplay.status).toBe(200);
+    expect(retryReplay.headers.get("x-idempotent-replay")).toBe("true");
+    expect(eventText(parseSseEvents(await retryReplay.text()))).toBe("Retried answer");
+    expect(mock.requests).toHaveLength(2);
+
+    const edited = await editMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      userId ?? "",
+      "Private edited",
+      "incognito-edit-0001",
+    );
+    expect(edited.status).toBe(200);
+    const editedAssistantId = edited.headers.get("x-assistant-message-id");
+    expect(editedAssistantId).toBeTruthy();
+    expect(eventText(parseSseEvents(await edited.text()))).toBe("Edited answer");
+    expect(mock.requests).toHaveLength(3);
+    const afterEdit = await listMessages(fixture, fixture.owner, incognito.id);
+    expect(afterEdit.messages).toHaveLength(2);
+    expect(afterEdit.messages[0]).toMatchObject({
+      id: userId,
+      content: "Private edited",
+      sequence: 1,
+    });
+    expect(afterEdit.messages[1]).toMatchObject({
+      id: editedAssistantId,
+      content: "Edited answer",
+      sequence: 2,
+    });
+
+    const proposal = await proposeMemory(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      editedAssistantId ?? "",
+    );
+    expect(proposal.status).toBe(403);
+    expect(await proposal.json()).toMatchObject({
+      error: "Memory proposals are not available in incognito conversations",
+    });
+    expect(mock.requests).toHaveLength(3);
+
+    const otherRequests: Array<[string, string, unknown?]> = [
+      [`/api/conversations/${incognito.id}`, "GET"],
+      [`/api/conversations/${incognito.id}`, "PATCH", { title: "Stolen" }],
+      [`/api/conversations/${incognito.id}`, "DELETE"],
+      [`/api/conversations/${incognito.id}/messages`, "GET"],
+      [`/api/conversations/${incognito.id}/messages`, "POST", { content: "Stolen" }],
+      [`/api/conversations/${incognito.id}/messages/${editedAssistantId}/retry`, "POST"],
+      [
+        `/api/conversations/${incognito.id}/messages/${editedAssistantId}/feedback`,
+        "PUT",
+        { feedback: "helpful" },
+      ],
+      [`/api/conversations/${incognito.id}/messages/${userId}/edit`, "POST", { content: "Stolen" }],
+      [`/api/conversations/${incognito.id}/messages/${editedAssistantId}/memory-proposal`, "POST"],
+      [`/api/conversations/${incognito.id}/stop`, "POST"],
+    ];
+    for (const [pathname, method, body] of otherRequests) {
+      const response = await requestAs(fixture.harness.app, fixture.other, pathname, {
+        method,
+        body,
+        headers: method === "POST" && body ? { "idempotency-key": randomUUID() } : undefined,
+      });
+      expect(response.status).toBe(403);
+    }
+
+    const deleted = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${incognito.id}`,
+      { method: "DELETE" },
+    );
+    expect(deleted.status).toBe(200);
+    expect(
+      (await requestAs(fixture.harness.app, fixture.owner, `/api/conversations/${incognito.id}`))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await requestAs(
+          fixture.harness.app,
+          fixture.owner,
+          `/api/conversations/${incognito.id}/messages`,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(conversations)
+        .where(eq(conversations.id, incognito.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, incognito.id))
+        .all(),
+    ).toHaveLength(0);
+  });
+
+  it("hides legacy incognito database rows from reads and writes", async () => {
+    const fixture = await createTwoAccountFixture();
+    const legacyId = randomUUID();
+    const timestamp = new Date("2026-12-18T12:00:00.000Z");
+    fixture.harness.db.db
+      .insert(conversations)
+      .values({
+        id: legacyId,
+        userId: fixture.owner.id,
+        title: "Legacy private",
+        incognito: true,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    const list = await requestAs(fixture.harness.app, fixture.owner, "/api/conversations");
+    const listBody = (await list.json()) as { conversations: Conversation[] };
+    expect(listBody.conversations.map((conversation) => conversation.id)).not.toContain(legacyId);
+
+    const read = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${legacyId}`,
+    );
+    expect(read.status).toBe(403);
+    expect(await read.json()).toMatchObject({ code: "INCOGNITO_UNAVAILABLE" });
+
+    const messagesRead = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${legacyId}/messages`,
+    );
+    expect(messagesRead.status).toBe(403);
+
+    const send = await sendMessage(fixture, fixture.owner, legacyId, "Stored question");
+    expect(send.status).toBe(403);
   });
 
   it("includes prior conversation turns as provider context on later sends", async () => {

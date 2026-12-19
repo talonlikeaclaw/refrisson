@@ -11,6 +11,7 @@ import {
   CloseIcon,
   EditIcon,
   HistoryIcon,
+  IncognitoIcon,
   PlusIcon,
   SearchIcon,
   SendIcon,
@@ -73,7 +74,10 @@ export function ChatPage() {
   const { setChatMeta } = useOutletContext<ShellContext>();
   const online = useOnlineStatus();
   const [searchParams, setSearchParams] = useSearchParams();
-  const selectedId = searchParams.get("conversation");
+  const urlConversationId = searchParams.get("conversation");
+  const [ephemeralConversationId, setEphemeralConversationId] = useState<string | null>(null);
+  const [incognitoMode, setIncognitoMode] = useState(false);
+  const selectedId = ephemeralConversationId ?? urlConversationId;
   const targetMessageId = searchParams.get("message");
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
@@ -116,6 +120,7 @@ export function ChatPage() {
   const selectionUnavailable = selectedId !== null && !selectionMatches;
   const selectionLoading = loadingMessages || (selectionUnavailable && !loadFailed);
 
+  const incognitoActive = incognitoMode || activeConversation?.incognito === true;
   const latestModel =
     [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
       ?.model ?? null;
@@ -129,10 +134,11 @@ export function ChatPage() {
 
   useEffect(() => {
     setChatMeta({
-      title: activeConversation?.title ?? "New chat",
+      title: activeConversation?.title ?? (incognitoActive ? "Incognito chat" : "New chat"),
       model: latestModel,
+      incognito: incognitoActive,
     });
-  }, [activeConversation?.title, latestModel, setChatMeta]);
+  }, [activeConversation?.title, incognitoActive, latestModel, setChatMeta]);
 
   useEffect(() => {
     if (status !== "streaming" || streamProgress === 0) return;
@@ -165,6 +171,22 @@ export function ChatPage() {
       abortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!ephemeralConversationId) return undefined;
+    const handlePageHide = () => {
+      void fetch(`/api/conversations/${encodeURIComponent(ephemeralConversationId)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+        keepalive: true,
+      });
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+      handlePageHide();
+    };
+  }, [ephemeralConversationId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: conversationReloadKey retries the conversation load.
   useEffect(() => {
@@ -204,6 +226,7 @@ export function ChatPage() {
         if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
         setLoadFailed(false);
         setActiveConversation(conversation);
+        setIncognitoMode(conversation.incognito);
         setMessages(page.messages.map(toUiMessage));
         setMessageCursor(page.nextCursor);
       })
@@ -582,13 +605,19 @@ export function ChatPage() {
     setEditingId(null);
 
     let conversationId = existingConversationId ?? selectedId;
-    let created: Conversation | null = null;
     if (!conversationId) {
       try {
-        created = await createConversation({ incognito: false });
+        const created = await createConversation({ incognito: incognitoMode });
         conversationId = created.id;
+        streamConversationRef.current = conversationId;
+        selectedIdRef.current = conversationId;
         setActiveConversation(created);
-        setHistoryRefreshKey((current) => current + 1);
+        if (created.incognito) {
+          setEphemeralConversationId(created.id);
+        } else {
+          setSearchParams({ conversation: conversationId }, { replace: true });
+          setHistoryRefreshKey((current) => current + 1);
+        }
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
@@ -632,12 +661,6 @@ export function ChatPage() {
         tools: [],
       },
     ]);
-
-    if (created) {
-      streamConversationRef.current = conversationId;
-      selectedIdRef.current = conversationId;
-      setSearchParams({ conversation: conversationId }, { replace: true });
-    }
 
     await runTurn({
       kind: "send",
@@ -772,17 +795,37 @@ export function ChatPage() {
     }
   }
 
-  function handleSelectConversation(id: string) {
-    if (status === "streaming") return;
-    setHistoryOpen(false);
-    setError(null);
-    setPendingSend(null);
-    setEditingId(null);
-    setSearchParams({ conversation: id });
+  async function discardEphemeralConversation(id: string | null): Promise<void> {
+    if (!id) return;
+    try {
+      await deleteConversation(id);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      if (!(cause instanceof ApiError && cause.status === 404)) {
+        setError(messageFromCause(cause, "Could not end the incognito chat."));
+      }
+    }
   }
 
-  function handleNewChat() {
+  function clearIncognitoChat(): void {
+    setIncognitoMode(false);
+    setEphemeralConversationId(null);
+    setActiveConversation(null);
+    setMessages([]);
+    setMessageCursor(null);
+  }
+
+  async function handleToggleIncognito(): Promise<void> {
     if (status === "streaming") return;
+    if (incognitoActive) {
+      const id = ephemeralConversationId;
+      clearIncognitoChat();
+      await discardEphemeralConversation(id);
+      return;
+    }
     setHistoryOpen(false);
     setError(null);
     setPendingSend(null);
@@ -791,6 +834,38 @@ export function ChatPage() {
     setMessages([]);
     setMessageCursor(null);
     setActiveConversation(null);
+    setEphemeralConversationId(null);
+    setSearchParams({});
+    setIncognitoMode(true);
+  }
+
+  function handleSelectConversation(id: string) {
+    if (status === "streaming") return;
+    const ephemeralId = ephemeralConversationId;
+    setHistoryOpen(false);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setIncognitoMode(false);
+    setEphemeralConversationId(null);
+    if (ephemeralId) void discardEphemeralConversation(ephemeralId);
+    setSearchParams({ conversation: id });
+  }
+
+  function handleNewChat() {
+    if (status === "streaming") return;
+    const ephemeralId = ephemeralConversationId;
+    setHistoryOpen(false);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setInput("");
+    setMessages([]);
+    setMessageCursor(null);
+    setActiveConversation(null);
+    setIncognitoMode(false);
+    setEphemeralConversationId(null);
+    if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({});
   }
 
@@ -919,7 +994,7 @@ export function ChatPage() {
     }
   }
 
-  const canRemember = activeConversation?.incognito !== true;
+  const canRemember = !incognitoActive;
 
   const composerDisabled =
     status === "streaming" || !online || selectionLoading || selectionUnavailable;
@@ -966,8 +1041,12 @@ export function ChatPage() {
             <div className="chat-empty">
               <SunlitCarafe className="chat-empty__carafe" />
               <div className="chat-empty__copy">
-                <h2>Start a conversation</h2>
-                <p>Ask a question or start with one of these prompts.</p>
+                <h2>{incognitoActive ? "Start an incognito chat" : "Start a conversation"}</h2>
+                <p>
+                  {incognitoActive
+                    ? "This chat is not saved and does not use memory or notes."
+                    : "Ask a question or start with one of these prompts."}
+                </p>
               </div>
               <div className="suggestion-list">
                 {suggestions.map((suggestion) => (
@@ -1178,6 +1257,20 @@ export function ChatPage() {
               <span>Web search</span>
               <span className="search-toggle__state" aria-hidden="true">
                 {searchEnabled ? "On" : "Off"}
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`search-toggle incognito-toggle${incognitoActive ? " is-active" : ""}`}
+              aria-pressed={incognitoActive}
+              aria-label="Incognito chat"
+              onClick={() => void handleToggleIncognito()}
+              disabled={composerDisabled}
+            >
+              <IncognitoIcon />
+              <span>Incognito</span>
+              <span className="search-toggle__state" aria-hidden="true">
+                {incognitoActive ? "On" : "Off"}
               </span>
             </button>
           </div>

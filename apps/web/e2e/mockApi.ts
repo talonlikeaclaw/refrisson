@@ -756,6 +756,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const archived = url.searchParams.get("archived") === "true";
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
         const conversations = [...state.conversations]
+          .filter((conversation) => !conversation.incognito)
           .filter((conversation) => (conversation.archivedAt !== null) === archived)
           .filter(
             (conversation) => !query || (conversation.title ?? "").toLowerCase().includes(query),
@@ -853,7 +854,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           return;
         }
         const timestamp = tick(state);
-        const activeCitations = search ? state.citations : state.memoryCitations;
+        const activeCitations = search
+          ? state.citations
+          : conversation.incognito
+            ? []
+            : state.memoryCitations;
+        const includeToolEvents =
+          search || (!conversation.incognito && state.memoryCitations.length > 0);
         const existing = state.messages[id] ?? [];
         const sequence = existing.reduce((max, message) => Math.max(max, message.sequence), 0) + 1;
         const userId = nextMessageId(state, "user");
@@ -906,7 +913,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await sse(
           route,
           [
-            ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+            ...(includeToolEvents ? toolEvents(state) : []),
             ...citationEvents(activeCitations),
             ...deltaEvents(reply),
           ],
@@ -974,7 +981,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const reply = state.retryReplyText;
-      const activeCitations = search ? state.citations : state.memoryCitations;
+      const activeCitations = search
+        ? state.citations
+        : conversation.incognito
+          ? []
+          : state.memoryCitations;
+      const includeToolEvents =
+        search || (!conversation.incognito && state.memoryCitations.length > 0);
       target.content = reply;
       target.status = "complete";
       target.citations = activeCitations;
@@ -987,7 +1000,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       await sse(
         route,
         [
-          ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+          ...(includeToolEvents ? toolEvents(state) : []),
           ...citationEvents(activeCitations),
           ...deltaEvents(reply),
         ],
@@ -1024,7 +1037,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const timestamp = tick(state);
-      const activeCitations = search ? state.citations : state.memoryCitations;
+      const activeCitations = search
+        ? state.citations
+        : conversation.incognito
+          ? []
+          : state.memoryCitations;
+      const includeToolEvents =
+        search || (!conversation.incognito && state.memoryCitations.length > 0);
       target.content = content;
       target.citations = [];
       target.status = "complete";
@@ -1050,7 +1069,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       await sse(
         route,
         [
-          ...(search || state.memoryCitations.length > 0 ? toolEvents(state) : []),
+          ...(includeToolEvents ? toolEvents(state) : []),
           ...citationEvents(activeCitations),
           ...deltaEvents(state.editReplyText),
         ],
@@ -1071,10 +1090,6 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       const target = (state.messages[id] ?? []).find((message) => message.id === messageId);
       if (!conversation || !target) {
         await json(route, { error: "Message not found" }, 404);
-        return;
-      }
-      if (conversation.incognito) {
-        await json(route, { error: "Incognito conversations are not available yet" }, 403);
         return;
       }
       if (target.role !== "assistant") {

@@ -7,6 +7,7 @@ import { isStandaloneDisplay } from "../lib/pwa";
 import {
   BackIcon,
   ChatIcon,
+  IncognitoIcon,
   LockIcon,
   MemoryIcon,
   NotesIcon,
@@ -20,6 +21,7 @@ import { SunlitCarafe } from "./SunlitCarafe";
 export interface ChatMeta {
   title: string;
   model: string | null;
+  incognito: boolean;
 }
 
 export interface ShellContext {
@@ -51,7 +53,11 @@ export function AppShell() {
   const navigate = useNavigate();
   const online = useOnlineStatus();
   const standalone = isStandaloneDisplay();
-  const [chatMeta, setChatMeta] = useState<ChatMeta>({ title: "New chat", model: null });
+  const [chatMeta, setChatMeta] = useState<ChatMeta>({
+    title: "New chat",
+    model: null,
+    incognito: false,
+  });
   const [shareStatus, setShareStatus] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
@@ -165,9 +171,13 @@ export function AppShell() {
               <h1 className="page-title">{documentTitle}</h1>
             </div>
             <div className="topbar__meta">
-              <span className="privacy-badge">
-                <LockIcon />
-                <span>Private</span>
+              <span
+                className={`privacy-badge${location.pathname === "/" && chatMeta.incognito ? " is-incognito" : ""}`}
+              >
+                {location.pathname === "/" && chatMeta.incognito ? <IncognitoIcon /> : <LockIcon />}
+                <span>
+                  {location.pathname === "/" && chatMeta.incognito ? "Incognito" : "Private"}
+                </span>
               </span>
               <span className="model-chip" title={chatMeta.model ?? "Default model"}>
                 {formatModelLabel(chatMeta.model)}
