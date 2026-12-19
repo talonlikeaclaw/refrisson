@@ -32,7 +32,8 @@ import type { AppAuth } from "./auth.js";
 import type { CredentialConfig, SearchConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
-import { createMemoryTools } from "./memory-tools.js";
+import { createCitationIndexAllocator, createMemoryTools } from "./memory-tools.js";
+import { createNoteTools } from "./note-tools.js";
 import {
   type AssistantHistoryMessage,
   type AssistantSession,
@@ -45,7 +46,9 @@ import { SearchError } from "./search.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
-type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter">;
+type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
+  prepareContext?: (prompt: string) => Promise<string>;
+};
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
 type MessageRequestRow = typeof messageRequests.$inferSelect;
@@ -626,7 +629,36 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       });
     }
     if (incognito) return undefined;
-    return createMemoryTools({ vaultRoot: options.vaultRoot, userId });
+    const allocator = createCitationIndexAllocator();
+    const memoryRun = createMemoryTools({
+      vaultRoot: options.vaultRoot,
+      userId,
+      citationAllocator: allocator,
+    });
+    const noteRun = createNoteTools({
+      vaultRoot: options.vaultRoot,
+      userId,
+      citationAllocator: allocator,
+    });
+    return {
+      tools: [...memoryRun.tools, ...noteRun.tools],
+      citations() {
+        return [...memoryRun.citations(), ...noteRun.citations()].sort(
+          (left, right) => left.index - right.index,
+        );
+      },
+      setCitationEmitter(emitter) {
+        memoryRun.setCitationEmitter(emitter);
+        noteRun.setCitationEmitter(emitter);
+      },
+      async prepareContext(prompt) {
+        const parts = [
+          await memoryRun.prepareContext(prompt),
+          await noteRun.prepareContext(prompt),
+        ].filter(Boolean);
+        return parts.join("\n\n");
+      },
+    };
   }
 
   async function disposeSession(session: AssistantSession): Promise<void> {
@@ -786,8 +818,15 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
           queueWrite({ type: "citation", citation });
         });
         try {
+          let prompt = input.prompt;
           try {
-            await input.session.run(input.prompt, queueWrite);
+            const context = await input.toolRun?.prepareContext?.(input.prompt);
+            if (context) prompt = `${input.prompt}\n\n${context}`;
+          } catch {
+            // Fall back to the raw user prompt.
+          }
+          try {
+            await input.session.run(prompt, queueWrite);
           } catch {
             if (!sawError) {
               sawError = true;

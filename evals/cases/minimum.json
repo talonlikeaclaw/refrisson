@@ -73,7 +73,7 @@
   {
     "id": "memory-answer-provenance",
     "status": "covered",
-    "tests": ["src/memory-tools.test.ts", "src/conversations.test.ts"],
-    "note": "Covers active-only memory tool citations, persisted and replayed source rows, and answer feedback persistence."
+    "tests": ["src/memory-tools.test.ts", "src/note-tools.test.ts", "src/conversations.test.ts"],
+    "note": "Covers active-only memory tool citations, note search/read citations sharing the turn citation sequence, deterministic pre-retrieval injection of matched memories and notes before the model reply, persisted and replayed source rows, cross-account isolation including deleted and other-account notes, and answer feedback persistence."
   }
 ]

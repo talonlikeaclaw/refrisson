@@ -15,15 +15,32 @@ const MEMORY_ID_MAX_LENGTH = 128;
 const MEMORY_CITATION_TITLE_MAX_CHARS = 120;
 const MEMORY_CITATION_SNIPPET_MAX_CHARS = 1000;
 
+export interface CitationIndexAllocator {
+  nextIndex(): number;
+}
+
+export function createCitationIndexAllocator(): CitationIndexAllocator {
+  let nextIndex = 1;
+  return {
+    nextIndex() {
+      const index = nextIndex;
+      nextIndex += 1;
+      return index;
+    },
+  };
+}
+
 export interface MemoryToolOptions {
   vaultRoot: string;
   userId: string;
+  citationAllocator?: CitationIndexAllocator;
 }
 
 export interface MemoryToolRun {
   tools: ToolDefinition[];
   citations(): Citation[];
   setCitationEmitter(emitter: ((citation: Citation) => void) | undefined): void;
+  prepareContext(prompt: string): Promise<string>;
 }
 
 function toolResult(text: string, isError = false) {
@@ -67,7 +84,7 @@ function memoryCitationText(entry: MemoryEntry, citation: Citation): string {
 export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
   const citationRecords = new Map<number, Citation>();
   const citationsByMemoryId = new Map<string, Citation>();
-  let nextCitationIndex = 1;
+  const allocator = options.citationAllocator ?? createCitationIndexAllocator();
   let citationEmitter: ((citation: Citation) => void) | undefined;
   let searchCalls = 0;
   let getCalls = 0;
@@ -84,8 +101,7 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
   function emitCitation(entry: MemoryEntry): Citation {
     const existing = citationsByMemoryId.get(entry.id);
     if (existing) return existing;
-    const index = nextCitationIndex;
-    nextCitationIndex += 1;
+    const index = allocator.nextIndex();
     const title = truncate(entry.text, MEMORY_CITATION_TITLE_MAX_CHARS);
     const citation = citationSchema.parse({
       id: `memory-${entry.id}`,
@@ -197,6 +213,32 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
     },
     setCitationEmitter(emitter) {
       citationEmitter = emitter;
+    },
+    async prepareContext(prompt) {
+      const tokens = queryTokens(prompt);
+      if (tokens.length === 0) return "";
+      const entries = await activeMemories();
+      if (!entries) return "";
+      const sorted = entries
+        .map((entry) => ({ entry, score: scoreMemory(entry, tokens) }))
+        .filter((item) => item.score >= 2)
+        .sort(
+          (left, right) =>
+            right.score - left.score ||
+            right.entry.createdAt.localeCompare(left.entry.createdAt) ||
+            left.entry.id.localeCompare(right.entry.id),
+        );
+      const topScore = sorted[0]?.score ?? 0;
+      const matches = sorted.filter((item) => item.score * 2 >= topScore).slice(0, 3);
+      if (matches.length === 0) return "";
+      const body = matches
+        .map(({ entry }) => memoryCitationText(entry, emitCitation(entry)))
+        .join("\n\n");
+      return [
+        "Saved memories matched automatically for this question. Cite used memories with their bracket numbers, such as [1]. Do not invent memory citations.",
+        "",
+        body,
+      ].join("\n");
     },
   };
 }

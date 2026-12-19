@@ -1,0 +1,331 @@
+import { randomUUID } from "node:crypto";
+import { noteSchema } from "@refrisson/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createCitationIndexAllocator,
+  createMemoryTools,
+  MEMORY_SEARCH_TOOL_NAME,
+} from "./memory-tools.js";
+import {
+  createNoteTools,
+  NOTE_READ_TOOL_NAME,
+  NOTE_SEARCH_MAX_CALLS,
+  NOTE_SEARCH_MAX_LIMIT,
+  NOTE_SEARCH_TOOL_NAME,
+  type NoteToolRun,
+} from "./note-tools.js";
+import { writeNoteFile } from "./notes.js";
+import {
+  cleanupHarnesses,
+  createTwoAccountFixture,
+  requestAs,
+  type TestAccount,
+  type TwoAccountFixture,
+} from "./test/support.js";
+
+async function postNote(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  input: { title: string; body: string; tags?: string[] },
+) {
+  const response = await requestAs(fixture.harness.app, account, "/api/notes", {
+    method: "POST",
+    body: { tags: [], ...input },
+  });
+  expect(response.status).toBe(201);
+  return noteSchema.parse(await response.json());
+}
+
+async function deleteNote(fixture: TwoAccountFixture, account: TestAccount, id: string) {
+  const response = await requestAs(fixture.harness.app, account, `/api/notes/${id}`, {
+    method: "DELETE",
+  });
+  expect(response.status).toBe(200);
+}
+
+async function invokeTool(
+  run: NoteToolRun,
+  name: string,
+  args: Record<string, unknown>,
+  signal?: AbortSignal,
+) {
+  const tool = run.tools.find((item) => item.name === name);
+  if (!tool) throw new Error(`Missing tool ${name}`);
+  return tool.execute("call-1", args as never, signal, undefined, {} as never);
+}
+
+function resultText(result: { content: Array<{ type: string; text?: string }> }): string {
+  return result.content.map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("");
+}
+
+afterEach(async () => {
+  await cleanupHarnesses();
+});
+
+describe("note tools", () => {
+  it("searches account notes, emits stable citations, and reads by ID", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const nodeNote = await postNote(fixture, fixture.owner, {
+      title: "Installing Node.js on Ubuntu 22.04",
+      body: "Install Node with the NodeSource setup script, then verify with node --version.",
+      tags: ["nodejs", "ubuntu"],
+    });
+    const fenceNote = await postNote(fixture, fixture.owner, {
+      title: "Garden fence repaint",
+      body: "The fence paint is sage green this year.",
+    });
+    const otherNote = await postNote(fixture, fixture.other, {
+      title: "Installing Node.js on Ubuntu 22.04",
+      body: "Other account NodeSource secret setup.",
+      tags: ["nodejs"],
+    });
+    const sourcedId = randomUUID();
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      id: sourcedId,
+      title: "Archived Symfony release notes",
+      body: "Upgrade notes from the archived page.",
+      tags: [],
+      sourceUrl: "https://example.com/symfony/upgrade",
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    });
+
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const first = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, {
+      query: "installing node ubuntu",
+    });
+    expect(first.isError).toBe(false);
+    const firstText = resultText(first);
+    expect(firstText).toContain(`Note ID: ${nodeNote.id}`);
+    expect(firstText).toContain("[1]");
+    expect(firstText).toContain("Install Node with the NodeSource setup script");
+    expect(firstText).toContain("Do not invent note citations");
+    expect(firstText).not.toContain("secret setup");
+
+    expect(run.citations()).toEqual([
+      {
+        id: `note-${nodeNote.id}`,
+        index: 1,
+        kind: "note",
+        title: "Installing Node.js on Ubuntu 22.04",
+        meta: "Note · Updated 2026-12-19 · Tags: nodejs, ubuntu",
+        snippet: "Install Node with the NodeSource setup script, then verify with node --version.",
+      },
+    ]);
+    expect(emitted).toHaveLength(1);
+
+    const repeated = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "nodejs" });
+    expect(resultText(repeated)).toContain(`Note ID: ${nodeNote.id}`);
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const read = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: fenceNote.id });
+    expect(read.isError).toBe(false);
+    expect(resultText(read)).toContain("[2]");
+    expect(resultText(read)).toContain("The fence paint is sage green this year.");
+    expect(run.citations()[1]).toMatchObject({
+      id: `note-${fenceNote.id}`,
+      index: 2,
+      kind: "note",
+      title: "Garden fence repaint",
+      meta: "Note · Updated 2026-12-19",
+    });
+    expect(emitted).toHaveLength(2);
+
+    const readAgain = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: nodeNote.id });
+    expect(resultText(readAgain)).toContain("[1]");
+    expect(run.citations()).toHaveLength(2);
+    expect(emitted).toHaveLength(2);
+
+    const sourced = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: sourcedId });
+    expect(sourced.isError).toBe(false);
+    expect(resultText(sourced)).toContain("Source URL: https://example.com/symfony/upgrade");
+    expect(run.citations()[2]).toMatchObject({
+      id: `note-${sourcedId}`,
+      index: 3,
+      kind: "note",
+      url: "https://example.com/symfony/upgrade",
+    });
+
+    const noMatches = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "spare key" });
+    expect(noMatches.isError).toBe(false);
+    expect(resultText(noMatches)).toContain("No notes matched");
+    expect(run.citations()).toHaveLength(3);
+
+    const otherRun = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.other.id,
+    });
+    const otherSearch = await invokeTool(otherRun, NOTE_SEARCH_TOOL_NAME, {
+      query: "installing node",
+    });
+    expect(resultText(otherSearch)).toContain("secret setup");
+    expect(resultText(otherSearch)).not.toContain("NodeSource setup script, then verify");
+    expect(otherRun.citations()).toHaveLength(1);
+
+    await deleteNote(fixture, fixture.owner, fenceNote.id);
+    const deleted = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: fenceNote.id });
+    expect(deleted.isError).toBe(true);
+    expect(resultText(deleted)).toBe("Note not found");
+    expect(run.citations()).toHaveLength(3);
+
+    const otherOwned = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: otherNote.id });
+    expect(otherOwned.isError).toBe(true);
+    expect(resultText(otherOwned)).toBe("Note not found");
+  });
+
+  it("shares one citation sequence with memory tools when given an allocator", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const note = await postNote(fixture, fixture.owner, {
+      title: "Fence notes",
+      body: "Fence paint details.",
+    });
+    const memoryResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
+      method: "POST",
+      body: { text: "The garden fence paint is sage green." },
+    });
+    expect(memoryResponse.status).toBe(201);
+
+    const allocator = createCitationIndexAllocator();
+    const memoryRun = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      citationAllocator: allocator,
+    });
+    const noteRun = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      citationAllocator: allocator,
+    });
+    const memoryTool = memoryRun.tools.find((item) => item.name === MEMORY_SEARCH_TOOL_NAME);
+    if (!memoryTool) throw new Error("Missing memory_search tool");
+    const memoryResult = await memoryTool.execute(
+      "call-1",
+      { query: "fence paint" } as never,
+      undefined,
+      undefined,
+      {} as never,
+    );
+    expect(memoryResult.isError).toBe(false);
+    expect(
+      memoryResult.content
+        .map((block) => (block.type === "text" ? (block.text ?? "") : ""))
+        .join(""),
+    ).toContain("[1]");
+
+    const noteResult = await invokeTool(noteRun, NOTE_SEARCH_TOOL_NAME, { query: "fence" });
+    expect(noteResult.isError).toBe(false);
+    expect(resultText(noteResult)).toContain("[2]");
+    expect(memoryRun.citations()[0]).toMatchObject({ index: 1, kind: "memory" });
+    expect(noteRun.citations()[0]).toMatchObject({
+      id: `note-${note.id}`,
+      index: 2,
+      kind: "note",
+    });
+  });
+
+  it("caps search results and enforces validation, abort, and call limits", async () => {
+    const fixture = await createTwoAccountFixture();
+    for (let index = 1; index <= 6; index += 1) {
+      await postNote(fixture, fixture.owner, {
+        title: `Paint sample ${index}`,
+        body: `Paint sample number ${index}.`,
+      });
+    }
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+
+    const capped = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, {
+      query: "paint",
+      limit: NOTE_SEARCH_MAX_LIMIT + 10,
+    });
+    expect(capped.isError).toBe(false);
+    expect(run.citations()).toHaveLength(NOTE_SEARCH_MAX_LIMIT);
+    expect(resultText(capped)).toContain("[5]");
+    expect(resultText(capped)).not.toContain("[6]");
+
+    const invalid = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "   !!!   " });
+    expect(invalid.isError).toBe(true);
+    expect(resultText(invalid)).toBe("Note search query is invalid");
+    const tooLong = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, {
+      query: "x".repeat(201),
+    });
+    expect(tooLong.isError).toBe(true);
+    expect(resultText(tooLong)).toBe("Note search query is invalid");
+
+    const aborted = new AbortController();
+    aborted.abort();
+    const abortedSearch = await invokeTool(
+      run,
+      NOTE_SEARCH_TOOL_NAME,
+      { query: "paint" },
+      aborted.signal,
+    );
+    expect(abortedSearch.isError).toBe(true);
+    expect(resultText(abortedSearch)).toBe("Note search was aborted");
+    const abortedRead = await invokeTool(
+      run,
+      NOTE_READ_TOOL_NAME,
+      { id: "note-1" },
+      aborted.signal,
+    );
+    expect(abortedRead.isError).toBe(true);
+    expect(resultText(abortedRead)).toBe("Note read was aborted");
+
+    for (let index = 1; index < NOTE_SEARCH_MAX_CALLS; index += 1) {
+      const result = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "paint" });
+      expect(result.isError).toBe(false);
+    }
+    const exhausted = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "paint" });
+    expect(exhausted.isError).toBe(true);
+    expect(resultText(exhausted)).toContain("call limit reached");
+  });
+
+  it("prepareContext injects matched notes with citations and skips weak matches", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const nodeNote = await postNote(fixture, fixture.owner, {
+      title: "Installing Node.js on Ubuntu 22.04",
+      body: "Install Node with the NodeSource setup script.",
+      tags: ["nodejs"],
+    });
+    const cookbook = await postNote(fixture, fixture.owner, {
+      title: "Rice cooking",
+      body: "Stir the node js ubuntu 22 04 on the stove.",
+    });
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const weak = await run.prepareContext("How do I mend a bicycle?");
+    expect(weak).toBe("");
+    expect(run.citations()).toHaveLength(0);
+
+    const context = await run.prepareContext("How to instal Node.js on Ubuntu 22.04?");
+    expect(context).toContain("Saved notes matched automatically");
+    expect(context).toContain(`Note ID: ${nodeNote.id}`);
+    expect(context).toContain("[1]");
+    expect(context).toContain("Install Node with the NodeSource setup script.");
+    expect(context).not.toContain(cookbook.id);
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const again = await run.prepareContext("Node.js Ubuntu install");
+    expect(again).toContain("[1]");
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+  });
+});
