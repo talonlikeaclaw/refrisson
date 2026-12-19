@@ -8,13 +8,14 @@ import {
   healthResponseSchema,
   versionResponseSchema,
 } from "@refrisson/shared";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { type AuditRoutesOptions, registerAuditRoutes } from "./audit.js";
 import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
+import { type ExportRoutesOptions, registerExportRoutes } from "./export.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
 import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
@@ -32,9 +33,12 @@ export interface AppOptions {
   memories?: Omit<MemoryRoutesOptions, "auth">;
   notes?: Omit<NoteRoutesOptions, "auth">;
   audit?: Omit<AuditRoutesOptions, "auth">;
+  exports?: Omit<ExportRoutesOptions, "auth">;
 }
 
 const REQUEST_BODY_LIMIT_BYTES = 512 * 1024;
+const IMPORT_BODY_LIMIT_BYTES = 16 * 1024 * 1024;
+const IMPORT_PATHS = new Set(["/api/memories/import", "/api/account/import"]);
 
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
@@ -66,13 +70,19 @@ export function createApp(options: AppOptions): Hono {
     await next();
   });
 
-  app.use(
-    "/api/*",
-    bodyLimit({
-      maxSize: REQUEST_BODY_LIMIT_BYTES,
-      onError: (c) => c.json({ error: "Request body is too large", code: "BODY_TOO_LARGE" }, 413),
-    }),
-  );
+  const onBodyTooLarge = (c: Context) =>
+    c.json({ error: "Request body is too large", code: "BODY_TOO_LARGE" }, 413);
+  const defaultBodyLimit = bodyLimit({
+    maxSize: REQUEST_BODY_LIMIT_BYTES,
+    onError: onBodyTooLarge,
+  });
+  const importBodyLimit = bodyLimit({ maxSize: IMPORT_BODY_LIMIT_BYTES, onError: onBodyTooLarge });
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method === "POST" && IMPORT_PATHS.has(c.req.path)) {
+      return importBodyLimit(c, next);
+    }
+    return defaultBodyLimit(c, next);
+  });
 
   app.get("/api/health", (c) => {
     return c.json(healthResponseSchema.parse({ status: "ok", service: "refrisson-api" }));
@@ -174,6 +184,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Audit routes require auth");
     }
     registerAuditRoutes(app, { ...options.audit, auth: options.auth });
+  }
+
+  if (options.exports) {
+    if (!options.auth) {
+      throw new Error("Export routes require auth");
+    }
+    registerExportRoutes(app, { ...options.exports, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {

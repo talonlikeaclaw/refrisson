@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
+import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
@@ -196,6 +197,8 @@ export function SettingsPage() {
         <SettingsInvitesPanel />
 
         <SettingsAuditPanel />
+
+        <SettingsExportPanel />
 
         <section className="panel" aria-labelledby="about-title">
           <div className="panel__head">

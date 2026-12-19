@@ -1091,9 +1091,16 @@ test.describe("chat UI", () => {
     await expect(sessionsPanel.getByText("Safari on iOS")).toHaveCount(0);
 
     const auditPanel = page.locator('section[aria-labelledby="audit-log-title"]');
+    await auditPanel.getByRole("button", { name: "Expand audit log" }).click();
     await expect(auditPanel.getByText("Signed in")).toBeVisible();
     await auditPanel.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(auditPanel.getByText("Signed in")).toBeVisible();
+
+    const dataPanel = page.locator('section[aria-labelledby="data-export-title"]');
+    await expect(dataPanel.getByRole("link", { name: "Memories (JSON)" })).toBeVisible();
+    await expect(dataPanel.getByRole("link", { name: "Memories (Markdown)" })).toBeVisible();
+    await expect(dataPanel.getByRole("link", { name: "Full account export" })).toBeVisible();
+    await expect(dataPanel.getByText("Import memories file")).toBeVisible();
   });
 
   test("signs out from settings and clears local data", async ({ page }) => {

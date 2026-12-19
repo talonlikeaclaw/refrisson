@@ -580,6 +580,52 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       return;
     }
 
+    if (path === "/api/memories/export" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      if (url.searchParams.get("format") === "markdown") {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/markdown; charset=utf-8",
+          body: "# Memory\n",
+        });
+        return;
+      }
+      await json(route, {
+        format: "refrisson-memory-export-v1",
+        exportedAt: "2026-12-16T09:00:00.000Z",
+        memories: state.memories,
+      });
+      return;
+    }
+
+    if (path === "/api/memories/import" && method === "POST") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, { imported: 1, skipped: 0 });
+      return;
+    }
+
+    if (path === "/api/account/export" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, {
+        format: "refrisson-account-export-v1",
+        exportedAt: "2026-12-16T09:00:00.000Z",
+        memories: state.memories,
+        notes: state.notes,
+        conversations: [],
+        auditEvents: state.auditEvents,
+      });
+      return;
+    }
+
     if (path === "/api/notes") {
       if (method === "GET") {
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();

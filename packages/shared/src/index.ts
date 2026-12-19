@@ -242,6 +242,44 @@ export const memoryReviewResponseSchema = z.object({
 });
 export type MemoryReviewResponse = z.infer<typeof memoryReviewResponseSchema>;
 
+export const MEMORY_EXPORT_FORMAT = "refrisson-memory-export-v1";
+export const MEMORY_IMPORT_MAX_ENTRIES = 1000;
+export const MEMORY_IMPORT_MARKDOWN_MAX_CHARS = 500_000;
+
+export const memoryExportSchema = z.object({
+  format: z.literal(MEMORY_EXPORT_FORMAT),
+  exportedAt: z.iso.datetime(),
+  memories: z.array(memoryEntrySchema),
+});
+export type MemoryExport = z.infer<typeof memoryExportSchema>;
+
+const memoryImportItemSchema = z.object({
+  text: memoryTextSchema,
+  status: memoryStatusSchema.optional().default("active"),
+  confidence: z.number().min(0).max(1).optional().default(1),
+  reviewBy: z.iso.datetime().nullable().optional().default(null),
+  epistemic: z.string().trim().min(1).max(64).nullable().optional().default(null),
+  createdAt: z.iso.datetime().optional(),
+});
+
+export const memoryImportInputSchema = z.discriminatedUnion("format", [
+  z.object({
+    format: z.literal("json"),
+    memories: z.array(memoryImportItemSchema).max(MEMORY_IMPORT_MAX_ENTRIES),
+  }),
+  z.object({
+    format: z.literal("markdown"),
+    content: z.string().min(1).max(MEMORY_IMPORT_MARKDOWN_MAX_CHARS),
+  }),
+]);
+export type MemoryImportInput = z.infer<typeof memoryImportInputSchema>;
+
+export const memoryImportResponseSchema = z.object({
+  imported: z.number().int().min(0),
+  skipped: z.number().int().min(0),
+});
+export type MemoryImportResponse = z.infer<typeof memoryImportResponseSchema>;
+
 const MEMORY_REVIEW_LEADING_ARTICLES: Record<string, true> = { the: true, a: true, an: true };
 const MEMORY_REVIEW_NEGATIONS: Record<string, true> = { not: true, never: true, no: true };
 const MEMORY_REVIEW_KIND_ORDER: Record<MemoryReviewKind, number> = {
@@ -514,6 +552,56 @@ export const noteDeleteResponseSchema = z.object({
   ok: z.literal(true),
 });
 export type NoteDeleteResponse = z.infer<typeof noteDeleteResponseSchema>;
+
+export const ACCOUNT_EXPORT_FORMAT = "refrisson-account-export-v1";
+export const ACCOUNT_IMPORT_MAX_CONVERSATIONS = 500;
+
+export const accountExportMessageSchema = z.object({
+  role: z.enum(["user", "assistant"]),
+  content: z.string().max(200_000),
+  feedback: z.enum(["helpful", "not_helpful"]).nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type AccountExportMessage = z.infer<typeof accountExportMessageSchema>;
+
+export const accountExportConversationSchema = z.object({
+  title: z.string().trim().min(1).max(500),
+  pinnedAt: z.iso.datetime().nullable(),
+  archivedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  messages: z.array(accountExportMessageSchema),
+});
+export type AccountExportConversation = z.infer<typeof accountExportConversationSchema>;
+
+export const accountExportSchema = z.object({
+  format: z.literal(ACCOUNT_EXPORT_FORMAT),
+  exportedAt: z.iso.datetime(),
+  memories: z.array(memoryEntrySchema),
+  notes: z.array(noteSchema),
+  conversations: z.array(accountExportConversationSchema),
+  auditEvents: z.array(auditEventSchema),
+});
+export type AccountExport = z.infer<typeof accountExportSchema>;
+
+export const accountImportInputSchema = z.object({
+  format: z.literal(ACCOUNT_EXPORT_FORMAT),
+  memories: z.array(memoryEntrySchema).max(MEMORY_IMPORT_MAX_ENTRIES).optional().default([]),
+  notes: z.array(noteSchema).max(MEMORY_IMPORT_MAX_ENTRIES).optional().default([]),
+  conversations: z
+    .array(accountExportConversationSchema)
+    .max(ACCOUNT_IMPORT_MAX_CONVERSATIONS)
+    .optional()
+    .default([]),
+});
+export type AccountImportInput = z.infer<typeof accountImportInputSchema>;
+
+export const accountImportResponseSchema = z.object({
+  memories: memoryImportResponseSchema,
+  notes: memoryImportResponseSchema,
+  conversationsImported: z.number().int().min(0),
+});
+export type AccountImportResponse = z.infer<typeof accountImportResponseSchema>;
 
 export const NOTE_EXCERPT_MAX = 160;
 

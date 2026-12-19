@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { auditListResponseSchema } from "@refrisson/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditEvents } from "./db/schema.js";
 import { cleanupHarnesses, createTwoAccountFixture, requestAs } from "./test/support.js";
@@ -152,5 +153,56 @@ describe("audit API", () => {
     expect(
       (await requestAs(fixture.harness.app, owner, "/api/audit-events?limit=abc")).status,
     ).toBe(400);
+  });
+
+  it("prunes to the newest 1000 events for the account on read", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { owner, other } = fixture;
+    const base = new Date("2026-12-19T00:00:00.000Z").getTime();
+    const otherId = randomUUID();
+    const ownerOldestId = randomUUID();
+    fixture.harness.db.db
+      .insert(auditEvents)
+      .values({
+        id: otherId,
+        userId: other.id,
+        action: "test.other",
+        targetType: null,
+        targetId: null,
+        metadataJson: "{}",
+        createdAt: new Date(base),
+      })
+      .run();
+    for (let index = 0; index < 1005; index++) {
+      fixture.harness.db.db
+        .insert(auditEvents)
+        .values({
+          id: index === 0 ? ownerOldestId : randomUUID(),
+          userId: owner.id,
+          action: "test.bulk",
+          targetType: null,
+          targetId: null,
+          metadataJson: "{}",
+          createdAt: new Date(base + index * 1000),
+        })
+        .run();
+    }
+
+    const response = await requestAs(fixture.harness.app, owner, "/api/audit-events?limit=1");
+    expect(response.status).toBe(200);
+
+    const ownerRows = fixture.harness.db.db
+      .select({ id: auditEvents.id })
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, owner.id))
+      .all();
+    expect(ownerRows).toHaveLength(1000);
+    expect(ownerRows.some((row) => row.id === ownerOldestId)).toBe(false);
+    const otherRows = fixture.harness.db.db
+      .select({ id: auditEvents.id })
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, other.id))
+      .all();
+    expect(otherRows.some((row) => row.id === otherId)).toBe(true);
   });
 });

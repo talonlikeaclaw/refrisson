@@ -108,7 +108,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Bootstrap checks already in place
 
 - API security headers and CSP.
-- Request bodies on `/api/*` are limited to 512 KiB with a streamed byte check and return `413` when exceeded.
+- Request bodies on `/api/*` are limited to 512 KiB with a streamed byte check and return `413` when exceeded. The two import endpoints (`/api/memories/import`, `/api/account/import`) allow 16MB so exported archives can be restored; their payloads are still schema-capped (entry counts and field lengths).
 - The web client disables Zod JIT compilation under the strict CSP. Zod does not call `Function` or `eval` in the browser.
 - Production disables `/api/demo/chat` unless `ENABLE_DEMO=true`.
 - Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
@@ -176,6 +176,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Citations persist in `message_sources` with the assistant message and account ID. Every source read and write filters by `user_id`. Retry replaces old source rows. Edit removes later sources through the message cascade. Idempotent replays read stored citations without another search or provider call. Memory tool citations use the same source rows with `kind: "memory"`.
 - Answer feedback persists on the owned message row with account-scoped reads and writes. Feedback is reset on retry and starts as `null` on edited replies.
 - Live web tool steps render in a collapsed UI disclosure. Tool steps are not persisted across reload; persisted source cards and quotes remain.
+- Memory and account exports require a session and are built only from the caller's vault files and `user_id`-scoped rows. Exports never include credential ciphertext or plaintext, passkeys, sessions, recovery codes, or push subscriptions. Incognito conversations are excluded from account exports.
+- Memory and account imports require a session and a trusted `Origin`. Imported entries always receive fresh server IDs; client-supplied IDs, source conversation/message references, and file paths are ignored. Memory imports are capped at 1,000 entries, deduplicate by normalized text (notes by title+body), run under the existing per-user locks, and write audit events carrying counts only, never imported content.
 - Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
 - The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
 - Setup invite creation and normal invite creation require a trusted `Origin`. Invite list responses omit tokens and token hashes. Invite lists filter by the creating account.

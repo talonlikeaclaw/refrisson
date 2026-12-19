@@ -131,6 +131,12 @@ export async function createHarness(
     audit: {
       db: db.db,
     },
+    exports: {
+      db: db.db,
+      vaultRoot,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
   });
   return { dir, vaultRoot, db, config, credentialConfig, clock, auth, app };
 }

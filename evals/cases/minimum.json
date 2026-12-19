@@ -48,9 +48,9 @@
   },
   {
     "id": "export-restore-roundtrip",
-    "status": "pending",
-    "tests": [],
-    "note": "Export and restore arrive in later milestones."
+    "status": "covered",
+    "tests": ["src/export.test.ts"],
+    "note": "Covers memory JSON and Markdown export/import round-trips between accounts with status preserved and idempotent re-import, full account export (memories, notes, conversations with feedback, audit events) with no credential material and incognito conversations excluded, account restore under fresh IDs, and unauthenticated, bad-origin, malformed, and oversized import rejection."
   },
   {
     "id": "ambiguous-request-asks-before-write",

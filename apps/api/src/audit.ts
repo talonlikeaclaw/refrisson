@@ -1,5 +1,5 @@
 import { auditListQuerySchema, auditListResponseSchema } from "@refrisson/shared";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
@@ -22,6 +22,27 @@ function parseMetadata(json: string): Record<string, unknown> {
   return {};
 }
 
+export const AUDIT_RETENTION_LIMIT = 1000;
+
+function pruneAuditEvents(db: AppDatabase, userId: string): void {
+  const ids = db
+    .select({ id: auditEvents.id })
+    .from(auditEvents)
+    .where(eq(auditEvents.userId, userId))
+    .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+    .all()
+    .map((row) => row.id);
+  if (ids.length <= AUDIT_RETENTION_LIMIT) return;
+  db.delete(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.userId, userId),
+        notInArray(auditEvents.id, ids.slice(0, AUDIT_RETENTION_LIMIT)),
+      ),
+    )
+    .run();
+}
+
 export function registerAuditRoutes(app: Hono, options: AuditRoutesOptions): void {
   app.get("/api/audit-events", async (c) => {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -38,6 +59,7 @@ export function registerAuditRoutes(app: Hono, options: AuditRoutesOptions): voi
       );
     }
 
+    pruneAuditEvents(options.db, session.user.id);
     const rows = options.db
       .select()
       .from(auditEvents)

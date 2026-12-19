@@ -544,9 +544,11 @@ function errorResponse(c: Context, error: unknown): Response {
   return c.json({ error: "Memory request failed" }, 500);
 }
 
+export const memoryUserLock = createKeyedMutex<string>();
+
 export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): void {
   const now = options.now ?? (() => new Date());
-  const withUserLock = createKeyedMutex<string>();
+  const withUserLock = memoryUserLock;
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });

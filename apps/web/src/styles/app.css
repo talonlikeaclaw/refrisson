@@ -3220,6 +3220,10 @@
   white-space: nowrap;
 }
 
+.audit-log-toggle {
+  margin-left: auto;
+}
+
 .settings-item__actions {
   display: flex;
   flex-wrap: wrap;

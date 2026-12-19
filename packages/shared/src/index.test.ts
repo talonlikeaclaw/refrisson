@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_EXPORT_FORMAT,
+  accountExportSchema,
+  accountImportInputSchema,
   accountSetupInputSchema,
   apiErrorResponseSchema,
   auditEventSchema,
@@ -21,10 +24,14 @@ import {
   idempotencyKeySchema,
   inviteCreatedResponseSchema,
   inviteCreateInputSchema,
+  MEMORY_EXPORT_FORMAT,
+  MEMORY_IMPORT_MAX_ENTRIES,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryExportSchema,
   memoryForgetResponseSchema,
   memoryHistoryEntrySchema,
+  memoryImportInputSchema,
   memoryListQuerySchema,
   memoryListResponseSchema,
   memoryProposalResponseSchema,
@@ -331,6 +338,86 @@ describe("shared contracts", () => {
     expect(() => auditListQuerySchema.parse({ limit: "0" })).toThrow();
     expect(() => auditListQuerySchema.parse({ limit: "101" })).toThrow();
     expect(() => auditEventSchema.parse({ ...auditEvent, metadata: ["bad"] })).toThrow();
+    const exported = memoryExportSchema.parse({
+      format: MEMORY_EXPORT_FORMAT,
+      exportedAt: "2026-12-17T13:00:00.000Z",
+      memories: [entry],
+    });
+    expect(exported.memories[0]?.text).toBe(entry.text);
+    expect(() =>
+      memoryExportSchema.parse({
+        format: "other",
+        exportedAt: "2026-12-17T13:00:00.000Z",
+        memories: [],
+      }),
+    ).toThrow();
+    const jsonImport = memoryImportInputSchema.parse({
+      format: "json",
+      memories: [{ text: "  Fence   paint is sage green. " }],
+    });
+    expect(jsonImport.format).toBe("json");
+    if (jsonImport.format === "json") {
+      expect(jsonImport.memories[0]).toMatchObject({
+        text: "Fence paint is sage green.",
+        status: "active",
+      });
+    }
+    expect(memoryImportInputSchema.parse({ format: "markdown", content: "# Memory" }).format).toBe(
+      "markdown",
+    );
+    expect(() => memoryImportInputSchema.parse({ format: "yaml", content: "x" })).toThrow();
+    expect(() =>
+      memoryImportInputSchema.parse({
+        format: "json",
+        memories: Array.from({ length: MEMORY_IMPORT_MAX_ENTRIES + 1 }, () => ({ text: "x" })),
+      }),
+    ).toThrow();
+    const account = accountExportSchema.parse({
+      format: ACCOUNT_EXPORT_FORMAT,
+      exportedAt: "2026-12-17T13:00:00.000Z",
+      memories: [entry],
+      notes: [],
+      conversations: [
+        {
+          title: "Fence paint",
+          pinnedAt: null,
+          archivedAt: null,
+          createdAt: "2026-12-17T13:00:00.000Z",
+          updatedAt: "2026-12-17T13:00:00.000Z",
+          messages: [
+            {
+              role: "user",
+              content: "What color?",
+              feedback: null,
+              createdAt: "2026-12-17T13:00:00.000Z",
+            },
+          ],
+        },
+      ],
+      auditEvents: [auditEvent],
+    });
+    expect(account.conversations[0]?.messages[0]?.role).toBe("user");
+    expect(() =>
+      accountExportSchema.parse({
+        ...account,
+        conversations: [
+          {
+            ...account.conversations[0],
+            messages: [
+              {
+                role: "system",
+                content: "x",
+                feedback: null,
+                createdAt: "2026-12-17T13:00:00.000Z",
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow();
+    expect(accountImportInputSchema.parse({ format: ACCOUNT_EXPORT_FORMAT }).conversations).toEqual(
+      [],
+    );
   });
 
   it("validates note create, update, list, and summary contracts", () => {

@@ -314,9 +314,11 @@ function errorResponse(c: Context, error: unknown): Response {
   return c.json({ error: "Note request failed" }, 500);
 }
 
+export const noteUserLock = createKeyedMutex<string>();
+
 export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void {
   const now = options.now ?? (() => new Date());
-  const withUserLock = createKeyedMutex<string>();
+  const withUserLock = noteUserLock;
   const fetchPage: PageFetcher =
     options.fetchPage ?? ((url, fetchOptions) => safeFetch(url, { signal: fetchOptions?.signal }));
 

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { listAuditEvents } from "../lib/settingsApi";
-import { AlertIcon, HistoryIcon } from "./Icons";
+import { AlertIcon, ChevronIcon, HistoryIcon } from "./Icons";
 
 const actionLabels: Record<string, string> = {
   "auth.signin": "Signed in",
@@ -22,6 +22,7 @@ export function SettingsAuditPanel() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [open, setOpen] = useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the request.
   useEffect(() => {
@@ -51,65 +52,79 @@ export function SettingsAuditPanel() {
           <HistoryIcon />
         </span>
         <h2 id="audit-log-title">Audit log</h2>
-      </div>
-      <p>Recent account activity. The log does not store memory text or credential secrets.</p>
-
-      {loading ? (
-        <div className="settings-loading" role="status" aria-label="Loading account activity">
-          <span className="skeleton skeleton--short" />
-          <span className="skeleton skeleton--bubble" />
-        </div>
-      ) : loadError ? (
-        <div className="settings-inline-error" role="alert">
-          <p className="form-error">
-            <AlertIcon />
-            <span>{loadError}</span>
-          </p>
-          <button
-            type="button"
-            className="button button--primary button--compact"
-            onClick={() => setReloadKey((current) => current + 1)}
-          >
-            Try again
-          </button>
-        </div>
-      ) : events.length === 0 ? (
-        <p className="settings-empty">No account activity recorded yet.</p>
-      ) : (
-        <ul className="settings-list">
-          {events.map((event) => {
-            const provider = event.metadata.provider;
-            return (
-              <li key={event.id} className="settings-item">
-                <div className="settings-item__head">
-                  <span className="settings-item__title">
-                    {actionLabels[event.action] ?? event.action}
-                  </span>
-                  <time className="audit-time" dateTime={event.createdAt}>
-                    {formatDateTime(event.createdAt)}
-                  </time>
-                </div>
-                {typeof provider === "string" && provider.length > 0 ? (
-                  <p className="settings-item__meta">
-                    <span>{provider}</span>
-                  </p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <div className="panel__actions">
         <button
           type="button"
-          className="button button--quiet button--compact"
-          onClick={() => setReloadKey((current) => current + 1)}
-          disabled={loading}
+          className="icon-button audit-log-toggle"
+          aria-expanded={open}
+          aria-controls="audit-log-body"
+          aria-label={open ? "Collapse audit log" : "Expand audit log"}
+          onClick={() => setOpen((current) => !current)}
         >
-          Refresh
+          <ChevronIcon className={`source-chevron${open ? " is-open" : ""}`} />
         </button>
       </div>
+      {open ? (
+        <div id="audit-log-body">
+          <p>Recent account activity. The log does not store memory text or credential secrets.</p>
+
+          {loading ? (
+            <div className="settings-loading" role="status" aria-label="Loading account activity">
+              <span className="skeleton skeleton--short" />
+              <span className="skeleton skeleton--bubble" />
+            </div>
+          ) : loadError ? (
+            <div className="settings-inline-error" role="alert">
+              <p className="form-error">
+                <AlertIcon />
+                <span>{loadError}</span>
+              </p>
+              <button
+                type="button"
+                className="button button--primary button--compact"
+                onClick={() => setReloadKey((current) => current + 1)}
+              >
+                Try again
+              </button>
+            </div>
+          ) : events.length === 0 ? (
+            <p className="settings-empty">No account activity recorded yet.</p>
+          ) : (
+            <ul className="settings-list">
+              {events.map((event) => {
+                const provider = event.metadata.provider;
+                return (
+                  <li key={event.id} className="settings-item">
+                    <div className="settings-item__head">
+                      <span className="settings-item__title">
+                        {actionLabels[event.action] ?? event.action}
+                      </span>
+                      <time className="audit-time" dateTime={event.createdAt}>
+                        {formatDateTime(event.createdAt)}
+                      </time>
+                    </div>
+                    {typeof provider === "string" && provider.length > 0 ? (
+                      <p className="settings-item__meta">
+                        <span>{provider}</span>
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="button button--quiet button--compact"
+              onClick={() => setReloadKey((current) => current + 1)}
+              disabled={loading}
+            >
+              Refresh
+            </button>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
