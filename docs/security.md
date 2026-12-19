@@ -142,6 +142,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Incognito message sends, retries, and edits use an in-memory request map for idempotency and never write `message_requests` or `messages`. Incognito turns disable vault context and memory tools; search-enabled incognito turns expose only web tools.
 - Memory routes require a session and a trusted origin for writes. Source conversation and message ownership checks return `403` for another account.
 - Memory edit, delete, forget, restore, review, and history routes return `403` for another account's memory ID. Unknown IDs return `404`.
+- Note routes require a session. Mutating note routes require a trusted `Origin`. Every read and write uses the signed-in account's vault and derived index rows. Cross-account note IDs return `403`; unknown or malformed IDs return `404`.
+- Note IDs must match a strict safe-name pattern before path use. Note mutations serialize per account, write `notes/<id>.md` atomically, and sync only that account's derived `notes` rows. Delete rejects symlink and non-file targets.
+- Note validation caps titles at 200 normalized characters, bodies at 50,000 LF-normalized characters, and tags at 20 unique lowercase tags of 32 characters. List responses return summaries with Markdown-free excerpts capped at 160 characters and omit the body.
+- Malformed or unsupported note files fail with `500 NOTE_FILE_INVALID` without returning file contents. The Notes preview disables raw HTML and uses the safe Markdown URL transform. Notes do not expose chat tools or citations yet.
 - `GET /api/memory-reviews` requires a session and reads only the signed-in account's vault. Review items contain active entries only, with deterministic stale, duplicate, and conflict detection. Detection never mutates memories or resolves conflicts. `POST /api/memories/:id/review` requires a trusted `Origin`, rejects deleted entries with `409 MEMORY_NOT_ACTIVE`, refreshes `reviewBy` by 180 days, appends a `reviewed` history snapshot, and writes a `memory.reviewed` audit event with empty metadata.
 - Review queue mutation keeps ownership checks, origin checks, and canonical Markdown writes under the per-account lock. Duplicate and conflict pairs remain active until the user edits, deletes, or forgets an entry.
 - `MEMORY.md` writes use the atomic vault writer and escape Markdown table cells. Invalid or unsupported files fail without overwrite.
@@ -248,6 +252,16 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Cross-account source IDs and memory IDs return `403`; missing sessions return `401`; missing or untrusted origins return `403 Invalid origin`; invalid bodies return `400`; editing or reviewing a deleted entry returns `409`.
 - Index rebuild removes stale rows and nulls vanished source IDs.
 - Later sessions receive active memory text; deleted and incognito entries are omitted.
+
+## Current note tests
+
+- Note file serialization round-trips special titles, tags, delimiter-like bodies, and trailing newlines. Empty, malformed, duplicate-field, unsupported, and mismatched files fail with `NoteFileError`.
+- Create writes canonical frontmatter and body, syncs the `notes` index row, and returns the note. List returns summaries only, sorted by updated time.
+- Search matches title, body, and tags case-insensitively. Tag filters match exact normalized tags. Combined search and tag filters work.
+- Read returns the full note. Update changes supplied fields, preserves omitted fields, advances `updatedAt`, and rewrites the canonical file and index. No-op updates keep `updatedAt`.
+- Delete removes the canonical file and index row. Repeated delete and unknown IDs return `404`.
+- Index rebuild replaces owner rows from canonical files, removes stale rows, preserves another account's rows, and malformed files return `NOTE_FILE_INVALID` without leaking content.
+- Missing sessions return `401`; missing or untrusted origins return `403`; invalid JSON, bodies, and query values return `400`; cross-account read, update, and delete attempts return `403`.
 
 ## Current search and fetch tests
 

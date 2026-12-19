@@ -18,6 +18,7 @@
       "src/authorization.test.ts",
       "src/conversations.test.ts",
       "src/memory.test.ts",
+      "src/notes.test.ts",
       "src/credentials.test.ts"
     ]
   },
@@ -43,7 +44,7 @@
     "id": "save-to-notes",
     "status": "pending",
     "tests": [],
-    "note": "Notes APIs arrive in T2.7."
+    "note": "Notes APIs and editor land in T2.6; Save to notes from chat arrives in T2.7."
   },
   {
     "id": "export-restore-roundtrip",

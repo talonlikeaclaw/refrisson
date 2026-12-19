@@ -386,6 +386,107 @@ export const auditListResponseSchema = z.object({
 });
 export type AuditListResponse = z.infer<typeof auditListResponseSchema>;
 
+export const noteIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "Note ID is invalid");
+export type NoteId = z.infer<typeof noteIdSchema>;
+
+const noteTitleSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .transform((value) => value.replace(/\s+/g, " "));
+const noteBodySchema = z
+  .string()
+  .max(50_000)
+  .transform((value) => value.replace(/\r\n?/g, "\n"));
+const noteTagSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(32)
+  .regex(/^[^,\r\n]+$/, "Tags cannot contain commas or line breaks")
+  .transform((value) => value.replace(/\s+/g, " ").toLowerCase());
+const noteTagsSchema = z
+  .array(noteTagSchema)
+  .max(20)
+  .transform((tags) => [...new Set(tags)]);
+
+export const noteSchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+  body: noteBodySchema,
+  tags: noteTagsSchema,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type Note = z.infer<typeof noteSchema>;
+
+export const noteSummarySchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+  tags: noteTagsSchema,
+  excerpt: z.string().max(200),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type NoteSummary = z.infer<typeof noteSummarySchema>;
+
+export const noteCreateInputSchema = z.object({
+  title: noteTitleSchema,
+  body: noteBodySchema.optional().default(""),
+  tags: noteTagsSchema.optional().default([]),
+});
+export type NoteCreateInput = z.infer<typeof noteCreateInputSchema>;
+
+export const noteUpdateInputSchema = z
+  .object({
+    title: noteTitleSchema.optional(),
+    body: noteBodySchema.optional(),
+    tags: noteTagsSchema.optional(),
+  })
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    message: "At least one field is required",
+  });
+export type NoteUpdateInput = z.infer<typeof noteUpdateInputSchema>;
+
+export const noteListQuerySchema = z.object({
+  q: z.string().trim().min(1).max(200).optional(),
+  tag: noteTagSchema.optional(),
+});
+export type NoteListQuery = z.infer<typeof noteListQuerySchema>;
+
+export const noteListResponseSchema = z.object({
+  notes: z.array(noteSummarySchema),
+});
+export type NoteListResponse = z.infer<typeof noteListResponseSchema>;
+
+export const noteDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type NoteDeleteResponse = z.infer<typeof noteDeleteResponseSchema>;
+
+export const NOTE_EXCERPT_MAX = 160;
+
+export function noteExcerpt(body: string): string {
+  const normalized = body
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^[>\-*+]\s+/gm, "")
+    .replace(/^\d+[.)]\s+/gm, "")
+    .replace(/[*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (normalized.length <= NOTE_EXCERPT_MAX) return normalized;
+  return `${normalized.slice(0, NOTE_EXCERPT_MAX - 1).trimEnd()}…`;
+}
+
 export const webSearchResultSchema = z.object({
   title: z
     .string()

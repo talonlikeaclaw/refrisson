@@ -120,6 +120,12 @@ export async function createHarness(
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
+    notes: {
+      db: db.db,
+      vaultRoot,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
     audit: {
       db: db.db,
     },

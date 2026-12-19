@@ -41,10 +41,15 @@ The API has these routes:
 - `POST /api/memories/:id/forget` — permanently remove a memory from `MEMORY.md`, the index, and memory history, then write a `memory.forgotten` audit event.
 - `POST /api/memories/:id/restore` — restore a deleted memory or an earlier history version.
 - `GET /api/memories/:id/history` — return memory history, newest first.
+- `GET /api/notes?q=&tag=` — list note summaries for the current account, newest updated first, with optional text search and exact tag filter.
+- `POST /api/notes` — create one private Markdown note and sync the derived index.
+- `GET /api/notes/:id` — read one full note.
+- `PATCH /api/notes/:id` — update supplied note title, body, or tags and sync the derived index.
+- `DELETE /api/notes/:id` — delete one note file and its derived index row.
 - `GET /api/audit-events` — list recent audit events for the signed-in account, newest first, with a bounded limit.
 - `POST /api/conversations/:id/messages/:messageId/memory-proposal` — generate one concise editable memory proposal from the conversation context through an assistant message.
 
-The conversation API uses the Pi session adapter. Search-enabled turns expose native `web_search` and `web_fetch` tools, stream tool events, and persist web citations. Notes and the remaining assistant tools belong to later slices.
+The conversation API uses the Pi session adapter. Search-enabled turns expose native `web_search` and `web_fetch` tools, stream tool events, and persist web citations. Note assistant tools, note citations, and note capture from chat belong to later slices.
 
 ## Auth (M1 T1.2)
 
@@ -76,6 +81,8 @@ The chat page uses `/api/conversations` and stores persistent selected conversat
 
 The Memory page loads `/api/memories` and `/api/memory-reviews` and supports search, Active/Deleted/All filters, inline edit, delete confirmation, permanent forget with confirmation, restore, a per-entry history disclosure, and a review panel with a weekly digest. The review panel shows stale, duplicate, and conflict items, and active cards show matching review badges. Stale items and stale cards provide a `Mark reviewed` action. Deleted entries show a `deleted` status and can be restored. Forget removes the card from every status list and shows `Memory forgotten.` Each entry shows its text, status, saved date, updated date when changed, review date, and a link to the source conversation message.
 
+The Notes page loads `/api/notes` and supports search, tag filters, a New note action, note selection, a title and comma-separated tags input, a Markdown body editor, a Preview disclosure with safe Markdown rendering, Save note, and inline Delete note confirmation. List cards show title, Markdown-free excerpt, tags, and updated date. On desktop the list and editor sit side by side. On phones the editor replaces the list while open and the Save and Delete actions stay visible above the bottom dock. Empty, filtered-empty, loading, error, and success states are covered.
+
 Incognito conversations live only in a per-app in-memory map. Creation returns `incognito: true` with no database write. Sends, message pages, retries, edits, feedback, stop, and deletion use memory state, and the list route omits incognito entries. Another account receives `403`. Unused records expire after one hour without activity. The server excludes all vault context files, exposes no tools for non-search incognito turns, exposes only web tools when search is enabled, and rejects memory proposals with `403`. Legacy database rows with `incognito = true` return `403 INCOGNITO_UNAVAILABLE`. The browser does not put incognito IDs in the URL and requests deletion on page hide or chat teardown.
 
 ## Memory (M1 T1.8)
@@ -93,6 +100,16 @@ Memory change history is canonical in `memory/YYYY-MM-DD.md` files in the accoun
 `GET /api/audit-events` requires a session, filters by the signed-in account, orders events newest first, parses metadata as an object, defaults to 50 rows, caps at 100, and returns no memory text or secret values. Settings shows a read-only Audit log panel for recent events.
 
 The Pi resource loader parses `MEMORY.md` and sends only `active` entries to later sessions. Superseded entries stay in the file for history and restore but leave assistant context. Forgotten entries are removed from `MEMORY.md`, `memory_index`, and history. A disabled context flag excludes `AGENTS.md`, `USER.md`, and `MEMORY.md`; incognito conversations and search-enabled turns use that path. Non-search persistent conversation turns expose the allowlisted `memory_search` and `memory_get` tools to Pi. Non-search incognito turns expose no tools. `memory_search` reads only active entries from the signed-in account's `MEMORY.md`, matches query tokens, caps results at 5, emits numbered `memory` citations, and reuses citation indices for the same memory. `memory_get` reads one active memory by ID and reuses or emits its citation. Limits are 4 searches and 6 reads per turn; aborted calls return tool errors and emit no citations. Memory citations persist in `message_sources`, replay on idempotency, and are replaced by retry and edit. Note retrieval and live note citations belong to T2.8.
+
+## Notes (M2 T2.6)
+
+`notes/<id>.md` is the canonical note file in each account vault. It has flat frontmatter with `format: refrisson-note-v1`, `id`, `title`, `tags`, `created_at`, and `updated_at`. Tags use a comma-separated list. The Markdown body follows the closing delimiter. Titles collapse whitespace and cap at 200 characters. Bodies cap at 50,000 characters and store LF newlines. Tags trim, lowercase, collapse spaces, forbid commas, cap at 20 unique tags of 32 characters each, and deduplicate. The writer replaces the file atomically.
+
+The SQLite `notes` table is derived from the note files. Create, update, and delete operations sync the account rows and remove stale rows. `rebuildNoteIndex` recreates the index from canonical files. Every index query filters by `user_id`. The `source_url` column stays `null` in this slice.
+
+`GET /api/notes` reads canonical files, filters by optional case-insensitive text over title, body, and tags, and by optional exact normalized tag, then sorts by `updatedAt` desc and `id` desc. It returns summaries only. Each summary contains title, tags, timestamps, and a Markdown-free whitespace-collapsed excerpt capped at 160 characters. `POST /api/notes` requires a session and trusted `Origin` and returns the full note. `GET /api/notes/:id` returns the full body. `PATCH /api/notes/:id` updates any supplied fields, preserves omitted fields, keeps `updatedAt` unchanged for a no-op update, writes the canonical file, and syncs the index. `DELETE /api/notes/:id` removes the canonical file and index row and returns `{ ok: true }`.
+
+Note routes require a session. Mutating routes require a trusted `Origin`. Note IDs must match a strict safe-name pattern before path use. Cross-account note IDs return `403`, unknown or malformed IDs return `404`, invalid JSON, bodies, or queries return `400`, and a malformed canonical file returns `500 NOTE_FILE_INVALID` without returning file contents. Note content is untrusted data. The Preview disclosure disables raw HTML and passes URLs through the safe Markdown transform. Notes do not expose chat tools, citations, or capture yet; T2.7 and T2.8 own them.
 
 ## Search and web fetch (M1 T1.9, T1.10, and M2 T2.11)
 
@@ -200,6 +217,8 @@ Markdown is canonical. SQLite is a rebuildable index. Write vault files atomical
 
 Each memory entry has an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label. Frontmatter stays flat. The canonical `MEMORY.md` file uses flat table columns and atomic writes. SQLite `memory_index` is derived and rebuildable.
 
+Each note lives in `notes/<id>.md` with flat frontmatter and a Markdown body. The SQLite `notes` table is derived and rebuildable from those files. Every account query filters by `user_id`.
+
 Provider credentials use one record per account and provider: `user_id`, `provider`, ciphertext, nonce, algorithm and version, last four characters, created time, and last-used time. The server encrypts credentials with AES-256-GCM.
 
 ## API rules
@@ -218,7 +237,7 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 - The API sends a strict Content Security Policy and security headers.
 - The install hint appears only in an iOS browser tab outside standalone mode.
 - Routes: `/` Chat, `/memory` Memory, `/notes` Notes, `/settings` Settings.
-- The live UI uses the conversation, memory, auth, and settings APIs. Synthetic demo fixtures are used only in tests.
+- The live UI uses the conversation, memory, notes, auth, and settings APIs. Synthetic demo fixtures are used only in tests.
 
 ## Deployment
 

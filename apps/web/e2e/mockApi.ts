@@ -9,15 +9,22 @@ import type {
   MemoryEntry,
   MemoryHistoryAction,
   MemoryHistoryEntry,
+  Note,
   ProviderCredentialMetadata,
 } from "@refrisson/shared";
-import { buildMemoryReviewResponse } from "@refrisson/shared";
+import {
+  buildMemoryReviewResponse,
+  noteCreateInputSchema,
+  noteExcerpt,
+  noteUpdateInputSchema,
+} from "@refrisson/shared";
 
 export type MockConversation = Conversation;
 export type MockMessage = ConversationMessage;
 export type MockCitation = Citation;
 export type MockMemory = MemoryEntry;
 export type MockAuditEvent = AuditEvent;
+export type MockNote = Note;
 
 export interface MockPasskey {
   id: string;
@@ -69,6 +76,7 @@ export interface MockApiState {
   messages: Record<string, MockMessage[]>;
   memories: MockMemory[];
   memoryHistory: Record<string, MemoryHistoryEntry[]>;
+  notes: MockNote[];
   auditEvents: MockAuditEvent[];
   memoryProposal: string;
   replyText: string;
@@ -121,6 +129,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     messages: {},
     memories: [],
     memoryHistory: {},
+    notes: [],
     auditEvents: [
       {
         id: "audit-signin-1",
@@ -254,6 +263,17 @@ function pushMemoryHistory(
   list.push(event);
   state.memoryHistory[memory.id] = list;
   return event;
+}
+
+function mockNoteSummary(note: MockNote) {
+  return {
+    id: note.id,
+    title: note.title,
+    tags: note.tags,
+    excerpt: noteExcerpt(note.body),
+    createdAt: note.createdAt,
+    updatedAt: note.updatedAt,
+  };
 }
 
 function pushAuditEvent(
@@ -555,6 +575,91 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         .slice(0, limit);
       await json(route, { events });
       return;
+    }
+
+    if (path === "/api/notes") {
+      if (method === "GET") {
+        const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+        const tag = url.searchParams.get("tag");
+        const notes = [...state.notes]
+          .filter((note) => !tag || note.tags.includes(tag))
+          .filter(
+            (note) =>
+              !query ||
+              note.title.toLowerCase().includes(query) ||
+              note.body.toLowerCase().includes(query) ||
+              note.tags.some((noteTag) => noteTag.includes(query)),
+          )
+          .sort(
+            (left, right) =>
+              right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id),
+          );
+        await json(route, { notes: notes.map((note) => mockNoteSummary(note)) });
+        return;
+      }
+      if (method === "POST") {
+        const parsed = noteCreateInputSchema.safeParse(request.postDataJSON() ?? {});
+        if (!parsed.success) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        const createdAt = tick(state);
+        const note: MockNote = {
+          id: `note-${randomUUID()}`,
+          title: parsed.data.title,
+          body: parsed.data.body,
+          tags: parsed.data.tags,
+          createdAt,
+          updatedAt: createdAt,
+        };
+        state.notes.push(note);
+        await json(route, note, 201);
+        return;
+      }
+    }
+
+    const noteMatch = /^\/api\/notes\/([^/]+)$/.exec(path);
+    if (noteMatch) {
+      const id = decodeURIComponent(noteMatch[1] ?? "");
+      const noteIndex = state.notes.findIndex((note) => note.id === id);
+      const note = noteIndex >= 0 ? state.notes[noteIndex] : undefined;
+      if (!note) {
+        await json(route, { error: "Note not found" }, 404);
+        return;
+      }
+      if (method === "GET") {
+        await json(route, note);
+        return;
+      }
+      if (method === "PATCH") {
+        const parsed = noteUpdateInputSchema.safeParse(request.postDataJSON() ?? {});
+        if (!parsed.success) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        const title = parsed.data.title ?? note.title;
+        const body = parsed.data.body ?? note.body;
+        const tags = parsed.data.tags ?? note.tags;
+        if (title === note.title && body === note.body && tags === note.tags) {
+          await json(route, note);
+          return;
+        }
+        const updated: MockNote = {
+          ...note,
+          title,
+          body,
+          tags,
+          updatedAt: tick(state),
+        };
+        state.notes[noteIndex] = updated;
+        await json(route, updated);
+        return;
+      }
+      if (method === "DELETE") {
+        state.notes.splice(noteIndex, 1);
+        await json(route, { ok: true });
+        return;
+      }
     }
 
     const memoryForgetMatch = /^\/api\/memories\/([^/]+)\/forget$/.exec(path);

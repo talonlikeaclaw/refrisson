@@ -38,6 +38,14 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
+  noteCreateInputSchema,
+  noteDeleteResponseSchema,
+  noteExcerpt,
+  noteListQuerySchema,
+  noteListResponseSchema,
+  noteSchema,
+  noteSummarySchema,
+  noteUpdateInputSchema,
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
   webSearchResultSchema,
@@ -318,6 +326,66 @@ describe("shared contracts", () => {
     expect(() => auditListQuerySchema.parse({ limit: "0" })).toThrow();
     expect(() => auditListQuerySchema.parse({ limit: "101" })).toThrow();
     expect(() => auditEventSchema.parse({ ...auditEvent, metadata: ["bad"] })).toThrow();
+  });
+
+  it("validates note create, update, list, and summary contracts", () => {
+    const created = noteCreateInputSchema.parse({
+      title: "  Garden\tplan  ",
+      tags: [" Garden ", "home", "garden", "HOME"],
+    });
+    expect(created).toEqual({
+      title: "Garden plan",
+      body: "",
+      tags: ["garden", "home"],
+    });
+    expect(() => noteCreateInputSchema.parse({ title: "  " })).toThrow();
+    expect(() => noteCreateInputSchema.parse({ title: "x".repeat(201) })).toThrow();
+    expect(() =>
+      noteCreateInputSchema.parse({ title: "Plan", body: "x".repeat(50_001) }),
+    ).toThrow();
+    expect(noteCreateInputSchema.parse({ title: "Plan", body: "a\r\nb\rc" }).body).toBe("a\nb\nc");
+    expect(() => noteCreateInputSchema.parse({ title: "Plan", tags: ["a,b"] })).toThrow();
+    expect(() =>
+      noteCreateInputSchema.parse({ title: "Plan", tags: Array(21).fill("tag") }),
+    ).toThrow();
+
+    const note = noteSchema.parse({
+      id: "note-1",
+      title: "Garden plan",
+      body: "## Tasks\n\n- Paint the fence",
+      tags: ["garden"],
+      createdAt: "2026-12-18T12:00:00.000Z",
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    });
+    expect(note.body).toContain("## Tasks");
+    expect(() => noteSchema.parse({ ...note, id: "../outside" })).toThrow();
+    expect(() => noteUpdateInputSchema.parse({})).toThrow();
+    expect(noteUpdateInputSchema.parse({ tags: [" Home "] }).tags).toEqual(["home"]);
+    expect(noteListQuerySchema.parse({ tag: " Home " }).tag).toBe("home");
+    expect(() => noteListQuerySchema.parse({ q: " " })).toThrow();
+    expect(
+      noteListResponseSchema.parse({
+        notes: [
+          {
+            id: "note-1",
+            title: "Garden plan",
+            tags: ["garden"],
+            excerpt: "## Tasks - Paint the fence",
+            createdAt: "2026-12-18T12:00:00.000Z",
+            updatedAt: "2026-12-18T12:00:00.000Z",
+          },
+        ],
+      }).notes[0]?.excerpt,
+    ).toBe("## Tasks - Paint the fence");
+    expect(noteSummarySchema.parse({ ...note, excerpt: "", body: undefined })).not.toHaveProperty(
+      "body",
+    );
+    expect(noteDeleteResponseSchema.parse({ ok: true }).ok).toBe(true);
+    expect(() => noteDeleteResponseSchema.parse({ ok: false })).toThrow();
+    expect(noteExcerpt("## Tasks\n\n- Buy **sage green** paint")).toBe(
+      "Tasks Buy sage green paint",
+    );
+    expect(noteExcerpt("x".repeat(200))).toHaveLength(160);
   });
 
   it("builds memory review counts for stale, duplicate, and conflicting entries", () => {

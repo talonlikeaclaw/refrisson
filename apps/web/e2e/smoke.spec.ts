@@ -752,6 +752,82 @@ test.describe("chat UI", () => {
     await expect(dialog.getByText("Garden plan")).toHaveCount(0);
   });
 
+  test("creates, searches, filters, edits, and deletes notes", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No notes yet" })).toBeVisible();
+
+    await page.getByRole("button", { name: "New note" }).click();
+    await expect(page.getByRole("heading", { name: "New note" })).toBeVisible();
+    await page.getByLabel("Note title").fill("Garden plan");
+    await page.getByLabel("Tags").fill("garden, spring");
+    await page
+      .getByLabel("Note body")
+      .fill("## Tasks\n\n- Paint the fence\n- Buy **sage green** paint");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title")).toHaveValue("Garden plan");
+    await page.locator(".note-preview-disclosure summary").click();
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
+
+    await page.getByRole("button", { name: "New note" }).click();
+    await page.getByLabel("Note title").fill("Bins schedule");
+    await page.getByLabel("Tags").fill("home");
+    await page.getByLabel("Note body").fill("Bins go out on Tuesday.");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title")).toHaveValue("Bins schedule");
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
+
+    const search = page.getByLabel("Search notes");
+    await search.fill("fence");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toHaveCount(0);
+    await search.fill("");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
+
+    await page.getByRole("button", { name: "home", exact: true }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
+    await page.getByRole("button", { name: "All tags", exact: true }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
+
+    await page.locator(".note-card").filter({ hasText: "Garden plan" }).click();
+    await expect(page.getByLabel("Note title")).toHaveValue("Garden plan");
+    await page.getByLabel("Note title").fill("Garden tasks");
+    await page.getByLabel("Note body").fill("## Tasks\n\n- Paint the fence\n- Water the herbs");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title")).toHaveValue("Garden tasks");
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
+    await expect
+      .poll(() => state.notes.find((note) => note.title === "Garden tasks")?.body)
+      .toContain("Water the herbs");
+
+    await page.locator(".note-card").filter({ hasText: "Garden tasks" }).click();
+    await expect(page.getByLabel("Note title")).toHaveValue("Garden tasks");
+    await page.getByRole("button", { name: "Delete note" }).click();
+    await page.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page.getByText("Note deleted.")).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toHaveCount(0);
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
+    await expect.poll(() => state.notes.map((note) => note.title)).toEqual(["Bins schedule"]);
+  });
+
   test("runs incognito chats without saving history or memory traces", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Replied without saved sources.",

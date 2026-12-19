@@ -66,6 +66,11 @@ const app = createApp({
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  notes: {
+    db: database.db,
+    vaultRoot: data.vaultRoot,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
   audit: {
     db: database.db,
   },

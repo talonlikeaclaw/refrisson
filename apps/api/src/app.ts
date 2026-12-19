@@ -16,6 +16,7 @@ import type { AppAuth } from "./auth.js";
 import { type ConversationRoutesOptions, registerConversationRoutes } from "./conversations.js";
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
+import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 
 export interface AppOptions {
@@ -29,6 +30,7 @@ export interface AppOptions {
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
+  notes?: Omit<NoteRoutesOptions, "auth">;
   audit?: Omit<AuditRoutesOptions, "auth">;
 }
 
@@ -158,6 +160,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Memory routes require auth");
     }
     registerMemoryRoutes(app, { ...options.memories, auth: options.auth });
+  }
+
+  if (options.notes) {
+    if (!options.auth) {
+      throw new Error("Note routes require auth");
+    }
+    registerNoteRoutes(app, { ...options.notes, auth: options.auth });
   }
 
   if (options.audit) {

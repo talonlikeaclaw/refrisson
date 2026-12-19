@@ -13,7 +13,7 @@ The deterministic baseline covers:
 - Memory save, recall, delete, restore, permanent forget, audit, and canonical history.
 - Stale, duplicate, and conflicting memory review detection and review-date refresh.
 - Incognito in-memory isolation, no stored rows, and memory/tool exclusion.
-- Cross-account isolation.
+- Cross-account isolation, including canonical note files, search, tag filters, and delete.
 - Web search, fetch, citation persistence, and tool allowlists.
 - Active-only memory tool citations, persisted memory source rows, and answer feedback persistence.
 - Prompt-injection data handling and blocked tool definitions.
