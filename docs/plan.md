@@ -24,8 +24,9 @@ Use a worktree for each slice, spike, or fix when parallel work exists or when t
 - Keep one concern per branch. Do not mix a schema change with unrelated UI work.
 - If agents run in parallel, assign each agent its own worktree and file set. One agent owns integration.
 - Keep `main` green. Integrate only after the slice checks pass.
-- Do not commit, merge, rebase, or push unless the maintainer asks or the task says so.
-- Remove the worktree when the branch merges or the spike closes.
+- The maintainer makes every commit, merge, rebase, and push. The agent must not do these actions. A task such as "implement the next checkpoint" is not authorization. Only an explicit instruction in the current message that names the action is authorization.
+- The agent stops after verification and gives a summary and a manual test plan. The maintainer tests, commits, merges, and pushes.
+- Remove the worktree only after the maintainer confirms the branch merged or the spike closed.
 
 ### Checkpoints
 

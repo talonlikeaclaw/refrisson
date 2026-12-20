@@ -225,9 +225,11 @@ Do not build a whole milestone in one change. Use small slices with a plan, a ch
 - Create a worktree with `git worktree add ../refrisson-<slug> -b <type>/<slug>`.
 - If several agents work at once, give each agent its own worktree and non-overlapping files. One agent owns integration.
 - Keep `main` green.
-- Do not commit, merge, rebase, or push unless the maintainer asks or the task says so.
-- Remove the worktree after the branch merges or the spike closes.
-- After a merge into the primary checkout, run `pnpm verify` in that checkout before you remove the worktree. Each worktree has its own `node_modules` and build output. A feature-worktree check does not verify `main`.
+- The maintainer makes every commit, merge, rebase, and push. The agent must not commit, merge, rebase, or push.
+- A task such as "implement the next checkpoint" does not authorize a commit, merge, or push. Only an explicit instruction in the current message that names the action authorizes that action. Past checkpoints and past commits are not authorization.
+- Stop after verification. Report changed paths, checks and results, open risks, and a `Manual test plan` section. The maintainer then tests, commits, merges, and pushes.
+- Remove the worktree only after the maintainer confirms the branch merged or the spike closed. Do not merge the branch yourself.
+- After the maintainer merges into the primary checkout, run `pnpm verify` there only when the maintainer asks. Each worktree has its own `node_modules` and build output. A feature-worktree check does not verify `main`.
 - If `git worktree remove` rejects ignored local files, stop any server in that worktree and use `git worktree remove --force`. Keep `apps/api/data` first when you need the local database or vault.
 
 ### Step 5: Implement
@@ -263,6 +265,7 @@ Verification is required before you report done.
 - Report changed paths, checks and results, open questions, and follow-up risks.
 - End every checkpoint report with a `Manual test plan` section. Include exact setup, commands, steps, expected results, and what automated tests cover. Every command must be runnable as written, with request bodies, environment values, and URLs included. Do not write placeholder instructions such as "store one with fetch" or "use the API". If no manual check is useful, write `No manual test needed` and give the reason.
 - Do not leave stubs, placeholders, TODO code, fake fallbacks, or deferred scope in place of a requested feature.
+- Hand off before any commit. Do not commit, merge, or push as part of closing a checkpoint. List the changed paths and leave the commit, merge, and push to the maintainer.
 
 ## 8. Skill routing
 

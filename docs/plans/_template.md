@@ -35,8 +35,8 @@ pnpm e2e
 
 <Exact setup, commands, steps, and expected results. Include request bodies, environment values, URLs, and cleanup commands. Use "No manual test needed" and give the reason when no manual check is useful.>
 
-## Post-merge
+## Handoff
 
-1. Rebase the slice branch on `main` and run the exit check in the worktree.
-2. Merge in the primary checkout and run `pnpm verify`.
-3. Remove the worktree and branch after `main` passes.
+1. The agent runs the exit check in the worktree and stops. The agent does not commit, merge, rebase, or push.
+2. The agent reports changed paths, checks and results, open risks, and the manual test plan above.
+3. The maintainer tests, commits, merges in the primary checkout, runs `pnpm verify`, pushes, and removes the worktree and branch.
