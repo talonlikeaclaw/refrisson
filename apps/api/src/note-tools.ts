@@ -1,6 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { type Citation, citationSchema, type Note } from "@refrisson/shared";
+import {
+  type Citation,
+  citationSchema,
+  NOTE_PROPOSAL_BODY_MAX_CHARS,
+  type Note,
+  type NoteProposal,
+  noteProposalSchema,
+} from "@refrisson/shared";
 import { Type } from "typebox";
+import type { AppDatabase } from "./db/index.js";
+import { auditEvents, noteProposals } from "./db/schema.js";
 import {
   type CitationIndexAllocator,
   createCitationIndexAllocator,
@@ -10,10 +20,13 @@ import { readNotes } from "./notes.js";
 
 export const NOTE_SEARCH_TOOL_NAME = "note_search";
 export const NOTE_READ_TOOL_NAME = "note_read";
+export const NOTE_WRITE_TOOL_NAME = "note_write";
 export const NOTE_SEARCH_DEFAULT_LIMIT = 3;
 export const NOTE_SEARCH_MAX_LIMIT = 5;
 export const NOTE_SEARCH_MAX_CALLS = 4;
 export const NOTE_READ_MAX_CALLS = 6;
+export const NOTE_WRITE_MAX_CALLS = 1;
+const NOTE_WRITE_MAX_TAGS = 5;
 
 const NOTE_QUERY_MAX_LENGTH = 200;
 const NOTE_ID_MAX_LENGTH = 128;
@@ -22,17 +35,24 @@ const NOTE_CITATION_SNIPPET_MAX_CHARS = 1000;
 const NOTE_SEARCH_EXCERPT_MAX_CHARS = 600;
 const NOTE_READ_BODY_MAX_CHARS = 4000;
 
+export interface NoteProposalStore {
+  db: AppDatabase;
+  conversationId: string;
+}
+
 export interface NoteToolOptions {
   vaultRoot: string;
   userId: string;
   citationAllocator?: CitationIndexAllocator;
+  proposalStore?: NoteProposalStore;
 }
 
 export interface NoteToolRun {
   tools: ToolDefinition[];
   citations(): Citation[];
   setCitationEmitter(emitter: ((citation: Citation) => void) | undefined): void;
-  prepareContext(prompt: string): Promise<string>;
+  setProposalEmitter(emitter: ((proposal: NoteProposal) => void) | undefined): void;
+  setProposalSource(messageId: string | null): void;
 }
 
 function toolResult(text: string, isError = false) {
@@ -128,6 +148,9 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
   let citationEmitter: ((citation: Citation) => void) | undefined;
   let searchCalls = 0;
   let readCalls = 0;
+  let writeCalls = 0;
+  let proposalEmitter: ((proposal: NoteProposal) => void) | undefined;
+  let proposalSourceMessageId: string | null = null;
 
   async function accountNotes(): Promise<Note[] | null> {
     try {
@@ -244,37 +267,99 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
     },
   });
 
+  const writeTool = options.proposalStore
+    ? defineTool({
+        name: NOTE_WRITE_TOOL_NAME,
+        label: "Propose note",
+        description:
+          "Propose a new note for the user to review, with a title, Markdown body, and optional tags. The proposal is not saved as a note until the user confirms it. Never claim anything is saved as a note.",
+        parameters: Type.Object({
+          title: Type.String({ minLength: 1, maxLength: 200 }),
+          body: Type.String({ minLength: 1, maxLength: NOTE_PROPOSAL_BODY_MAX_CHARS }),
+          tags: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 32 }), {
+              maxItems: NOTE_WRITE_MAX_TAGS,
+            }),
+          ),
+          reason: Type.Optional(Type.String({ maxLength: 200 })),
+        }),
+        async execute(_toolCallId, params, signal) {
+          if (signal?.aborted) return toolResult("Note proposal was aborted", true);
+          if (writeCalls >= NOTE_WRITE_MAX_CALLS) {
+            return toolResult("Note proposal call limit reached for this turn", true);
+          }
+          if ((params.tags?.length ?? 0) > NOTE_WRITE_MAX_TAGS) {
+            return toolResult("Note proposal is invalid", true);
+          }
+          const parsed = noteProposalSchema.safeParse({
+            id: randomUUID(),
+            title: params.title,
+            body: params.body,
+            tags: params.tags ?? [],
+            ...(params.reason ? { reason: params.reason } : {}),
+            ...(proposalSourceMessageId ? { sourceMessageId: proposalSourceMessageId } : {}),
+          });
+          if (!parsed.success) {
+            return toolResult("Note proposal is invalid", true);
+          }
+          const proposal = parsed.data;
+          writeCalls += 1;
+          const store = options.proposalStore;
+          if (!store) return toolResult("Note proposals are unavailable", true);
+          const timestamp = new Date();
+          try {
+            store.db
+              .insert(noteProposals)
+              .values({
+                id: proposal.id,
+                userId: options.userId,
+                conversationId: store.conversationId,
+                sourceMessageId: proposalSourceMessageId,
+                title: proposal.title,
+                body: proposal.body,
+                tagsJson: JSON.stringify(proposal.tags),
+                reason: proposal.reason ?? null,
+                status: "pending",
+                createdAt: timestamp,
+                updatedAt: timestamp,
+              })
+              .run();
+            store.db
+              .insert(auditEvents)
+              .values({
+                id: randomUUID(),
+                userId: options.userId,
+                action: "note.proposed",
+                targetType: "note_proposal",
+                targetId: proposal.id,
+                metadataJson: "{}",
+                createdAt: timestamp,
+              })
+              .run();
+          } catch {
+            return toolResult("Note proposal could not be recorded", true);
+          }
+          proposalEmitter?.(proposal);
+          return toolResult(
+            "Note proposal recorded for user review. It is not saved as a note yet. Do not claim the note is saved; continue the reply normally.",
+          );
+        },
+      })
+    : undefined;
+
   return {
-    tools: [searchTool, readTool],
+    tools: writeTool ? [searchTool, readTool, writeTool] : [searchTool, readTool],
     citations() {
       return [...citationRecords.values()].sort((left, right) => left.index - right.index);
     },
     setCitationEmitter(emitter) {
       citationEmitter = emitter;
     },
-    async prepareContext(prompt) {
-      const tokens = queryTokens(prompt);
-      if (tokens.length === 0) return "";
-      const notes = await accountNotes();
-      if (!notes) return "";
-      const sorted = notes
-        .map((note) => ({ note, ...matchNote(note, tokens) }))
-        .filter((item) => item.titleMatched || item.score >= 3)
-        .sort(
-          (left, right) =>
-            right.score - left.score ||
-            right.note.updatedAt.localeCompare(left.note.updatedAt) ||
-            left.note.id.localeCompare(right.note.id),
-        );
-      const topScore = sorted[0]?.score ?? 0;
-      const matches = sorted.filter((item) => item.score * 2 >= topScore).slice(0, 3);
-      if (matches.length === 0) return "";
-      const body = matches.map(({ note }) => noteSearchText(note, emitCitation(note))).join("\n\n");
-      return [
-        "Saved notes matched automatically for this question. Cite used notes with their bracket numbers, such as [1]. Do not invent note citations.",
-        "",
-        body,
-      ].join("\n");
+    setProposalEmitter(emitter) {
+      proposalEmitter = emitter;
+    },
+    setProposalSource(messageId) {
+      proposalSourceMessageId = messageId;
     },
   };
 }

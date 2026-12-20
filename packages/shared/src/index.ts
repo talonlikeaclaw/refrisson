@@ -696,6 +696,61 @@ export const memoryProposalAcceptResponseSchema = z.object({
 });
 export type MemoryProposalAcceptResponse = z.infer<typeof memoryProposalAcceptResponseSchema>;
 
+export const NOTE_PROPOSAL_BODY_MAX_CHARS = 20_000;
+const noteProposalReasonSchema = z
+  .string()
+  .trim()
+  .max(200)
+  .transform((value) => value.replace(/\s+/g, " "));
+const noteProposalBodySchema = noteBodySchema
+  .refine((value) => value.trim().length > 0, "Note proposal body is required")
+  .refine(
+    (value) => value.length <= NOTE_PROPOSAL_BODY_MAX_CHARS,
+    "Note proposal body is too long",
+  );
+
+export const noteProposalSchema = z.object({
+  id: z.string().min(1),
+  title: noteTitleSchema,
+  body: noteProposalBodySchema,
+  tags: noteTagsSchema,
+  reason: noteProposalReasonSchema.optional(),
+  sourceMessageId: z.string().optional(),
+});
+export type NoteProposal = z.infer<typeof noteProposalSchema>;
+
+export const noteProposalStatusSchema = z.enum(["pending", "accepted", "dismissed"]);
+export type NoteProposalStatus = z.infer<typeof noteProposalStatusSchema>;
+
+export const storedNoteProposalSchema = noteProposalSchema.extend({
+  status: noteProposalStatusSchema,
+  createdAt: z.iso.datetime(),
+});
+export type StoredNoteProposal = z.infer<typeof storedNoteProposalSchema>;
+
+export const noteProposalListResponseSchema = z.object({
+  proposals: z.array(storedNoteProposalSchema),
+});
+export type NoteProposalListResponse = z.infer<typeof noteProposalListResponseSchema>;
+
+export const noteProposalAcceptInputSchema = z.object({
+  title: noteTitleSchema.optional(),
+  body: noteProposalBodySchema.optional(),
+  tags: noteTagsSchema.optional(),
+});
+export type NoteProposalAcceptInput = z.infer<typeof noteProposalAcceptInputSchema>;
+
+export const noteProposalDismissResponseSchema = z.object({
+  proposal: storedNoteProposalSchema,
+});
+export type NoteProposalDismissResponse = z.infer<typeof noteProposalDismissResponseSchema>;
+
+export const noteProposalAcceptResponseSchema = z.object({
+  proposal: storedNoteProposalSchema,
+  note: noteSchema,
+});
+export type NoteProposalAcceptResponse = z.infer<typeof noteProposalAcceptResponseSchema>;
+
 export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.delta"), delta: z.string().min(1) }),
   z.object({
@@ -713,6 +768,7 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),
+  z.object({ type: z.literal("note.proposed"), proposal: noteProposalSchema }),
   z.object({ type: z.literal("done") }),
   z.object({ type: z.literal("error"), message: z.string().min(1) }),
 ]);

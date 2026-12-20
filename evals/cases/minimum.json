@@ -74,7 +74,7 @@
     "id": "memory-answer-provenance",
     "status": "covered",
     "tests": ["src/memory-tools.test.ts", "src/note-tools.test.ts", "src/conversations.test.ts"],
-    "note": "Covers active-only memory tool citations, note search/read citations sharing the turn citation sequence, deterministic pre-retrieval injection of matched memories and notes before the model reply, persisted and replayed source rows, cross-account isolation including deleted and other-account notes, and answer feedback persistence."
+    "note": "Covers active-only memory tool citations, note search/read citations sharing the turn citation sequence, model-invoked tool retrieval only with no automatic prompt injection (the first provider request contains no matched note or memory text), persisted and replayed source rows, cross-account isolation including deleted and other-account notes, and answer feedback persistence."
   },
   {
     "id": "semantic-conversation-title",
@@ -87,5 +87,11 @@
     "status": "covered",
     "tests": ["src/conversations.test.ts", "src/memory-tools.test.ts", "src/memory.test.ts"],
     "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito and search-enabled turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
+  },
+  {
+    "id": "note-write-proposal",
+    "status": "covered",
+    "tests": ["src/note-tools.test.ts", "src/notes.test.ts", "src/conversations.test.ts"],
+    "note": "Covers the note_write assistant tool storing a pending proposal (note.proposed SSE event, source message link, text-free audit event), no automatic note write, invalid title/body/tags and per-turn call-limit tool errors, caller-only pending listing at GET /api/note-proposals, accept creating the note from confirmed (possibly edited) text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable Save-note prompt with reload restore. Search-first prompting is asserted on the wire prompt; live model tool-choice remains a manual run."
   }
 ]

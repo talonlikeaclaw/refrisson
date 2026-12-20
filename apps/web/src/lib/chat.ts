@@ -6,6 +6,7 @@ import type {
   MemoryProposal,
   MessageFeedback,
   MessageStatus,
+  NoteProposal,
 } from "@refrisson/shared";
 
 export type UiToolStepStatus = "running" | "done" | "error";
@@ -30,6 +31,7 @@ export interface UiMessage {
   feedback: MessageFeedback | null;
   tools: UiToolStep[];
   proposals: MemoryProposal[];
+  noteProposals: NoteProposal[];
 }
 
 export function toUiMessage(message: ConversationMessage): UiMessage {
@@ -45,6 +47,7 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     feedback: message.feedback,
     tools: [],
     proposals: [],
+    noteProposals: [],
   };
 }
 

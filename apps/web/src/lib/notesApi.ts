@@ -5,6 +5,10 @@ import {
   type NoteDraftResponse,
   type NoteIngestInput,
   type NoteListResponse,
+  type NoteProposalAcceptInput,
+  type NoteProposalAcceptResponse,
+  type NoteProposalDismissResponse,
+  type NoteProposalListResponse,
   type NoteUpdateInput,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
@@ -12,6 +16,10 @@ import {
   noteDraftResponseSchema,
   noteIngestInputSchema,
   noteListResponseSchema,
+  noteProposalAcceptInputSchema,
+  noteProposalAcceptResponseSchema,
+  noteProposalDismissResponseSchema,
+  noteProposalListResponseSchema,
   noteSchema,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
@@ -109,4 +117,31 @@ export async function updateNote(id: string, input: NoteUpdateInput): Promise<No
 export async function deleteNote(id: string): Promise<void> {
   const json = await fetchJson(notePath(id), { method: "DELETE" });
   noteDeleteResponseSchema.parse(json);
+}
+
+export async function listPendingNoteProposals(
+  signal?: AbortSignal,
+): Promise<NoteProposalListResponse> {
+  const json = await fetchJson("/api/note-proposals", { signal });
+  return noteProposalListResponseSchema.parse(json);
+}
+
+export async function acceptNoteProposal(
+  id: string,
+  input: NoteProposalAcceptInput,
+): Promise<NoteProposalAcceptResponse> {
+  const body = parseRequest(noteProposalAcceptInputSchema, input, "Enter a valid note.");
+  const json = await fetchJson(`/api/note-proposals/${encodeURIComponent(id)}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return noteProposalAcceptResponseSchema.parse(json);
+}
+
+export async function dismissNoteProposal(id: string): Promise<NoteProposalDismissResponse> {
+  const json = await fetchJson(`/api/note-proposals/${encodeURIComponent(id)}/dismiss`, {
+    method: "POST",
+  });
+  return noteProposalDismissResponseSchema.parse(json);
 }

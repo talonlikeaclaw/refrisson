@@ -1,15 +1,19 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  conversationSchema,
   noteDeleteResponseSchema,
   noteDraftResponseSchema,
   noteListResponseSchema,
+  noteProposalAcceptResponseSchema,
+  noteProposalDismissResponseSchema,
+  noteProposalListResponseSchema,
   noteSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { notes as notesTable } from "./db/schema.js";
+import { noteProposals, notes as notesTable } from "./db/schema.js";
 import { NoteFileError, parseNoteFile, rebuildNoteIndex, serializeNoteFile } from "./notes.js";
 import { SafeFetchError } from "./safe-fetch.js";
 import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
@@ -1039,5 +1043,168 @@ describe("notes API", () => {
     const errorBody = (await broken.json()) as { code?: string; error?: string };
     expect(errorBody.code).toBe("NOTE_FILE_INVALID");
     expect(JSON.stringify(errorBody)).not.toContain("not a note file");
+  });
+
+  it("lists only the caller's pending note proposals and resolves accept and dismiss", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    async function makeConversation(account: TestAccount): Promise<string> {
+      const response = await requestAs(fixture.harness.app, account, "/api/conversations", {
+        method: "POST",
+        body: {},
+      });
+      expect(response.status).toBe(201);
+      return conversationSchema.parse(await response.json()).id;
+    }
+    const ownerConversationId = await makeConversation(owner);
+    const otherConversationId = await makeConversation(other);
+    const ownerProposalId = randomUUID();
+    const dismissProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values([
+        {
+          id: ownerProposalId,
+          userId: owner.id,
+          conversationId: ownerConversationId,
+          sourceMessageId: null,
+          title: "Staging deploy",
+          body: "Clear the cache before deploying.",
+          tagsJson: JSON.stringify(["deploy"]),
+          reason: "User asked to record the deploy step",
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: dismissProposalId,
+          userId: owner.id,
+          conversationId: ownerConversationId,
+          sourceMessageId: null,
+          title: "Dismiss me",
+          body: "This draft should never become a note.",
+          tagsJson: "[]",
+          reason: null,
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: randomUUID(),
+          userId: other.id,
+          conversationId: otherConversationId,
+          sourceMessageId: null,
+          title: "Other account proposal",
+          body: "Secret draft.",
+          tagsJson: "[]",
+          reason: null,
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ])
+      .run();
+
+    const listed = noteProposalListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/note-proposals")).json(),
+    );
+    expect(listed.proposals).toHaveLength(2);
+    expect(listed.proposals.find((proposal) => proposal.id === ownerProposalId)).toMatchObject({
+      title: "Staging deploy",
+      tags: ["deploy"],
+      status: "pending",
+    });
+    expect(
+      (await requestAs(fixture.harness.app, owner, "/api/note-proposals?status=bogus")).status,
+    ).toBe(400);
+    expect((await apiRequest(fixture.harness.app, "/api/note-proposals")).status).toBe(401);
+
+    const badOrigin = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${ownerProposalId}/accept`,
+      {
+        method: "POST",
+        body: {},
+        origin: "https://evil.test",
+      },
+    );
+    expect(badOrigin.status).toBe(403);
+
+    const otherRow = fixture.harness.db.db
+      .select()
+      .from(noteProposals)
+      .where(eq(noteProposals.userId, other.id))
+      .get();
+    const crossAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${otherRow?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(crossAccept.status).toBe(403);
+
+    // Accept creates the note from the edited text and resolves the proposal.
+    const acceptResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${ownerProposalId}/accept`,
+      { method: "POST", body: { body: "Edited: clear the cache, then deploy." } },
+    );
+    expect(acceptResponse.status).toBe(200);
+    const accepted = noteProposalAcceptResponseSchema.parse(await acceptResponse.json());
+    expect(accepted.proposal).toMatchObject({ id: ownerProposalId, status: "accepted" });
+    expect(accepted.note).toMatchObject({
+      title: "Staging deploy",
+      body: "Edited: clear the cache, then deploy.",
+      tags: ["deploy"],
+    });
+    const notesAfterAccept = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner)).json(),
+    );
+    expect(notesAfterAccept.notes).toHaveLength(1);
+    expect(notesAfterAccept.notes[0]?.id).toBe(accepted.note.id);
+
+    const reaccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${ownerProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(reaccept.status).toBe(409);
+
+    // Dismiss resolves without creating a note.
+    const dismissResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${dismissProposalId}/dismiss`,
+      { method: "POST" },
+    );
+    expect(dismissResponse.status).toBe(200);
+    expect(
+      noteProposalDismissResponseSchema.parse(await dismissResponse.json()).proposal,
+    ).toMatchObject({ id: dismissProposalId, status: "dismissed" });
+    const notesAfterDismiss = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner)).json(),
+    );
+    expect(notesAfterDismiss.notes).toHaveLength(1);
+    const redismiss = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${dismissProposalId}/dismiss`,
+      { method: "POST" },
+    );
+    expect(redismiss.status).toBe(409);
+    const missing = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/note-proposals/nope/dismiss",
+      {
+        method: "POST",
+      },
+    );
+    expect(missing.status).toBe(404);
   });
 });

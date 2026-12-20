@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { noteSchema } from "@refrisson/shared";
+import {
+  conversationSchema,
+  type NoteProposal,
+  noteListResponseSchema,
+  noteSchema,
+} from "@refrisson/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { auditEvents, noteProposals } from "./db/schema.js";
 import {
   createCitationIndexAllocator,
   createMemoryTools,
@@ -12,6 +19,8 @@ import {
   NOTE_SEARCH_MAX_CALLS,
   NOTE_SEARCH_MAX_LIMIT,
   NOTE_SEARCH_TOOL_NAME,
+  NOTE_WRITE_MAX_CALLS,
+  NOTE_WRITE_TOOL_NAME,
   type NoteToolRun,
 } from "./note-tools.js";
 import { writeNoteFile } from "./notes.js";
@@ -291,59 +300,102 @@ describe("note tools", () => {
     expect(resultText(exhausted)).toContain("call limit reached");
   });
 
-  it("prepareContext injects matched notes with citations and skips weak matches", async () => {
+  it("stores a pending note proposal, emits it, audits without text, and enforces limits", async () => {
     const fixture = await createTwoAccountFixture();
-    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
-    const nodeNote = await postNote(fixture, fixture.owner, {
-      title: "Installing Node.js on Ubuntu 22.04",
-      body: "Install Node with the NodeSource setup script.",
-      tags: ["nodejs"],
-    });
-    const cookbook = await postNote(fixture, fixture.owner, {
-      title: "Rice cooking",
-      body: "Stir the node js ubuntu 22 04 on the stove.",
-    });
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: {} },
+    );
+    expect(conversationResponse.status).toBe(201);
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+
     const run = createNoteTools({
       vaultRoot: fixture.harness.vaultRoot,
       userId: fixture.owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
     });
-    const emitted: unknown[] = [];
-    run.setCitationEmitter((citation) => emitted.push(citation));
+    expect(run.tools.map((tool) => tool.name)).toContain(NOTE_WRITE_TOOL_NAME);
+    const emitted: NoteProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
 
-    const weak = await run.prepareContext("How do I mend a bicycle?");
-    expect(weak).toBe("");
-    expect(run.citations()).toHaveLength(0);
+    const invalidBody = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      title: "Staging deploy",
+      body: "   ",
+    });
+    expect(invalidBody.isError).toBe(true);
+    const invalidTags = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      title: "Staging deploy",
+      body: "Clear the cache first.",
+      tags: ["one", "two", "three", "four", "five", "six"],
+    });
+    expect(invalidTags.isError).toBe(true);
 
-    const context = await run.prepareContext("How to instal Node.js on Ubuntu 22.04?");
-    expect(context).toContain("Saved notes matched automatically");
-    expect(context).toContain(`Note ID: ${nodeNote.id}`);
-    expect(context).toContain("[1]");
-    expect(context).toContain("Install Node with the NodeSource setup script.");
-    expect(context).not.toContain(cookbook.id);
-    expect(run.citations()).toHaveLength(1);
+    const proposed = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      title: "  Staging   deploy  ",
+      body: "Clear the cache before deploying.",
+      tags: ["Deploy", "staging"],
+      reason: "User asked to record the deploy step",
+    });
+    expect(proposed.isError).toBe(false);
+    expect(resultText(proposed)).toContain("not saved as a note");
+
     expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      title: "Staging deploy",
+      body: "Clear the cache before deploying.",
+      tags: ["deploy", "staging"],
+      reason: "User asked to record the deploy step",
+    });
 
-    const again = await run.prepareContext("Node.js Ubuntu install");
-    expect(again).toContain("[1]");
-    expect(run.citations()).toHaveLength(1);
-    expect(emitted).toHaveLength(1);
+    const rows = fixture.harness.db.db
+      .select()
+      .from(noteProposals)
+      .where(eq(noteProposals.userId, fixture.owner.id))
+      .all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: emitted[0]?.id,
+      conversationId: conversation.id,
+      status: "pending",
+    });
+
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "note.proposed"))
+      .all();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ targetType: "note_proposal", targetId: emitted[0]?.id });
+    expect(audits[0]?.metadataJson).not.toContain("Staging deploy");
+
+    // No note was written.
+    const notes = await requestAs(fixture.harness.app, fixture.owner, "/api/notes");
+    expect(notes.status).toBe(200);
+    expect(noteListResponseSchema.parse(await notes.json()).notes).toHaveLength(0);
+
+    for (let call = 1; call < NOTE_WRITE_MAX_CALLS; call += 1) {
+      const extra = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+        title: `Extra ${call}`,
+        body: "Extra body.",
+      });
+      expect(extra.isError).toBe(false);
+    }
+    const exhausted = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      title: "One more",
+      body: "One more body.",
+    });
+    expect(exhausted.isError).toBe(true);
+    expect(resultText(exhausted)).toContain("call limit reached");
   });
 
-  it("prepareContext ignores stopword-only matches in long notes", async () => {
+  it("does not offer note_write without a proposal store", async () => {
     const fixture = await createTwoAccountFixture();
-    await postNote(fixture, fixture.owner, {
-      title: "History of the internet",
-      body: "The history of the network for the people of the world and the saga of that era.",
-    });
     const run = createNoteTools({
       vaultRoot: fixture.harness.vaultRoot,
       userId: fixture.owner.id,
     });
-
-    const context = await run.prepareContext(
-      "I chose sage green for the garden fence. Please remember that.",
-    );
-    expect(context).toBe("");
-    expect(run.citations()).toHaveLength(0);
+    expect(run.tools.map((tool) => tool.name)).not.toContain(NOTE_WRITE_TOOL_NAME);
   });
 });

@@ -77,6 +77,16 @@ export interface MockMemoryProposal {
   createdAt: string;
 }
 
+export interface MockNoteProposal {
+  id: string;
+  title: string;
+  body: string;
+  tags: string[];
+  reason?: string;
+  sourceMessageId?: string;
+  status: "pending" | "accepted" | "dismissed";
+  createdAt: string;
+}
 export interface MockApiState {
   signedIn: boolean;
   setupRequired: boolean;
@@ -93,6 +103,8 @@ export interface MockApiState {
   memoryProposal: string;
   memoryToolProposal: { text: string; reason?: string } | null;
   pendingProposals: MockMemoryProposal[];
+  noteToolProposal: { title: string; body: string; tags?: string[]; reason?: string } | null;
+  pendingNoteProposals: MockNoteProposal[];
   replyText: string;
   editReplyText: string;
   retryReplyText: string;
@@ -157,6 +169,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     memoryProposal: "The garden fence paint is sage green.",
     memoryToolProposal: null,
     pendingProposals: [],
+    noteToolProposal: null,
+    pendingNoteProposals: [],
     replyText: "Here is a plan.\n\n- First step\n- Second step",
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
@@ -1191,6 +1205,20 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
               }
             : null;
         if (toolProposal) state.pendingProposals.push(toolProposal);
+        const noteToolProposal =
+          state.noteToolProposal && !conversation.incognito && !search && !stopped
+            ? {
+                id: `note-proposal-${state.pendingNoteProposals.length + 1}`,
+                title: state.noteToolProposal.title,
+                body: state.noteToolProposal.body,
+                tags: state.noteToolProposal.tags ?? [],
+                ...(state.noteToolProposal.reason ? { reason: state.noteToolProposal.reason } : {}),
+                sourceMessageId: assistantId,
+                status: "pending" as const,
+                createdAt: tick(state),
+              }
+            : null;
+        if (noteToolProposal) state.pendingNoteProposals.push(noteToolProposal);
         await sse(
           route,
           [
@@ -1206,6 +1234,21 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
                       text: toolProposal.text,
                       ...(toolProposal.reason ? { reason: toolProposal.reason } : {}),
                       sourceMessageId: toolProposal.sourceMessageId,
+                    },
+                  },
+                ]
+              : []),
+            ...(noteToolProposal
+              ? [
+                  {
+                    type: "note.proposed",
+                    proposal: {
+                      id: noteToolProposal.id,
+                      title: noteToolProposal.title,
+                      body: noteToolProposal.body,
+                      tags: noteToolProposal.tags,
+                      ...(noteToolProposal.reason ? { reason: noteToolProposal.reason } : {}),
+                      sourceMessageId: noteToolProposal.sourceMessageId,
                     },
                   },
                 ]
@@ -1288,6 +1331,64 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       proposal.text = memory.text;
       pushAuditEvent(state, "memory.proposal_accepted", "memory_proposal", id);
       await json(route, { proposal, memory });
+      return;
+    }
+
+    if (path === "/api/note-proposals" && method === "GET") {
+      const status = url.searchParams.get("status") ?? "pending";
+      const proposals = [...state.pendingNoteProposals]
+        .filter((proposal) => proposal.status === status)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      await json(route, { proposals });
+      return;
+    }
+
+    const noteProposalActionMatch = /^\/api\/note-proposals\/([^/]+)\/(accept|dismiss)$/.exec(path);
+    if (noteProposalActionMatch && method === "POST") {
+      const id = decodeURIComponent(noteProposalActionMatch[1] ?? "");
+      const action = noteProposalActionMatch[2];
+      const proposal = state.pendingNoteProposals.find((item) => item.id === id);
+      if (!proposal) {
+        await json(route, { error: "Note proposal not found" }, 404);
+        return;
+      }
+      if (proposal.status !== "pending") {
+        await json(
+          route,
+          { error: "Note proposal already resolved", code: "NOTE_PROPOSAL_RESOLVED" },
+          409,
+        );
+        return;
+      }
+      if (action === "dismiss") {
+        proposal.status = "dismissed";
+        pushAuditEvent(state, "note.proposal_dismissed", "note_proposal", id);
+        await json(route, { proposal });
+        return;
+      }
+      let body: { title?: string; body?: string; tags?: string[] } = {};
+      try {
+        body = (request.postDataJSON() ?? {}) as { title?: string; body?: string; tags?: string[] };
+      } catch {
+        body = {};
+      }
+      const createdAt = tick(state);
+      const note: MockNote = {
+        id: `note-${state.notes.length + 1}`,
+        title: (body.title ?? proposal.title).replace(/\s+/g, " ").trim(),
+        body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
+        tags: body.tags ?? proposal.tags,
+        sourceUrl: null,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      state.notes.push(note);
+      proposal.status = "accepted";
+      proposal.title = note.title;
+      proposal.body = note.body;
+      proposal.tags = note.tags;
+      pushAuditEvent(state, "note.proposal_accepted", "note_proposal", id);
+      await json(route, { proposal, note });
       return;
     }
 

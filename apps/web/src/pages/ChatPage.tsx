@@ -5,6 +5,7 @@ import type {
   MessageFeedback,
   Note,
   NoteDraftResponse,
+  NoteProposal,
 } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -50,7 +51,13 @@ import {
   listPendingMemoryProposals,
   proposeMemory,
 } from "../lib/memoryApi";
-import { createNote, draftNote } from "../lib/notesApi";
+import {
+  acceptNoteProposal,
+  createNote,
+  dismissNoteProposal,
+  draftNote,
+  listPendingNoteProposals,
+} from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 
 const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
@@ -359,8 +366,11 @@ export function ChatPage() {
     signal?: AbortSignal,
   ): Promise<UiMessage[]> {
     try {
-      const { proposals } = await listPendingMemoryProposals(signal);
-      if (proposals.length === 0) return list;
+      const [{ proposals }, { proposals: noteProposals }] = await Promise.all([
+        listPendingMemoryProposals(signal),
+        listPendingNoteProposals(signal),
+      ]);
+      if (proposals.length === 0 && noteProposals.length === 0) return list;
       const bySource = new Map<string, MemoryProposal[]>();
       for (const proposal of proposals) {
         if (!proposal.sourceMessageId) continue;
@@ -368,15 +378,28 @@ export function ChatPage() {
         group.push(proposal);
         bySource.set(proposal.sourceMessageId, group);
       }
+      const noteBySource = new Map<string, NoteProposal[]>();
+      for (const proposal of noteProposals) {
+        if (!proposal.sourceMessageId) continue;
+        const group = noteBySource.get(proposal.sourceMessageId) ?? [];
+        group.push(proposal);
+        noteBySource.set(proposal.sourceMessageId, group);
+      }
       return list.map((message) => {
         const found = bySource.get(message.id);
-        if (!found) return message;
+        const foundNotes = noteBySource.get(message.id);
+        if (!found && !foundNotes) return message;
         return {
           ...message,
-          proposals: [
-            ...message.proposals.filter((p) => !found.some((f) => f.id === p.id)),
-            ...found,
-          ],
+          proposals: found
+            ? [...message.proposals.filter((p) => !found.some((f) => f.id === p.id)), ...found]
+            : message.proposals,
+          noteProposals: foundNotes
+            ? [
+                ...message.noteProposals.filter((p) => !foundNotes.some((f) => f.id === p.id)),
+                ...foundNotes,
+              ]
+            : message.noteProposals,
         };
       });
     } catch {
@@ -400,16 +423,24 @@ export function ChatPage() {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
         const tools = new Map(current.map((message) => [message.id, message.tools]));
         const proposals = new Map(current.map((message) => [message.id, message.proposals]));
+        const noteProposals = new Map(
+          current.map((message) => [message.id, message.noteProposals]),
+        );
         return page.messages.map(toUiMessage).map((message) => {
           const live = citations.get(message.id);
           const liveTools = tools.get(message.id);
           const liveProposals = proposals.get(message.id);
+          const liveNoteProposals = noteProposals.get(message.id);
           return {
             ...message,
             citations: live && live.length > 0 ? live : message.citations,
             tools: liveTools && liveTools.length > 0 ? liveTools : message.tools,
             proposals:
               liveProposals && liveProposals.length > 0 ? liveProposals : message.proposals,
+            noteProposals:
+              liveNoteProposals && liveNoteProposals.length > 0
+                ? liveNoteProposals
+                : message.noteProposals,
           };
         });
       });
@@ -569,6 +600,15 @@ export function ChatPage() {
                 : message,
             ),
           );
+        } else if (event.type === "note.proposed") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId &&
+              !message.noteProposals.some((p) => p.id === event.proposal.id)
+                ? { ...message, noteProposals: [...message.noteProposals, event.proposal] }
+                : message,
+            ),
+          );
         } else if (event.type === "error") {
           setMessageErrors((current) => ({ ...current, [assistantId]: event.message }));
           setMessages((current) =>
@@ -706,6 +746,7 @@ export function ChatPage() {
         feedback: null,
         tools: [],
         proposals: [],
+        noteProposals: [],
       },
       {
         id: assistantId,
@@ -719,6 +760,7 @@ export function ChatPage() {
         feedback: null,
         tools: [],
         proposals: [],
+        noteProposals: [],
       },
     ]);
 
@@ -834,6 +876,7 @@ export function ChatPage() {
       feedback: null,
       tools: [],
       proposals: [],
+      noteProposals: [],
     };
     setMessages([...messages.slice(0, index), nextUser, placeholder]);
     await runTurn({
@@ -1077,6 +1120,51 @@ export function ChatPage() {
     }
   }
 
+  function removeNoteProposal(messageId: string, proposalId: string) {
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              noteProposals: message.noteProposals.filter((p) => p.id !== proposalId),
+            }
+          : message,
+      ),
+    );
+  }
+
+  async function handleAcceptNoteProposal(
+    message: UiMessage,
+    proposal: NoteProposal,
+    input: { title: string; body: string; tags: string[] },
+  ): Promise<Note> {
+    try {
+      const { note } = await acceptNoteProposal(proposal.id, input);
+      removeNoteProposal(message.id, proposal.id);
+      return note;
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not save this note."));
+    }
+  }
+
+  async function handleDismissNoteProposal(
+    message: UiMessage,
+    proposal: NoteProposal,
+  ): Promise<void> {
+    try {
+      await dismissNoteProposal(proposal.id);
+      removeNoteProposal(message.id, proposal.id);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not dismiss this proposal."));
+    }
+  }
+
   async function handleDraftNote(message: UiMessage): Promise<NoteDraftResponse> {
     try {
       return await draftNote(message.content);
@@ -1285,6 +1373,8 @@ export function ChatPage() {
                     onRemember={canRemember ? handleRemember : undefined}
                     onAcceptProposal={handleAcceptProposal}
                     onDismissProposal={handleDismissProposal}
+                    onAcceptNoteProposal={handleAcceptNoteProposal}
+                    onDismissNoteProposal={handleDismissNoteProposal}
                     onDraftNote={canSaveNote ? handleDraftNote : undefined}
                     onSaveNote={canSaveNote ? handleSaveNote : undefined}
                   />

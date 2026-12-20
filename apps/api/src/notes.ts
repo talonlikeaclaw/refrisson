@@ -13,17 +13,22 @@ import {
   noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
+  noteProposalAcceptInputSchema,
+  noteProposalAcceptResponseSchema,
+  noteProposalDismissResponseSchema,
+  noteProposalListResponseSchema,
+  noteProposalStatusSchema,
   noteSchema,
   noteSourceUrlSchema,
   noteSummarySchema,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { CredentialConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
-import { notes as notesTable } from "./db/schema.js";
+import { auditEvents, noteProposals, notes as notesTable } from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
 import { curateCapturedPage, draftChatNote, noteTitleFromText } from "./note-curation.js";
 import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
@@ -358,6 +363,61 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     return null;
   }
 
+  type NoteProposalRow = typeof noteProposals.$inferSelect;
+
+  function rowTags(row: NoteProposalRow): string[] {
+    try {
+      const parsed: unknown = JSON.parse(row.tagsJson);
+      return Array.isArray(parsed)
+        ? parsed.filter((tag): tag is string => typeof tag === "string")
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function toStoredNoteProposal(row: NoteProposalRow) {
+    return {
+      id: row.id,
+      title: row.title,
+      body: row.body,
+      tags: rowTags(row),
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
+      status: noteProposalStatusSchema.parse(row.status),
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  function findNoteProposal(id: string): NoteProposalRow | undefined {
+    return options.db.select().from(noteProposals).where(eq(noteProposals.id, id)).get();
+  }
+
+  function proposalOwnershipError(
+    c: Context,
+    userId: string,
+    row: NoteProposalRow | undefined,
+  ): Response | null {
+    if (!row) return c.json({ error: "Note proposal not found" }, 404);
+    if (row.userId !== userId) return c.json({ error: "Forbidden" }, 403);
+    return null;
+  }
+
+  function writeProposalAudit(userId: string, action: string, proposalId: string): void {
+    options.db
+      .insert(auditEvents)
+      .values({
+        id: randomUUID(),
+        userId,
+        action,
+        targetType: "note_proposal",
+        targetId: proposalId,
+        metadataJson: "{}",
+        createdAt: now(),
+      })
+      .run();
+  }
+
   app.get("/api/notes", async (c) => {
     const userId = await requireUserId(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
@@ -455,6 +515,147 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       } catch (error) {
         return errorResponse(c, error);
       }
+    });
+  });
+
+  app.get("/api/note-proposals", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    const statusParam = c.req.query("status");
+    const status = noteProposalStatusSchema.safeParse(statusParam ?? "pending");
+    if (!status.success) {
+      return c.json({ error: "Invalid query" }, 400);
+    }
+
+    try {
+      const rows = options.db
+        .select()
+        .from(noteProposals)
+        .where(and(eq(noteProposals.userId, userId), eq(noteProposals.status, status.data)))
+        .orderBy(desc(noteProposals.createdAt), desc(noteProposals.id))
+        .limit(100)
+        .all();
+      return c.json(
+        noteProposalListResponseSchema.parse({
+          proposals: rows.map(toStoredNoteProposal),
+        }),
+        200,
+      );
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.post("/api/note-proposals/:id/accept", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const proposalId = c.req.param("id");
+    if (!proposalId) return c.json({ error: "Note proposal not found" }, 404);
+
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      body = text.trim().length === 0 ? {} : JSON.parse(text);
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteProposalAcceptInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    return withUserLock(userId, async () => {
+      const row = findNoteProposal(proposalId);
+      const ownership = proposalOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Note proposal not found" }, 404);
+      if (row.status !== "pending") {
+        return c.json(
+          { error: "Note proposal already resolved", code: "NOTE_PROPOSAL_RESOLVED" },
+          409,
+        );
+      }
+
+      try {
+        const existing = await readNotes(options.vaultRoot, userId);
+        const timestamp = now().toISOString();
+        const note = noteSchema.parse({
+          id: randomUUID(),
+          title: parsed.data.title ?? row.title,
+          body: parsed.data.body ?? row.body,
+          tags: parsed.data.tags ?? rowTags(row),
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        await writeNoteFile(options.vaultRoot, userId, note);
+        syncNoteIndex(options.db, userId, [...existing, note]);
+        options.db
+          .update(noteProposals)
+          .set({
+            status: "accepted",
+            title: note.title,
+            body: note.body,
+            tagsJson: JSON.stringify(note.tags),
+            updatedAt: now(),
+          })
+          .where(eq(noteProposals.id, row.id))
+          .run();
+        writeProposalAudit(userId, "note.proposal_accepted", row.id);
+        const updated = findNoteProposal(row.id);
+        if (!updated) return c.json({ error: "Note proposal not found" }, 404);
+        return c.json(
+          noteProposalAcceptResponseSchema.parse({
+            proposal: toStoredNoteProposal(updated),
+            note,
+          }),
+          200,
+        );
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/note-proposals/:id/dismiss", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const proposalId = c.req.param("id");
+    if (!proposalId) return c.json({ error: "Note proposal not found" }, 404);
+
+    return withUserLock(userId, async () => {
+      const row = findNoteProposal(proposalId);
+      const ownership = proposalOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Note proposal not found" }, 404);
+      if (row.status !== "pending") {
+        return c.json(
+          { error: "Note proposal already resolved", code: "NOTE_PROPOSAL_RESOLVED" },
+          409,
+        );
+      }
+      options.db
+        .update(noteProposals)
+        .set({ status: "dismissed", updatedAt: now() })
+        .where(eq(noteProposals.id, row.id))
+        .run();
+      writeProposalAudit(userId, "note.proposal_dismissed", row.id);
+      const updated = findNoteProposal(row.id);
+      if (!updated) return c.json({ error: "Note proposal not found" }, 404);
+      return c.json(
+        noteProposalDismissResponseSchema.parse({ proposal: toStoredNoteProposal(updated) }),
+        200,
+      );
     });
   });
 

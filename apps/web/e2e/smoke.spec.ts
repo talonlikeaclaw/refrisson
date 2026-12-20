@@ -205,6 +205,59 @@ test.describe("chat UI", () => {
     await expect(page.getByText("The garden fence paint is sage green and muted.")).toBeVisible();
   });
 
+  test("shows the model note proposal as an editable prompt and saves it on confirm", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      replyText: "I have drafted that as a note for your review.",
+      noteToolProposal: {
+        title: "Staging deploy",
+        body: "Clear the cache before deploying.",
+        tags: ["deploy"],
+        reason: "User asked to record the deploy step",
+      },
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Save a note that the cache must be cleared before staging deploys.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("I have drafted that as a note for your review.")).toBeVisible({
+      timeout: 10_000,
+    });
+
+    await expect(page.getByText("Save this as a note?")).toBeVisible();
+    await expect(page.getByText("User asked to record the deploy step")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Proposed note title" })).toHaveValue(
+      "Staging deploy",
+    );
+    await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
+      "Clear the cache before deploying.",
+    );
+
+    // Reload restores the still-pending proposal from the server list.
+    await page.reload();
+    await expect(page.getByText("I have drafted that as a note for your review.")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByRole("textbox", { name: "Proposed note title" })).toHaveValue(
+      "Staging deploy",
+    );
+
+    await page
+      .getByRole("textbox", { name: "Proposed note body" })
+      .fill("Edited: clear the cache, then deploy.");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Saved to notes.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Proposed note title" })).toHaveCount(0);
+
+    await page.goto("/notes");
+    await expect(page.getByText("Staging deploy").first()).toBeVisible();
+    await expect(page.getByText("deploy", { exact: true }).first()).toBeVisible();
+  });
+
   test("searches, edits, deletes, and restores memories with history", async ({ page }) => {
     const state = createMockApiState({
       memories: [

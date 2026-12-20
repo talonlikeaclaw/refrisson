@@ -225,6 +225,33 @@ export const memoryProposals = sqliteTable(
   ],
 );
 
+export const noteProposals = sqliteTable(
+  "note_proposals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    sourceMessageId: text("source_message_id").references(() => messages.id, {
+      onDelete: "set null",
+    }),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    reason: text("reason"),
+    status: text("status").notNull().default("pending"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("note_proposals_user_status_idx").on(table.userId, table.status, table.createdAt),
+    index("note_proposals_conversation_idx").on(table.conversationId),
+  ],
+);
+
 export const providerKeys = sqliteTable(
   "provider_keys",
   {

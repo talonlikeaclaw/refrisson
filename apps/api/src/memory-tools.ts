@@ -61,7 +61,6 @@ export interface MemoryToolRun {
   setCitationEmitter(emitter: ((citation: Citation) => void) | undefined): void;
   setProposalEmitter(emitter: ((proposal: MemoryProposal) => void) | undefined): void;
   setProposalSource(messageId: string | null): void;
-  prepareContext(prompt: string): Promise<string>;
 }
 
 function toolResult(text: string, isError = false) {
@@ -422,32 +421,6 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
     },
     setProposalSource(messageId) {
       proposalSourceMessageId = messageId;
-    },
-    async prepareContext(prompt) {
-      const tokens = queryTokens(prompt);
-      if (tokens.length === 0) return "";
-      const entries = await activeMemories();
-      if (!entries) return "";
-      const sorted = entries
-        .map((entry) => ({ entry, score: scoreMemory(entry, tokens) }))
-        .filter((item) => item.score >= 2)
-        .sort(
-          (left, right) =>
-            right.score - left.score ||
-            right.entry.createdAt.localeCompare(left.entry.createdAt) ||
-            left.entry.id.localeCompare(right.entry.id),
-        );
-      const topScore = sorted[0]?.score ?? 0;
-      const matches = sorted.filter((item) => item.score * 2 >= topScore).slice(0, 3);
-      if (matches.length === 0) return "";
-      const body = matches
-        .map(({ entry }) => memoryCitationText(entry, emitCitation(entry)))
-        .join("\n\n");
-      return [
-        "Saved memories matched automatically for this question. Cite used memories with their bracket numbers, such as [1]. Do not invent memory citations.",
-        "",
-        body,
-      ].join("\n");
     },
   };
 }

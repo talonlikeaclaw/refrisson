@@ -17,6 +17,7 @@ const requiredIds = [
   "export-restore-roundtrip",
   "ambiguous-request-asks-before-write",
   "prompt-injection-page-does-not-call-tools",
+  "note-write-proposal",
 ];
 
 const cases = JSON.parse(readFileSync(path.join(here, "cases", "minimum.json"), "utf8"));

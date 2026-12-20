@@ -23,6 +23,7 @@ import {
   messageFeedbackResponseSchema,
   messageRetryInputSchema,
   messageSendInputSchema,
+  type NoteProposal,
   stopConversationResponseSchema,
 } from "@refrisson/shared";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
@@ -50,9 +51,9 @@ import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
 type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
-  prepareContext?: (prompt: string) => Promise<string>;
   setProposalEmitter?: (emitter: ((proposal: MemoryProposal) => void) | undefined) => void;
   setProposalSource?: (messageId: string | null) => void;
+  setNoteProposalEmitter?: (emitter: ((proposal: NoteProposal) => void) | undefined) => void;
 };
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
@@ -661,6 +662,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       vaultRoot: options.vaultRoot,
       userId,
       citationAllocator: allocator,
+      proposalStore: { db: options.db, conversationId },
     });
     return {
       tools: [...memoryRun.tools, ...noteRun.tools],
@@ -678,13 +680,10 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       },
       setProposalSource(messageId) {
         memoryRun.setProposalSource(messageId);
+        noteRun.setProposalSource(messageId);
       },
-      async prepareContext(prompt) {
-        const parts = [
-          await memoryRun.prepareContext(prompt),
-          await noteRun.prepareContext(prompt),
-        ].filter(Boolean);
-        return parts.join("\n\n");
+      setNoteProposalEmitter(emitter) {
+        noteRun.setProposalEmitter(emitter);
       },
     };
   }
@@ -946,17 +945,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         input.toolRun?.setProposalEmitter?.((proposal) => {
           queueWrite({ type: "memory.proposed", proposal });
         });
+        input.toolRun?.setNoteProposalEmitter?.((proposal) => {
+          queueWrite({ type: "note.proposed", proposal });
+        });
         input.toolRun?.setProposalSource?.(input.assistantMessageId);
         try {
-          let prompt = input.prompt;
           try {
-            const context = await input.toolRun?.prepareContext?.(input.prompt);
-            if (context) prompt = `${input.prompt}\n\n${context}`;
-          } catch {
-            // Fall back to the raw user prompt.
-          }
-          try {
-            await input.session.run(prompt, queueWrite);
+            await input.session.run(input.prompt, queueWrite);
           } catch {
             if (!sawError) {
               sawError = true;
@@ -999,6 +994,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
           }
           input.toolRun?.setCitationEmitter(undefined);
           input.toolRun?.setProposalEmitter?.(undefined);
+          input.toolRun?.setNoteProposalEmitter?.(undefined);
           input.toolRun?.setProposalSource?.(null);
           turns.delete(input.userId, input.conversationId, activeTurn);
           await disposeSession(input.session);

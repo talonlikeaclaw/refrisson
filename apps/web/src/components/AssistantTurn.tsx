@@ -5,6 +5,7 @@ import type {
   MessageFeedback,
   Note,
   NoteDraftResponse,
+  NoteProposal,
 } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -47,6 +48,7 @@ const toolLabels: Record<string, string> = {
   memory_get: "Read memory",
   web_search: "Web search",
   web_fetch: "Read page",
+  note_write: "Propose note",
 };
 
 function toolLabel(name: string): string {
@@ -98,6 +100,12 @@ interface AssistantTurnProps {
     text: string,
   ) => Promise<MemoryEntry>;
   onDismissProposal?: (message: UiMessage, proposal: MemoryProposal) => Promise<void>;
+  onAcceptNoteProposal?: (
+    message: UiMessage,
+    proposal: NoteProposal,
+    input: { title: string; body: string; tags: string[] },
+  ) => Promise<Note>;
+  onDismissNoteProposal?: (message: UiMessage, proposal: NoteProposal) => Promise<void>;
   onDraftNote?: (message: UiMessage) => Promise<NoteDraftResponse>;
   onSaveNote?: (
     message: UiMessage,
@@ -183,6 +191,120 @@ function AutoProposalCard({
   );
 }
 
+function NoteProposalCard({
+  proposal,
+  onAccept,
+  onDismiss,
+}: {
+  proposal: NoteProposal;
+  onAccept: (input: { title: string; body: string; tags: string[] }) => Promise<void>;
+  onDismiss: () => Promise<void>;
+}) {
+  const [title, setTitle] = useState(proposal.title);
+  const [body, setBody] = useState(proposal.body);
+  const [tags, setTags] = useState(proposal.tags.join(", "));
+  const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    if (busy) return;
+    setBusy("save");
+    setError(null);
+    try {
+      await onAccept({ title: title.trim(), body: body.trim(), tags: parseNoteTags(tags) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this note.");
+      setBusy(null);
+    }
+  }
+
+  async function dismiss() {
+    if (busy) return;
+    setBusy("dismiss");
+    setError(null);
+    try {
+      await onDismiss();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not dismiss this proposal.");
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="memory-proposal memory-proposal--auto note-capture">
+      <p className="memory-proposal__label">Save this as a note?</p>
+      {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
+      <div className="note-field">
+        <label className="memory-proposal__label" htmlFor={`note-proposal-title-${proposal.id}`}>
+          Note title
+        </label>
+        <input
+          id={`note-proposal-title-${proposal.id}`}
+          className="note-field__input"
+          aria-label="Proposed note title"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          maxLength={200}
+          disabled={busy !== null}
+        />
+      </div>
+      <div className="note-field">
+        <label className="memory-proposal__label" htmlFor={`note-proposal-tags-${proposal.id}`}>
+          Tags
+        </label>
+        <input
+          id={`note-proposal-tags-${proposal.id}`}
+          className="note-field__input"
+          aria-label="Proposed note tags"
+          value={tags}
+          onChange={(event) => setTags(event.target.value)}
+          placeholder="garden, home"
+          disabled={busy !== null}
+        />
+      </div>
+      <div className="note-field">
+        <label className="memory-proposal__label" htmlFor={`note-proposal-body-${proposal.id}`}>
+          Note body
+        </label>
+        <textarea
+          id={`note-proposal-body-${proposal.id}`}
+          className="note-field__textarea note-capture__textarea"
+          aria-label="Proposed note body"
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+          maxLength={20_000}
+          rows={6}
+          disabled={busy !== null}
+        />
+      </div>
+      {error ? (
+        <p className="memory-proposal__error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div className="memory-proposal__actions">
+        <button
+          type="button"
+          className="button button--danger button--compact"
+          onClick={() => void dismiss()}
+          disabled={busy !== null}
+        >
+          Dismiss
+        </button>
+        <button
+          type="button"
+          className="button button--primary button--compact"
+          onClick={() => void save()}
+          disabled={busy !== null || title.trim().length === 0 || body.trim().length === 0}
+        >
+          {busy === "save" ? "Saving…" : "Save note"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function AssistantTurn({
   message,
   streaming,
@@ -195,6 +317,8 @@ export function AssistantTurn({
   onRemember,
   onAcceptProposal,
   onDismissProposal,
+  onAcceptNoteProposal,
+  onDismissNoteProposal,
   onDraftNote,
   onSaveNote,
 }: AssistantTurnProps) {
@@ -760,6 +884,20 @@ export function AssistantTurn({
           }}
           onDismiss={async () => {
             await onDismissProposal?.(message, proposal);
+          }}
+        />
+      ))}
+
+      {message.noteProposals.map((proposal) => (
+        <NoteProposalCard
+          key={proposal.id}
+          proposal={proposal}
+          onAccept={async (input) => {
+            if (!onAcceptNoteProposal) return;
+            setSavedNote(await onAcceptNoteProposal(message, proposal, input));
+          }}
+          onDismiss={async () => {
+            await onDismissNoteProposal?.(message, proposal);
           }}
         />
       ))}
