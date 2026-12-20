@@ -1,7 +1,11 @@
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Citation, citationSchema, type Note } from "@refrisson/shared";
 import { Type } from "typebox";
-import { type CitationIndexAllocator, createCitationIndexAllocator } from "./memory-tools.js";
+import {
+  type CitationIndexAllocator,
+  createCitationIndexAllocator,
+  queryTokens,
+} from "./memory-tools.js";
 import { readNotes } from "./notes.js";
 
 export const NOTE_SEARCH_TOOL_NAME = "note_search";
@@ -45,10 +49,6 @@ function truncate(text: string, maxChars: number): string {
 
 function collapseWhitespace(text: string): string {
   return text.replace(/\s+/g, " ").trim();
-}
-
-function queryTokens(query: string): string[] {
-  return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
 }
 
 function matchNote(
@@ -259,7 +259,7 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
       if (!notes) return "";
       const sorted = notes
         .map((note) => ({ note, ...matchNote(note, tokens) }))
-        .filter((item) => item.matched >= 2 || item.titleMatched)
+        .filter((item) => item.titleMatched || item.score >= 3)
         .sort(
           (left, right) =>
             right.score - left.score ||

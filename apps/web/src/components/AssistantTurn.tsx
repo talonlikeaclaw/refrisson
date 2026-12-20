@@ -1,6 +1,7 @@
 import type {
   Citation,
   MemoryEntry,
+  MemoryProposal,
   MessageFeedback,
   Note,
   NoteDraftResponse,
@@ -91,11 +92,95 @@ interface AssistantTurnProps {
   onFeedback?: (message: UiMessage, feedback: MessageFeedback | null) => Promise<void>;
   onPropose?: (message: UiMessage) => Promise<string>;
   onRemember?: (message: UiMessage, text: string) => Promise<MemoryEntry>;
+  onAcceptProposal?: (
+    message: UiMessage,
+    proposal: MemoryProposal,
+    text: string,
+  ) => Promise<MemoryEntry>;
+  onDismissProposal?: (message: UiMessage, proposal: MemoryProposal) => Promise<void>;
   onDraftNote?: (message: UiMessage) => Promise<NoteDraftResponse>;
   onSaveNote?: (
     message: UiMessage,
     input: { title: string; body: string; tags: string[] },
   ) => Promise<Note>;
+}
+
+function AutoProposalCard({
+  proposal,
+  onAccept,
+  onDismiss,
+}: {
+  proposal: MemoryProposal;
+  onAccept: (text: string) => Promise<void>;
+  onDismiss: () => Promise<void>;
+}) {
+  const [text, setText] = useState(proposal.text);
+  const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    if (busy) return;
+    setBusy("save");
+    setError(null);
+    try {
+      await onAccept(text.trim());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this memory.");
+      setBusy(null);
+    }
+  }
+
+  async function dismiss() {
+    if (busy) return;
+    setBusy("dismiss");
+    setError(null);
+    try {
+      await onDismiss();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not dismiss this proposal.");
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="memory-proposal memory-proposal--auto">
+      <p className="memory-proposal__label">Save this as a memory?</p>
+      {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
+      <textarea
+        className="memory-proposal__input"
+        aria-label="Proposed memory text"
+        value={text}
+        rows={2}
+        maxLength={500}
+        onChange={(event) => setText(event.target.value)}
+        disabled={busy !== null}
+      />
+      {error ? (
+        <p className="memory-proposal__error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div className="memory-proposal__actions">
+        <button
+          type="button"
+          className="button button--danger button--compact"
+          onClick={() => void dismiss()}
+          disabled={busy !== null}
+        >
+          Dismiss
+        </button>
+        <button
+          type="button"
+          className="button button--primary button--compact"
+          onClick={() => void save()}
+          disabled={busy !== null || text.trim().length === 0}
+        >
+          {busy === "save" ? "Saving…" : "Save memory"}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 export function AssistantTurn({
@@ -108,6 +193,8 @@ export function AssistantTurn({
   onFeedback,
   onPropose,
   onRemember,
+  onAcceptProposal,
+  onDismissProposal,
   onDraftNote,
   onSaveNote,
 }: AssistantTurnProps) {
@@ -662,6 +749,20 @@ export function AssistantTurn({
           </div>
         </div>
       ) : null}
+
+      {message.proposals.map((proposal) => (
+        <AutoProposalCard
+          key={proposal.id}
+          proposal={proposal}
+          onAccept={async (text) => {
+            if (!onAcceptProposal) return;
+            setSavedMemory(await onAcceptProposal(message, proposal, text));
+          }}
+          onDismiss={async () => {
+            await onDismissProposal?.(message, proposal);
+          }}
+        />
+      ))}
 
       {savedMemory ? (
         <p className="memory-saved" role="status">

@@ -68,6 +68,15 @@ export interface MockToolEvent {
   isError?: boolean;
 }
 
+export interface MockMemoryProposal {
+  id: string;
+  text: string;
+  reason?: string;
+  sourceMessageId?: string;
+  status: "pending" | "accepted" | "dismissed";
+  createdAt: string;
+}
+
 export interface MockApiState {
   signedIn: boolean;
   setupRequired: boolean;
@@ -82,6 +91,8 @@ export interface MockApiState {
   notes: MockNote[];
   auditEvents: MockAuditEvent[];
   memoryProposal: string;
+  memoryToolProposal: { text: string; reason?: string } | null;
+  pendingProposals: MockMemoryProposal[];
   replyText: string;
   editReplyText: string;
   retryReplyText: string;
@@ -144,6 +155,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
       },
     ],
     memoryProposal: "The garden fence paint is sage green.",
+    memoryToolProposal: null,
+    pendingProposals: [],
     replyText: "Here is a plan.\n\n- First step\n- Second step",
     editReplyText: "Edited reply",
     retryReplyText: "Regenerated reply",
@@ -1164,12 +1177,40 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         }
         assistantMessage.updatedAt = tick(state);
         conversation.updatedAt = tick(state);
+        const toolProposal =
+          state.memoryToolProposal && !conversation.incognito && !search && !stopped
+            ? {
+                id: `proposal-${state.pendingProposals.length + 1}`,
+                text: state.memoryToolProposal.text,
+                ...(state.memoryToolProposal.reason
+                  ? { reason: state.memoryToolProposal.reason }
+                  : {}),
+                sourceMessageId: assistantId,
+                status: "pending" as const,
+                createdAt: tick(state),
+              }
+            : null;
+        if (toolProposal) state.pendingProposals.push(toolProposal);
         await sse(
           route,
           [
             ...(includeToolEvents ? toolEvents(state) : []),
             ...citationEvents(activeCitations),
-            ...deltaEvents(reply),
+            ...deltaEvents(reply).slice(0, -1),
+            ...(toolProposal
+              ? [
+                  {
+                    type: "memory.proposed",
+                    proposal: {
+                      id: toolProposal.id,
+                      text: toolProposal.text,
+                      ...(toolProposal.reason ? { reason: toolProposal.reason } : {}),
+                      sourceMessageId: toolProposal.sourceMessageId,
+                    },
+                  },
+                ]
+              : []),
+            { type: "done" },
           ],
           {
             "x-user-message-id": userId,
@@ -1179,6 +1220,75 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         );
         return;
       }
+    }
+
+    if (path === "/api/memory-proposals" && method === "GET") {
+      const status = url.searchParams.get("status") ?? "pending";
+      const proposals = [...state.pendingProposals]
+        .filter((proposal) => proposal.status === status)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      await json(route, { proposals });
+      return;
+    }
+
+    const proposalActionMatch = /^\/api\/memory-proposals\/([^/]+)\/(accept|dismiss)$/.exec(path);
+    if (proposalActionMatch && method === "POST") {
+      const id = decodeURIComponent(proposalActionMatch[1] ?? "");
+      const action = proposalActionMatch[2];
+      const proposal = state.pendingProposals.find((item) => item.id === id);
+      if (!proposal) {
+        await json(route, { error: "Memory proposal not found" }, 404);
+        return;
+      }
+      if (proposal.status !== "pending") {
+        await json(
+          route,
+          { error: "Memory proposal already resolved", code: "MEMORY_PROPOSAL_RESOLVED" },
+          409,
+        );
+        return;
+      }
+      if (action === "dismiss") {
+        proposal.status = "dismissed";
+        pushAuditEvent(state, "memory.proposal_dismissed", "memory_proposal", id);
+        await json(route, { proposal });
+        return;
+      }
+      let body: { text?: string } = {};
+      try {
+        body = (request.postDataJSON() ?? {}) as { text?: string };
+      } catch {
+        body = {};
+      }
+      const text = (body.text ?? proposal.text).replace(/\s+/g, " ").trim();
+      const sourceMessageId = proposal.sourceMessageId ?? null;
+      let memory = state.memories.find(
+        (item) => item.text === text && item.sourceMessageId === sourceMessageId,
+      );
+      if (!memory) {
+        const createdAt = tick(state);
+        memory = {
+          id: `memory-${state.memories.length + 1}`,
+          scope: "private",
+          text,
+          sourceConversationId: null,
+          sourceMessageId,
+          status: "active",
+          confidence: 1,
+          reviewBy: new Date(Date.parse(createdAt) + 180 * 24 * 60 * 60 * 1000).toISOString(),
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt,
+          updatedAt: createdAt,
+        };
+        state.memories.push(memory);
+      }
+      proposal.status = "accepted";
+      proposal.text = memory.text;
+      pushAuditEvent(state, "memory.proposal_accepted", "memory_proposal", id);
+      await json(route, { proposal, memory });
+      return;
     }
 
     const memoryProposalMatch =

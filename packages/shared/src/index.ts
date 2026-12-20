@@ -661,6 +661,41 @@ export const memoryProposalSchema = z.object({
 });
 export type MemoryProposal = z.infer<typeof memoryProposalSchema>;
 
+export const memoryProposalStatusSchema = z.enum(["pending", "accepted", "dismissed"]);
+export type MemoryProposalStatus = z.infer<typeof memoryProposalStatusSchema>;
+
+export const storedMemoryProposalSchema = memoryProposalSchema.extend({
+  status: memoryProposalStatusSchema,
+  createdAt: z.iso.datetime(),
+});
+export type StoredMemoryProposal = z.infer<typeof storedMemoryProposalSchema>;
+
+export const memoryProposalListResponseSchema = z.object({
+  proposals: z.array(storedMemoryProposalSchema),
+});
+export type MemoryProposalListResponse = z.infer<typeof memoryProposalListResponseSchema>;
+
+export const memoryProposalAcceptInputSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .transform((value) => value.replace(/\s+/g, " "))
+    .optional(),
+});
+
+export const memoryProposalDismissResponseSchema = z.object({
+  proposal: storedMemoryProposalSchema,
+});
+export type MemoryProposalDismissResponse = z.infer<typeof memoryProposalDismissResponseSchema>;
+
+export const memoryProposalAcceptResponseSchema = z.object({
+  proposal: storedMemoryProposalSchema,
+  memory: memoryEntrySchema,
+});
+export type MemoryProposalAcceptResponse = z.infer<typeof memoryProposalAcceptResponseSchema>;
+
 export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.delta"), delta: z.string().min(1) }),
   z.object({

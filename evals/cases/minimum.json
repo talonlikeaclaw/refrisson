@@ -81,5 +81,11 @@
     "status": "covered",
     "tests": ["src/conversations.test.ts"],
     "note": "Covers a model-generated semantic title after the first completed reply (tool-free session over the first exchange, normalized output), manual renames and creation titles never being overwritten, no title call on later turns or incognito conversations, and the first-message derived title surviving provider failure."
+  },
+  {
+    "id": "memory-propose-pending",
+    "status": "covered",
+    "tests": ["src/conversations.test.ts", "src/memory-tools.test.ts", "src/memory.test.ts"],
+    "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito and search-enabled turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
   }
 ]

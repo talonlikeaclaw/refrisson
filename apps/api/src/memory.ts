@@ -13,17 +13,22 @@ import {
   memoryHistoryResponseSchema,
   memoryListQuerySchema,
   memoryListResponseSchema,
+  memoryProposalAcceptInputSchema,
+  memoryProposalAcceptResponseSchema,
+  memoryProposalDismissResponseSchema,
+  memoryProposalListResponseSchema,
+  memoryProposalStatusSchema,
   memoryRestoreInputSchema,
   memoryStatusSchema,
   memoryTextSchema,
   memoryUpdateInputSchema,
 } from "@refrisson/shared";
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
-import { auditEvents, conversations, memoryIndex, messages } from "./db/schema.js";
+import { auditEvents, conversations, memoryIndex, memoryProposals, messages } from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
 
@@ -594,19 +599,51 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     return null;
   }
 
-  function writeAuditEvent(userId: string, action: string, memoryId: string): void {
+  function writeAuditEvent(
+    userId: string,
+    action: string,
+    targetId: string,
+    targetType = "memory",
+  ): void {
     options.db
       .insert(auditEvents)
       .values({
         id: randomUUID(),
         userId,
         action,
-        targetType: "memory",
-        targetId: memoryId,
+        targetType,
+        targetId,
         metadataJson: "{}",
         createdAt: now(),
       })
       .run();
+  }
+
+  type ProposalRow = typeof memoryProposals.$inferSelect;
+
+  function toStoredProposal(row: ProposalRow) {
+    return {
+      id: row.id,
+      text: row.text,
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
+      status: memoryProposalStatusSchema.parse(row.status),
+      createdAt: row.createdAt.toISOString(),
+    };
+  }
+
+  function findProposal(id: string): ProposalRow | undefined {
+    return options.db.select().from(memoryProposals).where(eq(memoryProposals.id, id)).get();
+  }
+
+  function proposalOwnershipError(
+    c: Context,
+    userId: string,
+    row: ProposalRow | undefined,
+  ): Response | null {
+    if (!row) return c.json({ error: "Memory proposal not found" }, 404);
+    if (row.userId !== userId) return c.json({ error: "Forbidden" }, 403);
+    return null;
   }
 
   function resolveSource(
@@ -702,6 +739,175 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     }
   });
 
+  app.get("/api/memory-proposals", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    const statusParam = c.req.query("status");
+    const status = memoryProposalStatusSchema.safeParse(statusParam ?? "pending");
+    if (!status.success) {
+      return c.json({ error: "Invalid query" }, 400);
+    }
+
+    try {
+      const rows = options.db
+        .select()
+        .from(memoryProposals)
+        .where(and(eq(memoryProposals.userId, userId), eq(memoryProposals.status, status.data)))
+        .orderBy(desc(memoryProposals.createdAt), desc(memoryProposals.id))
+        .limit(100)
+        .all();
+      return c.json(
+        memoryProposalListResponseSchema.parse({
+          proposals: rows.map(toStoredProposal),
+        }),
+        200,
+      );
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  async function persistMemory(
+    userId: string,
+    text: string,
+    source: { sourceConversationId: string | null; sourceMessageId: string | null },
+  ): Promise<{ entry: MemoryEntry; created: boolean }> {
+    const entries = await readMemories(options.vaultRoot, userId);
+    const duplicate = entries.find(
+      (entry) =>
+        entry.status === "active" &&
+        entry.text === text &&
+        entry.sourceMessageId === source.sourceMessageId,
+    );
+    if (duplicate) return { entry: memoryEntrySchema.parse(duplicate), created: false };
+
+    const timestamp = now();
+    const entry = memoryEntrySchema.parse({
+      id: randomUUID(),
+      scope: "private",
+      text,
+      sourceConversationId: source.sourceConversationId,
+      sourceMessageId: source.sourceMessageId,
+      status: "active",
+      confidence: 1,
+      reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
+      privacy: "private",
+      epistemic: null,
+      filePath: MEMORY_FILE_PATH,
+      createdAt: timestamp.toISOString(),
+      updatedAt: timestamp.toISOString(),
+    });
+    const nextEntries = [...entries, entry];
+    await writeVaultFile(
+      options.vaultRoot,
+      userId,
+      MEMORY_FILE_PATH,
+      serializeMemoryFile(nextEntries),
+    );
+    syncMemoryIndex(options.db, userId, nextEntries);
+    return { entry, created: true };
+  }
+
+  app.post("/api/memory-proposals/:id/accept", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const proposalId = c.req.param("id");
+    if (!proposalId) return c.json({ error: "Memory proposal not found" }, 404);
+
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      body = text.trim().length === 0 ? {} : JSON.parse(text);
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = memoryProposalAcceptInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    return withUserLock(userId, async () => {
+      const row = findProposal(proposalId);
+      const ownership = proposalOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Memory proposal not found" }, 404);
+      if (row.status !== "pending") {
+        return c.json(
+          { error: "Memory proposal already resolved", code: "MEMORY_PROPOSAL_RESOLVED" },
+          409,
+        );
+      }
+
+      try {
+        const { entry } = await persistMemory(userId, parsed.data.text ?? row.text, {
+          sourceConversationId: row.conversationId,
+          sourceMessageId: row.sourceMessageId,
+        });
+        const timestamp = now();
+        options.db
+          .update(memoryProposals)
+          .set({ status: "accepted", text: entry.text, updatedAt: timestamp })
+          .where(eq(memoryProposals.id, row.id))
+          .run();
+        writeAuditEvent(userId, "memory.proposal_accepted", row.id, "memory_proposal");
+        const updated = findProposal(row.id);
+        if (!updated) return c.json({ error: "Memory proposal not found" }, 404);
+        return c.json(
+          memoryProposalAcceptResponseSchema.parse({
+            proposal: toStoredProposal(updated),
+            memory: entry,
+          }),
+          200,
+        );
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/memory-proposals/:id/dismiss", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const proposalId = c.req.param("id");
+    if (!proposalId) return c.json({ error: "Memory proposal not found" }, 404);
+
+    return withUserLock(userId, async () => {
+      const row = findProposal(proposalId);
+      const ownership = proposalOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Memory proposal not found" }, 404);
+      if (row.status !== "pending") {
+        return c.json(
+          { error: "Memory proposal already resolved", code: "MEMORY_PROPOSAL_RESOLVED" },
+          409,
+        );
+      }
+      options.db
+        .update(memoryProposals)
+        .set({ status: "dismissed", updatedAt: now() })
+        .where(eq(memoryProposals.id, row.id))
+        .run();
+      writeAuditEvent(userId, "memory.proposal_dismissed", row.id, "memory_proposal");
+      const updated = findProposal(row.id);
+      if (!updated) return c.json({ error: "Memory proposal not found" }, 404);
+      return c.json(
+        memoryProposalDismissResponseSchema.parse({ proposal: toStoredProposal(updated) }),
+        200,
+      );
+    });
+  });
+
   app.get("/api/memories/:id/history", async (c) => {
     const userId = await requireUserId(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
@@ -763,42 +969,8 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       if ("error" in source) return source.error;
 
       try {
-        const entries = await readMemories(options.vaultRoot, userId);
-        const duplicate = entries.find(
-          (entry) =>
-            entry.status === "active" &&
-            entry.text === parsed.data.text &&
-            entry.sourceMessageId === source.sourceMessageId,
-        );
-        if (duplicate) {
-          return c.json(memoryEntrySchema.parse(duplicate), 200);
-        }
-
-        const timestamp = now();
-        const entry = memoryEntrySchema.parse({
-          id: randomUUID(),
-          scope: "private",
-          text: parsed.data.text,
-          sourceConversationId: source.sourceConversationId,
-          sourceMessageId: source.sourceMessageId,
-          status: "active",
-          confidence: 1,
-          reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
-          privacy: "private",
-          epistemic: null,
-          filePath: MEMORY_FILE_PATH,
-          createdAt: timestamp.toISOString(),
-          updatedAt: timestamp.toISOString(),
-        });
-        const nextEntries = [...entries, entry];
-        await writeVaultFile(
-          options.vaultRoot,
-          userId,
-          MEMORY_FILE_PATH,
-          serializeMemoryFile(nextEntries),
-        );
-        syncMemoryIndex(options.db, userId, nextEntries);
-        return c.json(entry, 201);
+        const { entry, created } = await persistMemory(userId, parsed.data.text, source);
+        return c.json(entry, created ? 201 : 200);
       } catch (error) {
         return errorResponse(c, error);
       }

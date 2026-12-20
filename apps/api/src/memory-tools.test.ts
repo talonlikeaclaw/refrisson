@@ -1,8 +1,17 @@
-import { memoryEntrySchema } from "@refrisson/shared";
+import {
+  conversationSchema,
+  type MemoryProposal,
+  memoryEntrySchema,
+  memoryListResponseSchema,
+} from "@refrisson/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
+import { auditEvents, memoryProposals } from "./db/schema.js";
 import {
   createMemoryTools,
   MEMORY_GET_TOOL_NAME,
+  MEMORY_PROPOSE_MAX_CALLS,
+  MEMORY_PROPOSE_TOOL_NAME,
   MEMORY_SEARCH_MAX_CALLS,
   MEMORY_SEARCH_MAX_LIMIT,
   MEMORY_SEARCH_TOOL_NAME,
@@ -207,5 +216,95 @@ describe("memory tools", () => {
     const exhausted = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, { query: "paint" });
     expect(exhausted.isError).toBe(true);
     expect(resultText(exhausted)).toContain("call limit reached");
+  });
+
+  it("stores a pending proposal, emits it, audits without text, and enforces limits", async () => {
+    const fixture = await createTwoAccountFixture();
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      {
+        method: "POST",
+        body: {},
+      },
+    );
+    expect(conversationResponse.status).toBe(201);
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
+    });
+    expect(run.tools.map((tool) => tool.name)).toContain(MEMORY_PROPOSE_TOOL_NAME);
+    const emitted: MemoryProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
+
+    const invalid = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, { text: "   " });
+    expect(invalid.isError).toBe(true);
+    const oversized = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, { text: "x".repeat(501) });
+    expect(oversized.isError).toBe(true);
+
+    const proposed = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      text: '  "The garden fence paint is sage green."  ',
+      reason: "User confirmed the colour",
+    });
+    expect(proposed.isError).toBe(false);
+    expect(resultText(proposed)).toContain("not saved as memory");
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      text: "The garden fence paint is sage green.",
+      reason: "User confirmed the colour",
+    });
+    expect(emitted[0]?.sourceMessageId).toBeUndefined();
+
+    const rows = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.userId, fixture.owner.id))
+      .all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: emitted[0]?.id,
+      conversationId: conversation.id,
+      sourceMessageId: null,
+      text: "The garden fence paint is sage green.",
+      status: "pending",
+    });
+
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "memory.proposed"))
+      .all();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ targetType: "memory_proposal", targetId: emitted[0]?.id });
+    expect(audits[0]?.metadataJson).not.toContain("sage green");
+
+    // No memory was written.
+    const memories = await requestAs(fixture.harness.app, fixture.owner, "/api/memories");
+    expect(memories.status).toBe(200);
+    expect(memoryListResponseSchema.parse(await memories.json()).memories).toHaveLength(0);
+
+    for (let call = 1; call < MEMORY_PROPOSE_MAX_CALLS; call += 1) {
+      const extra = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+        text: `Extra fact ${call}.`,
+      });
+      expect(extra.isError).toBe(false);
+    }
+    const exhausted = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, { text: "One more." });
+    expect(exhausted.isError).toBe(true);
+    expect(resultText(exhausted)).toContain("call limit reached");
+  });
+
+  it("does not offer memory_propose without a proposal store", async () => {
+    const fixture = await createTwoAccountFixture();
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    expect(run.tools.map((tool) => tool.name)).not.toContain(MEMORY_PROPOSE_TOOL_NAME);
   });
 });

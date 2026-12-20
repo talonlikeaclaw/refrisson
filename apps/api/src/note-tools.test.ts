@@ -328,4 +328,22 @@ describe("note tools", () => {
     expect(run.citations()).toHaveLength(1);
     expect(emitted).toHaveLength(1);
   });
+
+  it("prepareContext ignores stopword-only matches in long notes", async () => {
+    const fixture = await createTwoAccountFixture();
+    await postNote(fixture, fixture.owner, {
+      title: "History of the internet",
+      body: "The history of the network for the people of the world and the saga of that era.",
+    });
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+
+    const context = await run.prepareContext(
+      "I chose sage green for the garden fence. Please remember that.",
+    );
+    expect(context).toBe("");
+    expect(run.citations()).toHaveLength(0);
+  });
 });

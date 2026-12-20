@@ -4,6 +4,9 @@ import {
   type MemoryEntry,
   type MemoryHistoryResponse,
   type MemoryListResponse,
+  type MemoryProposalAcceptResponse,
+  type MemoryProposalDismissResponse,
+  type MemoryProposalListResponse,
   type MemoryReviewResponse,
   type MemoryStatus,
   type MemoryUpdateInput,
@@ -12,6 +15,10 @@ import {
   memoryForgetResponseSchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
+  memoryProposalAcceptInputSchema,
+  memoryProposalAcceptResponseSchema,
+  memoryProposalDismissResponseSchema,
+  memoryProposalListResponseSchema,
   memoryProposalResponseSchema,
   memoryRestoreInputSchema,
   memoryReviewResponseSchema,
@@ -131,4 +138,31 @@ export async function getMemoryHistory(
 ): Promise<MemoryHistoryResponse> {
   const json = await fetchJson(`${memoryPath(id)}/history`, { signal });
   return memoryHistoryResponseSchema.parse(json);
+}
+
+export async function listPendingMemoryProposals(
+  signal?: AbortSignal,
+): Promise<MemoryProposalListResponse> {
+  const json = await fetchJson("/api/memory-proposals", { signal });
+  return memoryProposalListResponseSchema.parse(json);
+}
+
+export async function acceptMemoryProposal(
+  id: string,
+  text: string,
+): Promise<MemoryProposalAcceptResponse> {
+  const body = parseRequest(memoryProposalAcceptInputSchema, { text }, "Enter a valid memory.");
+  const json = await fetchJson(`/api/memory-proposals/${encodeURIComponent(id)}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return memoryProposalAcceptResponseSchema.parse(json);
+}
+
+export async function dismissMemoryProposal(id: string): Promise<MemoryProposalDismissResponse> {
+  const json = await fetchJson(`/api/memory-proposals/${encodeURIComponent(id)}/dismiss`, {
+    method: "POST",
+  });
+  return memoryProposalDismissResponseSchema.parse(json);
 }

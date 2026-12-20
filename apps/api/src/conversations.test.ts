@@ -7,6 +7,8 @@ import {
   conversationMessageListResponseSchema,
   conversationSchema,
   memoryEntrySchema,
+  memoryListResponseSchema,
+  memoryProposalListResponseSchema,
   noteSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
@@ -1075,6 +1077,77 @@ describe("conversation API", () => {
     expect(mock.requests).toHaveLength(3);
   });
 
+  it("stores a pending proposal from memory_propose without writing a memory", async () => {
+    const { fixture } = await createFixture((request, response) => {
+      if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+        streamText(response, ["Garden fence plans"]);
+        return;
+      }
+      const toolNames = (request.body?.tools ?? []).map((tool) => tool.function?.name);
+      expect(toolNames).toContain("memory_propose");
+      const toolMessages =
+        request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+      if (toolMessages === 0) {
+        streamToolCall(response, {
+          id: "call-memory-propose",
+          name: "memory_propose",
+          arguments: {
+            text: "The garden fence paint is sage green.",
+            reason: "User chose sage green for the fence",
+          },
+        });
+      } else {
+        streamText(response, ["Sage green it is."]);
+      }
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "I chose sage green for the garden fence.",
+    );
+    expect(sent.status).toBe(200);
+    const assistantMessageId = sent.headers.get("x-assistant-message-id");
+    expect(assistantMessageId).toBeTruthy();
+    const events = parseSseEvents(await sent.text());
+    const proposalEvents = events.flatMap((event) =>
+      event.type === "memory.proposed" ? [event.proposal] : [],
+    );
+    expect(proposalEvents).toHaveLength(1);
+    expect(proposalEvents[0]).toMatchObject({
+      text: "The garden fence paint is sage green.",
+      reason: "User chose sage green for the fence",
+      sourceMessageId: assistantMessageId,
+    });
+    expect(eventText(events)).toBe("Sage green it is.");
+
+    const listResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/memory-proposals",
+    );
+    expect(listResponse.status).toBe(200);
+    const listed = memoryProposalListResponseSchema.parse(await listResponse.json());
+    expect(listed.proposals).toHaveLength(1);
+    expect(listed.proposals[0]).toMatchObject({
+      id: proposalEvents[0]?.id,
+      text: "The garden fence paint is sage green.",
+      status: "pending",
+      sourceMessageId: assistantMessageId,
+    });
+    expect(listed.proposals[0]?.createdAt).toBeTruthy();
+
+    const otherList = await requestAs(fixture.harness.app, fixture.other, "/api/memory-proposals");
+    expect(otherList.status).toBe(200);
+    expect(memoryProposalListResponseSchema.parse(await otherList.json()).proposals).toEqual([]);
+
+    const memories = await requestAs(fixture.harness.app, fixture.owner, "/api/memories");
+    expect(memoryListResponseSchema.parse(await memories.json()).memories).toHaveLength(0);
+  });
+
   it("runs native web search and fetch tools, persists citations, and replays them", async () => {
     const search = await startSearchMock();
     const fetchedUrls: string[] = [];
@@ -1091,7 +1164,13 @@ describe("conversation API", () => {
       (request, response) => {
         const toolNames = (request.body?.tools ?? []).map((tool) => tool.function?.name);
         if (!toolNames.includes("web_search")) {
-          expect(toolNames).toEqual(["memory_search", "memory_get", "note_search", "note_read"]);
+          expect(toolNames).toEqual([
+            "memory_search",
+            "memory_get",
+            "memory_propose",
+            "note_search",
+            "note_read",
+          ]);
           streamText(response, ["Plain reply."]);
           return;
         }
@@ -1264,6 +1343,7 @@ describe("conversation API", () => {
     expect((mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name)).toEqual([
       "memory_search",
       "memory_get",
+      "memory_propose",
       "note_search",
       "note_read",
     ]);
@@ -1305,7 +1385,13 @@ describe("conversation API", () => {
     let activeMemory = { id: "unused", text: "" };
     const { fixture, mock } = await createFixture((request, response) => {
       const toolNames = (request.body?.tools ?? []).map((tool) => tool.function?.name);
-      expect(toolNames).toEqual(["memory_search", "memory_get", "note_search", "note_read"]);
+      expect(toolNames).toEqual([
+        "memory_search",
+        "memory_get",
+        "memory_propose",
+        "note_search",
+        "note_read",
+      ]);
       const toolMessages =
         request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
       if (toolMessages === 0) {
@@ -1377,6 +1463,7 @@ describe("conversation API", () => {
       expect((request.body?.tools ?? []).map((tool) => tool.function?.name)).toEqual([
         "memory_search",
         "memory_get",
+        "memory_propose",
         "note_search",
         "note_read",
       ]);
@@ -1510,7 +1597,13 @@ describe("conversation API", () => {
   it("injects matched notes before the reply, emits and persists note citations, and replays them", async () => {
     const { fixture, mock } = await createFixture((request, response) => {
       const toolNames = (request.body?.tools ?? []).map((tool) => tool.function?.name);
-      expect(toolNames).toEqual(["memory_search", "memory_get", "note_search", "note_read"]);
+      expect(toolNames).toEqual([
+        "memory_search",
+        "memory_get",
+        "memory_propose",
+        "note_search",
+        "note_read",
+      ]);
       streamText(response, ["Use the NodeSource setup [1]."]);
     });
     fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");

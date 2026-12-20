@@ -6,11 +6,14 @@ import {
   memoryHistoryEntrySchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
+  memoryProposalAcceptResponseSchema,
+  memoryProposalDismissResponseSchema,
+  memoryProposalListResponseSchema,
   memoryReviewResponseSchema,
 } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { auditEvents, conversations, memoryIndex, messages } from "./db/schema.js";
+import { auditEvents, conversations, memoryIndex, memoryProposals, messages } from "./db/schema.js";
 import {
   MEMORY_HISTORY_FORMAT,
   MEMORY_REVIEW_DAYS,
@@ -508,6 +511,159 @@ describe("memory API", () => {
       await (await requestAs(fixture.harness.app, owner, "/api/memory-reviews")).json(),
     );
     expect(ownerQueue.counts.conflict).toBe(1);
+  });
+
+  it("lists only the caller's pending proposals and validates status and session", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const ownerSource = await createSourceMessage(fixture, owner);
+    const otherSource = await createSourceMessage(fixture, other);
+    const ownerProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values([
+        {
+          id: ownerProposalId,
+          userId: owner.id,
+          conversationId: ownerSource.conversationId,
+          sourceMessageId: ownerSource.messageId,
+          text: "The garden fence paint is sage green.",
+          reason: "User chose sage green",
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: randomUUID(),
+          userId: other.id,
+          conversationId: otherSource.conversationId,
+          sourceMessageId: null,
+          text: "Other account proposal",
+          reason: null,
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ])
+      .run();
+
+    const listed = memoryProposalListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memory-proposals")).json(),
+    );
+    expect(listed.proposals).toHaveLength(1);
+    expect(listed.proposals[0]).toMatchObject({
+      id: ownerProposalId,
+      text: "The garden fence paint is sage green.",
+      reason: "User chose sage green",
+      sourceMessageId: ownerSource.messageId,
+      status: "pending",
+    });
+
+    const accepted = memoryProposalListResponseSchema.parse(
+      await (
+        await requestAs(fixture.harness.app, owner, "/api/memory-proposals?status=accepted")
+      ).json(),
+    );
+    expect(accepted.proposals).toEqual([]);
+
+    expect(
+      (await requestAs(fixture.harness.app, owner, "/api/memory-proposals?status=bogus")).status,
+    ).toBe(400);
+    expect((await apiRequest(fixture.harness.app, "/api/memory-proposals")).status).toBe(401);
+
+    // Accept creates the memory from the (edited) proposal text and resolves it.
+    const badOrigin = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${ownerProposalId}/accept`,
+      { method: "POST", body: {}, origin: "https://evil.test" },
+    );
+    expect(badOrigin.status).toBe(403);
+
+    const otherRow = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.userId, other.id))
+      .get();
+    const crossAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${otherRow?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(crossAccept.status).toBe(403);
+
+    const acceptResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${ownerProposalId}/accept`,
+      { method: "POST", body: { text: "The garden fence paint is sage green." } },
+    );
+    expect(acceptResponse.status).toBe(200);
+    const acceptedBody = memoryProposalAcceptResponseSchema.parse(await acceptResponse.json());
+    expect(acceptedBody.proposal).toMatchObject({ id: ownerProposalId, status: "accepted" });
+    expect(acceptedBody.memory).toMatchObject({
+      text: "The garden fence paint is sage green.",
+      sourceConversationId: ownerSource.conversationId,
+      sourceMessageId: ownerSource.messageId,
+      status: "active",
+    });
+
+    const memories = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memories")).json(),
+    );
+    expect(memories.memories.map((entry) => entry.id)).toEqual([acceptedBody.memory.id]);
+
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.proposal_accepted")),
+      )
+      .all();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ targetType: "memory_proposal", targetId: ownerProposalId });
+
+    const reaccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${ownerProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(reaccept.status).toBe(409);
+
+    // Dismiss resolves without creating a memory.
+    const dismissResponse = await requestAs(
+      fixture.harness.app,
+      other,
+      `/api/memory-proposals/${otherRow?.id}/dismiss`,
+      { method: "POST" },
+    );
+    expect(dismissResponse.status).toBe(200);
+    expect(
+      memoryProposalDismissResponseSchema.parse(await dismissResponse.json()).proposal,
+    ).toMatchObject({
+      id: otherRow?.id,
+      status: "dismissed",
+    });
+    const redismiss = await requestAs(
+      fixture.harness.app,
+      other,
+      `/api/memory-proposals/${otherRow?.id}/dismiss`,
+      { method: "POST" },
+    );
+    expect(redismiss.status).toBe(409);
+    const missing = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/memory-proposals/nope/dismiss",
+      {
+        method: "POST",
+      },
+    );
+    expect(missing.status).toBe(404);
   });
 
   it("rebuilds the derived index, removes stale rows, and nulls missing sources", async () => {

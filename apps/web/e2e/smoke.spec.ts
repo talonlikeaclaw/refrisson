@@ -159,6 +159,52 @@ test.describe("chat UI", () => {
     await expect(page.locator(".message-row--assistant.is-target")).toBeVisible();
   });
 
+  test("shows the model memory proposal as an editable prompt and saves it on confirm", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      replyText: "Sage green it is.",
+      memoryToolProposal: {
+        text: "The garden fence paint is sage green.",
+        reason: "User chose sage green for the fence",
+      },
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("I chose sage green for the garden fence. Please remember that.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Sage green it is.")).toBeVisible({ timeout: 10_000 });
+
+    const proposalBox = page.getByRole("textbox", { name: "Proposed memory text" });
+    await expect(page.getByText("Save this as a memory?")).toBeVisible();
+    await expect(page.getByText("User chose sage green for the fence")).toBeVisible();
+    await expect(proposalBox).toHaveValue("The garden fence paint is sage green.");
+
+    // Reload restores the still-pending proposal from the server list.
+    await page.reload();
+    await expect(page.getByText("Sage green it is.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("textbox", { name: "Proposed memory text" })).toHaveValue(
+      "The garden fence paint is sage green.",
+    );
+
+    await page
+      .getByRole("textbox", { name: "Proposed memory text" })
+      .fill("The garden fence paint is sage green and muted.");
+    await page.getByRole("button", { name: "Save memory" }).click();
+    await expect(page.getByText("Saved to memory.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Proposed memory text" })).toHaveCount(0);
+
+    // After reload the accepted proposal stays gone and the memory exists.
+    await page.reload();
+    await expect(page.getByText("Sage green it is.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("textbox", { name: "Proposed memory text" })).toHaveCount(0);
+    await page.goto("/memory");
+    await expect(page.getByText("The garden fence paint is sage green and muted.")).toBeVisible();
+  });
+
   test("searches, edits, deletes, and restores memories with history", async ({ page }) => {
     const state = createMockApiState({
       memories: [

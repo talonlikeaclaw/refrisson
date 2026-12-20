@@ -34,7 +34,11 @@ import {
   memoryImportInputSchema,
   memoryListQuerySchema,
   memoryListResponseSchema,
+  memoryProposalAcceptInputSchema,
+  memoryProposalDismissResponseSchema,
+  memoryProposalListResponseSchema,
   memoryProposalResponseSchema,
+  memoryProposalStatusSchema,
   memoryRestoreInputSchema,
   memoryReviewResponseSchema,
   memoryUpdateInputSchema,
@@ -60,6 +64,7 @@ import {
   noteUpdateInputSchema,
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
+  storedMemoryProposalSchema,
   webSearchResultSchema,
 } from "./index.js";
 
@@ -320,6 +325,30 @@ describe("shared contracts", () => {
     );
     expect(memoryProposalResponseSchema.parse({ text: "" }).text).toBe("");
     expect(() => memoryProposalResponseSchema.parse({ text: "x".repeat(501) })).toThrow();
+    const storedProposal = storedMemoryProposalSchema.parse({
+      id: "proposal-1",
+      text: "The fence is sage green.",
+      reason: "User chose the colour",
+      sourceMessageId: "message-1",
+      status: "pending",
+      createdAt: "2026-12-19T12:00:00.000Z",
+    });
+    expect(
+      memoryProposalListResponseSchema.parse({ proposals: [storedProposal] }).proposals,
+    ).toHaveLength(1);
+    expect(memoryProposalStatusSchema.parse("accepted")).toBe("accepted");
+    expect(memoryProposalAcceptInputSchema.parse({}).text).toBeUndefined();
+    expect(memoryProposalAcceptInputSchema.parse({ text: " Edited  fact. " }).text).toBe(
+      "Edited fact.",
+    );
+    expect(() => memoryProposalAcceptInputSchema.parse({ text: "x".repeat(501) })).toThrow();
+    expect(
+      memoryProposalDismissResponseSchema.parse({ proposal: storedProposal }).proposal.status,
+    ).toBe("pending");
+    expect(() => storedMemoryProposalSchema.parse({ ...storedProposal, status: "open" })).toThrow();
+    expect(() =>
+      storedMemoryProposalSchema.parse({ ...storedProposal, createdAt: "soon" }),
+    ).toThrow();
     expect(memoryForgetResponseSchema.parse({ ok: true }).ok).toBe(true);
     expect(() => memoryForgetResponseSchema.parse({ ok: false })).toThrow();
     const auditEvent = auditEventSchema.parse({

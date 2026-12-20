@@ -1,17 +1,30 @@
+import { randomUUID } from "node:crypto";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { type Citation, citationSchema, type MemoryEntry } from "@refrisson/shared";
+import {
+  type Citation,
+  citationSchema,
+  type MemoryEntry,
+  type MemoryProposal,
+  memoryProposalSchema,
+} from "@refrisson/shared";
 import { Type } from "typebox";
+import type { AppDatabase } from "./db/index.js";
+import { auditEvents, memoryProposals } from "./db/schema.js";
 import { readMemories } from "./memory.js";
 
 export const MEMORY_SEARCH_TOOL_NAME = "memory_search";
 export const MEMORY_GET_TOOL_NAME = "memory_get";
+export const MEMORY_PROPOSE_TOOL_NAME = "memory_propose";
 export const MEMORY_SEARCH_DEFAULT_LIMIT = 3;
 export const MEMORY_SEARCH_MAX_LIMIT = 5;
 export const MEMORY_SEARCH_MAX_CALLS = 4;
 export const MEMORY_GET_MAX_CALLS = 6;
+export const MEMORY_PROPOSE_MAX_CALLS = 2;
 
 const MEMORY_QUERY_MAX_LENGTH = 200;
 const MEMORY_ID_MAX_LENGTH = 128;
+const MEMORY_PROPOSAL_TEXT_MAX_CHARS = 500;
+const MEMORY_PROPOSAL_REASON_MAX_CHARS = 200;
 const MEMORY_CITATION_TITLE_MAX_CHARS = 120;
 const MEMORY_CITATION_SNIPPET_MAX_CHARS = 1000;
 
@@ -30,16 +43,24 @@ export function createCitationIndexAllocator(): CitationIndexAllocator {
   };
 }
 
+export interface MemoryProposalStore {
+  db: AppDatabase;
+  conversationId: string;
+}
+
 export interface MemoryToolOptions {
   vaultRoot: string;
   userId: string;
   citationAllocator?: CitationIndexAllocator;
+  proposalStore?: MemoryProposalStore;
 }
 
 export interface MemoryToolRun {
   tools: ToolDefinition[];
   citations(): Citation[];
   setCitationEmitter(emitter: ((citation: Citation) => void) | undefined): void;
+  setProposalEmitter(emitter: ((proposal: MemoryProposal) => void) | undefined): void;
+  setProposalSource(messageId: string | null): void;
   prepareContext(prompt: string): Promise<string>;
 }
 
@@ -56,8 +77,107 @@ function truncate(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars - 1).trimEnd()}…`;
 }
 
-function queryTokens(query: string): string[] {
-  return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])];
+// Function words carry no retrieval signal: without filtering, every long
+// note matches prompts on tokens like "the" and "for".
+const STOPWORDS: Record<string, true> = {
+  a: true,
+  about: true,
+  again: true,
+  all: true,
+  am: true,
+  an: true,
+  and: true,
+  any: true,
+  are: true,
+  as: true,
+  at: true,
+  be: true,
+  been: true,
+  being: true,
+  but: true,
+  by: true,
+  can: true,
+  could: true,
+  do: true,
+  does: true,
+  did: true,
+  for: true,
+  from: true,
+  had: true,
+  has: true,
+  have: true,
+  he: true,
+  her: true,
+  here: true,
+  him: true,
+  his: true,
+  how: true,
+  i: true,
+  if: true,
+  in: true,
+  into: true,
+  is: true,
+  it: true,
+  its: true,
+  just: true,
+  may: true,
+  me: true,
+  might: true,
+  my: true,
+  no: true,
+  not: true,
+  of: true,
+  on: true,
+  once: true,
+  or: true,
+  our: true,
+  over: true,
+  please: true,
+  same: true,
+  shall: true,
+  she: true,
+  should: true,
+  so: true,
+  than: true,
+  that: true,
+  the: true,
+  their: true,
+  them: true,
+  there: true,
+  these: true,
+  they: true,
+  this: true,
+  those: true,
+  to: true,
+  too: true,
+  under: true,
+  us: true,
+  very: true,
+  was: true,
+  we: true,
+  were: true,
+  what: true,
+  when: true,
+  where: true,
+  which: true,
+  who: true,
+  whom: true,
+  why: true,
+  will: true,
+  with: true,
+  would: true,
+  you: true,
+  your: true,
+};
+
+export function queryTokens(query: string): string[] {
+  return [
+    ...new Set(
+      (query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+        (token) => !Object.hasOwn(STOPWORDS, token),
+      ),
+    ),
+  ];
 }
 
 function scoreMemory(entry: MemoryEntry, tokens: readonly string[]): number {
@@ -81,13 +201,24 @@ function memoryCitationText(entry: MemoryEntry, citation: Citation): string {
   ].join("\n");
 }
 
+function normalizeProposalText(value: string): string {
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .trim();
+}
+
 export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
   const citationRecords = new Map<number, Citation>();
   const citationsByMemoryId = new Map<string, Citation>();
   const allocator = options.citationAllocator ?? createCitationIndexAllocator();
   let citationEmitter: ((citation: Citation) => void) | undefined;
+  let proposalEmitter: ((proposal: MemoryProposal) => void) | undefined;
+  let proposalSourceMessageId: string | null = null;
   let searchCalls = 0;
   let getCalls = 0;
+  let proposeCalls = 0;
 
   async function activeMemories(): Promise<MemoryEntry[] | null> {
     try {
@@ -206,13 +337,91 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
     },
   });
 
+  const proposeTool = options.proposalStore
+    ? defineTool({
+        name: MEMORY_PROPOSE_TOOL_NAME,
+        label: "Propose memory",
+        description:
+          "Propose one concise durable fact, preference, decision, or plan the user shared or confirmed, for the user to review. The proposal is not saved as memory until the user confirms it. Never claim anything is remembered or saved.",
+        parameters: Type.Object({
+          text: Type.String({ minLength: 1, maxLength: MEMORY_PROPOSAL_TEXT_MAX_CHARS }),
+          reason: Type.Optional(Type.String({ maxLength: MEMORY_PROPOSAL_REASON_MAX_CHARS })),
+        }),
+        async execute(_toolCallId, params, signal) {
+          if (signal?.aborted) return toolResult("Memory proposal was aborted", true);
+          if (proposeCalls >= MEMORY_PROPOSE_MAX_CALLS) {
+            return toolResult("Memory proposal call limit reached for this turn", true);
+          }
+          const text = normalizeProposalText(params.text);
+          const reason = params.reason ? normalizeProposalText(params.reason) : "";
+          if (
+            text.length === 0 ||
+            text.length > MEMORY_PROPOSAL_TEXT_MAX_CHARS ||
+            reason.length > MEMORY_PROPOSAL_REASON_MAX_CHARS
+          ) {
+            return toolResult("Memory proposal is invalid", true);
+          }
+          proposeCalls += 1;
+          const store = options.proposalStore;
+          if (!store) return toolResult("Memory proposals are unavailable", true);
+          const proposal = memoryProposalSchema.parse({
+            id: randomUUID(),
+            text,
+            ...(reason ? { reason } : {}),
+            ...(proposalSourceMessageId ? { sourceMessageId: proposalSourceMessageId } : {}),
+          });
+          const timestamp = new Date();
+          try {
+            store.db
+              .insert(memoryProposals)
+              .values({
+                id: proposal.id,
+                userId: options.userId,
+                conversationId: store.conversationId,
+                sourceMessageId: proposalSourceMessageId,
+                text: proposal.text,
+                reason: proposal.reason ?? null,
+                status: "pending",
+                createdAt: timestamp,
+                updatedAt: timestamp,
+              })
+              .run();
+            store.db
+              .insert(auditEvents)
+              .values({
+                id: randomUUID(),
+                userId: options.userId,
+                action: "memory.proposed",
+                targetType: "memory_proposal",
+                targetId: proposal.id,
+                metadataJson: "{}",
+                createdAt: timestamp,
+              })
+              .run();
+          } catch {
+            return toolResult("Memory proposal could not be recorded", true);
+          }
+          proposalEmitter?.(proposal);
+          return toolResult(
+            "Memory proposal recorded for user review. It is not saved as memory yet. Do not claim the fact is remembered; continue the reply normally.",
+          );
+        },
+      })
+    : undefined;
+
   return {
-    tools: [searchTool, getTool],
+    tools: proposeTool ? [searchTool, getTool, proposeTool] : [searchTool, getTool],
     citations() {
       return [...citationRecords.values()].sort((left, right) => left.index - right.index);
     },
     setCitationEmitter(emitter) {
       citationEmitter = emitter;
+    },
+    setProposalEmitter(emitter) {
+      proposalEmitter = emitter;
+    },
+    setProposalSource(messageId) {
+      proposalSourceMessageId = messageId;
     },
     async prepareContext(prompt) {
       const tokens = queryTokens(prompt);

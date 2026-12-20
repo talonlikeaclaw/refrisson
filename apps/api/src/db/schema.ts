@@ -200,6 +200,31 @@ export const memoryReviews = sqliteTable(
   ],
 );
 
+export const memoryProposals = sqliteTable(
+  "memory_proposals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    sourceMessageId: text("source_message_id").references(() => messages.id, {
+      onDelete: "set null",
+    }),
+    text: text("text").notNull(),
+    reason: text("reason"),
+    status: text("status").notNull().default("pending"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("memory_proposals_user_status_idx").on(table.userId, table.status, table.createdAt),
+    index("memory_proposals_conversation_idx").on(table.conversationId),
+  ],
+);
+
 export const providerKeys = sqliteTable(
   "provider_keys",
   {

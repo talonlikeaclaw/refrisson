@@ -1,6 +1,7 @@
 import type {
   Conversation,
   MemoryEntry,
+  MemoryProposal,
   MessageFeedback,
   Note,
   NoteDraftResponse,
@@ -42,7 +43,13 @@ import {
   stopConversation,
   updateConversation,
 } from "../lib/conversationApi";
-import { createMemory, proposeMemory } from "../lib/memoryApi";
+import {
+  acceptMemoryProposal,
+  createMemory,
+  dismissMemoryProposal,
+  listPendingMemoryProposals,
+  proposeMemory,
+} from "../lib/memoryApi";
 import { createNote, draftNote } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 
@@ -229,12 +236,12 @@ export function ChatPage() {
       getConversation(selectedId, controller.signal),
       listMessages(selectedId, { limit: 100 }, controller.signal),
     ])
-      .then(([conversation, page]) => {
+      .then(async ([conversation, page]) => {
         if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
         setLoadFailed(false);
         setActiveConversation(conversation);
         setIncognitoMode(conversation.incognito);
-        setMessages(page.messages.map(toUiMessage));
+        setMessages(await withPendingProposals(page.messages.map(toUiMessage), controller.signal));
         setMessageCursor(page.nextCursor);
       })
       .catch((cause: unknown) => {
@@ -333,7 +340,8 @@ export function ChatPage() {
     setLoadingMessages(true);
     try {
       const page = await listMessages(selectedId, { cursor: messageCursor, limit: 100 });
-      setMessages((current) => [...page.messages.map(toUiMessage), ...current]);
+      const older = await withPendingProposals(page.messages.map(toUiMessage));
+      setMessages((current) => [...older, ...current]);
       setMessageCursor(page.nextCursor);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -343,6 +351,36 @@ export function ChatPage() {
       setError(messageFromCause(cause, "Could not load older messages."));
     } finally {
       setLoadingMessages(false);
+    }
+  }
+
+  async function withPendingProposals(
+    list: UiMessage[],
+    signal?: AbortSignal,
+  ): Promise<UiMessage[]> {
+    try {
+      const { proposals } = await listPendingMemoryProposals(signal);
+      if (proposals.length === 0) return list;
+      const bySource = new Map<string, MemoryProposal[]>();
+      for (const proposal of proposals) {
+        if (!proposal.sourceMessageId) continue;
+        const group = bySource.get(proposal.sourceMessageId) ?? [];
+        group.push(proposal);
+        bySource.set(proposal.sourceMessageId, group);
+      }
+      return list.map((message) => {
+        const found = bySource.get(message.id);
+        if (!found) return message;
+        return {
+          ...message,
+          proposals: [
+            ...message.proposals.filter((p) => !found.some((f) => f.id === p.id)),
+            ...found,
+          ],
+        };
+      });
+    } catch {
+      return list;
     }
   }
 
@@ -361,13 +399,17 @@ export function ChatPage() {
       setMessages((current) => {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
         const tools = new Map(current.map((message) => [message.id, message.tools]));
+        const proposals = new Map(current.map((message) => [message.id, message.proposals]));
         return page.messages.map(toUiMessage).map((message) => {
           const live = citations.get(message.id);
           const liveTools = tools.get(message.id);
+          const liveProposals = proposals.get(message.id);
           return {
             ...message,
             citations: live && live.length > 0 ? live : message.citations,
             tools: liveTools && liveTools.length > 0 ? liveTools : message.tools,
+            proposals:
+              liveProposals && liveProposals.length > 0 ? liveProposals : message.proposals,
           };
         });
       });
@@ -518,6 +560,15 @@ export function ChatPage() {
               };
             }),
           );
+        } else if (event.type === "memory.proposed") {
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId &&
+              !message.proposals.some((p) => p.id === event.proposal.id)
+                ? { ...message, proposals: [...message.proposals, event.proposal] }
+                : message,
+            ),
+          );
         } else if (event.type === "error") {
           setMessageErrors((current) => ({ ...current, [assistantId]: event.message }));
           setMessages((current) =>
@@ -654,6 +705,7 @@ export function ChatPage() {
         citations: [],
         feedback: null,
         tools: [],
+        proposals: [],
       },
       {
         id: assistantId,
@@ -666,6 +718,7 @@ export function ChatPage() {
         citations: [],
         feedback: null,
         tools: [],
+        proposals: [],
       },
     ]);
 
@@ -780,6 +833,7 @@ export function ChatPage() {
       citations: [],
       feedback: null,
       tools: [],
+      proposals: [],
     };
     setMessages([...messages.slice(0, index), nextUser, placeholder]);
     await runTurn({
@@ -978,6 +1032,48 @@ export function ChatPage() {
         window.location.assign("/sign-in");
       }
       throw new Error(messageFromCause(cause, "Could not save this memory."));
+    }
+  }
+
+  function removeProposal(messageId: string, proposalId: string) {
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === messageId
+          ? { ...message, proposals: message.proposals.filter((p) => p.id !== proposalId) }
+          : message,
+      ),
+    );
+  }
+
+  async function handleAcceptProposal(
+    message: UiMessage,
+    proposal: MemoryProposal,
+    text: string,
+  ): Promise<MemoryEntry> {
+    try {
+      const { memory } = await acceptMemoryProposal(proposal.id, text);
+      removeProposal(message.id, proposal.id);
+      return memory;
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not save this memory."));
+    }
+  }
+
+  async function handleDismissProposal(
+    message: UiMessage,
+    proposal: MemoryProposal,
+  ): Promise<void> {
+    try {
+      await dismissMemoryProposal(proposal.id);
+      removeProposal(message.id, proposal.id);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      }
+      throw new Error(messageFromCause(cause, "Could not dismiss this proposal."));
     }
   }
 
@@ -1187,6 +1283,8 @@ export function ChatPage() {
                     onFeedback={handleFeedback}
                     onPropose={canRemember ? handleProposeMemory : undefined}
                     onRemember={canRemember ? handleRemember : undefined}
+                    onAcceptProposal={handleAcceptProposal}
+                    onDismissProposal={handleDismissProposal}
                     onDraftNote={canSaveNote ? handleDraftNote : undefined}
                     onSaveNote={canSaveNote ? handleSaveNote : undefined}
                   />

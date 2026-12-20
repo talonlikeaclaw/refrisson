@@ -14,6 +14,7 @@ import {
   conversationUpdateInputSchema,
   deleteConversationResponseSchema,
   idempotencyKeySchema,
+  type MemoryProposal,
   type MessageFeedback,
   type MessageStatus,
   memoryProposalResponseSchema,
@@ -50,6 +51,8 @@ import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.j
 
 type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
   prepareContext?: (prompt: string) => Promise<string>;
+  setProposalEmitter?: (emitter: ((proposal: MemoryProposal) => void) | undefined) => void;
+  setProposalSource?: (messageId: string | null) => void;
 };
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
@@ -633,6 +636,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
   function createTurnTools(
     userId: string,
+    conversationId: string,
     search: boolean,
     incognito: boolean,
   ): TurnToolRun | undefined {
@@ -651,6 +655,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       vaultRoot: options.vaultRoot,
       userId,
       citationAllocator: allocator,
+      proposalStore: { db: options.db, conversationId },
     });
     const noteRun = createNoteTools({
       vaultRoot: options.vaultRoot,
@@ -667,6 +672,12 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       setCitationEmitter(emitter) {
         memoryRun.setCitationEmitter(emitter);
         noteRun.setCitationEmitter(emitter);
+      },
+      setProposalEmitter(emitter) {
+        memoryRun.setProposalEmitter(emitter);
+      },
+      setProposalSource(messageId) {
+        memoryRun.setProposalSource(messageId);
       },
       async prepareContext(prompt) {
         const parts = [
@@ -932,6 +943,10 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         input.toolRun?.setCitationEmitter((citation) => {
           queueWrite({ type: "citation", citation });
         });
+        input.toolRun?.setProposalEmitter?.((proposal) => {
+          queueWrite({ type: "memory.proposed", proposal });
+        });
+        input.toolRun?.setProposalSource?.(input.assistantMessageId);
         try {
           let prompt = input.prompt;
           try {
@@ -983,6 +998,8 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
             await maybeGenerateConversationTitle(input);
           }
           input.toolRun?.setCitationEmitter(undefined);
+          input.toolRun?.setProposalEmitter?.(undefined);
+          input.toolRun?.setProposalSource?.(null);
           turns.delete(input.userId, input.conversationId, activeTurn);
           await disposeSession(input.session);
           resolveDone();
@@ -1308,7 +1325,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
 
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1697,7 +1714,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         : loadConversationHistory(options.db, userId, conversationId, precedingUser.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1888,7 +1905,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         : loadConversationHistory(options.db, userId, conversationId, matchedTarget.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
