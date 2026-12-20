@@ -20,7 +20,7 @@
     "e2e": "pnpm build:shared && pnpm --filter @refrisson/web build && pnpm --filter @refrisson/api build && pnpm --filter @refrisson/web e2e",
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "verify": "pnpm install --frozen-lockfile && pnpm check && pnpm e2e",
-    "eval": "node evals/run.mjs",
+    "eval": "pnpm build:shared && node evals/run.mjs",
     "container:build": "docker build -t refrisson:local .",
     "db:generate": "pnpm --filter @refrisson/api db:generate"
   },

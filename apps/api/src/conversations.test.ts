@@ -1148,6 +1148,112 @@ describe("conversation API", () => {
     expect(memoryListResponseSchema.parse(await memories.json()).memories).toHaveLength(0);
   });
 
+  it("asks before writing for an ambiguous statement and stores only a dismissible proposal", async () => {
+    let sawAmbiguousRule = false;
+    let turn = 0;
+    const { fixture } = await createFixture((request, response) => {
+      const body = JSON.stringify(request.body);
+      if (body.includes("Write the conversation title now.")) {
+        streamText(response, ["Possible move to Leeds"]);
+        return;
+      }
+      if (body.includes("undecided")) sawAmbiguousRule = true;
+      const toolMessages =
+        request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+      if (toolMessages > 0) {
+        streamText(response, ["I have kept it as a proposal for your review."]);
+        return;
+      }
+      turn += 1;
+      if (turn === 1) {
+        streamText(response, ["Have you decided yet, or should this stay a possibility?"]);
+        return;
+      }
+      streamToolCall(response, {
+        id: "call-memory-propose-ambiguous",
+        name: "memory_propose",
+        arguments: {
+          text: "Might move to Leeds next year.",
+          reason: "User asked to save an undecided statement",
+        },
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+
+    const first = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "I might move to Leeds next year, but I have not decided anything yet.",
+    );
+    expect(first.status).toBe(200);
+    const firstEvents = parseSseEvents(await first.text());
+    expect(eventText(firstEvents)).toBe("Have you decided yet, or should this stay a possibility?");
+    expect(firstEvents.some((event) => event.type === "memory.proposed")).toBe(false);
+    expect(sawAmbiguousRule).toBe(true);
+
+    const afterFirst = await requestAs(fixture.harness.app, fixture.owner, "/api/memory-proposals");
+    expect(afterFirst.status).toBe(200);
+    expect(memoryProposalListResponseSchema.parse(await afterFirst.json()).proposals).toEqual([]);
+    const memoriesAfterFirst = await requestAs(fixture.harness.app, fixture.owner, "/api/memories");
+    expect(memoryListResponseSchema.parse(await memoriesAfterFirst.json()).memories).toHaveLength(
+      0,
+    );
+
+    const second = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Just save that I might move to Leeds next year.",
+    );
+    expect(second.status).toBe(200);
+    const secondEvents = parseSseEvents(await second.text());
+    const proposals = secondEvents.flatMap((event) =>
+      event.type === "memory.proposed" ? [event.proposal] : [],
+    );
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ text: "Might move to Leeds next year." });
+    const pendingList = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/memory-proposals",
+    );
+    expect(
+      memoryProposalListResponseSchema.parse(await pendingList.json()).proposals,
+    ).toMatchObject([{ id: proposals[0]?.id, status: "pending" }]);
+    const memoriesAfterSecond = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/memories",
+    );
+    expect(memoryListResponseSchema.parse(await memoriesAfterSecond.json()).memories).toHaveLength(
+      0,
+    );
+
+    const dismissed = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/memory-proposals/${proposals[0]?.id}/dismiss`,
+      { method: "POST" },
+    );
+    expect(dismissed.status).toBe(200);
+    const afterDismiss = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/memory-proposals",
+    );
+    expect(memoryProposalListResponseSchema.parse(await afterDismiss.json()).proposals).toEqual([]);
+    const memoriesAfterDismiss = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/memories",
+    );
+    expect(memoryListResponseSchema.parse(await memoriesAfterDismiss.json()).memories).toHaveLength(
+      0,
+    );
+  });
+
   it("runs native web search and fetch tools, persists citations, and replays them", async () => {
     const search = await startSearchMock();
     const fetchedUrls: string[] = [];

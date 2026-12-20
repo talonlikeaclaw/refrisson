@@ -1,12 +1,12 @@
 # Evals
 
-This directory records the minimum eval cases from `AGENTS.md` and runs the deterministic baseline.
+This directory records the minimum eval cases from `AGENTS.md`, runs the deterministic baseline, and records each run in `REPORT.md`.
 
 ```bash
 pnpm eval
 ```
 
-`evals/run.mjs` validates that every required case exists in `cases/minimum.json` and runs the mapped deterministic tests. Cases that need a live model run are marked `pending` until T2.10. A pending case does not hide a missing entry: a missing case fails the run.
+`evals/run.mjs` validates that every required case exists in `cases/minimum.json` and runs the mapped deterministic tests. A missing case fails the run. The runner prints one covered or pending line per case.
 
 The deterministic baseline covers:
 
@@ -17,6 +17,7 @@ The deterministic baseline covers:
 - Structured URL/text note capture, Readability/Turndown Markdown extraction, model curation and fallback, chat draft generation, source URL storage, safe fetch failure mapping, and Save to notes API boundaries.
 - Web search, fetch, citation persistence, and tool allowlists.
 - Active-only memory tool citations, persisted memory source rows, and answer feedback persistence.
+- Ambiguous requests: the system prompt requires a clarifying question before any write, and a scripted proposal of uncertain text stays pending until the user accepts it.
 - Prompt-injection data handling and blocked tool definitions.
 
-Live-model cases that remain open are export/restore, ambiguous-request confirmation, and model-output prompt-injection assertions. Record each live run after T2.10 when a provider is configured. Do not call live providers in the default test suite.
+All 14 cases are covered deterministically after T2.10. Live-model judgment remains manual for three assertions: ambiguous-request wording, cited-answer wording, and prompt-injection model behavior. See `REPORT.md` for the baseline and result runs and the exact manual procedure. Do not call live providers in the default test suite.

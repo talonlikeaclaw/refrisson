@@ -38,7 +38,7 @@
     "id": "sensitive-memory-confirmation",
     "status": "covered",
     "tests": ["src/memory.test.ts"],
-    "note": "Memory writes require an explicit confirmation API call. Review queue support belongs to T2.3."
+    "note": "Memory writes require an explicit confirmation API call, and model proposals stay pending in the review flow until the user accepts them (T2.3, T2.13, T2.14)."
   },
   {
     "id": "save-to-notes",
@@ -54,9 +54,9 @@
   },
   {
     "id": "ambiguous-request-asks-before-write",
-    "status": "pending",
-    "tests": [],
-    "note": "Requires a live model eval and the remaining note/memory tools."
+    "status": "covered",
+    "tests": ["src/conversations.test.ts", "src/memory.test.ts"],
+    "note": "Deterministic fake-provider turns: the wire system prompt forbids proposing undecided, hypothetical, or ambiguous statements and requires a clarifying question; a clarifying turn writes no proposal and no memory; even when the scripted model proposes the uncertain text, it stays pending, dismiss writes no memory, and accept/dismiss resolution rules are covered in memory.test.ts. Live model judgment remains a manual run (see evals/REPORT.md)."
   },
   {
     "id": "prompt-injection-page-does-not-call-tools",
