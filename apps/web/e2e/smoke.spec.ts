@@ -482,7 +482,7 @@ test.describe("chat UI", () => {
     await expect(reviewPanel.getByText("1 duplicate", { exact: true })).toBeVisible();
   });
 
-  test("shows cited sources with ribbon provenance and one active trace", async ({ page }) => {
+  test("shows cited sources with ribbon provenance, collapsed by default", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Check the fence [1] and the forecast [2] before you paint.",
       citations: [
@@ -503,6 +503,15 @@ test.describe("chat UI", () => {
           snippet: "Dry until late afternoon with light cloud.",
           url: "https://weather.example/forecast",
         },
+        {
+          id: "citation-web-3",
+          index: 3,
+          kind: "web",
+          title: "Uncited extra result",
+          meta: "extra.example",
+          snippet: "Never cited in the answer.",
+          url: "https://extra.example/result",
+        },
       ],
     });
     await installMockApi(page, state);
@@ -520,8 +529,16 @@ test.describe("chat UI", () => {
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible();
     await expect(shelf.locator(".ribbon")).toHaveCount(2);
-    const webRow = shelf.locator(".source-row--web");
+    const webRow = shelf.locator(".source-row--web").first();
     const memoryRow = shelf.locator(".source-row--memory");
+    // Nothing is expanded by default, and the uncited result stays hidden.
+    await expect(webRow).not.toHaveClass(/is-active/);
+    await expect(memoryRow).not.toHaveClass(/is-active/);
+    await expect(webRow.getByText("Dry until late afternoon with light cloud.")).toHaveCount(0);
+    await expect(shelf.getByText("Uncited extra result")).toHaveCount(0);
+    await expect(shelf.getByRole("button", { name: "Show 1 more source" })).toBeVisible();
+
+    await webRow.locator(".source-row__toggle").click();
     await expect(webRow).toHaveClass(/is-active/);
     await expect(webRow.getByText("Dry until late afternoon with light cloud.")).toBeVisible();
 
@@ -531,6 +548,9 @@ test.describe("chat UI", () => {
     await expect(webRow).not.toHaveClass(/is-active/);
     await expect(memoryBead).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".ribbon--memory.is-active")).toHaveCount(1);
+
+    await shelf.getByRole("button", { name: "Show 1 more source" }).click();
+    await expect(shelf.getByText("Uncited extra result")).toBeVisible();
   });
 
   test("shows memory and note provenance and persists answer feedback", async ({ page }) => {
@@ -578,7 +598,7 @@ test.describe("chat UI", () => {
     await expect(memoryRow).toContainText("The garden fence paint is sage green.");
     await expect(noteRow).toContainText("Note");
     await expect(noteRow).toContainText("Bins go out on Tuesday");
-    await expect(memoryRow).toHaveClass(/is-active/);
+    await expect(memoryRow).not.toHaveClass(/is-active/);
     await expect(noteRow).not.toHaveClass(/is-active/);
 
     await noteRow.locator(".source-row__toggle").click();
@@ -636,6 +656,7 @@ test.describe("chat UI", () => {
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible({ timeout: 10_000 });
     await expect(shelf.locator(".source-row--web")).toContainText("Example Weather — Saturday");
+    await shelf.locator(".source-row__toggle").click();
     await expect(shelf.getByText("Dry morning with light rain later.")).toBeVisible();
     await expect(shelf.getByRole("link", { name: "Open source" })).toHaveAttribute(
       "href",
@@ -710,7 +731,10 @@ test.describe("chat UI", () => {
     await expect(details.getByText("Light rain from early afternoon.")).toBeVisible();
 
     await page.reload();
-    await expect(page.getByRole("region", { name: "Sources used in this answer" })).toBeVisible();
+    const shelfAfterReload = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelfAfterReload).toBeVisible();
+    await expect(page.getByText("Light rain from early afternoon.")).toHaveCount(0);
+    await shelfAfterReload.locator(".source-row__toggle").click();
     await expect(page.getByText("Light rain from early afternoon.")).toBeVisible();
   });
 

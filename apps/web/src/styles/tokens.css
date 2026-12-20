@@ -24,15 +24,15 @@
   /* Role-bound signal colours */
   --color-aqua: #4fb3bf;
   --color-amber: #e0a83a;
-  --color-rose: #c25b73;
   --color-focus: #4fb3bf;
+  --color-danger: #b3261e;
 
   --source-memory: #4fb3bf;
   --source-memory-ink: #135c65;
   --source-web: #e0a83a;
   --source-web-ink: #744a06;
-  --source-note: #c25b73;
-  --source-note-ink: #8a2741;
+  --source-note: #7c6bb0;
+  --source-note-ink: #4a3d85;
 
   /* Code stays in the ink and glass family; signal colours do not decorate it. */
   --code-keyword: #13493a;
@@ -131,7 +131,8 @@
 
     --source-memory-ink: #7fd3dc;
     --source-web-ink: #f0c06c;
-    --source-note-ink: #eda0b3;
+    --source-note-ink: #c9bdf0;
+    --color-danger: #ff9d94;
 
     --code-keyword: #9bd3c2;
     --code-string: #d8d2b8;
@@ -206,7 +207,8 @@
 
   --source-memory-ink: #7fd3dc;
   --source-web-ink: #f0c06c;
-  --source-note-ink: #eda0b3;
+  --source-note-ink: #c9bdf0;
+  --color-danger: #ff9d94;
 
   --code-keyword: #9bd3c2;
   --code-string: #d8d2b8;

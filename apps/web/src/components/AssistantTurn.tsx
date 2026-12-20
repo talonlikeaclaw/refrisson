@@ -172,7 +172,7 @@ function AutoProposalCard({
       <div className="memory-proposal__actions">
         <button
           type="button"
-          className="button button--danger button--compact"
+          className="button button--compact"
           onClick={() => void dismiss()}
           disabled={busy !== null}
         >
@@ -286,7 +286,7 @@ function NoteProposalCard({
       <div className="memory-proposal__actions">
         <button
           type="button"
-          className="button button--danger button--compact"
+          className="button button--compact"
           onClick={() => void dismiss()}
           disabled={busy !== null}
         >
@@ -323,9 +323,19 @@ export function AssistantTurn({
   onSaveNote,
 }: AssistantTurnProps) {
   const citations = message.citations;
-  const [activeCitationId, setActiveCitationId] = useState<string | null>(() => {
-    return citations.find((citation) => citation.kind === "web")?.id ?? citations[0]?.id ?? null;
-  });
+  const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
+  const [showAllSources, setShowAllSources] = useState(false);
+  const citedIndexes = new Set<number>();
+  for (const match of message.content.matchAll(/\[(\d+)\]/g)) {
+    citedIndexes.add(Number(match[1]));
+  }
+  const citedCitations = citations.filter((citation) => citedIndexes.has(citation.index));
+  const visibleCitations = showAllSources
+    ? citations
+    : citedCitations.length > 0
+      ? citedCitations
+      : citations.slice(0, 3);
+  const hiddenSourceCount = citations.length - visibleCitations.length;
   const [ribbonPaths, setRibbonPaths] = useState<RibbonPath[]>([]);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
   const [proposalOpen, setProposalOpen] = useState(false);
@@ -384,16 +394,6 @@ export function AssistantTurn({
       noteButtonRef.current?.focus();
     }
   }, [noteOpen]);
-
-  useEffect(() => {
-    if (activeCitationId && citations.some((citation) => citation.id === activeCitationId)) {
-      return;
-    }
-    const preferred = citations.find((citation) => citation.kind === "web") ?? citations[0];
-    if (preferred) {
-      setActiveCitationId(preferred.id);
-    }
-  }, [activeCitationId, citations]);
 
   useLayoutEffect(() => {
     const root = turnRef.current;
@@ -634,7 +634,9 @@ export function AssistantTurn({
             content={message.content}
             citations={citations}
             activeCitationId={activeCitationId}
-            onCitationSelect={setActiveCitationId}
+            onCitationSelect={(id) =>
+              setActiveCitationId((current) => (current === id ? null : id))
+            }
           />
         ) : streaming ? (
           <span className="typing-indicator" role="status" aria-label="Assistant is replying">
@@ -671,7 +673,7 @@ export function AssistantTurn({
           </div>
 
           <ul className="source-list">
-            {citations.map((citation) => {
+            {visibleCitations.map((citation) => {
               const isActive = citation.id === activeCitationId;
               const detailId = `source-detail-${message.id}-${citation.id}`;
               const sourceUrl =
@@ -687,7 +689,11 @@ export function AssistantTurn({
                     className="source-row__toggle"
                     aria-expanded={isActive}
                     aria-controls={detailId}
-                    onClick={() => setActiveCitationId(citation.id)}
+                    onClick={() =>
+                      setActiveCitationId((current) =>
+                        current === citation.id ? null : citation.id,
+                      )
+                    }
                   >
                     <span className="source-index" aria-hidden="true">
                       {citation.index}
@@ -725,6 +731,19 @@ export function AssistantTurn({
               );
             })}
           </ul>
+
+          {hiddenSourceCount > 0 || showAllSources ? (
+            <button
+              type="button"
+              className="button button--quiet button--compact source-show-more"
+              aria-expanded={showAllSources}
+              onClick={() => setShowAllSources((current) => !current)}
+            >
+              {showAllSources
+                ? "Show fewer sources"
+                : `Show ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
+            </button>
+          ) : null}
         </section>
       ) : null}
 
@@ -856,7 +875,7 @@ export function AssistantTurn({
           <div className="memory-proposal__actions">
             <button
               type="button"
-              className="button button--danger button--compact"
+              className="button button--compact"
               onClick={closeProposal}
               disabled={savingMemory}
             >

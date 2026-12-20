@@ -14,10 +14,10 @@ colors:
   border-strong: "rgba(18, 59, 46, 0.32)"
   aqua: "#4FB3BF"
   amber: "#E0A83A"
-  rose: "#C25B73"
+  violet: "#7C6BB0"
   source-memory-ink: "#135C65"
   source-web-ink: "#744A06"
-  source-note-ink: "#8A2741"
+  source-note-ink: "#4A3D85"
   dark-ground: "#0D1513"
   dark-ground-raised: "#111C18"
   dark-surface: "#16231F"
@@ -26,7 +26,7 @@ colors:
   dark-shell: "#0B241D"
   dark-source-memory-ink: "#7FD3DC"
   dark-source-web-ink: "#F0C06C"
-  dark-source-note-ink: "#EDA0B3"
+  dark-source-note-ink: "#C9BDF0"
 typography:
   headline:
     fontFamily: "Work Sans Variable, Work Sans, ui-sans-serif, system-ui, sans-serif"
@@ -120,15 +120,15 @@ The material is glass, but the behaviour is a tool. Navigation, composer, memory
 
 **Key Characteristics:**
 
-- Bottle-green shell against pale stone ground, with aqua, sun amber, and rose as role-bound signal light.
+- Bottle-green shell against pale stone ground, with aqua, sun amber, and violet as role-bound signal light.
 - Translucent glass panels with crisp rims and restrained soft-touch depth; no glass under body text.
-- Provenance as caustic ribbons: aqua for Memory, amber for Web, rose for Notes and conflict or Forget signals.
+- Provenance as caustic ribbons: aqua for Memory, amber for Web, violet for Notes and conflict or Forget signals.
 - Standard web/PWA controls and navigation; expression never obscures the task.
 - Solid fallback tokens for reduced transparency, and a dark counterpart that keeps contrast.
 
 ## Colors
 
-Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pale stone ground carries the conversation. Aqua, sun amber, and rose are committed signal colours, never scattered decoration.
+Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pale stone ground carries the conversation. Aqua, sun amber, and violet are committed signal colours, never scattered decoration.
 
 ### Primary
 
@@ -138,15 +138,16 @@ Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pal
 ### Secondary
 
 - **Sun Amber** (#E0A83A): Web source ribbons, pending memory proposal rim, and review-due state.
-- **Rose** (#C25B73): Notes source ribbons, conflict markers, and destructive or Forget signal (always paired with an icon and text label).
+- **Violet** (#7C6BB0): Notes source ribbons and markers (always paired with the NOTE label, never colour alone).
+- **Danger Red** (#B3261E light, #FF9D94 dark): destructive actions only — delete credential, passkey, session, memory, note, or history. Proposal dismissals use the neutral Quiet/Default style, not Danger.
 
 ### Neutral
 
 - **Stone** (#F4F1EA): main working and reading ground; the counter under the glass.
 - **Ink** (#15201D): primary body text on Stone and light glass surfaces.
-- **Dark theme:** ground #0D1513, raised #111C18, surface #16231F, ink #F1F5F2, muted #B9C9C2, shell #0B241D. Source ink tokens lighten to #7FD3DC (memory), #F0C06C (web), and #EDA0B3 (note) for contrast. Muted text stays #475851 on light stone and #B9C9C2 on dark surfaces.
+- **Dark theme:** ground #0D1513, raised #111C18, surface #16231F, ink #F1F5F2, muted #B9C9C2, shell #0B241D. Source ink tokens lighten to #7FD3DC (memory), #F0C06C (web), and #C9BDF0 (note) for contrast. Muted text stays #475851 on light stone and #B9C9C2 on dark surfaces.
 
-**The Signal-Only Colour Rule.** Aqua, amber, and rose appear only where they carry meaning: a source kind, active state, review status, conflict, or focus. Chrome, headings, and message text stay Bottle Green or Ink.
+**The Signal-Only Colour Rule.** Aqua, amber, and violet appear only where they carry meaning: a source kind, active state, review status, conflict, or focus. Chrome, headings, and message text stay Bottle Green or Ink.
 
 **The Solid Text Rule.** Body text, composer input, and button labels never sit on a translucent or blurred surface without an opaque backing that meets contrast. Glass sits behind or beside them, not under them.
 
@@ -193,7 +194,7 @@ Controls stay standard and familiar; the Carafe world enters through the shell, 
 - **Primary:** Bottle Green fill with shell-ink text and a matching 1px border; hover deepens to `shell-deep`; disabled drops to 50% opacity.
 - **Default:** `ground-raised` fill with ink text and a 1px `border-strong` rim; hover moves to `ground`.
 - **Quiet:** Transparent fill with the shared rim; used for dismissal and secondary actions beside a primary action.
-- **Danger:** Transparent fill with a rose-mixed rim and `source-note-ink` text; always paired with a text label and never colour alone.
+- **Danger:** Transparent fill with a danger-red-mixed rim and danger-red text; reserved for destructive deletes, always paired with a text label and never colour alone.
 - **Send:** 48px square with a 14px radius, Bottle Green fill, shell-ink icon, and a restrained 0.96 pressed scale; disabled dims to 42% opacity.
 
 ### Cards and Panels
@@ -208,7 +209,7 @@ Controls stay standard and familiar; the Carafe world enters through the shell, 
 
 ### Composer
 - **Shell:** `surface` fill, 18px radius, 8px top and 10px side/bottom padding, 1px `border-strong` rim, and `shadow-panel`; the composer is the dominant action at the bottom of the conversation column.
-- **Controls:** Search and scope toggles use 44px pill chips; an enabled search chip carries the aqua Memory rim and a 16% aqua tint, while the incognito composer chip uses the rose rim and `source-note-ink`.
+- **Controls:** Search and scope toggles use 44px pill chips; an enabled search chip carries the aqua Memory rim and a 16% aqua tint, while the incognito composer chip uses the violet rim and `source-note-ink`.
 - **Layout:** The text field and send button share one bottom-aligned row with an 8px gap; the composer column caps at 760px.
 
 ### Chips and Tags
@@ -225,7 +226,7 @@ Controls stay standard and familiar; the Carafe world enters through the shell, 
 - **Citation beads:** Inline pill buttons, 24px minimum size, 24px hit extension, 0.72rem mono numerals, and a tinted fill from the source beam colour; the active bead gains an ink rim and a 1px beam-colour outline.
 - **Shelf:** 16px radius `ground-raised` panel with a 1px `border` rim, `shadow-soft`, and 12px padding; an SVG ribbon layer sits behind source rows and draws one active caustic trace at a time.
 - **Source rows:** 12px radius `surface` rows with 10px 12px padding inside the 56px toggle, a 28px circular index badge, uppercase mono kind label beside tabular metadata, and an ink title. The active row shifts its border toward the beam colour; detail blocks use `ground` backing with 10px radius and 8px internal gap.
-- **Rule:** The ribbon uses aqua for Memory, amber for Web, and rose for Notes. Reduced motion removes movement; reduced transparency and solid mode remove shadows and blur without removing the 1px rims.
+- **Rule:** The ribbon uses aqua for Memory, amber for Web, and violet for Notes. Reduced motion removes movement; reduced transparency and solid mode remove shadows and blur without removing the 1px rims.
 
 ### Memory Proposal
 - **Shape:** 16px radius `surface` card with `shadow-panel` and 14px padding; the pending state uses a 55% amber-mixed rim to distinguish an editable proposal from a settled card.
@@ -245,7 +246,7 @@ Controls stay standard and familiar; the Carafe world enters through the shell, 
 ### Don't:
 
 - **Don't** put body text, composer input, or controls on unbacked blur.
-- **Don't** scatter aqua, amber, and rose as decoration or use them for body text.
+- **Don't** scatter aqua, amber, and violet as decoration or use them for body text.
 - **Don't** let glass, shimmer, or caustic motion obscure state, delay reading, or run when reduced motion is set.
 - **Don't** render conflicts by colour alone; add a visible mark and text.
 - **Don't** turn the working chat shell into a decorative glass object; the world serves the task.

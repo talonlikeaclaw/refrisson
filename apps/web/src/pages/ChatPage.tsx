@@ -129,6 +129,9 @@ export function ChatPage() {
   const [loadFailed, setLoadFailed] = useState(false);
 
   const threadRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const scrollFrameRef = useRef<number | null>(null);
+  const [showLatest, setShowLatest] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const streamConversationRef = useRef<string | null>(null);
@@ -161,12 +164,32 @@ export function ChatPage() {
     });
   }, [activeConversation?.title, incognitoActive, latestModel, setChatMeta]);
 
+  function handleThreadScroll() {
+    const thread = threadRef.current;
+    if (!thread) return;
+    const distance = thread.scrollHeight - thread.scrollTop - thread.clientHeight;
+    const stuck = distance < 120;
+    stickToBottomRef.current = stuck;
+    setShowLatest((current) => (current === !stuck ? current : !stuck));
+  }
+
+  function scrollToLatest() {
+    stickToBottomRef.current = true;
+    setShowLatest(false);
+    const thread = threadRef.current;
+    if (thread) thread.scrollTop = thread.scrollHeight;
+  }
+
   useEffect(() => {
     if (status !== "streaming" || streamProgress === 0) return;
-    const thread = threadRef.current;
-    if (thread) {
-      thread.scrollTop = thread.scrollHeight;
-    }
+    if (!stickToBottomRef.current || scrollFrameRef.current !== null) return;
+    scrollFrameRef.current = window.requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      const thread = threadRef.current;
+      if (thread && stickToBottomRef.current) {
+        thread.scrollTop = thread.scrollHeight;
+      }
+    });
   }, [status, streamProgress]);
 
   useEffect(() => {
@@ -464,6 +487,8 @@ export function ChatPage() {
     let assistantId = request.assistantId;
     let accepted = false;
     setStatus("streaming");
+    stickToBottomRef.current = true;
+    setShowLatest(false);
     setStreamingId(assistantId);
     setError(null);
     setMessageErrors((current) => {
@@ -1236,7 +1261,7 @@ export function ChatPage() {
         </div>
       </div>
 
-      <div className="thread-scroll" ref={threadRef}>
+      <div className="thread-scroll" ref={threadRef} onScroll={handleThreadScroll}>
         <div className="thread">
           {threadCursor && hasMessages ? (
             <button
@@ -1419,6 +1444,12 @@ export function ChatPage() {
                 </button>
               </div>
             </div>
+          ) : null}
+
+          {showLatest && hasMessages ? (
+            <button type="button" className="latest-jump" onClick={scrollToLatest}>
+              ↓ Latest
+            </button>
           ) : null}
 
           <InstallHint />
