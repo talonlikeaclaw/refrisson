@@ -443,8 +443,8 @@ describe("conversation API", () => {
       `/api/conversations/${conversation.id}`,
     );
     const updatedConversation = conversationSchema.parse(await conversationResponse.json());
-    expect(updatedConversation.title).toBe("Say hello");
-    expect(mock.requests).toHaveLength(1);
+    expect(updatedConversation.title).toBe("Hello world");
+    expect(mock.requests).toHaveLength(2);
 
     const replay = await sendMessage(fixture, fixture.owner, conversation.id, "Say hello", key);
     expect(replay.status).toBe(200);
@@ -454,7 +454,7 @@ describe("conversation API", () => {
     const replayEvents = parseSseEvents(await replay.text());
     expect(eventText(replayEvents)).toBe("Hello world");
     expect(replayEvents.at(-1)?.type).toBe("done");
-    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests).toHaveLength(2);
     expect((await listMessages(fixture, fixture.owner, conversation.id)).messages).toHaveLength(2);
 
     const conflict = await sendMessage(
@@ -477,6 +477,116 @@ describe("conversation API", () => {
     );
     expect(conversationConflict.status).toBe(409);
     expect(await conversationConflict.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  });
+
+  it("generates a semantic title after the first reply and keeps manual renames", async () => {
+    const { fixture, mock } = await createFixture((request, response) => {
+      if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+        streamText(response, ['"Painting the garden fence"']);
+        return;
+      }
+      streamText(response, ["Use two coats of sage green paint."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "How should I paint my garden fence?",
+    );
+    expect(sent.status).toBe(200);
+    await sent.text();
+    expect(mock.requests).toHaveLength(2);
+    expect(JSON.stringify(mock.requests[1]?.body)).toContain(
+      "You write one concise conversation title",
+    );
+    expect(mock.requests[1]?.body?.tools ?? []).toEqual([]);
+
+    const titled = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(conversationSchema.parse(await titled.json()).title).toBe("Painting the garden fence");
+
+    const renamed = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { title: "Manual title" } },
+    );
+    expect(renamed.status).toBe(200);
+
+    const second = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "What color dries fastest?",
+    );
+    expect(second.status).toBe(200);
+    await second.text();
+    expect(mock.requests).toHaveLength(3);
+
+    const afterSecond = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(conversationSchema.parse(await afterSecond.json()).title).toBe("Manual title");
+  });
+
+  it("does not generate a title when the conversation was created with a manual title", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["A short answer."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "My manual title",
+    });
+
+    const sent = await sendMessage(fixture, fixture.owner, conversation.id, "Say something");
+    expect(sent.status).toBe(200);
+    await sent.text();
+    expect(mock.requests).toHaveLength(1);
+
+    const titled = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(conversationSchema.parse(await titled.json()).title).toBe("My manual title");
+  });
+
+  it("keeps the derived title when title generation fails", async () => {
+    const { fixture, mock } = await createFixture((request, response) => {
+      if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+        response.writeHead(500, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: "provider failure" }));
+        return;
+      }
+      streamText(response, ["A short answer."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Tell me about compost",
+    );
+    expect(sent.status).toBe(200);
+    expect(eventText(parseSseEvents(await sent.text()))).toBe("A short answer.");
+    expect(mock.requests).toHaveLength(2);
+
+    const titled = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(conversationSchema.parse(await titled.json()).title).toBe("Tell me about compost");
   });
 
   it("runs incognito conversations only in memory and isolates them", async () => {
@@ -789,8 +899,8 @@ describe("conversation API", () => {
     expect(second.status).toBe(200);
     await second.text();
 
-    expect(mock.requests).toHaveLength(2);
-    const messages = mock.requests[1]?.body?.messages ?? [];
+    expect(mock.requests).toHaveLength(3);
+    const messages = mock.requests[2]?.body?.messages ?? [];
     expect(messages.slice(-3).map((message) => message.role)).toEqual([
       "user",
       "assistant",
@@ -823,8 +933,8 @@ describe("conversation API", () => {
     const retried = await retryMessage(fixture, fixture.owner, conversation.id, secondAssistant.id);
     expect(retried.status).toBe(200);
     await retried.text();
-    expect(mock.requests).toHaveLength(3);
-    const retryMessages = mock.requests[2]?.body?.messages ?? [];
+    expect(mock.requests).toHaveLength(4);
+    const retryMessages = mock.requests[3]?.body?.messages ?? [];
     expect(retryMessages.slice(-3).map((message) => message.role)).toEqual([
       "user",
       "assistant",
@@ -844,8 +954,8 @@ describe("conversation API", () => {
     );
     expect(edited.status).toBe(200);
     await edited.text();
-    expect(mock.requests).toHaveLength(4);
-    const editMessages = mock.requests[3]?.body?.messages ?? [];
+    expect(mock.requests).toHaveLength(5);
+    const editMessages = mock.requests[4]?.body?.messages ?? [];
     expect(editMessages.slice(-3).map((message) => message.role)).toEqual([
       "user",
       "assistant",
@@ -891,9 +1001,9 @@ describe("conversation API", () => {
     expect(proposal.status).toBe(200);
     expect(await proposal.json()).toEqual({ text: "The garden fence is sage green." });
 
-    expect(mock.requests).toHaveLength(2);
-    expect(mock.requests[1]?.body?.tools ?? []).toEqual([]);
-    const proposalBody = JSON.stringify(mock.requests[1]?.body);
+    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests[2]?.body?.tools ?? []).toEqual([]);
+    const proposalBody = JSON.stringify(mock.requests[2]?.body);
     expect(proposalBody).toContain("You write one concise memory proposal");
     expect(proposalBody).toContain("The garden fence is sage green.");
     expect(proposalBody).toContain("Sage green it is");
@@ -962,7 +1072,7 @@ describe("conversation API", () => {
     const body = (await proposal.json()) as { error?: string };
     expect(body.error).toContain("[redacted]");
     expect(body.error).not.toContain(ownerSecret);
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(3);
   });
 
   it("runs native web search and fetch tools, persists citations, and replays them", async () => {
@@ -1051,7 +1161,7 @@ describe("conversation API", () => {
     ).toBe(true);
     expect(eventText(events)).toBe("Check [1].");
 
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
     expect((mock.requests[0]?.body?.tools ?? []).map((tool) => tool.function?.name)).toEqual([
       "web_search",
       "web_fetch",
@@ -1125,7 +1235,7 @@ describe("conversation API", () => {
       replayEvents.flatMap((event) => (event.type === "citation" ? [event.citation] : [])),
     ).toEqual(finalCitations);
     expect(search.mock.requests).toHaveLength(1);
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
 
     const conflict = await sendMessage(
       fixture,
@@ -1262,8 +1372,8 @@ describe("conversation API", () => {
     ).toBe(true);
     expect(eventText(events)).toBe("The fence is sage green [1].");
 
-    expect(mock.requests).toHaveLength(3);
-    for (const request of mock.requests) {
+    expect(mock.requests).toHaveLength(4);
+    for (const request of mock.requests.filter((item) => (item.body?.tools ?? []).length > 0)) {
       expect((request.body?.tools ?? []).map((tool) => tool.function?.name)).toEqual([
         "memory_search",
         "memory_get",
@@ -1309,7 +1419,7 @@ describe("conversation API", () => {
     expect(
       replayEvents.flatMap((event) => (event.type === "citation" ? [event.citation] : [])),
     ).toEqual([expectedCitation]);
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
 
     const secondResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
       method: "POST",
@@ -1452,7 +1562,7 @@ describe("conversation API", () => {
     expect(events.some((event) => event.type === "tool.start")).toBe(false);
     expect(eventText(events)).toBe("Use the NodeSource setup [1].");
 
-    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests).toHaveLength(2);
     const requestBody = JSON.stringify(mock.requests[0]?.body);
     expect(requestBody).toContain("Saved notes matched automatically");
     expect(requestBody).toContain(`Note ID: ${note.id}`);
@@ -1598,7 +1708,7 @@ describe("conversation API", () => {
     expect(
       (await listMessages(fixture, fixture.owner, conversation.id)).messages[1]?.feedback,
     ).toBeNull();
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(3);
   });
 
   it("replaces citations on retry and edit with web tools", async () => {
@@ -1683,7 +1793,7 @@ describe("conversation API", () => {
       retryReplayEvents.flatMap((event) => (event.type === "citation" ? [event.citation] : [])),
     ).toEqual(retryCitations);
     expect(search.mock.requests).toHaveLength(2);
-    expect(mock.requests).toHaveLength(4);
+    expect(mock.requests).toHaveLength(6);
 
     const retryConflict = await retryMessage(
       fixture,
@@ -1742,7 +1852,7 @@ describe("conversation API", () => {
         .all(),
     ).toHaveLength(1);
     expect(search.mock.requests).toHaveLength(3);
-    expect(mock.requests).toHaveLength(6);
+    expect(mock.requests).toHaveLength(8);
   });
 
   it("maps search provider failures to tool results and requires a Brave credential", async () => {
@@ -1795,7 +1905,7 @@ describe("conversation API", () => {
       citations: [],
     });
     expect(search.mock.requests).toHaveLength(1);
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(4);
 
     const replay = await sendMessage(
       fixture,
@@ -1809,7 +1919,7 @@ describe("conversation API", () => {
     const replayEvents = parseSseEvents(await replay.text());
     expect(eventText(replayEvents)).toBe("Search failed.");
     expect(search.mock.requests).toHaveLength(1);
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(4);
 
     search.setFailure(null);
     const recovered = await sendMessage(
@@ -1824,7 +1934,7 @@ describe("conversation API", () => {
     const recoveredEvents = parseSseEvents(await recovered.text());
     expect(recoveredEvents.filter((event) => event.type === "citation")).toHaveLength(2);
     expect(search.mock.requests).toHaveLength(2);
-    expect(mock.requests).toHaveLength(4);
+    expect(mock.requests).toHaveLength(6);
 
     const braveSearch = await startSearchMock();
     const braveFixture = await createFixture(
@@ -1985,7 +2095,7 @@ describe("conversation API", () => {
     release.resolve();
     const events = parseSseEvents(await response.text());
     expect(eventText(events)).toBe("Late");
-    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests).toHaveLength(2);
   });
 
   it("stops an active reply and persists stopped partial content", async () => {
@@ -2128,7 +2238,7 @@ describe("conversation API", () => {
     const retryEvents = parseSseEvents(await retry.text());
     expect(eventText(retryEvents)).toBe("Second");
     expect(retryEvents.at(-1)?.type).toBe("done");
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(3);
 
     const updated = await listMessages(fixture, fixture.owner, conversation.id);
     expect(updated.messages).toHaveLength(2);
@@ -2148,7 +2258,7 @@ describe("conversation API", () => {
     expect(replay.status).toBe(200);
     expect(replay.headers.get("x-idempotent-replay")).toBe("true");
     expect(eventText(parseSseEvents(await replay.text()))).toBe("Second");
-    expect(mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(3);
 
     const userMessage = updated.messages[0];
     const invalidRetry = await requestAs(
@@ -2206,7 +2316,7 @@ describe("conversation API", () => {
     const editedEvents = parseSseEvents(await edited.text());
     expect(eventText(editedEvents)).toBe("Edited answer");
     expect(editedEvents.at(-1)?.type).toBe("done");
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
 
     const persisted = await listMessages(fixture, fixture.owner, conversation.id);
     expect(persisted.messages).toHaveLength(2);
@@ -2230,9 +2340,7 @@ describe("conversation API", () => {
       fixture.owner,
       `/api/conversations/${conversation.id}`,
     );
-    expect(conversationSchema.parse(await conversationResponse.json()).title).toBe(
-      "First question revised",
-    );
+    expect(conversationSchema.parse(await conversationResponse.json()).title).toBe("Second answer");
 
     const replay = await editMessage(
       fixture,
@@ -2247,7 +2355,7 @@ describe("conversation API", () => {
     expect(replay.headers.get("x-assistant-message-id")).toBe(newAssistantId);
     expect(replay.headers.get("x-model")).toBe(`${provider}/${model}`);
     expect(eventText(parseSseEvents(await replay.text()))).toBe("Edited answer");
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
 
     const conflict = await editMessage(
       fixture,
@@ -2334,7 +2442,7 @@ describe("conversation API", () => {
     const afterNoCredential = await listMessages(fixture, fixture.owner, conversation.id);
     expect(afterNoCredential.messages).toHaveLength(2);
     expect(afterNoCredential.messages[0]?.content).toBe("First question revised");
-    expect(mock.requests).toHaveLength(3);
+    expect(mock.requests).toHaveLength(4);
   });
 
   it("isolates account resources, enforces session/origin checks, and cascades deletes", async () => {

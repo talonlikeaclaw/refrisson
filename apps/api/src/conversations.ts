@@ -41,6 +41,8 @@ import {
   MEMORY_PROPOSAL_PROMPT,
   MEMORY_PROPOSAL_SYSTEM_PROMPT,
   ProviderCallError,
+  TITLE_PROMPT,
+  TITLE_SYSTEM_PROMPT,
 } from "./provider-call.js";
 import { SearchError } from "./search.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
@@ -346,6 +348,21 @@ function normalizeMemoryProposal(value: string): string {
     .replace(/^["'“”]+|["'“”]+$/g, "")
     .trim()
     .slice(0, MEMORY_PROPOSAL_MAX_CHARS)
+    .trim();
+}
+
+const TITLE_MAX_CHARS = 80;
+
+function normalizeConversationTitle(value: string): string {
+  return value
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^["'“”#>*\-*`]+|["'“”`]+$/g, "")
+    .trim()
+    .replace(/\.+$/, "")
+    .trim()
+    .slice(0, TITLE_MAX_CHARS)
     .trim();
 }
 
@@ -665,6 +682,104 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     await session.dispose().catch(() => undefined);
   }
 
+  // ponytail: detection-based manual-rename guard (title still equals the derived
+  // first-message title); add a title_source column if heuristics ever misfire.
+  async function maybeGenerateConversationTitle(input: {
+    userId: string;
+    conversationId: string;
+    assistantMessageId: string;
+  }): Promise<void> {
+    try {
+      const assistant = options.db
+        .select({ sequence: messages.sequence })
+        .from(messages)
+        .where(and(eq(messages.id, input.assistantMessageId), eq(messages.userId, input.userId)))
+        .get();
+      if (!assistant) return;
+      const assistantRows = options.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, input.conversationId),
+            eq(messages.userId, input.userId),
+            eq(messages.role, "assistant"),
+          ),
+        )
+        .all();
+      if (assistantRows.length !== 1) return;
+      const firstUser = options.db
+        .select({ content: messages.content })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, input.conversationId),
+            eq(messages.userId, input.userId),
+            eq(messages.role, "user"),
+          ),
+        )
+        .orderBy(asc(messages.sequence))
+        .limit(1)
+        .get();
+      const conversation = options.db
+        .select({ title: conversations.title })
+        .from(conversations)
+        .where(
+          and(eq(conversations.id, input.conversationId), eq(conversations.userId, input.userId)),
+        )
+        .get();
+      if (!conversation || !firstUser) return;
+      const derivedTitle = deriveTitle(firstUser.content);
+      if (conversation.title !== derivedTitle) return;
+
+      const history = loadConversationHistory(
+        options.db,
+        input.userId,
+        input.conversationId,
+        assistant.sequence + 1,
+      );
+      let session: AssistantSession;
+      try {
+        session = await createAssistantSession({
+          db: options.db,
+          credentialConfig: options.credentialConfig,
+          vaultRoot: options.vaultRoot,
+          userId: input.userId,
+          history,
+          systemPrompt: TITLE_SYSTEM_PROMPT,
+          includeVaultMemory: false,
+        });
+      } catch {
+        return;
+      }
+      let output = "";
+      try {
+        await session.run(TITLE_PROMPT, (event) => {
+          if (event.type === "message.delta") output += event.delta;
+        });
+      } catch {
+        return;
+      } finally {
+        await disposeSession(session);
+      }
+      const title = normalizeConversationTitle(output);
+      if (title.length < 3) return;
+      options.db
+        .update(conversations)
+        .set({ title, updatedAt: now() })
+        .where(
+          and(
+            eq(conversations.id, input.conversationId),
+            eq(conversations.userId, input.userId),
+            eq(conversations.title, derivedTitle),
+          ),
+        )
+        .run();
+    } catch {
+      // Any failure keeps the derived first-message title.
+    }
+  }
+
   function persistTurn(
     requestId: string,
     userId: string,
@@ -863,6 +978,9 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
             }
           } catch {
             // The conversation may have been deleted while the stream was active.
+          }
+          if (!input.ephemeral && status === "complete") {
+            await maybeGenerateConversationTitle(input);
           }
           input.toolRun?.setCitationEmitter(undefined);
           turns.delete(input.userId, input.conversationId, activeTurn);

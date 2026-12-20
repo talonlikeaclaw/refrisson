@@ -75,5 +75,11 @@
     "status": "covered",
     "tests": ["src/memory-tools.test.ts", "src/note-tools.test.ts", "src/conversations.test.ts"],
     "note": "Covers active-only memory tool citations, note search/read citations sharing the turn citation sequence, deterministic pre-retrieval injection of matched memories and notes before the model reply, persisted and replayed source rows, cross-account isolation including deleted and other-account notes, and answer feedback persistence."
+  },
+  {
+    "id": "semantic-conversation-title",
+    "status": "covered",
+    "tests": ["src/conversations.test.ts"],
+    "note": "Covers a model-generated semantic title after the first completed reply (tool-free session over the first exchange, normalized output), manual renames and creation titles never being overwritten, no title call on later turns or incognito conversations, and the first-message derived title surviving provider failure."
   }
 ]
