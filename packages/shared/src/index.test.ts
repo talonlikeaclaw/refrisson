@@ -54,6 +54,7 @@ import {
   noteDeleteResponseSchema,
   noteDraftRequestSchema,
   noteDraftResponseSchema,
+  noteEpistemicSchema,
   noteExcerpt,
   noteIngestInputSchema,
   noteListQuerySchema,
@@ -458,6 +459,7 @@ describe("shared contracts", () => {
       title: "Garden plan",
       body: "",
       tags: ["garden", "home"],
+      epistemic: null,
     });
     expect(() => noteCreateInputSchema.parse({ title: "  " })).toThrow();
     expect(() => noteCreateInputSchema.parse({ title: "x".repeat(201) })).toThrow();
@@ -480,6 +482,16 @@ describe("shared contracts", () => {
     });
     expect(note.body).toContain("## Tasks");
     expect(note.sourceUrl).toBeNull();
+    expect(note.epistemic).toBeNull();
+    expect(noteEpistemicSchema.parse("verified")).toBe("verified");
+    expect(noteEpistemicSchema.parse("assumption")).toBe("assumption");
+    expect(noteEpistemicSchema.parse("opinion")).toBe("opinion");
+    expect(() => noteEpistemicSchema.parse("rumor")).toThrow();
+    expect(noteCreateInputSchema.parse({ title: "Plan", epistemic: "opinion" }).epistemic).toBe(
+      "opinion",
+    );
+    expect(noteUpdateInputSchema.parse({ epistemic: null }).epistemic).toBeNull();
+    expect(noteSchema.parse({ ...note, epistemic: "verified" }).epistemic).toBe("verified");
     expect(noteSourceUrlSchema.parse("https://example.test/page")).toBe(
       "https://example.test/page",
     );

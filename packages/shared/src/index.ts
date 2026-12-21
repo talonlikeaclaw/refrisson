@@ -470,12 +470,16 @@ const noteCaptureTextSchema = z
   .transform((value) => value.replace(/\r\n?/g, "\n"))
   .refine((value) => value.trim().length > 0, "Captured text is required");
 
+export const noteEpistemicSchema = z.enum(["verified", "assumption", "opinion"]);
+export type NoteEpistemic = z.infer<typeof noteEpistemicSchema>;
+
 export const noteSchema = z.object({
   id: noteIdSchema,
   title: noteTitleSchema,
   body: noteBodySchema,
   tags: noteTagsSchema,
   sourceUrl: noteSourceUrlSchema.nullable().default(null),
+  epistemic: noteEpistemicSchema.nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -486,6 +490,7 @@ export const noteSummarySchema = z.object({
   title: noteTitleSchema,
   tags: noteTagsSchema,
   excerpt: z.string().max(200),
+  epistemic: noteEpistemicSchema.nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -495,6 +500,7 @@ export const noteCreateInputSchema = z.object({
   title: noteTitleSchema,
   body: noteBodySchema.optional().default(""),
   tags: noteTagsSchema.optional().default([]),
+  epistemic: noteEpistemicSchema.nullable().default(null),
 });
 export type NoteCreateInput = z.infer<typeof noteCreateInputSchema>;
 
@@ -503,6 +509,7 @@ export const noteUpdateInputSchema = z
     title: noteTitleSchema.optional(),
     body: noteBodySchema.optional(),
     tags: noteTagsSchema.optional(),
+    epistemic: noteEpistemicSchema.nullable().optional(),
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     message: "At least one field is required",

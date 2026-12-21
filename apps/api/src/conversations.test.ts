@@ -837,6 +837,83 @@ describe("conversation API", () => {
     ).toHaveLength(0);
   });
 
+  it("withholds automatic saved context from search-enabled and incognito turns", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (request, response) => {
+        if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+          streamText(response, ["Search title"]);
+          return;
+        }
+        streamText(response, ["Plain reply."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const memoryResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
+      method: "POST",
+      body: { text: "The garden fence paint is sage green." },
+    });
+    expect(memoryResponse.status).toBe(201);
+    const noteResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+      method: "POST",
+      body: { title: "Garden plan", body: "Plant tomatoes and basil in spring.", tags: ["garden"] },
+    });
+    expect(noteResponse.status).toBe(201);
+
+    const conversation = await createConversation(fixture, fixture.owner);
+    const searchResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "What paint did I choose for the fence?",
+      "search-context-key-0001",
+      true,
+    );
+    expect(searchResponse.status).toBe(200);
+    await searchResponse.text();
+    const searchTurn = mock.requests.find((request) => {
+      const body = JSON.stringify(request.body);
+      return (
+        body.includes("What paint did I choose for the fence?") &&
+        !body.includes("Write the conversation title now.")
+      );
+    });
+    expect(searchTurn).toBeTruthy();
+    const searchBody = JSON.stringify(searchTurn?.body);
+    expect(searchBody).not.toContain("The garden fence paint is sage green.");
+    expect(searchBody).not.toContain("Garden plan");
+    expect(searchBody).not.toContain("Saved account memories matched");
+    expect(searchBody).not.toContain("Saved notes index");
+    const searchMessages = await listMessages(fixture, fixture.owner, conversation.id);
+    expect(searchMessages.messages[1]?.citations).toEqual([]);
+
+    const incognito = await createConversation(fixture, fixture.owner, {
+      title: "Private",
+      incognito: true,
+    });
+    const incognitoResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognito.id,
+      "What paint did I choose for the fence?",
+      "incognito-context-key-0001",
+      false,
+    );
+    expect(incognitoResponse.status).toBe(200);
+    const events = parseSseEvents(await incognitoResponse.text());
+    expect(events.flatMap((event) => (event.type === "citation" ? [event.citation] : []))).toEqual(
+      [],
+    );
+    const incognitoRequest = mock.requests.at(-1);
+    expect(incognitoRequest?.body?.tools ?? []).toEqual([]);
+    const incognitoBody = JSON.stringify(incognitoRequest?.body);
+    expect(incognitoBody).not.toContain("The garden fence paint is sage green.");
+    expect(incognitoBody).not.toContain("Garden plan");
+    expect(incognitoBody).not.toContain("Saved account memories matched");
+    expect(incognitoBody).not.toContain("Saved notes index");
+  });
+
   it("hides legacy incognito database rows from reads and writes", async () => {
     const fixture = await createTwoAccountFixture();
     const legacyId = randomUUID();
@@ -1648,6 +1725,9 @@ describe("conversation API", () => {
         "note_write",
       ]);
     }
+    const firstRequest = JSON.stringify(mock.requests[0]?.body);
+    expect(firstRequest).toContain("Saved account memories matched");
+    expect(firstRequest).toContain(`Memory ID: ${memory.id}`);
     const searchRequest = JSON.stringify(mock.requests[1]?.body);
     expect(searchRequest).toContain("Account memory results");
     expect(searchRequest).toContain("The garden fence paint is sage green.");
@@ -1852,9 +1932,9 @@ describe("conversation API", () => {
 
     expect(mock.requests).toHaveLength(3);
     const requestBody = JSON.stringify(mock.requests[0]?.body);
-    expect(requestBody).not.toContain("matched automatically");
-    expect(requestBody).not.toContain(`Note ID: ${note.id}`);
-    expect(requestBody).not.toContain("Install Node with the NodeSource setup script");
+    expect(requestBody).toContain("Saved notes matched");
+    expect(requestBody).toContain(`Note ID: ${note.id}`);
+    expect(requestBody).toContain("Install Node with the NodeSource setup script");
     expect(requestBody).not.toContain("Other account secret setup.");
 
     const persisted = await listMessages(fixture, fixture.owner, conversation.id);

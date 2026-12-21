@@ -43,6 +43,13 @@
       "when": 1797797491990,
       "tag": "0005_oval_genesis",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797802420921,
+      "tag": "0006_jittery_shen",
+      "breakpoints": true
     }
   ]
 }

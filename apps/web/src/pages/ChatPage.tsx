@@ -15,11 +15,11 @@ import { AssistantTurn } from "../components/AssistantTurn";
 import { ConversationHistory } from "../components/ConversationHistory";
 import {
   AlertIcon,
-  ArrowRightIcon,
   CloseIcon,
   EditIcon,
   HistoryIcon,
   IncognitoIcon,
+  MemoryIcon,
   PlusIcon,
   SearchIcon,
   SendIcon,
@@ -28,6 +28,7 @@ import {
 import { InstallHint } from "../components/InstallHint";
 import { SunlitCarafe } from "../components/SunlitCarafe";
 import { sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
+import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
   ApiError,
   createConversation,
@@ -60,8 +61,6 @@ import {
 } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 
-const suggestions = ["Help me plan my week", "Explain a topic simply", "Draft a short message"];
-
 interface PendingSend {
   conversationId: string;
   content: string;
@@ -89,6 +88,16 @@ function messageFromCause(cause: unknown, fallback: string): string {
     return cause.message;
   }
   return fallback;
+}
+
+function scrollThreadToBottom(thread: HTMLDivElement, lastScrollTop: { current: number }): void {
+  const target = scrollTopForBottom({
+    scrollTop: thread.scrollTop,
+    scrollHeight: thread.scrollHeight,
+    clientHeight: thread.clientHeight,
+  });
+  thread.scrollTop = target;
+  lastScrollTop.current = thread.scrollTop;
 }
 
 export function ChatPage() {
@@ -129,8 +138,9 @@ export function ChatPage() {
   const [loadFailed, setLoadFailed] = useState(false);
 
   const threadRef = useRef<HTMLDivElement>(null);
+  const threadContentRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
-  const scrollFrameRef = useRef<number | null>(null);
+  const lastThreadScrollTopRef = useRef(0);
   const [showLatest, setShowLatest] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -151,10 +161,12 @@ export function ChatPage() {
   const lastAssistantId =
     [...visibleMessages].reverse().find((message) => message.role === "assistant")?.id ?? null;
   const hasMessages = visibleMessages.length > 0;
-  const streamProgress = visibleMessages.reduce(
-    (total, message) => total + message.content.length,
-    visibleMessages.length,
-  );
+
+  function resetThreadFollow() {
+    stickToBottomRef.current = true;
+    lastThreadScrollTopRef.current = 0;
+    setShowLatest(false);
+  }
 
   useEffect(() => {
     setChatMeta({
@@ -167,33 +179,49 @@ export function ChatPage() {
   function handleThreadScroll() {
     const thread = threadRef.current;
     if (!thread) return;
-    const distance = thread.scrollHeight - thread.scrollTop - thread.clientHeight;
-    const stuck = distance < 120;
-    stickToBottomRef.current = stuck;
-    setShowLatest((current) => (current === !stuck ? current : !stuck));
+    const previousScrollTop = lastThreadScrollTopRef.current;
+    lastThreadScrollTopRef.current = thread.scrollTop;
+    const nearBottom = isNearThreadBottom({
+      scrollTop: thread.scrollTop,
+      scrollHeight: thread.scrollHeight,
+      clientHeight: thread.clientHeight,
+    });
+    const following = nextThreadFollowState({
+      following: stickToBottomRef.current,
+      previousScrollTop,
+      scrollTop: thread.scrollTop,
+      nearBottom,
+    });
+    stickToBottomRef.current = following;
+    setShowLatest((current) => (current === !following ? current : !following));
   }
 
   function scrollToLatest() {
     stickToBottomRef.current = true;
+    lastThreadScrollTopRef.current = 0;
     setShowLatest(false);
     const thread = threadRef.current;
-    if (thread) thread.scrollTop = thread.scrollHeight;
+    if (thread) scrollThreadToBottom(thread, lastThreadScrollTopRef);
   }
 
   useEffect(() => {
-    if (status !== "streaming" || streamProgress === 0) return;
-    if (!stickToBottomRef.current || scrollFrameRef.current !== null) return;
-    scrollFrameRef.current = window.requestAnimationFrame(() => {
-      scrollFrameRef.current = null;
-      const thread = threadRef.current;
-      if (thread && stickToBottomRef.current) {
-        thread.scrollTop = thread.scrollHeight;
-      }
-    });
-  }, [status, streamProgress]);
+    const thread = threadRef.current;
+    const content = threadContentRef.current;
+    if (!thread || !content) return undefined;
+    const pin = () => {
+      if (!stickToBottomRef.current) return;
+      scrollThreadToBottom(thread, lastThreadScrollTopRef);
+    };
+    const observer = new ResizeObserver(pin);
+    observer.observe(content);
+    observer.observe(thread);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (!targetMessageId || visibleMessages.length === 0) return;
+    stickToBottomRef.current = false;
+    setShowLatest(true);
     const frame = window.requestAnimationFrame(() => {
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       document.getElementById(`message-${targetMessageId}`)?.scrollIntoView({
@@ -244,6 +272,9 @@ export function ChatPage() {
     }
 
     const requestToken = ++loadRequestRef.current;
+    stickToBottomRef.current = true;
+    lastThreadScrollTopRef.current = 0;
+    setShowLatest(false);
     setEditingId(null);
     setEditDraft("");
     setError(null);
@@ -487,8 +518,7 @@ export function ChatPage() {
     let assistantId = request.assistantId;
     let accepted = false;
     setStatus("streaming");
-    stickToBottomRef.current = true;
-    setShowLatest(false);
+    resetThreadFollow();
     setStreamingId(assistantId);
     setError(null);
     setMessageErrors((current) => {
@@ -945,6 +975,7 @@ export function ChatPage() {
     setActiveConversation(null);
     setMessages([]);
     setMessageCursor(null);
+    resetThreadFollow();
   }
 
   async function handleToggleIncognito(): Promise<void> {
@@ -964,6 +995,7 @@ export function ChatPage() {
     setMessageCursor(null);
     setActiveConversation(null);
     setEphemeralConversationId(null);
+    resetThreadFollow();
     setSearchParams({});
     setIncognitoMode(true);
   }
@@ -977,6 +1009,7 @@ export function ChatPage() {
     setEditingId(null);
     setIncognitoMode(false);
     setEphemeralConversationId(null);
+    resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({ conversation: id });
   }
@@ -994,6 +1027,7 @@ export function ChatPage() {
     setActiveConversation(null);
     setIncognitoMode(false);
     setEphemeralConversationId(null);
+    resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({});
   }
@@ -1070,11 +1104,6 @@ export function ChatPage() {
       }
       setHistoryError(messageFromCause(cause, "Could not delete this conversation."));
     }
-  }
-
-  function selectSuggestion(text: string) {
-    setInput(text);
-    composerRef.current?.focus();
   }
 
   async function handleProposeMemory(message: UiMessage): Promise<string> {
@@ -1206,7 +1235,7 @@ export function ChatPage() {
     input: { title: string; body: string; tags: string[] },
   ): Promise<Note> {
     try {
-      return await createNote(input);
+      return await createNote({ ...input, epistemic: null });
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -1240,6 +1269,13 @@ export function ChatPage() {
 
   const composerDisabled =
     status === "streaming" || !online || selectionLoading || selectionUnavailable;
+  const composerNote = searchEnabled
+    ? incognitoActive
+      ? "Incognito + web search: context off."
+      : "Web search pauses saved context."
+    : incognitoActive
+      ? "Incognito skips memory and notes."
+      : "Notes and memory when relevant.";
 
   return (
     <section className="chat-page" aria-label="Chat">
@@ -1262,7 +1298,7 @@ export function ChatPage() {
       </div>
 
       <div className="thread-scroll" ref={threadRef} onScroll={handleThreadScroll}>
-        <div className="thread">
+        <div className="thread" ref={threadContentRef}>
           {threadCursor && hasMessages ? (
             <button
               type="button"
@@ -1284,25 +1320,46 @@ export function ChatPage() {
               <SunlitCarafe className="chat-empty__carafe" />
               <div className="chat-empty__copy">
                 <h2>{incognitoActive ? "Start an incognito chat" : "Start a conversation"}</h2>
-                <p>
-                  {incognitoActive
-                    ? "This chat is not saved and does not use memory or notes."
-                    : "Ask a question or start with one of these prompts."}
-                </p>
               </div>
-              <div className="suggestion-list">
-                {suggestions.map((suggestion) => (
-                  <button
-                    key={suggestion}
-                    type="button"
-                    className="suggestion"
-                    onClick={() => selectSuggestion(suggestion)}
-                  >
-                    <span>{suggestion}</span>
-                    <ArrowRightIcon />
-                  </button>
-                ))}
-              </div>
+              <ul className="tool-guide" aria-label="How chat tools behave">
+                <li className="tool-guide__item tool-guide__item--web">
+                  <span className="tool-guide__icon" aria-hidden="true">
+                    <SearchIcon />
+                  </span>
+                  <span className="tool-guide__copy">
+                    <strong className="tool-guide__title">Web search</strong>
+                    <span className="tool-guide__text">
+                      {incognitoActive
+                        ? "Web pages; saved context off."
+                        : "Web pages; saved context paused."}
+                    </span>
+                  </span>
+                </li>
+                <li className="tool-guide__item tool-guide__item--incognito">
+                  <span className="tool-guide__icon" aria-hidden="true">
+                    <IncognitoIcon />
+                  </span>
+                  <span className="tool-guide__copy">
+                    <strong className="tool-guide__title">Incognito</strong>
+                    <span className="tool-guide__text">
+                      {incognitoActive
+                        ? "On; memory, notes, history off."
+                        : "Nothing saved or used."}
+                    </span>
+                  </span>
+                </li>
+                <li className="tool-guide__item tool-guide__item--memory">
+                  <span className="tool-guide__icon" aria-hidden="true">
+                    <MemoryIcon />
+                  </span>
+                  <span className="tool-guide__copy">
+                    <strong className="tool-guide__title">Notes &amp; memory</strong>
+                    <span className="tool-guide__text">
+                      {incognitoActive ? "Off for this chat." : "Recalled when relevant; cited."}
+                    </span>
+                  </span>
+                </li>
+              </ul>
             </div>
           ) : (
             visibleMessages.map((message, messageIndex) =>
@@ -1371,9 +1428,11 @@ export function ChatPage() {
                             type="button"
                             className="message-action"
                             onClick={() => startEditing(message)}
+                            aria-label="Edit"
+                            title="Edit message"
                           >
                             <EditIcon />
-                            <span>Edit</span>
+                            <span className="message-action__label">Edit</span>
                           </button>
                         </div>
                       ) : null}
@@ -1528,6 +1587,9 @@ export function ChatPage() {
               </span>
             </button>
           </div>
+          <p className="composer__note" role="status">
+            {composerNote}
+          </p>
         </form>
       </div>
 

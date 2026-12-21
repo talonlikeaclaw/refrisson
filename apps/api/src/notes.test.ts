@@ -137,6 +137,7 @@ describe("note format", () => {
       title: "Garden: plan | spring",
       tags: ["garden", "home projects"],
       sourceUrl: "https://example.test/garden?ref=1",
+      epistemic: "opinion",
       body: "\n---\n\n- Paint the fence\n- Buy sage green paint\n",
     });
     const file = serializeNoteFile(note);
@@ -144,12 +145,16 @@ describe("note format", () => {
     expect(file).toContain("title: Garden: plan | spring");
     expect(file).toContain("tags: garden, home projects");
     expect(file).toContain("source_url: https://example.test/garden?ref=1");
+    expect(file).toContain("epistemic: opinion");
     expect(parseNoteFile(file)).toEqual(note);
     expect(parseNoteFile(file, note.id)).toEqual(note);
     const legacy = parseNoteFile(
-      file.replace("source_url: https://example.test/garden?ref=1\n", ""),
+      file
+        .replace("source_url: https://example.test/garden?ref=1\n", "")
+        .replace("epistemic: opinion\n", ""),
     );
     expect(legacy.sourceUrl).toBeNull();
+    expect(legacy.epistemic).toBeNull();
   });
 
   it("rejects empty, malformed, unsupported, and mismatched files", () => {
@@ -181,6 +186,7 @@ describe("notes API", () => {
       title: "  Garden\tplan  ",
       body: "## Tasks\r\n\r\n- Paint the fence",
       tags: [" Garden ", "Home", "garden"],
+      epistemic: "verified",
     });
     expect(response.status).toBe(201);
     const note = noteSchema.parse(await response.json());
@@ -188,6 +194,7 @@ describe("notes API", () => {
       title: "Garden plan",
       body: "## Tasks\n\n- Paint the fence",
       tags: ["garden", "home"],
+      epistemic: "verified",
       createdAt: "2026-12-18T12:00:00.000Z",
       updatedAt: "2026-12-18T12:00:00.000Z",
     });
@@ -197,6 +204,7 @@ describe("notes API", () => {
     expect(content).toContain(`id: ${note.id}`);
     expect(content).toContain("title: Garden plan");
     expect(content).toContain("tags: garden, home");
+    expect(content).toContain("epistemic: verified");
     expect(content).toContain("## Tasks\n\n- Paint the fence");
 
     const rows = fixture.harness.db.db
@@ -213,6 +221,7 @@ describe("notes API", () => {
       body: "## Tasks\n\n- Paint the fence",
       tagsJson: '["garden","home"]',
       sourceUrl: null,
+      epistemic: "verified",
     });
 
     const listed = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
@@ -222,6 +231,7 @@ describe("notes API", () => {
         title: "Garden plan",
         tags: ["garden", "home"],
         excerpt: "Tasks Paint the fence",
+        epistemic: "verified",
         createdAt: note.createdAt,
         updatedAt: note.updatedAt,
       },
@@ -845,6 +855,7 @@ describe("notes API", () => {
       title: "Garden tasks",
       body: "Original body",
       tags: ["garden"],
+      epistemic: null,
       createdAt: "2026-12-18T12:00:00.000Z",
       updatedAt: "2026-12-18T13:00:00.000Z",
     });
@@ -853,6 +864,7 @@ describe("notes API", () => {
     const bodyUpdate = await updateNote(fixture, owner, created.id, {
       body: "Updated **Markdown** body",
       tags: ["garden", "Spring"],
+      epistemic: "opinion",
     });
     expect(bodyUpdate.status).toBe(200);
     const updated = noteSchema.parse(await bodyUpdate.json());
@@ -860,12 +872,14 @@ describe("notes API", () => {
       title: "Garden tasks",
       body: "Updated **Markdown** body",
       tags: ["garden", "spring"],
+      epistemic: "opinion",
       updatedAt: "2026-12-18T14:00:00.000Z",
     });
 
     const file = await readFile(notePath(fixture, owner, created.id), "utf8");
     expect(file).toContain("title: Garden tasks");
     expect(file).toContain("tags: garden, spring");
+    expect(file).toContain("epistemic: opinion");
     expect(file).toContain("Updated **Markdown** body");
     const row = fixture.harness.db.db
       .select()
@@ -876,6 +890,7 @@ describe("notes API", () => {
       title: "Garden tasks",
       body: "Updated **Markdown** body",
       tagsJson: '["garden","spring"]',
+      epistemic: "opinion",
     });
 
     const noOp = await updateNote(fixture, owner, created.id, {

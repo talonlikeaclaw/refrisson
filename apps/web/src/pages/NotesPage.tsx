@@ -1,4 +1,4 @@
-import type { Note, NoteSummary } from "@refrisson/shared";
+import type { Note, NoteEpistemic, NoteSummary } from "@refrisson/shared";
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -49,6 +49,14 @@ function captureSourceLabel(sourceUrl: string): string {
 }
 
 type CaptureKind = "url" | "text";
+
+const epistemicLabels: Record<NoteEpistemic, string> = {
+  verified: "Verified",
+  assumption: "Assumption",
+  opinion: "Opinion",
+};
+
+const epistemicValues: NoteEpistemic[] = ["verified", "assumption", "opinion"];
 
 function NotePreview({ content }: { content: string }) {
   return (
@@ -108,6 +116,7 @@ export function NotesPage() {
   const [activeNote, setActiveNote] = useState<Note | null>(null);
   const [title, setTitle] = useState("");
   const [tagsInput, setTagsInput] = useState("");
+  const [epistemic, setEpistemic] = useState<NoteEpistemic | "">("");
   const [body, setBody] = useState("");
   const [noteLoading, setNoteLoading] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
@@ -159,6 +168,7 @@ export function NotesPage() {
         setActiveNote(note);
         setTitle(note.title);
         setTagsInput(note.tags.join(", "));
+        setEpistemic(note.epistemic ?? "");
         setBody(note.body);
       })
       .catch((cause: unknown) => {
@@ -204,6 +214,7 @@ export function NotesPage() {
     setActiveNote(null);
     setTitle("");
     setTagsInput("");
+    setEpistemic("");
     setBody("");
     setNoteLoading(false);
     setNoteError(null);
@@ -222,6 +233,7 @@ export function NotesPage() {
     setCaptureText("");
     setCaptureTitle("");
     setCaptureTags("");
+    setEpistemic("");
     setCaptureError(null);
     setNoteLoading(false);
     setNoteError(null);
@@ -277,11 +289,17 @@ export function NotesPage() {
     try {
       const saved =
         creating || !editingId
-          ? await createNote({ title: normalizedTitle, body, tags })
-          : await updateNote(editingId, { title: normalizedTitle, body, tags });
+          ? await createNote({ title: normalizedTitle, body, tags, epistemic: epistemic || null })
+          : await updateNote(editingId, {
+              title: normalizedTitle,
+              body,
+              tags,
+              epistemic: epistemic || null,
+            });
       setActiveNote(saved);
       setTitle(saved.title);
       setTagsInput(saved.tags.join(", "));
+      setEpistemic(saved.epistemic ?? "");
       setBody(saved.body);
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
@@ -343,6 +361,7 @@ export function NotesPage() {
       setActiveNote(saved);
       setTitle(saved.title);
       setTagsInput(saved.tags.join(", "));
+      setEpistemic(saved.epistemic ?? "");
       setBody(saved.body);
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
@@ -537,6 +556,11 @@ export function NotesPage() {
                           {note.excerpt || "Empty note"}
                         </span>
                         <span className="note-card__meta">
+                          {note.epistemic ? (
+                            <span className={`note-epistemic note-epistemic--${note.epistemic}`}>
+                              {epistemicLabels[note.epistemic]}
+                            </span>
+                          ) : null}
                           {note.tags.length > 0 ? (
                             <span className="note-card__tags">
                               {note.tags.map((tag) => (
@@ -803,6 +827,28 @@ export function NotesPage() {
                     </p>
                   </div>
                   <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-epistemic-input">
+                      Evidence
+                    </label>
+                    <select
+                      id="note-epistemic-input"
+                      className="note-field__input"
+                      value={epistemic}
+                      onChange={(event) => setEpistemic(event.target.value as NoteEpistemic | "")}
+                      disabled={saving || deleting}
+                    >
+                      <option value="">Not specified</option>
+                      {epistemicValues.map((value) => (
+                        <option key={value} value={value}>
+                          {epistemicLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="note-field__hint">
+                      What kind of claim this note records: sourced fact, assumption, or opinion.
+                    </p>
+                  </div>
+                  <div className="note-field">
                     <label className="note-field__label" htmlFor="note-body-input">
                       Note body
                     </label>
@@ -817,6 +863,15 @@ export function NotesPage() {
                       disabled={saving || deleting}
                     />
                   </div>
+                  {body.trim().length > 0 ? (
+                    <details className="note-preview-disclosure">
+                      <summary>
+                        <span>Preview</span>
+                        <ChevronIcon className="note-preview-disclosure__chevron" />
+                      </summary>
+                      <NotePreview content={body} />
+                    </details>
+                  ) : null}
                   <div className="note-editor__actions">
                     <button
                       type="submit"
@@ -847,15 +902,6 @@ export function NotesPage() {
                       )
                     ) : null}
                   </div>
-                  {body.trim().length > 0 ? (
-                    <details className="note-preview-disclosure">
-                      <summary>
-                        <span>Preview</span>
-                        <ChevronIcon className="note-preview-disclosure__chevron" />
-                      </summary>
-                      <NotePreview content={body} />
-                    </details>
-                  ) : null}
                 </form>
               )}
             </section>

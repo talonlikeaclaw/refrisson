@@ -142,6 +142,7 @@ export const notes = sqliteTable(
     body: text("body").notNull().default(""),
     tagsJson: text("tags_json").notNull().default("[]"),
     sourceUrl: text("source_url"),
+    epistemic: text("epistemic"),
     ...timestamps,
   },
   (table) => [

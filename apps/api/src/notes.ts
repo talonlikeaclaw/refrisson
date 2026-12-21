@@ -134,6 +134,7 @@ export function serializeNoteFile(note: Note): string {
     `title: ${parsed.title}`,
     `tags: ${parsed.tags.join(", ")}`,
     `source_url: ${parsed.sourceUrl ?? ""}`,
+    `epistemic: ${parsed.epistemic ?? ""}`,
     `created_at: ${parsed.createdAt}`,
     `updated_at: ${parsed.updatedAt}`,
     "---",
@@ -176,6 +177,7 @@ export function parseNoteFile(content: string, expectedId?: string): Note {
     body: bodyLines.join("\n"),
     tags,
     sourceUrl: fields.get("source_url") || null,
+    epistemic: fields.get("epistemic") || null,
     createdAt: fields.get("created_at"),
     updatedAt: fields.get("updated_at"),
   });
@@ -266,6 +268,7 @@ export function syncNoteIndex(db: AppDatabase, userId: string, notes: readonly N
         body: note.body,
         tagsJson: JSON.stringify(note.tags),
         sourceUrl: note.sourceUrl,
+        epistemic: note.epistemic,
         createdAt: new Date(note.createdAt),
         updatedAt: new Date(note.updatedAt),
       };
@@ -293,6 +296,7 @@ function noteSummary(note: Note) {
     title: note.title,
     tags: note.tags,
     excerpt: noteExcerpt(note.body),
+    epistemic: note.epistemic,
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
   });
@@ -506,6 +510,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           title: parsed.data.title,
           body: parsed.data.body,
           tags: parsed.data.tags,
+          epistemic: parsed.data.epistemic,
           createdAt: timestamp,
           updatedAt: timestamp,
         });
@@ -834,7 +839,14 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         const title = parsed.data.title ?? current.title;
         const noteBody = parsed.data.body ?? current.body;
         const tags = parsed.data.tags ?? current.tags;
-        if (title === current.title && noteBody === current.body && tags === current.tags) {
+        const epistemic =
+          parsed.data.epistemic === undefined ? current.epistemic : parsed.data.epistemic;
+        if (
+          title === current.title &&
+          noteBody === current.body &&
+          tags === current.tags &&
+          epistemic === current.epistemic
+        ) {
           return c.json(current, 200);
         }
 
@@ -843,6 +855,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           title,
           body: noteBody,
           tags,
+          epistemic,
           updatedAt: now().toISOString(),
         });
         await writeNoteFile(options.vaultRoot, userId, updated);

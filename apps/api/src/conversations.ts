@@ -51,6 +51,7 @@ import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
 type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
+  prepareContext?: (query: string) => Promise<string>;
   setProposalEmitter?: (emitter: ((proposal: MemoryProposal) => void) | undefined) => void;
   setProposalSource?: (messageId: string | null) => void;
   setNoteProposalEmitter?: (emitter: ((proposal: NoteProposal) => void) | undefined) => void;
@@ -671,6 +672,14 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
           (left, right) => left.index - right.index,
         );
       },
+      async prepareContext(query) {
+        const blocks: string[] = [];
+        const memoryContext = await memoryRun.prepareContext(query);
+        if (memoryContext) blocks.push(memoryContext);
+        const noteContext = await noteRun.prepareContext(query);
+        if (noteContext) blocks.push(noteContext);
+        return blocks.join("\n\n");
+      },
       setCitationEmitter(emitter) {
         memoryRun.setCitationEmitter(emitter);
         noteRun.setCitationEmitter(emitter);
@@ -950,8 +959,17 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         });
         input.toolRun?.setProposalSource?.(input.assistantMessageId);
         try {
+          let prompt = input.prompt;
+          if (input.toolRun?.prepareContext) {
+            try {
+              const context = await input.toolRun.prepareContext(input.prompt);
+              if (context.trim()) prompt = `${input.prompt}\n\n${context}`;
+            } catch {
+              // Saved-context lookup is best-effort; the original prompt still runs.
+            }
+          }
           try {
-            await input.session.run(input.prompt, queueWrite);
+            await input.session.run(prompt, queueWrite);
           } catch {
             if (!sawError) {
               sawError = true;

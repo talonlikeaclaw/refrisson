@@ -307,4 +307,42 @@ describe("memory tools", () => {
     });
     expect(run.tools.map((tool) => tool.name)).not.toContain(MEMORY_PROPOSE_TOOL_NAME);
   });
+
+  it("prepares bounded saved-context matches, emits citations, and drops weak overlap", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const fence = await postMemory(fixture, fixture.owner, "The garden fence paint is sage green.");
+    await postMemory(fixture, fixture.owner, "The garden gate is oak.");
+    await postMemory(fixture, fixture.owner, "Bins go out on Tuesday.");
+    const shed = await postMemory(fixture, fixture.owner, "The shed door paint is navy blue.");
+
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const context = await run.prepareContext("What paint did I choose for the fence?");
+    expect(context).toContain("Saved account memories matched");
+    expect(context).toContain(`Memory ID: ${fence.id}`);
+    expect(context).toContain("[1]");
+    expect(context).toContain("The garden fence paint is sage green.");
+    expect(context).not.toContain(shed.id);
+    expect(context).not.toContain("navy blue");
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const repeated = await run.prepareContext("What paint did I choose for the fence?");
+    expect(repeated).toContain(`Memory ID: ${fence.id}`);
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const weak = await run.prepareContext("What about the garden?");
+    expect(weak).toBe("");
+    expect(run.citations()).toHaveLength(1);
+
+    const distinctive = await run.prepareContext("When do the bins go out?");
+    expect(distinctive).toContain("Bins go out on Tuesday.");
+  });
 });

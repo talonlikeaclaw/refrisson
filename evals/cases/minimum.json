@@ -74,7 +74,7 @@
     "id": "memory-answer-provenance",
     "status": "covered",
     "tests": ["src/memory-tools.test.ts", "src/note-tools.test.ts", "src/conversations.test.ts"],
-    "note": "Covers active-only memory tool citations, note search/read citations sharing the turn citation sequence, model-invoked tool retrieval only with no automatic prompt injection (the first provider request contains no matched note or memory text), persisted and replayed source rows, cross-account isolation including deleted and other-account notes, and answer feedback persistence."
+    "note": "Covers active-only memory citations, deterministic saved-context matching for non-search non-incognito turns with shared note/memory citations and a bounded saved-notes index, model-invoked note search/read citations sharing the turn citation sequence, persisted and replayed source rows, cross-account isolation including deleted and other-account notes, exclusion of saved context from search-enabled and incognito turns, and answer feedback persistence."
   },
   {
     "id": "semantic-conversation-title",

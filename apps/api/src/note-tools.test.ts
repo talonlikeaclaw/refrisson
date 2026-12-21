@@ -96,6 +96,7 @@ describe("note tools", () => {
       body: "Upgrade notes from the archived page.",
       tags: [],
       sourceUrl: "https://example.com/symfony/upgrade",
+      epistemic: "verified",
       createdAt: "2026-12-19T12:00:00.000Z",
       updatedAt: "2026-12-19T12:00:00.000Z",
     });
@@ -397,5 +398,95 @@ describe("note tools", () => {
       userId: fixture.owner.id,
     });
     expect(run.tools.map((tool) => tool.name)).not.toContain(NOTE_WRITE_TOOL_NAME);
+  });
+
+  it("prepares saved note matches and an index without weak overlap", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const garden = await postNote(fixture, fixture.owner, {
+      title: "Garden plan",
+      body: "Plant tomatoes and basil in the raised bed in spring.",
+      tags: ["garden"],
+    });
+    const bins = await postNote(fixture, fixture.owner, {
+      title: "Bins schedule",
+      body: "Bins go out on Tuesday.",
+      tags: ["home"],
+    });
+    await postNote(fixture, fixture.owner, {
+      title: "Home maintenance",
+      body: "Inspect gutters and windows each spring.",
+    });
+    const node = await postNote(fixture, fixture.owner, {
+      title: "Installing Node.js on Ubuntu 22.04",
+      body: "Install Node with the NodeSource setup script, then verify with node --version.",
+      tags: ["nodejs", "ubuntu"],
+    });
+    const evidence = await postNote(fixture, fixture.owner, {
+      title: "Paint preference",
+      body: "The fence paint should stay sage green.",
+      tags: ["garden"],
+    });
+    const updated = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/notes/${evidence.id}`,
+      {
+        method: "PATCH",
+        body: { epistemic: "opinion" },
+      },
+    );
+    expect(updated.status).toBe(200);
+
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const plantContext = await run.prepareContext(
+      "What should I plant in the raised bed this spring?",
+    );
+    expect(plantContext).toContain("Saved notes matched");
+    expect(plantContext).toContain(`Note ID: ${garden.id}`);
+    expect(plantContext).toContain("Plant tomatoes and basil");
+    expect(plantContext).toContain("[1]");
+    expect(plantContext).not.toContain("Inspect gutters");
+    expect(run.citations()).toHaveLength(1);
+    expect(emitted).toHaveLength(1);
+
+    const titleContext = await run.prepareContext("When are the bins collected?");
+    expect(titleContext).toContain(`Note ID: ${bins.id}`);
+    expect(titleContext).toContain("Bins go out on Tuesday.");
+    expect(run.citations()).toHaveLength(2);
+
+    const distinctive = await run.prepareContext("What does NodeSource install?");
+    expect(distinctive).toContain(`Note ID: ${node.id}`);
+    expect(distinctive).toContain("NodeSource setup script");
+
+    const weak = await run.prepareContext("What is spring?");
+    expect(weak).toContain("Saved notes index");
+    expect(weak).not.toContain("Saved notes matched");
+    expect(weak).not.toContain("Plant tomatoes");
+
+    const opinionContext = await run.prepareContext("What paint should the fence stay?");
+    expect(opinionContext).toContain(`Note ID: ${evidence.id}`);
+    expect(opinionContext).toContain("Evidence: opinion");
+    expect(opinionContext).toContain("[4]");
+
+    const unrelated = await run.prepareContext("What is the capital of France?");
+    expect(unrelated).toContain("Saved notes index");
+    expect(unrelated).toContain("Garden plan");
+    expect(unrelated).toContain("Bins schedule");
+    expect(unrelated).toContain("Call note_read");
+    expect(unrelated).not.toContain("Inspect gutters and windows each spring.");
+    expect(emitted).toHaveLength(4);
+
+    const otherRun = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.other.id,
+    });
+    expect(await otherRun.prepareContext("What should I plant?")).toBe("");
   });
 });

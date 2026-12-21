@@ -7,6 +7,12 @@ import {
   sortConversations,
   toUiMessage,
 } from "./chat";
+import {
+  distanceFromBottom,
+  isNearThreadBottom,
+  nextThreadFollowState,
+  scrollTopForBottom,
+} from "./chatScroll";
 import { createIdempotencyKey } from "./conversationApi";
 import {
   citationIndexFromHref,
@@ -32,6 +38,62 @@ describe("parseSseChunk", () => {
     const result = parseSseChunk("event: note\ndata: one\ndata: two\n\n");
     expect(result.frames[0]).toEqual({ event: "note", data: "one\ntwo" });
     expect(result.rest).toBe("");
+  });
+});
+
+describe("chat scroll helpers", () => {
+  it("measures distance and pins to the latest bottom", () => {
+    expect(distanceFromBottom({ scrollTop: 200, scrollHeight: 900, clientHeight: 400 })).toBe(300);
+    expect(distanceFromBottom({ scrollTop: 500, scrollHeight: 900, clientHeight: 400 })).toBe(0);
+    expect(scrollTopForBottom({ scrollTop: 200, scrollHeight: 900, clientHeight: 400 })).toBe(500);
+    expect(scrollTopForBottom({ scrollTop: 0, scrollHeight: 250, clientHeight: 400 })).toBe(0);
+  });
+
+  it("keeps follow within threshold and ignores layout-driven scroll growth", () => {
+    expect(isNearThreadBottom({ scrollTop: 450, scrollHeight: 900, clientHeight: 400 })).toBe(true);
+    expect(isNearThreadBottom({ scrollTop: 300, scrollHeight: 900, clientHeight: 400 })).toBe(
+      false,
+    );
+    expect(
+      nextThreadFollowState({
+        following: true,
+        previousScrollTop: 500,
+        scrollTop: 500,
+        nearBottom: false,
+      }),
+    ).toBe(true);
+    expect(
+      nextThreadFollowState({
+        following: true,
+        previousScrollTop: 500,
+        scrollTop: 420,
+        nearBottom: false,
+      }),
+    ).toBe(false);
+    expect(
+      nextThreadFollowState({
+        following: true,
+        previousScrollTop: 500,
+        scrollTop: 420,
+        nearBottom: true,
+      }),
+    ).toBe(true);
+    expect(
+      nextThreadFollowState({
+        following: false,
+        previousScrollTop: 200,
+        scrollTop: 480,
+        nearBottom: true,
+      }),
+    ).toBe(true);
+    expect(
+      nextThreadFollowState({
+        following: false,
+        previousScrollTop: 200,
+        scrollTop: 100,
+        nearBottom: false,
+      }),
+    ).toBe(false);
   });
 });
 

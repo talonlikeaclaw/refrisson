@@ -301,6 +301,7 @@ function mockNoteSummary(note: MockNote) {
     title: note.title,
     tags: note.tags,
     excerpt: noteExcerpt(note.body),
+    epistemic: note.epistemic,
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
   };
@@ -686,6 +687,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           body: parsed.data.body,
           tags: parsed.data.tags,
           sourceUrl: null,
+          epistemic: parsed.data.epistemic,
           createdAt,
           updatedAt: createdAt,
         };
@@ -786,6 +788,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         body,
         tags: parsed.data.tags,
         sourceUrl,
+        epistemic: null,
         createdAt,
         updatedAt: createdAt,
       };
@@ -816,7 +819,14 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const title = parsed.data.title ?? note.title;
         const body = parsed.data.body ?? note.body;
         const tags = parsed.data.tags ?? note.tags;
-        if (title === note.title && body === note.body && tags === note.tags) {
+        const epistemic =
+          parsed.data.epistemic === undefined ? note.epistemic : parsed.data.epistemic;
+        if (
+          title === note.title &&
+          body === note.body &&
+          tags === note.tags &&
+          epistemic === note.epistemic
+        ) {
           await json(route, note);
           return;
         }
@@ -825,6 +835,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           title,
           body,
           tags,
+          epistemic,
           updatedAt: tick(state),
         };
         state.notes[noteIndex] = updated;
@@ -1379,6 +1390,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
         tags: body.tags ?? proposal.tags,
         sourceUrl: null,
+        epistemic: null,
         createdAt,
         updatedAt: createdAt,
       };

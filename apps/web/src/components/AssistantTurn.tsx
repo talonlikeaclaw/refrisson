@@ -14,14 +14,17 @@ import {
   noteDraftFromMessage,
   parseNoteTags,
   type UiMessage,
+  type UiToolStep,
   type UiToolStepStatus,
 } from "../lib/chat";
 import {
   AlertIcon,
+  CheckIcon,
   ChevronIcon,
   CopyIcon,
   ExternalLinkIcon,
   MemoryIcon,
+  MoreIcon,
   NotesIcon,
   RefreshIcon,
   ThumbDownIcon,
@@ -42,14 +45,47 @@ const kindLabels: Record<Citation["kind"], string> = {
 };
 
 const webToolNames = new Set(["web_search", "web_fetch"]);
-const memoryToolNames = new Set(["memory_search", "memory_get"]);
+const memoryToolNames = new Set(["memory_search", "memory_get", "memory_propose"]);
+const noteToolNames = new Set(["note_search", "note_read", "note_write"]);
 const toolLabels: Record<string, string> = {
   memory_search: "Search memory",
   memory_get: "Read memory",
+  memory_propose: "Propose memory",
+  note_search: "Search notes",
+  note_read: "Read note",
+  note_write: "Propose note",
   web_search: "Web search",
   web_fetch: "Read page",
-  note_write: "Propose note",
 };
+
+const toolActivityLabels: Record<string, string> = {
+  memory_search: "Searching saved memories",
+  memory_get: "Reading a saved memory",
+  memory_propose: "Drafting a memory proposal",
+  note_search: "Searching saved notes",
+  note_read: "Reading a saved note",
+  note_write: "Drafting a note proposal",
+  web_search: "Searching the web",
+  web_fetch: "Reading a web page",
+};
+
+function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
+  if (tools.every((tool) => webToolNames.has(tool.toolName))) return "Web tools";
+  if (tools.every((tool) => memoryToolNames.has(tool.toolName))) return "Memory tools";
+  if (tools.every((tool) => noteToolNames.has(tool.toolName))) return "Note tools";
+  if (
+    tools.every((tool) => memoryToolNames.has(tool.toolName) || noteToolNames.has(tool.toolName))
+  ) {
+    return "Saved context tools";
+  }
+  return "Tools";
+}
+
+function toolActivityLabel(tool: UiToolStep): string {
+  const base = toolActivityLabels[tool.toolName] ?? `Running ${toolLabel(tool.toolName)}`;
+  const summary = toolArgsSummary(tool.args);
+  return summary ? `${base} · ${summary}` : base;
+}
 
 function toolLabel(name: string): string {
   return toolLabels[name] ?? name;
@@ -323,8 +359,13 @@ export function AssistantTurn({
   onSaveNote,
 }: AssistantTurnProps) {
   const citations = message.citations;
+  const runningTool = message.tools.find((tool) => tool.status === "running") ?? null;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(() =>
+    typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
+  );
+  const [actionsOpen, setActionsOpen] = useState(false);
   const citedIndexes = new Set<number>();
   for (const match of message.content.matchAll(/\[(\d+)\]/g)) {
     citedIndexes.add(Number(match[1]));
@@ -364,6 +405,13 @@ export function AssistantTurn({
   const noteButtonRef = useRef<HTMLButtonElement>(null);
   const noteTitleRef = useRef<HTMLInputElement>(null);
   const noteWasOpenRef = useRef(false);
+
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 600px)");
+    const sync = () => setSourcesOpen(media.matches);
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => {
     if (proposalOpen) {
@@ -602,14 +650,13 @@ export function AssistantTurn({
       {message.tools.length > 0 ? (
         <details className="tool-steps">
           <summary className="tool-steps__summary">
-            <span>
-              {message.tools.every((tool) => webToolNames.has(tool.toolName))
-                ? "Web tools"
-                : message.tools.every((tool) => memoryToolNames.has(tool.toolName))
-                  ? "Memory tools"
-                  : "Tools"}
-            </span>
+            <span>{toolsSummaryLabel(message.tools)}</span>
             <span className="tool-steps__count">{message.tools.length}</span>
+            {streaming && runningTool ? (
+              <span className="tool-steps__live" aria-live="polite">
+                Working
+              </span>
+            ) : null}
             <ChevronIcon className="tool-steps__chevron" />
           </summary>
           <ol className="tool-steps__list">
@@ -628,17 +675,24 @@ export function AssistantTurn({
           </ol>
         </details>
       ) : null}
+      {streaming && runningTool ? (
+        <p className="tool-activity" role="status">
+          <span className="tool-activity__pulse" aria-hidden="true" />
+          <span>{toolActivityLabel(runningTool)}</span>
+        </p>
+      ) : null}
       <div className="assistant-answer" aria-busy={streaming}>
         {message.content.length > 0 ? (
           <MarkdownAnswer
             content={message.content}
             citations={citations}
             activeCitationId={activeCitationId}
-            onCitationSelect={(id) =>
-              setActiveCitationId((current) => (current === id ? null : id))
-            }
+            onCitationSelect={(id) => {
+              setSourcesOpen(true);
+              setActiveCitationId((current) => (current === id ? null : id));
+            }}
           />
-        ) : streaming ? (
+        ) : streaming && !runningTool ? (
           <span className="typing-indicator" role="status" aria-label="Assistant is replying">
             <span />
             <span />
@@ -651,7 +705,7 @@ export function AssistantTurn({
 
       {citations.length > 0 ? (
         <section
-          className="provenance-shelf"
+          className={`provenance-shelf${sourcesOpen ? "" : " is-collapsed"}`}
           ref={shelfRef}
           aria-label="Sources used in this answer"
         >
@@ -668,82 +722,100 @@ export function AssistantTurn({
           ) : null}
 
           <div className="shelf-head">
-            <h2 className="shelf-title">Sources</h2>
+            <h2 className="shelf-title">
+              Sources
+              <span className="shelf-count" aria-hidden="true">
+                {citations.length}
+              </span>
+            </h2>
             <span className="shelf-hint">Tap a number or source</span>
-          </div>
-
-          <ul className="source-list">
-            {visibleCitations.map((citation) => {
-              const isActive = citation.id === activeCitationId;
-              const detailId = `source-detail-${message.id}-${citation.id}`;
-              const sourceUrl =
-                citation.url && /^https?:\/\//i.test(citation.url) ? citation.url : null;
-              return (
-                <li
-                  key={citation.id}
-                  className={`source-row source-row--${citation.kind}${isActive ? " is-active" : ""}`}
-                  data-source-id={citation.id}
-                >
-                  <button
-                    type="button"
-                    className="source-row__toggle"
-                    aria-expanded={isActive}
-                    aria-controls={detailId}
-                    onClick={() =>
-                      setActiveCitationId((current) =>
-                        current === citation.id ? null : citation.id,
-                      )
-                    }
-                  >
-                    <span className="source-index" aria-hidden="true">
-                      {citation.index}
-                    </span>
-                    <span className="source-copy">
-                      <span className="source-eyebrow">
-                        <span className="source-kind">{kindLabels[citation.kind]}</span>
-                        {citation.meta ? (
-                          <span className="source-meta">{citation.meta}</span>
-                        ) : null}
-                      </span>
-                      <span className="source-title">{citation.title}</span>
-                    </span>
-                    <ChevronIcon className={`source-chevron${isActive ? " is-open" : ""}`} />
-                  </button>
-
-                  {isActive ? (
-                    <div className="source-detail" id={detailId}>
-                      {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
-                      {citation.snippet ? <p>{citation.snippet}</p> : null}
-                      {sourceUrl ? (
-                        <a
-                          className="source-link"
-                          href={sourceUrl}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                        >
-                          <span>Open source</span>
-                          <ExternalLinkIcon />
-                        </a>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-
-          {hiddenSourceCount > 0 || showAllSources ? (
             <button
               type="button"
-              className="button button--quiet button--compact source-show-more"
-              aria-expanded={showAllSources}
-              onClick={() => setShowAllSources((current) => !current)}
+              className="shelf-toggle"
+              aria-expanded={sourcesOpen}
+              aria-controls={`source-body-${message.id}`}
+              aria-label={sourcesOpen ? "Hide sources" : "Show sources"}
+              onClick={() => setSourcesOpen((current) => !current)}
             >
-              {showAllSources
-                ? "Show fewer sources"
-                : `Show ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
+              <span>{sourcesOpen ? "Hide" : "Show"}</span>
+              <ChevronIcon className={`shelf-toggle__chevron${sourcesOpen ? " is-open" : ""}`} />
             </button>
-          ) : null}
+          </div>
+
+          <div className="source-body" id={`source-body-${message.id}`} hidden={!sourcesOpen}>
+            <ul className="source-list">
+              {visibleCitations.map((citation) => {
+                const isActive = citation.id === activeCitationId;
+                const detailId = `source-detail-${message.id}-${citation.id}`;
+                const sourceUrl =
+                  citation.url && /^https?:\/\//i.test(citation.url) ? citation.url : null;
+                return (
+                  <li
+                    key={citation.id}
+                    className={`source-row source-row--${citation.kind}${isActive ? " is-active" : ""}`}
+                    data-source-id={citation.id}
+                  >
+                    <button
+                      type="button"
+                      className="source-row__toggle"
+                      aria-expanded={isActive}
+                      aria-controls={detailId}
+                      onClick={() =>
+                        setActiveCitationId((current) =>
+                          current === citation.id ? null : citation.id,
+                        )
+                      }
+                    >
+                      <span className="source-index" aria-hidden="true">
+                        {citation.index}
+                      </span>
+                      <span className="source-copy">
+                        <span className="source-eyebrow">
+                          <span className="source-kind">{kindLabels[citation.kind]}</span>
+                          {citation.meta ? (
+                            <span className="source-meta">{citation.meta}</span>
+                          ) : null}
+                        </span>
+                        <span className="source-title">{citation.title}</span>
+                      </span>
+                      <ChevronIcon className={`source-chevron${isActive ? " is-open" : ""}`} />
+                    </button>
+
+                    {isActive ? (
+                      <div className="source-detail" id={detailId}>
+                        {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
+                        {citation.snippet ? <p>{citation.snippet}</p> : null}
+                        {sourceUrl ? (
+                          <a
+                            className="source-link"
+                            href={sourceUrl}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                          >
+                            <span>Open source</span>
+                            <ExternalLinkIcon />
+                          </a>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+
+            {hiddenSourceCount > 0 || showAllSources ? (
+              <button
+                type="button"
+                className="button button--quiet button--compact source-show-more"
+                aria-expanded={showAllSources}
+                onClick={() => setShowAllSources((current) => !current)}
+              >
+                {showAllSources
+                  ? "Show fewer sources"
+                  : `Show ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
+              </button>
+            ) : null}
+          </div>
         </section>
       ) : null}
 
@@ -766,12 +838,22 @@ export function AssistantTurn({
           {message.content.length > 0 ? (
             <button
               type="button"
-              className="message-action"
+              className={`message-action${copyStatus === "copied" ? " is-confirmed" : ""}`}
               onClick={() => void handleCopy()}
               disabled={actionsDisabled}
+              aria-label={
+                copyStatus === "copied" ? "Copied" : copyStatus === "error" ? "Copy failed" : "Copy"
+              }
+              title="Copy reply"
             >
-              <CopyIcon />
-              <span>
+              {copyStatus === "copied" ? (
+                <CheckIcon />
+              ) : copyStatus === "error" ? (
+                <AlertIcon />
+              ) : (
+                <CopyIcon />
+              )}
+              <span className="message-action__label">
                 {copyStatus === "copied"
                   ? "Copied"
                   : copyStatus === "error"
@@ -786,9 +868,13 @@ export function AssistantTurn({
               className="message-action"
               onClick={onRegenerate}
               disabled={actionsDisabled}
+              aria-label={message.status === "error" ? "Try again" : "Regenerate"}
+              title={message.status === "error" ? "Try again" : "Regenerate"}
             >
               <RefreshIcon />
-              <span>{message.status === "error" ? "Try again" : "Regenerate"}</span>
+              <span className="message-action__label">
+                {message.status === "error" ? "Try again" : "Regenerate"}
+              </span>
             </button>
           ) : null}
           {showFeedbackAction ? (
@@ -796,49 +882,83 @@ export function AssistantTurn({
               <button
                 type="button"
                 className={`message-action${message.feedback === "helpful" ? " is-active" : ""}`}
+                aria-label="Helpful"
                 aria-pressed={message.feedback === "helpful"}
                 onClick={() => void handleFeedback("helpful")}
                 disabled={actionsDisabled || feedbackBusy}
+                title="Helpful"
               >
                 <ThumbUpIcon />
-                <span>Helpful</span>
+                <span className="message-action__label">Helpful</span>
               </button>
               <button
                 type="button"
                 className={`message-action${message.feedback === "not_helpful" ? " is-active" : ""}`}
+                aria-label="Not helpful"
                 aria-pressed={message.feedback === "not_helpful"}
                 onClick={() => void handleFeedback("not_helpful")}
                 disabled={actionsDisabled || feedbackBusy}
+                title="Not helpful"
               >
                 <ThumbDownIcon />
-                <span>Not helpful</span>
+                <span className="message-action__label">Not helpful</span>
               </button>
             </>
           ) : null}
-          {showMemoryAction ? (
-            <button
-              ref={rememberButtonRef}
-              type="button"
-              className="message-action"
-              onClick={() => void openProposal()}
-              disabled={actionsDisabled}
-            >
-              <MemoryIcon />
-              <span>Remember this</span>
-            </button>
-          ) : null}
-          {showNoteAction ? (
-            <button
-              ref={noteButtonRef}
-              type="button"
-              className="message-action"
-              onClick={() => void openNoteDraft()}
-              disabled={actionsDisabled || noteDrafting}
-              aria-busy={noteDrafting}
-            >
-              <NotesIcon />
-              <span>{noteDrafting ? "Drafting note…" : "Save to notes"}</span>
-            </button>
+          {showMemoryAction || showNoteAction ? (
+            <>
+              <button
+                type="button"
+                className={`message-action message-action--more${actionsOpen ? " is-active" : ""}`}
+                aria-label="More actions"
+                aria-expanded={actionsOpen}
+                aria-controls={`message-actions-${message.id}`}
+                onClick={() => setActionsOpen((current) => !current)}
+                title="More actions"
+              >
+                <MoreIcon />
+              </button>
+              <div
+                id={`message-actions-${message.id}`}
+                className={`message-actions__menu${actionsOpen ? " is-open" : ""}`}
+              >
+                {showMemoryAction ? (
+                  <button
+                    ref={rememberButtonRef}
+                    type="button"
+                    className="message-action"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      void openProposal();
+                    }}
+                    disabled={actionsDisabled}
+                    aria-label="Remember this"
+                  >
+                    <MemoryIcon />
+                    <span className="message-action__label">Remember this</span>
+                  </button>
+                ) : null}
+                {showNoteAction ? (
+                  <button
+                    ref={noteButtonRef}
+                    type="button"
+                    className="message-action"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      void openNoteDraft();
+                    }}
+                    disabled={actionsDisabled || noteDrafting}
+                    aria-busy={noteDrafting}
+                    aria-label={noteDrafting ? "Drafting note" : "Save to notes"}
+                  >
+                    <NotesIcon />
+                    <span className="message-action__label">
+                      {noteDrafting ? "Drafting note…" : "Save to notes"}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            </>
           ) : null}
         </fieldset>
       ) : null}
