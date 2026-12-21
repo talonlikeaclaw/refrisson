@@ -73,6 +73,14 @@ A private, self-hosted assistant whose differentiator is control.
 - Settings: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy, data export, account deletion, and audit log.
 - Mobile-first accessibility and safe-area layout.
 
+### P1 — after the first trial
+
+- Richer notes: note lifecycle (`active`, `stale`, `archived`) with review dates, a note review queue for stale, duplicate, and conflicting notes, an open contradiction register, and inbox quarantine for raw captures promoted only after review.
+
+### P2 — later or never in V1
+
+- Agent workspace: sandboxed file and shell tools, web content viewing, prompt command modes with read-only and plan modes, per-role model and thinking settings, and procedural skills. Requires a separate security model and ADR; not part of V1.
+
 ### Hard constraints
 
 - **Data ownership:** all account data is private. Server queries for owned data must filter by `user_id`. Cross-account requests return `403`. V1 has no shared spaces or sharing UI. Keep nullable `user_id` and `space_id` columns where a future space needs them.

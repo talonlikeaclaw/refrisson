@@ -1,4 +1,13 @@
-import type { Note, NoteEpistemic, NoteSummary } from "@refrisson/shared";
+import type {
+  Note,
+  NoteContradiction,
+  NoteEpistemic,
+  NoteInboxItem,
+  NoteInboxSummary,
+  NoteReviewResponse,
+  NoteStatus,
+  NoteSummary,
+} from "@refrisson/shared";
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
@@ -8,6 +17,7 @@ import {
   CheckIcon,
   ChevronIcon,
   ExternalLinkIcon,
+  HistoryIcon,
   NotesIcon,
   PlusIcon,
   SearchIcon,
@@ -20,9 +30,17 @@ import { safeMarkdownUrl } from "../lib/markdown";
 import {
   createNote,
   deleteNote,
+  discardNoteInboxItem,
   getNote,
+  getNoteInboxItem,
   ingestNote,
+  listNoteContradictions,
+  listNoteInbox,
+  listNoteReviews,
   listNotes,
+  promoteNoteInboxItem,
+  resolveNoteContradiction,
+  reviewNote,
   updateNote,
 } from "../lib/notesApi";
 
@@ -58,6 +76,27 @@ const epistemicLabels: Record<NoteEpistemic, string> = {
 
 const epistemicValues: NoteEpistemic[] = ["verified", "assumption", "opinion"];
 
+const statusLabels: Record<NoteStatus, string> = {
+  active: "Active",
+  stale: "Stale",
+  archived: "Archived",
+};
+
+const statusValues: NoteStatus[] = ["active", "stale", "archived"];
+
+const statusTabs: Array<{ value: NoteStatus | null; label: string }> = [
+  { value: null, label: "All statuses" },
+  { value: "active", label: "Active" },
+  { value: "stale", label: "Stale" },
+  { value: "archived", label: "Archived" },
+];
+
+const reviewKindLabels = {
+  stale: "Stale",
+  duplicate: "Duplicate",
+  conflict: "Conflict",
+} as const;
+
 function NotePreview({ content }: { content: string }) {
   return (
     <div className="assistant-answer note-preview">
@@ -87,9 +126,10 @@ function NotePreview({ content }: { content: string }) {
   );
 }
 
-function listTitle(query: string, tag: string | null): string {
+function listTitle(query: string, tag: string | null, status: NoteStatus | null): string {
   if (query.trim()) return "Search results";
   if (tag) return `Notes tagged ${tag}`;
+  if (status) return `${statusLabels[status]} notes`;
   return "All notes";
 }
 
@@ -102,6 +142,26 @@ export function NotesPage() {
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
+  const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
+  const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
+  const [reviewsError, setReviewsError] = useState<string | null>(null);
+  const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
+  const [reviewWorkingId, setReviewWorkingId] = useState<string | null>(null);
+  const [inboxItems, setInboxItems] = useState<NoteInboxSummary[]>([]);
+  const [inboxListError, setInboxListError] = useState<string | null>(null);
+  const [inboxReloadKey, setInboxReloadKey] = useState(0);
+  const [inboxEditingId, setInboxEditingId] = useState<string | null>(null);
+  const [inboxItem, setInboxItem] = useState<NoteInboxItem | null>(null);
+  const [inboxLoading, setInboxLoading] = useState(false);
+  const [inboxError, setInboxError] = useState<string | null>(null);
+  const [inboxTitle, setInboxTitle] = useState("");
+  const [inboxTagsInput, setInboxTagsInput] = useState("");
+  const [inboxEpistemic, setInboxEpistemic] = useState<NoteEpistemic | "">("");
+  const [inboxBody, setInboxBody] = useState("");
+  const [inboxSaving, setInboxSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const [creating, setCreating] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
@@ -117,6 +177,8 @@ export function NotesPage() {
   const [title, setTitle] = useState("");
   const [tagsInput, setTagsInput] = useState("");
   const [epistemic, setEpistemic] = useState<NoteEpistemic | "">("");
+  const [status, setStatus] = useState<NoteStatus>("active");
+  const [reviewDate, setReviewDate] = useState("");
   const [body, setBody] = useState("");
   const [noteLoading, setNoteLoading] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
@@ -132,13 +194,13 @@ export function NotesPage() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    listNotes(appliedQuery, tagFilter, controller.signal)
+    listNotes(appliedQuery, tagFilter, statusFilter, controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;
         setNotes(response.notes);
         const fetchedTags = collectTags(response.notes);
         setAllTags((current) => {
-          if (!appliedQuery && !tagFilter) return fetchedTags;
+          if (!appliedQuery && !tagFilter && !statusFilter) return fetchedTags;
           return [...new Set([...current, ...fetchedTags])].sort((left, right) =>
             left.localeCompare(right),
           );
@@ -153,7 +215,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, appliedQuery, tagFilter]);
+  }, [reloadKey, appliedQuery, tagFilter, statusFilter]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: noteReloadKey retries the fetch.
   useEffect(() => {
@@ -169,6 +231,8 @@ export function NotesPage() {
         setTitle(note.title);
         setTagsInput(note.tags.join(", "));
         setEpistemic(note.epistemic ?? "");
+        setStatus(note.status);
+        setReviewDate(note.reviewBy ? note.reviewBy.slice(0, 10) : "");
         setBody(note.body);
       })
       .catch((cause: unknown) => {
@@ -181,6 +245,53 @@ export function NotesPage() {
       });
     return () => controller.abort();
   }, [editingId, noteReloadKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
+  useEffect(() => {
+    const controller = new AbortController();
+    setReviewsLoading(true);
+    setReviewsError(null);
+    Promise.all([listNoteReviews(controller.signal), listNoteContradictions(controller.signal)])
+      .then(([reviews, register]) => {
+        if (controller.signal.aborted) return;
+        setReviewData(reviews);
+        setContradictions(register.contradictions);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (redirectIfUnauthorized(cause)) return;
+        setReviewsError(cause instanceof Error ? cause.message : "Could not load note reviews.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setReviewsLoading(false);
+      });
+    return () => controller.abort();
+  }, [reviewsReloadKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: inboxReloadKey retries the fetch.
+  useEffect(() => {
+    const controller = new AbortController();
+    setInboxListError(null);
+    listNoteInbox(controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        setInboxItems(response.items);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (redirectIfUnauthorized(cause)) return;
+        setInboxListError(cause instanceof Error ? cause.message : "Could not load the inbox.");
+      });
+    return () => controller.abort();
+  }, [inboxReloadKey]);
+
+  function refreshReviews() {
+    setReviewsReloadKey((current) => current + 1);
+  }
+
+  function refreshInbox() {
+    setInboxReloadKey((current) => current + 1);
+  }
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -206,15 +317,33 @@ export function NotesPage() {
     setActionMessage(null);
   }
 
+  function selectStatusFilter(value: NoteStatus | null) {
+    setStatusFilter(value);
+    setConfirmDelete(false);
+    setActionError(null);
+    setActionMessage(null);
+  }
+
+  function resetInboxEditor() {
+    setInboxEditingId(null);
+    setInboxItem(null);
+    setInboxLoading(false);
+    setInboxError(null);
+    setConfirmDiscard(false);
+  }
+
   function startCreate() {
     setCreating(true);
     setCaptureOpen(false);
     setCaptureError(null);
+    resetInboxEditor();
     setEditingId(null);
     setActiveNote(null);
     setTitle("");
     setTagsInput("");
     setEpistemic("");
+    setStatus("active");
+    setReviewDate("");
     setBody("");
     setNoteLoading(false);
     setNoteError(null);
@@ -226,6 +355,7 @@ export function NotesPage() {
   function startCapture() {
     setCaptureOpen(true);
     setCreating(false);
+    resetInboxEditor();
     setEditingId(null);
     setActiveNote(null);
     setCaptureKind("url");
@@ -251,6 +381,7 @@ export function NotesPage() {
     setCreating(false);
     setCaptureOpen(false);
     setCaptureError(null);
+    resetInboxEditor();
     setEditingId(note.id);
     setActiveNote(null);
     setNoteError(null);
@@ -259,10 +390,43 @@ export function NotesPage() {
     setActionMessage(null);
   }
 
+  async function openInbox(item: NoteInboxSummary) {
+    setCreating(false);
+    setCaptureOpen(false);
+    setCaptureError(null);
+    setEditingId(null);
+    setActiveNote(null);
+    setNoteLoading(false);
+    setNoteError(null);
+    setConfirmDelete(false);
+    setInboxEditingId(item.id);
+    setInboxItem(null);
+    setInboxLoading(true);
+    setInboxError(null);
+    setConfirmDiscard(false);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const full = await getNoteInboxItem(item.id);
+      if (full.id !== item.id) return;
+      setInboxItem(full);
+      setInboxTitle(full.title);
+      setInboxTagsInput(full.tags.join(", "));
+      setInboxEpistemic(full.epistemic ?? "");
+      setInboxBody(full.body);
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setInboxError(cause instanceof Error ? cause.message : "Could not load this capture.");
+    } finally {
+      setInboxLoading(false);
+    }
+  }
+
   function closeEditor() {
     setCreating(false);
     setCaptureOpen(false);
     setCaptureError(null);
+    resetInboxEditor();
     setEditingId(null);
     setActiveNote(null);
     setNoteLoading(false);
@@ -286,20 +450,32 @@ export function NotesPage() {
     setActionError(null);
     setActionMessage(null);
     setConfirmDelete(false);
+    const reviewBy = reviewDate.trim() ? `${reviewDate.trim()}T00:00:00.000Z` : null;
     try {
       const saved =
         creating || !editingId
-          ? await createNote({ title: normalizedTitle, body, tags, epistemic: epistemic || null })
+          ? await createNote({
+              title: normalizedTitle,
+              body,
+              tags,
+              epistemic: epistemic || null,
+              status,
+              reviewBy,
+            })
           : await updateNote(editingId, {
               title: normalizedTitle,
               body,
               tags,
               epistemic: epistemic || null,
+              status,
+              reviewBy,
             });
       setActiveNote(saved);
       setTitle(saved.title);
       setTagsInput(saved.tags.join(", "));
       setEpistemic(saved.epistemic ?? "");
+      setStatus(saved.status);
+      setReviewDate(saved.reviewBy ? saved.reviewBy.slice(0, 10) : "");
       setBody(saved.body);
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
@@ -308,6 +484,7 @@ export function NotesPage() {
         setCreating(false);
         setEditingId(saved.id);
       }
+      refreshReviews();
       setReloadKey((current) => current + 1);
       setActionMessage("Note saved.");
     } catch (cause) {
@@ -339,16 +516,16 @@ export function NotesPage() {
     setActionError(null);
     setActionMessage(null);
     try {
-      let saved: Note;
+      let item: NoteInboxItem;
       if (captureKind === "url") {
-        saved = await ingestNote({
+        item = await ingestNote({
           kind: "url",
           url: captureUrl.trim(),
           ...(normalizedTitle ? { title: normalizedTitle } : {}),
           tags,
         });
       } else {
-        saved = await ingestNote({
+        item = await ingestNote({
           kind: "text",
           text: captureText,
           ...(normalizedTitle ? { title: normalizedTitle } : {}),
@@ -357,22 +534,150 @@ export function NotesPage() {
       }
       setCaptureOpen(false);
       setCreating(false);
-      setEditingId(saved.id);
-      setActiveNote(saved);
-      setTitle(saved.title);
-      setTagsInput(saved.tags.join(", "));
-      setEpistemic(saved.epistemic ?? "");
-      setBody(saved.body);
+      setEditingId(null);
+      setActiveNote(null);
+      setInboxEditingId(item.id);
+      setInboxItem(item);
+      setInboxLoading(false);
+      setInboxError(null);
+      setInboxTitle(item.title);
+      setInboxTagsInput(item.tags.join(", "));
+      setInboxEpistemic(item.epistemic ?? "");
+      setInboxBody(item.body);
+      setConfirmDiscard(false);
       setAllTags((current) =>
-        [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
+        [...new Set([...current, ...item.tags])].sort((left, right) => left.localeCompare(right)),
       );
+      refreshInbox();
+      refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Note captured.");
+      setActionMessage("Capture quarantined for review.");
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setCaptureError(cause instanceof Error ? cause.message : "Could not capture this note.");
     } finally {
       setCapturing(false);
+    }
+  }
+
+  async function handlePromoteInbox(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!inboxEditingId) return;
+    const normalizedTitle = inboxTitle.trim().replace(/\s+/g, " ");
+    if (!normalizedTitle) {
+      setInboxError("Enter a note title.");
+      return;
+    }
+    const tags = parseNoteTags(inboxTagsInput);
+    if (tags.length > 20) {
+      setInboxError("Use 20 tags or fewer.");
+      return;
+    }
+    setInboxSaving(true);
+    setInboxError(null);
+    setActionError(null);
+    setActionMessage(null);
+    setConfirmDiscard(false);
+    try {
+      const saved = await promoteNoteInboxItem(inboxEditingId, {
+        title: normalizedTitle,
+        body: inboxBody,
+        tags,
+        epistemic: inboxEpistemic || null,
+      });
+      setCreating(false);
+      setEditingId(saved.id);
+      setActiveNote(saved);
+      setTitle(saved.title);
+      setTagsInput(saved.tags.join(", "));
+      setEpistemic(saved.epistemic ?? "");
+      setStatus(saved.status);
+      setReviewDate(saved.reviewBy ? saved.reviewBy.slice(0, 10) : "");
+      setBody(saved.body);
+      setAllTags((current) =>
+        [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
+      );
+      resetInboxEditor();
+      refreshInbox();
+      refreshReviews();
+      setReloadKey((current) => current + 1);
+      setActionMessage("Capture promoted to note.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setInboxError(cause instanceof Error ? cause.message : "Could not promote this capture.");
+    } finally {
+      setInboxSaving(false);
+    }
+  }
+
+  async function handleDiscardInbox() {
+    if (!inboxEditingId) return;
+    setInboxSaving(true);
+    setInboxError(null);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await discardNoteInboxItem(inboxEditingId);
+      resetInboxEditor();
+      refreshInbox();
+      setActionMessage("Capture discarded.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setInboxError(cause instanceof Error ? cause.message : "Could not discard this capture.");
+    } finally {
+      setInboxSaving(false);
+    }
+  }
+
+  async function handleReview(note: NoteSummary) {
+    setReviewWorkingId(note.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const updated = await reviewNote(note.id);
+      if (editingId === note.id) {
+        setActiveNote(updated);
+        setStatus(updated.status);
+        setReviewDate(updated.reviewBy ? updated.reviewBy.slice(0, 10) : "");
+      }
+      refreshReviews();
+      setReloadKey((current) => current + 1);
+      setActionMessage("Note marked reviewed.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(cause instanceof Error ? cause.message : "Could not review this note.");
+    } finally {
+      setReviewWorkingId(null);
+    }
+  }
+
+  async function handleResolveContradiction(item: NoteContradiction, archiveNoteId?: string) {
+    setReviewWorkingId(item.id);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await resolveNoteContradiction(item.id, archiveNoteId ? { archiveNoteId } : {});
+      if (archiveNoteId && editingId === archiveNoteId) {
+        setActiveNote((current) =>
+          current && current.id === archiveNoteId ? { ...current, status: "archived" } : current,
+        );
+        setStatus("archived");
+      }
+      refreshReviews();
+      setReloadKey((current) => current + 1);
+      if (archiveNoteId) {
+        const archivedTitle = archiveNoteId === item.left.id ? item.left.title : item.right.title;
+        setActionMessage(`Archived "${archivedTitle}" and resolved contradiction.`);
+      } else {
+        setActionMessage("Contradiction marked resolved; both notes stay active.");
+      }
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setActionError(
+        cause instanceof Error ? cause.message : "Could not resolve this contradiction.",
+      );
+    } finally {
+      setReviewWorkingId(null);
     }
   }
 
@@ -388,6 +693,7 @@ export function NotesPage() {
       setEditingId(null);
       setActiveNote(null);
       setNoteError(null);
+      refreshReviews();
       setReloadKey((current) => current + 1);
       setActionMessage("Note deleted.");
     } catch (cause) {
@@ -398,8 +704,9 @@ export function NotesPage() {
     }
   }
 
-  const editorOpen = creating || editingId !== null || captureOpen;
-  const filtered = appliedQuery.trim().length > 0 || tagFilter !== null;
+  const inboxOpen = inboxEditingId !== null;
+  const editorOpen = creating || editingId !== null || captureOpen || inboxOpen;
+  const filtered = appliedQuery.trim().length > 0 || tagFilter !== null || statusFilter !== null;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
@@ -409,7 +716,9 @@ export function NotesPage() {
     <div className="page-scroll page-scroll--wide">
       <div className="page-column page-column--wide">
         <div className={`notes-top${editorOpen ? "" : " notes-top--single"}`}>
-          <p className="page-intro">Private Markdown notes with tags, search, and capture.</p>
+          <p className="page-intro">
+            Private Markdown notes with tags, lifecycle review, and quarantined capture.
+          </p>
 
           {actionMessage ? (
             <p className="note-feedback" role="status">
@@ -465,6 +774,20 @@ export function NotesPage() {
                   <span>New note</span>
                 </button>
               </div>
+              <fieldset className="memory-tabs notes-status-filters">
+                <legend className="sr-only">Note status</legend>
+                {statusTabs.map((tab) => (
+                  <button
+                    key={tab.label}
+                    type="button"
+                    className="memory-tab"
+                    aria-pressed={statusFilter === tab.value}
+                    onClick={() => selectStatusFilter(tab.value)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </fieldset>
               {allTags.length > 0 ? (
                 <fieldset className="notes-tag-filters">
                   <legend className="sr-only">Filter by tag</legend>
@@ -490,6 +813,221 @@ export function NotesPage() {
                 </fieldset>
               ) : null}
             </div>
+
+            <section className="panel note-inbox" aria-labelledby="note-inbox-title">
+              <div className="panel__head">
+                <span className="panel__icon" aria-hidden="true">
+                  <NotesIcon />
+                </span>
+                <h2 id="note-inbox-title">Capture inbox</h2>
+              </div>
+              {inboxListError ? (
+                <div className="memory-review__error" role="alert">
+                  <p>
+                    <AlertIcon />
+                    <span>{inboxListError}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className="button button--quiet button--compact"
+                    onClick={refreshInbox}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : inboxItems.length === 0 ? (
+                <p className="memory-review__empty">No captures need review.</p>
+              ) : (
+                <ul className="notes-list">
+                  {inboxItems.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className="note-card"
+                        aria-pressed={inboxEditingId === item.id}
+                        onClick={() => void openInbox(item)}
+                      >
+                        <span className="note-card__title">{item.title}</span>
+                        <span
+                          className={`note-card__excerpt${item.excerpt ? "" : " note-card__excerpt--empty"}`}
+                        >
+                          {item.excerpt || "Empty capture"}
+                        </span>
+                        <span className="note-card__meta">
+                          <span className="note-status note-status--quarantined">Quarantined</span>
+                          {item.sourceUrl ? (
+                            <span className="note-card__date">
+                              {captureSourceLabel(item.sourceUrl)}
+                            </span>
+                          ) : null}
+                          <span className="note-card__date">
+                            Captured{" "}
+                            <time dateTime={item.createdAt}>
+                              {formatMemoryDate(item.createdAt)}
+                            </time>
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="panel memory-review" aria-labelledby="note-review-title">
+              <div className="panel__head">
+                <span className="panel__icon" aria-hidden="true">
+                  <HistoryIcon />
+                </span>
+                <div className="memory-review__heading">
+                  <h2 id="note-review-title">Note review</h2>
+                  {reviewData ? (
+                    <p className="memory-review__digest">
+                      <span>
+                        Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                      </span>
+                      <span>{reviewData.counts.stale} stale</span>
+                      <span>{reviewData.counts.duplicate} duplicate</span>
+                      <span>{reviewData.counts.conflict} conflict</span>
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+              {reviewsLoading && !reviewData ? (
+                <span
+                  className="skeleton skeleton--short"
+                  role="status"
+                  aria-label="Loading note review"
+                />
+              ) : reviewsError ? (
+                <div className="memory-review__error" role="alert">
+                  <p>
+                    <AlertIcon />
+                    <span>{reviewsError}</span>
+                  </p>
+                  <button
+                    type="button"
+                    className="button button--quiet button--compact"
+                    onClick={refreshReviews}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : reviewData && reviewData.reviews.length > 0 ? (
+                <ul className="memory-review-list">
+                  {reviewData.reviews.map((review) => {
+                    const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
+                    return (
+                      <li
+                        key={review.id}
+                        className={`memory-review-item memory-review-item--${review.kind}`}
+                      >
+                        <span className="memory-review-kind">{reviewKindLabels[review.kind]}</span>
+                        <p className="memory-review-item__summary">{review.summary}</p>
+                        <div className="memory-review-item__memories">
+                          {review.notes.map((note) => (
+                            <p key={note.id} className="memory-review-item__text">
+                              {note.title}
+                            </p>
+                          ))}
+                        </div>
+                        <div className="memory-actions">
+                          {staleNote ? (
+                            <button
+                              type="button"
+                              className="button button--primary button--compact"
+                              onClick={() => void handleReview(staleNote)}
+                              disabled={reviewWorkingId === staleNote.id}
+                            >
+                              <CheckIcon />
+                              <span>
+                                {reviewWorkingId === staleNote.id ? "Saving…" : "Mark reviewed"}
+                              </span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="button button--quiet button--compact"
+                            onClick={() => openNote(review.notes[0] as NoteSummary)}
+                          >
+                            Open note
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : reviewData ? (
+                <p className="memory-review__empty">No notes need review.</p>
+              ) : null}
+            </section>
+
+            <section
+              className="panel memory-review note-contradictions"
+              aria-labelledby="note-contradictions-title"
+            >
+              <div className="panel__head">
+                <span className="panel__icon" aria-hidden="true">
+                  <AlertIcon />
+                </span>
+                <h2 id="note-contradictions-title">Contradiction register</h2>
+              </div>
+              {contradictions.length > 0 ? (
+                <ul className="memory-review-list">
+                  {contradictions.map((item) => (
+                    <li key={item.id} className="memory-review-item memory-review-item--conflict">
+                      <span className="memory-review-kind">Open contradiction</span>
+                      <p className="memory-review-item__summary">{item.summary}</p>
+                      <div className="memory-review-item__memories">
+                        <p className="memory-review-item__text">{item.left.title}</p>
+                        <p className="memory-review-item__text">{item.right.title}</p>
+                      </div>
+                      <p className="memory-review-item__summary">
+                        Archive the note you do not want to keep, or keep both active.
+                      </p>
+                      <div className="memory-actions">
+                        <button
+                          type="button"
+                          className="button button--primary button--compact"
+                          onClick={() => void handleResolveContradiction(item, item.left.id)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <CheckIcon />
+                          <span>
+                            {reviewWorkingId === item.id
+                              ? "Saving…"
+                              : `Archive "${item.left.title}"`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--primary button--compact"
+                          onClick={() => void handleResolveContradiction(item, item.right.id)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <CheckIcon />
+                          <span>
+                            {reviewWorkingId === item.id
+                              ? "Saving…"
+                              : `Archive "${item.right.title}"`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--quiet button--compact"
+                          onClick={() => void handleResolveContradiction(item)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <span>Keep both</span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="memory-review__empty">No open contradictions.</p>
+              )}
+            </section>
 
             {loading ? (
               <section className="panel" role="status" aria-label="Loading notes">
@@ -538,7 +1076,7 @@ export function NotesPage() {
             ) : (
               <section aria-labelledby="notes-list-title">
                 <h2 id="notes-list-title" className="memory-list-title">
-                  {listTitle(appliedQuery, tagFilter)}
+                  {listTitle(appliedQuery, tagFilter, statusFilter)}
                 </h2>
                 <ul className="notes-list">
                   {notes.map((note) => (
@@ -556,6 +1094,17 @@ export function NotesPage() {
                           {note.excerpt || "Empty note"}
                         </span>
                         <span className="note-card__meta">
+                          <span className={`note-status note-status--${note.status}`}>
+                            {statusLabels[note.status]}
+                          </span>
+                          {note.reviewBy ? (
+                            <span className="note-review-date">
+                              Review by{" "}
+                              <time dateTime={note.reviewBy}>
+                                {formatMemoryDate(note.reviewBy)}
+                              </time>
+                            </span>
+                          ) : null}
                           {note.epistemic ? (
                             <span className={`note-epistemic note-epistemic--${note.epistemic}`}>
                               {epistemicLabels[note.epistemic]}
@@ -648,8 +1197,8 @@ export function NotesPage() {
                       disabled={capturing}
                     />
                     <p className="note-field__hint">
-                      Extracts the main article as Markdown and organizes it with your configured
-                      model.
+                      Extracts the main article as Markdown and curates it with your configured
+                      model. Captures wait in the inbox until you promote them.
                     </p>
                   </div>
                 ) : (
@@ -715,7 +1264,7 @@ export function NotesPage() {
                         : captureText.trim().length === 0)
                     }
                   >
-                    {capturing ? "Capturing…" : "Capture note"}
+                    {capturing ? "Capturing…" : "Capture for review"}
                   </button>
                   <button
                     type="button"
@@ -727,6 +1276,162 @@ export function NotesPage() {
                   </button>
                 </div>
               </form>
+            </section>
+          ) : inboxOpen ? (
+            <section className="panel note-editor-pane" aria-labelledby="note-inbox-review-title">
+              <div className="note-editor__head">
+                <div className="note-editor__heading">
+                  <span className="panel__icon" aria-hidden="true">
+                    <NotesIcon />
+                  </span>
+                  <div>
+                    <h2 id="note-inbox-review-title">Review capture</h2>
+                    <p className="note-editor__meta">
+                      Quarantined captures stay out of notes and assistant context until you promote
+                      them.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={closeEditor}
+                  disabled={inboxSaving}
+                >
+                  Close editor
+                </button>
+              </div>
+
+              {inboxLoading ? (
+                <div className="note-editor__loading" role="status" aria-label="Loading capture">
+                  <span className="skeleton skeleton--short" />
+                  <span className="skeleton skeleton--bubble" />
+                </div>
+              ) : (
+                <form
+                  className="note-editor__form"
+                  onSubmit={(event) => void handlePromoteInbox(event)}
+                >
+                  {inboxItem?.sourceUrl ? (
+                    <p className="note-editor__source">
+                      <ExternalLinkIcon />
+                      <a href={inboxItem.sourceUrl} target="_blank" rel="noreferrer noopener">
+                        {captureSourceLabel(inboxItem.sourceUrl)}
+                      </a>
+                    </p>
+                  ) : null}
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-inbox-title-input">
+                      Note title
+                    </label>
+                    <input
+                      id="note-inbox-title-input"
+                      className="note-field__input"
+                      value={inboxTitle}
+                      onChange={(event) => setInboxTitle(event.target.value)}
+                      maxLength={200}
+                      required
+                      disabled={inboxSaving}
+                    />
+                  </div>
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-inbox-tags-input">
+                      Tags
+                    </label>
+                    <input
+                      id="note-inbox-tags-input"
+                      className="note-field__input"
+                      value={inboxTagsInput}
+                      onChange={(event) => setInboxTagsInput(event.target.value)}
+                      placeholder="garden, home"
+                      aria-describedby="note-inbox-tags-hint"
+                      disabled={inboxSaving}
+                    />
+                    <p id="note-inbox-tags-hint" className="note-field__hint">
+                      Separate tags with commas.
+                    </p>
+                  </div>
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-inbox-epistemic-input">
+                      Evidence
+                    </label>
+                    <select
+                      id="note-inbox-epistemic-input"
+                      className="note-field__input"
+                      value={inboxEpistemic}
+                      onChange={(event) =>
+                        setInboxEpistemic(event.target.value as NoteEpistemic | "")
+                      }
+                      disabled={inboxSaving}
+                    >
+                      <option value="">Not specified</option>
+                      {epistemicValues.map((value) => (
+                        <option key={value} value={value}>
+                          {epistemicLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-inbox-body-input">
+                      Note body
+                    </label>
+                    <textarea
+                      id="note-inbox-body-input"
+                      className="note-field__textarea"
+                      value={inboxBody}
+                      onChange={(event) => setInboxBody(event.target.value)}
+                      placeholder="Review the captured Markdown..."
+                      maxLength={NOTE_BODY_MAX_CHARS}
+                      rows={12}
+                      disabled={inboxSaving}
+                    />
+                  </div>
+                  {inboxBody.trim().length > 0 ? (
+                    <details className="note-preview-disclosure">
+                      <summary>
+                        <span>Preview</span>
+                        <ChevronIcon className="note-preview-disclosure__chevron" />
+                      </summary>
+                      <NotePreview content={inboxBody} />
+                    </details>
+                  ) : null}
+                  {inboxError ? (
+                    <p className="note-feedback note-feedback--error" role="alert">
+                      <AlertIcon />
+                      <span>{inboxError}</span>
+                    </p>
+                  ) : null}
+                  <div className="note-editor__actions">
+                    <button
+                      type="submit"
+                      className="button button--primary button--compact"
+                      disabled={inboxSaving || inboxTitle.trim().length === 0}
+                    >
+                      {inboxSaving ? "Saving…" : "Promote to note"}
+                    </button>
+                    {confirmDiscard ? (
+                      <InlineConfirm
+                        message="Discard this capture?"
+                        confirmLabel="Confirm discard"
+                        busy={inboxSaving}
+                        onConfirm={() => void handleDiscardInbox()}
+                        onCancel={() => setConfirmDiscard(false)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="button button--danger button--compact"
+                        onClick={() => setConfirmDiscard(true)}
+                        disabled={inboxSaving}
+                      >
+                        <TrashIcon />
+                        <span>Discard capture</span>
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
             </section>
           ) : editorOpen ? (
             <section className="panel note-editor-pane" aria-labelledby="note-editor-title">
@@ -846,6 +1551,43 @@ export function NotesPage() {
                     </select>
                     <p className="note-field__hint">
                       What kind of claim this note records: sourced fact, assumption, or opinion.
+                    </p>
+                  </div>
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-status-input">
+                      Status
+                    </label>
+                    <select
+                      id="note-status-input"
+                      className="note-field__input"
+                      value={status}
+                      onChange={(event) => setStatus(event.target.value as NoteStatus)}
+                      disabled={saving || deleting}
+                    >
+                      {statusValues.map((value) => (
+                        <option key={value} value={value}>
+                          {statusLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="note-field__hint">
+                      Archived notes stay out of assistant searches and saved-note context.
+                    </p>
+                  </div>
+                  <div className="note-field">
+                    <label className="note-field__label" htmlFor="note-review-date-input">
+                      Review by
+                    </label>
+                    <input
+                      id="note-review-date-input"
+                      className="note-field__input"
+                      type="date"
+                      value={reviewDate}
+                      onChange={(event) => setReviewDate(event.target.value)}
+                      disabled={saving || deleting}
+                    />
+                    <p className="note-field__hint">
+                      Optional. Leave empty to skip scheduling a review.
                     </p>
                   </div>
                   <div className="note-field">

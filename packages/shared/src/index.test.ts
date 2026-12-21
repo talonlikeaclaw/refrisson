@@ -12,6 +12,7 @@ import {
   authRecoveryVerifyResponseSchema,
   buildDemoChatEvents,
   buildMemoryReviewResponse,
+  buildNoteReviewResponse,
   chatStreamEventSchema,
   citationSchema,
   conversationListQuerySchema,
@@ -50,17 +51,26 @@ import {
   messageSendInputSchema,
   messageStatusSchema,
   NOTE_BODY_MAX_CHARS,
+  NOTE_REVIEW_DAYS,
+  noteContradictionListResponseSchema,
+  noteContradictionResolveInputSchema,
+  noteContradictionSchema,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
   noteDraftRequestSchema,
   noteDraftResponseSchema,
   noteEpistemicSchema,
   noteExcerpt,
+  noteInboxItemSchema,
+  noteInboxListResponseSchema,
+  noteInboxPromoteInputSchema,
   noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
+  noteReviewResponseSchema,
   noteSchema,
   noteSourceUrlSchema,
+  noteStatusSchema,
   noteSummarySchema,
   noteUpdateInputSchema,
   providerCredentialInputSchema,
@@ -460,6 +470,8 @@ describe("shared contracts", () => {
       body: "",
       tags: ["garden", "home"],
       epistemic: null,
+      status: "active",
+      reviewBy: null,
     });
     expect(() => noteCreateInputSchema.parse({ title: "  " })).toThrow();
     expect(() => noteCreateInputSchema.parse({ title: "x".repeat(201) })).toThrow();
@@ -571,6 +583,132 @@ describe("shared contracts", () => {
       "Tasks Buy sage green paint",
     );
     expect(noteExcerpt("x".repeat(200))).toHaveLength(160);
+  });
+
+  it("validates note lifecycle, review queue, contradictions, and inbox contracts", () => {
+    expect(noteStatusSchema.parse("active")).toBe("active");
+    expect(noteStatusSchema.parse("stale")).toBe("stale");
+    expect(noteStatusSchema.parse("archived")).toBe("archived");
+    expect(() => noteStatusSchema.parse("deleted")).toThrow();
+    expect(NOTE_REVIEW_DAYS).toBe(30);
+    expect(noteCreateInputSchema.parse({ title: "Plan" })).toMatchObject({
+      status: "active",
+      reviewBy: null,
+    });
+    expect(
+      noteUpdateInputSchema.parse({ status: "archived", reviewBy: "2027-01-01T00:00:00.000Z" }),
+    ).toEqual({ status: "archived", reviewBy: "2027-01-01T00:00:00.000Z" });
+    expect(noteListQuerySchema.parse({ status: "stale" }).status).toBe("stale");
+    expect(() => noteListQuerySchema.parse({ status: "bogus" })).toThrow();
+
+    const base = {
+      title: "Garden fence color sage green",
+      body: "Sage green paint.",
+      tags: [],
+      createdAt: "2026-12-18T12:00:00.000Z",
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    };
+    const green = noteSchema.parse({ ...base, id: "note-green" });
+    const blue = noteSchema.parse({
+      ...base,
+      id: "note-blue",
+      title: "Garden fence color blue",
+      body: "Blue paint.",
+    });
+    const duplicate = noteSchema.parse({
+      ...base,
+      id: "note-duplicate",
+      title: "Fence painting",
+    });
+    const stale = noteSchema.parse({
+      ...base,
+      id: "note-stale",
+      title: "Review bins",
+      body: "Bins go out Tuesday.",
+      status: "stale",
+    });
+    const overdue = noteSchema.parse({
+      ...base,
+      id: "note-overdue",
+      title: "Check roof",
+      body: "Inspect the roof.",
+      reviewBy: "2026-12-17T00:00:00.000Z",
+    });
+    const archived = noteSchema.parse({
+      ...base,
+      id: "note-archived",
+      title: "Garden fence color red",
+      body: "Red paint.",
+      status: "archived",
+    });
+
+    const reviews = buildNoteReviewResponse(
+      [green, blue, duplicate, stale, overdue, archived],
+      new Date("2026-12-18T12:00:00.000Z"),
+    );
+    expect(noteReviewResponseSchema.parse(reviews).counts).toEqual({
+      stale: 2,
+      duplicate: 1,
+      conflict: 1,
+      total: 4,
+    });
+    const resolved = buildNoteReviewResponse(
+      [green, blue, duplicate],
+      new Date("2026-12-18T12:00:00.000Z"),
+      new Set(["note-blue:note-green"]),
+    );
+    expect(resolved.counts).toMatchObject({ conflict: 0, duplicate: 1 });
+
+    const contradiction = noteContradictionSchema.parse({
+      id: "contradiction-1",
+      status: "open",
+      left: noteSummarySchema.parse({ ...green, excerpt: "Sage green paint." }),
+      right: noteSummarySchema.parse({ ...blue, excerpt: "Blue paint." }),
+      summary: "These notes share a subject but differ.",
+      createdAt: "2026-12-18T12:00:00.000Z",
+      updatedAt: "2026-12-18T12:00:00.000Z",
+      resolvedAt: null,
+    });
+    expect(
+      noteContradictionListResponseSchema.parse({ contradictions: [contradiction] }).contradictions,
+    ).toHaveLength(1);
+    expect(noteContradictionResolveInputSchema.parse({})).toEqual({});
+    expect(noteContradictionResolveInputSchema.parse({ archiveNoteId: "note-blue" })).toEqual({
+      archiveNoteId: "note-blue",
+    });
+    expect(noteContradictionResolveInputSchema.parse({ archiveNoteId: null })).toEqual({
+      archiveNoteId: null,
+    });
+    expect(() => noteContradictionResolveInputSchema.parse({ archiveNoteId: "../blue" })).toThrow();
+
+    const inbox = noteInboxItemSchema.parse({
+      id: "inbox-1",
+      title: "Raw capture",
+      body: "Unreviewed.",
+      tags: ["home"],
+      sourceUrl: null,
+      epistemic: null,
+      createdAt: "2026-12-18T12:00:00.000Z",
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    });
+    expect(inbox.title).toBe("Raw capture");
+    expect(
+      noteInboxListResponseSchema.parse({
+        items: [{ ...inbox, body: undefined, excerpt: "Unreviewed." }],
+      }).items[0]?.id,
+    ).toBe("inbox-1");
+    expect(noteInboxPromoteInputSchema.parse({ tags: [" Reviewed "] }).tags).toEqual(["reviewed"]);
+    expect(() => noteInboxItemSchema.parse({ ...inbox, id: "../outside" })).toThrow();
+    expect(
+      accountExportSchema.parse({
+        format: ACCOUNT_EXPORT_FORMAT,
+        exportedAt: "2026-12-18T12:00:00.000Z",
+        memories: [],
+        notes: [green],
+        conversations: [],
+        auditEvents: [],
+      }).noteInbox,
+    ).toEqual([]);
   });
 
   it("builds memory review counts for stale, duplicate, and conflicting entries", () => {

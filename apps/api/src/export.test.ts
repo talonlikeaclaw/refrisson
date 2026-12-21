@@ -5,6 +5,7 @@ import {
   memoryExportSchema,
   memoryImportResponseSchema,
   memoryListResponseSchema,
+  noteInboxListResponseSchema,
   noteListResponseSchema,
   noteSchema,
 } from "@refrisson/shared";
@@ -196,10 +197,21 @@ describe("memory and account export/import", () => {
     await postMemory(fixture, fixture.owner, "The fence paint is sage green.");
     const noteResponse = await requestAs(app(fixture), fixture.owner, "/api/notes", {
       method: "POST",
-      body: { title: "Garden plan", body: "Plant sage by the fence.", tags: ["garden"] },
+      body: {
+        title: "Garden plan",
+        body: "Plant sage by the fence.",
+        tags: ["garden"],
+        status: "stale",
+        reviewBy: "2026-12-30T00:00:00.000Z",
+      },
     });
     expect(noteResponse.status).toBe(201);
     const ownerNote = noteSchema.parse(await noteResponse.json());
+    const captureResponse = await requestAs(app(fixture), fixture.owner, "/api/notes/ingest", {
+      method: "POST",
+      body: { kind: "text", text: "Raw inbox capture.", title: "Raw capture", tags: ["inbox"] },
+    });
+    expect(captureResponse.status).toBe(201);
     const conversationId = await seedConversation(fixture, fixture.owner, "Fence paint");
     const timestamp = new Date("2026-12-17T12:00:00.000Z");
     fixture.harness.db.db
@@ -226,10 +238,16 @@ describe("memory and account export/import", () => {
       "exportedAt",
       "format",
       "memories",
+      "noteInbox",
       "notes",
     ]);
     expect(archive.memories).toHaveLength(1);
     expect(archive.notes.map((note) => note.title)).toEqual(["Garden plan"]);
+    expect(archive.notes[0]).toMatchObject({
+      status: "stale",
+      reviewBy: "2026-12-30T00:00:00.000Z",
+    });
+    expect(archive.noteInbox.map((item) => item.title)).toEqual(["Raw capture"]);
     expect(archive.conversations).toHaveLength(1);
     expect(archive.conversations[0]?.title).toBe("Fence paint");
     expect(archive.conversations[0]?.messages).toHaveLength(2);
@@ -243,6 +261,7 @@ describe("memory and account export/import", () => {
     expect(accountImportResponseSchema.parse(await importResponse.json())).toEqual({
       memories: { imported: 1, skipped: 0 },
       notes: { imported: 1, skipped: 0 },
+      noteInbox: { imported: 1, skipped: 0 },
       conversationsImported: 1,
     });
 
@@ -253,6 +272,14 @@ describe("memory and account export/import", () => {
     const restoredNotes = noteListResponseSchema.parse(await notesResponse.json()).notes;
     expect(restoredNotes.map((note) => note.title)).toEqual(["Garden plan"]);
     expect(restoredNotes[0]?.id).not.toBe(ownerNote.id);
+    expect(restoredNotes[0]).toMatchObject({
+      status: "stale",
+      reviewBy: "2026-12-30T00:00:00.000Z",
+    });
+    const restoredInbox = noteInboxListResponseSchema.parse(
+      await (await requestAs(app(fixture), fixture.other, "/api/note-inbox")).json(),
+    );
+    expect(restoredInbox.items.map((item) => item.title)).toEqual(["Raw capture"]);
 
     const restoredMessages = fixture.harness.db.db
       .select()
@@ -271,6 +298,7 @@ describe("memory and account export/import", () => {
     const againParsed = accountImportResponseSchema.parse(await again.json());
     expect(againParsed.memories).toEqual({ imported: 0, skipped: 1 });
     expect(againParsed.notes).toEqual({ imported: 0, skipped: 1 });
+    expect(againParsed.noteInbox).toEqual({ imported: 0, skipped: 1 });
   });
 
   it("rejects unauthenticated, bad-origin, malformed, and oversized imports", async () => {

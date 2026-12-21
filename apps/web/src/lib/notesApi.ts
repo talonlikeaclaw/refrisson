@@ -1,25 +1,42 @@
 import {
   apiErrorResponseSchema,
   type Note,
+  type NoteContradictionListResponse,
+  type NoteContradictionResolveInput,
+  type NoteContradictionResolveResponse,
   type NoteCreateInput,
   type NoteDraftResponse,
+  type NoteInboxItem,
+  type NoteInboxListResponse,
+  type NoteInboxPromoteInput,
   type NoteIngestInput,
   type NoteListResponse,
   type NoteProposalAcceptInput,
   type NoteProposalAcceptResponse,
   type NoteProposalDismissResponse,
   type NoteProposalListResponse,
+  type NoteReviewResponse,
+  type NoteStatus,
   type NoteUpdateInput,
+  noteContradictionListResponseSchema,
+  noteContradictionResolveInputSchema,
+  noteContradictionResolveResponseSchema,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
   noteDraftRequestSchema,
   noteDraftResponseSchema,
+  noteInboxDeleteResponseSchema,
+  noteInboxItemSchema,
+  noteInboxListResponseSchema,
+  noteInboxPromoteInputSchema,
+  noteInboxPromoteResponseSchema,
   noteIngestInputSchema,
   noteListResponseSchema,
   noteProposalAcceptInputSchema,
   noteProposalAcceptResponseSchema,
   noteProposalDismissResponseSchema,
   noteProposalListResponseSchema,
+  noteReviewResponseSchema,
   noteSchema,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
@@ -58,12 +75,14 @@ function notePath(id: string): string {
 export async function listNotes(
   query = "",
   tag?: string | null,
+  status?: NoteStatus | null,
   signal?: AbortSignal,
 ): Promise<NoteListResponse> {
   const params = new URLSearchParams();
   const trimmed = query.trim();
   if (trimmed) params.set("q", trimmed);
   if (tag) params.set("tag", tag);
+  if (status) params.set("status", status);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   const json = await fetchJson(`/api/notes${suffix}`, { signal });
   return noteListResponseSchema.parse(json);
@@ -84,14 +103,14 @@ export async function createNote(input: NoteCreateInput): Promise<Note> {
   return noteSchema.parse(json);
 }
 
-export async function ingestNote(input: NoteIngestInput): Promise<Note> {
+export async function ingestNote(input: NoteIngestInput): Promise<NoteInboxItem> {
   const body = parseRequest(noteIngestInputSchema, input, "Enter a valid capture.");
   const json = await fetchJson("/api/notes/ingest", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return noteSchema.parse(json);
+  return noteInboxItemSchema.parse(json);
 }
 
 export async function draftNote(text: string): Promise<NoteDraftResponse> {
@@ -144,4 +163,68 @@ export async function dismissNoteProposal(id: string): Promise<NoteProposalDismi
     method: "POST",
   });
   return noteProposalDismissResponseSchema.parse(json);
+}
+
+export async function reviewNote(id: string): Promise<Note> {
+  const json = await fetchJson(`${notePath(id)}/review`, { method: "POST" });
+  return noteSchema.parse(json);
+}
+
+export async function listNoteReviews(signal?: AbortSignal): Promise<NoteReviewResponse> {
+  const json = await fetchJson("/api/note-reviews", { signal });
+  return noteReviewResponseSchema.parse(json);
+}
+
+export async function listNoteContradictions(
+  signal?: AbortSignal,
+): Promise<NoteContradictionListResponse> {
+  const json = await fetchJson("/api/note-contradictions", { signal });
+  return noteContradictionListResponseSchema.parse(json);
+}
+
+export async function resolveNoteContradiction(
+  id: string,
+  input: NoteContradictionResolveInput = {},
+): Promise<NoteContradictionResolveResponse> {
+  const body = parseRequest(
+    noteContradictionResolveInputSchema,
+    input,
+    "Enter a valid contradiction resolution.",
+  );
+  const json = await fetchJson(`/api/note-contradictions/${encodeURIComponent(id)}/resolve`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return noteContradictionResolveResponseSchema.parse(json);
+}
+
+export async function listNoteInbox(signal?: AbortSignal): Promise<NoteInboxListResponse> {
+  const json = await fetchJson("/api/note-inbox", { signal });
+  return noteInboxListResponseSchema.parse(json);
+}
+
+export async function getNoteInboxItem(id: string, signal?: AbortSignal): Promise<NoteInboxItem> {
+  const json = await fetchJson(`/api/note-inbox/${encodeURIComponent(id)}`, { signal });
+  return noteInboxItemSchema.parse(json);
+}
+
+export async function promoteNoteInboxItem(
+  id: string,
+  input: NoteInboxPromoteInput,
+): Promise<Note> {
+  const body = parseRequest(noteInboxPromoteInputSchema, input, "Enter a valid note.");
+  const json = await fetchJson(`/api/note-inbox/${encodeURIComponent(id)}/promote`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return noteInboxPromoteResponseSchema.parse(json).note;
+}
+
+export async function discardNoteInboxItem(id: string): Promise<void> {
+  const json = await fetchJson(`/api/note-inbox/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  noteInboxDeleteResponseSchema.parse(json);
 }

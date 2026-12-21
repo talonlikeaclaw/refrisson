@@ -143,11 +143,59 @@ export const notes = sqliteTable(
     tagsJson: text("tags_json").notNull().default("[]"),
     sourceUrl: text("source_url"),
     epistemic: text("epistemic"),
+    status: text("status").notNull().default("active"),
+    reviewBy: integer("review_by", { mode: "timestamp" }),
     ...timestamps,
   },
   (table) => [
     index("notes_user_updated_idx").on(table.userId, table.updatedAt),
     index("notes_space_updated_idx").on(table.spaceId, table.updatedAt),
+    index("notes_user_status_idx").on(table.userId, table.status),
+  ],
+);
+
+export const noteInbox = sqliteTable(
+  "note_inbox",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    tagsJson: text("tags_json").notNull().default("[]"),
+    sourceUrl: text("source_url"),
+    epistemic: text("epistemic"),
+    ...timestamps,
+  },
+  (table) => [
+    index("note_inbox_user_created_idx").on(table.userId, table.createdAt),
+    index("note_inbox_space_created_idx").on(table.spaceId, table.createdAt),
+  ],
+);
+
+export const noteContradictions = sqliteTable(
+  "note_contradictions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    spaceId: text("space_id"),
+    leftNoteId: text("left_note_id").notNull(),
+    rightNoteId: text("right_note_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    summary: text("summary").notNull(),
+    status: text("status").notNull().default("open"),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("note_contradictions_user_pair_idx").on(
+      table.userId,
+      table.leftNoteId,
+      table.rightNoteId,
+    ),
+    index("note_contradictions_user_status_idx").on(table.userId, table.status),
   ],
 );
 

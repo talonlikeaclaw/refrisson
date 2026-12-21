@@ -3,12 +3,20 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   conversationSchema,
+  NOTE_REVIEW_DAYS,
+  noteContradictionListResponseSchema,
+  noteContradictionResolveResponseSchema,
   noteDeleteResponseSchema,
   noteDraftResponseSchema,
+  noteInboxDeleteResponseSchema,
+  noteInboxItemSchema,
+  noteInboxListResponseSchema,
+  noteInboxPromoteResponseSchema,
   noteListResponseSchema,
   noteProposalAcceptResponseSchema,
   noteProposalDismissResponseSchema,
   noteProposalListResponseSchema,
+  noteReviewResponseSchema,
   noteSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
@@ -126,6 +134,76 @@ function draftNote(
   });
 }
 
+function listInbox(fixture: TwoAccountFixture, account: TestAccount): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/note-inbox");
+}
+
+function readInboxItem(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/note-inbox/${id}`);
+}
+
+function promoteInboxItem(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  body: unknown = {},
+  extra: { origin?: string | null; rawBody?: string } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/note-inbox/${id}/promote`, {
+    method: "POST",
+    body,
+    ...extra,
+  });
+}
+
+function discardInboxItem(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/note-inbox/${id}`, {
+    method: "DELETE",
+    ...extra,
+  });
+}
+
+function reviewNote(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/notes/${id}/review`, {
+    method: "POST",
+    ...extra,
+  });
+}
+
+function listNoteReviews(fixture: TwoAccountFixture, account: TestAccount): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/note-reviews");
+}
+
+function listContradictions(fixture: TwoAccountFixture, account: TestAccount): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/note-contradictions");
+}
+
+function resolveContradiction(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  extra: { origin?: string | null; body?: unknown; rawBody?: string } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/note-contradictions/${id}/resolve`, {
+    method: "POST",
+    ...extra,
+  });
+}
+
 afterEach(async () => {
   await closeMockProviders();
   await cleanupHarnesses();
@@ -138,6 +216,8 @@ describe("note format", () => {
       tags: ["garden", "home projects"],
       sourceUrl: "https://example.test/garden?ref=1",
       epistemic: "opinion",
+      status: "stale",
+      reviewBy: "2027-01-15T00:00:00.000Z",
       body: "\n---\n\n- Paint the fence\n- Buy sage green paint\n",
     });
     const file = serializeNoteFile(note);
@@ -146,15 +226,21 @@ describe("note format", () => {
     expect(file).toContain("tags: garden, home projects");
     expect(file).toContain("source_url: https://example.test/garden?ref=1");
     expect(file).toContain("epistemic: opinion");
+    expect(file).toContain("status: stale");
+    expect(file).toContain("review_by: 2027-01-15T00:00:00.000Z");
     expect(parseNoteFile(file)).toEqual(note);
     expect(parseNoteFile(file, note.id)).toEqual(note);
     const legacy = parseNoteFile(
       file
         .replace("source_url: https://example.test/garden?ref=1\n", "")
-        .replace("epistemic: opinion\n", ""),
+        .replace("epistemic: opinion\n", "")
+        .replace("status: stale\n", "")
+        .replace("review_by: 2027-01-15T00:00:00.000Z\n", ""),
     );
     expect(legacy.sourceUrl).toBeNull();
     expect(legacy.epistemic).toBeNull();
+    expect(legacy.status).toBe("active");
+    expect(legacy.reviewBy).toBeNull();
   });
 
   it("rejects empty, malformed, unsupported, and mismatched files", () => {
@@ -195,10 +281,11 @@ describe("notes API", () => {
       body: "## Tasks\n\n- Paint the fence",
       tags: ["garden", "home"],
       epistemic: "verified",
+      status: "active",
+      reviewBy: null,
       createdAt: "2026-12-18T12:00:00.000Z",
       updatedAt: "2026-12-18T12:00:00.000Z",
     });
-
     const content = await readFile(notePath(fixture, owner, note.id), "utf8");
     expect(content).toContain("format: refrisson-note-v1");
     expect(content).toContain(`id: ${note.id}`);
@@ -232,6 +319,8 @@ describe("notes API", () => {
         tags: ["garden", "home"],
         excerpt: "Tasks Paint the fence",
         epistemic: "verified",
+        status: "active",
+        reviewBy: null,
         createdAt: note.createdAt,
         updatedAt: note.updatedAt,
       },
@@ -329,8 +418,8 @@ describe("notes API", () => {
       tags: [" Garden ", "home", "garden"],
     });
     expect(urlResponse.status).toBe(201);
-    const urlNote = noteSchema.parse(await urlResponse.json());
-    expect(urlNote).toMatchObject({
+    const urlItem = noteInboxItemSchema.parse(await urlResponse.json());
+    expect(urlItem).toMatchObject({
       title: "Garden & fence",
       body: "## Ignored heading\n\nUse sage green paint.",
       tags: ["garden", "home"],
@@ -348,6 +437,30 @@ describe("notes API", () => {
         /^https:\/\/archive\.org\/wayback\/available\?url=https%3A%2F%2Fpublic\.test%2Ffinal&timestamp=\d{8}$/,
       );
     }
+    const inbox = noteInboxListResponseSchema.parse(await (await listInbox(fixture, owner)).json());
+    expect(inbox.items.map((item) => item.id)).toEqual([urlItem.id]);
+    expect(
+      noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json()).notes,
+    ).toHaveLength(0);
+    await expect(readFile(notePath(fixture, owner, urlItem.id), "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    const promotedResponse = await promoteInboxItem(fixture, owner, urlItem.id, {
+      tags: ["garden", "home", "captured"],
+    });
+    expect(promotedResponse.status).toBe(201);
+    const urlNote = noteInboxPromoteResponseSchema.parse(await promotedResponse.json()).note;
+    expect(urlNote).toMatchObject({
+      title: "Garden & fence",
+      body: "## Ignored heading\n\nUse sage green paint.",
+      tags: ["garden", "home", "captured"],
+      sourceUrl: "https://public.test/final",
+      status: "active",
+      reviewBy: null,
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    });
     const file = await readFile(notePath(fixture, owner, urlNote.id), "utf8");
     expect(file).toContain("source_url: https://public.test/final");
     expect(file).toContain("title: Garden & fence");
@@ -361,6 +474,9 @@ describe("notes API", () => {
     expect(
       noteSchema.parse(await (await readNoteRequest(fixture, owner, urlNote.id)).json()),
     ).toEqual(urlNote);
+    expect(
+      noteInboxListResponseSchema.parse(await (await listInbox(fixture, owner)).json()).items,
+    ).toHaveLength(0);
 
     fixture.harness.clock.now = new Date("2026-12-19T12:01:00.000Z");
     const textResponse = await ingestNote(fixture, owner, {
@@ -369,13 +485,16 @@ describe("notes API", () => {
       tags: ["home"],
     });
     expect(textResponse.status).toBe(201);
-    const textNote = noteSchema.parse(await textResponse.json());
-    expect(textNote).toMatchObject({
+    const textItem = noteInboxItemSchema.parse(await textResponse.json());
+    expect(textItem).toMatchObject({
       title: "Bins schedule",
       body: "## Bins schedule\n\nBins go out on Tuesday.",
       tags: ["home"],
       sourceUrl: null,
     });
+    const promotedText = await promoteInboxItem(fixture, owner, textItem.id);
+    expect(promotedText.status).toBe(201);
+    const textNote = noteInboxPromoteResponseSchema.parse(await promotedText.json()).note;
     expect((await readFile(notePath(fixture, owner, textNote.id), "utf8")).startsWith("---")).toBe(
       true,
     );
@@ -386,7 +505,7 @@ describe("notes API", () => {
       title: "  Custom\tcapture  ",
     });
     expect(titledResponse.status).toBe(201);
-    expect(noteSchema.parse(await titledResponse.json())).toMatchObject({
+    expect(noteInboxItemSchema.parse(await titledResponse.json())).toMatchObject({
       title: "Custom capture",
       tags: [],
     });
@@ -437,7 +556,7 @@ describe("notes API", () => {
       tags: ["garden"],
     });
     expect(curatedResponse.status).toBe(201);
-    const curated = noteSchema.parse(await curatedResponse.json());
+    const curated = noteInboxItemSchema.parse(await curatedResponse.json());
     expect(curated).toMatchObject({
       title: "Sage green fence paint",
       body: modelBody,
@@ -458,7 +577,7 @@ describe("notes API", () => {
       title: "My fence notes",
     });
     expect(fallbackResponse.status).toBe(201);
-    const fallback = noteSchema.parse(await fallbackResponse.json());
+    const fallback = noteInboxItemSchema.parse(await fallbackResponse.json());
     expect(fallback).toMatchObject({
       title: "My fence notes",
       body: [
@@ -524,7 +643,7 @@ describe("notes API", () => {
       url: "https://public.test/benchmarks",
     });
     expect(curatedResponse.status).toBe(201);
-    const curated = noteSchema.parse(await curatedResponse.json());
+    const curated = noteInboxItemSchema.parse(await curatedResponse.json());
     expect(curated.title).toBe("Vision benchmark quantizations");
     expect(curated.body).toContain("UD-Q4\\_K\\_M | 0.880 | 0.953");
     expect(curated.body).toContain("--model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/");
@@ -544,7 +663,7 @@ describe("notes API", () => {
       url: "https://public.test/benchmarks-fallback",
     });
     expect(fallbackResponse.status).toBe(201);
-    const fallback = noteSchema.parse(await fallbackResponse.json());
+    const fallback = noteInboxItemSchema.parse(await fallbackResponse.json());
     expect(fallback.title).toBe("Vision benchmarks");
     expect(fallback.body).toContain("UD-Q4\\_K\\_M | 0.880 | 0.953");
     expect(fallback.body).toContain("--model unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/");
@@ -587,7 +706,7 @@ describe("notes API", () => {
       url: "https://public.test/long-guide",
     });
     expect(response.status).toBe(201);
-    const note = noteSchema.parse(await response.json());
+    const note = noteInboxItemSchema.parse(await response.json());
     expect(note.title).toBe("Long guide");
     expect(note.body).toContain("FinalSectionMarker");
     expect(note.body.length).toBeGreaterThan(24_000);
@@ -649,7 +768,7 @@ describe("notes API", () => {
       url: "https://public.test/tutorial",
     });
     expect(response.status).toBe(201);
-    const note = noteSchema.parse(await response.json());
+    const note = noteInboxItemSchema.parse(await response.json());
     expect(note.sourceUrl).toBe("https://public.test/tutorial");
     expect(note.body).toContain("ArchivedStep8Marker");
     expect(note.body).toContain("Step 8 — Pushing Docker Images");
@@ -816,16 +935,27 @@ describe("notes API", () => {
     ).toBe(403);
     expect((await ingestNote(fixture, owner, {}, { rawBody: "{" })).status).toBe(400);
 
-    const ownerNote = noteSchema.parse(
+    const ownerItem = noteInboxItemSchema.parse(
       await (await ingestNote(fixture, owner, { kind: "text", text: "Owner capture" })).json(),
     );
-    const otherNote = noteSchema.parse(
+    const otherItem = noteInboxItemSchema.parse(
       await (await ingestNote(fixture, other, { kind: "text", text: "Other capture" })).json(),
     );
     const ownerList = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
-    expect(ownerList.notes.map((note) => note.id)).toEqual([ownerNote.id]);
+    expect(ownerList.notes).toHaveLength(0);
     const otherList = noteListResponseSchema.parse(await (await listNotes(fixture, other)).json());
-    expect(otherList.notes.map((note) => note.id)).toEqual([otherNote.id]);
+    expect(otherList.notes).toHaveLength(0);
+    const ownerInbox = noteInboxListResponseSchema.parse(
+      await (await listInbox(fixture, owner)).json(),
+    );
+    expect(ownerInbox.items.map((item) => item.id)).toEqual([ownerItem.id]);
+    const otherInbox = noteInboxListResponseSchema.parse(
+      await (await listInbox(fixture, other)).json(),
+    );
+    expect(otherInbox.items.map((item) => item.id)).toEqual([otherItem.id]);
+    expect((await readInboxItem(fixture, other, ownerItem.id)).status).toBe(403);
+    expect((await promoteInboxItem(fixture, other, ownerItem.id)).status).toBe(403);
+    expect((await discardInboxItem(fixture, other, ownerItem.id)).status).toBe(403);
   });
 
   it("reads one note, updates supplied fields, and preserves omitted fields", async () => {
@@ -1058,6 +1188,346 @@ describe("notes API", () => {
     const errorBody = (await broken.json()) as { code?: string; error?: string };
     expect(errorBody.code).toBe("NOTE_FILE_INVALID");
     expect(JSON.stringify(errorBody)).not.toContain("not a note file");
+  });
+
+  it("manages note lifecycle, review dates, and the note review queue", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    fixture.harness.clock.now = new Date("2026-12-18T12:00:00.000Z");
+
+    const stale = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Old garden plan",
+          body: "Review the fence.",
+          status: "stale",
+        })
+      ).json(),
+    );
+    const archived = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Archived garden plan",
+          body: "Keep for later.",
+          status: "archived",
+        })
+      ).json(),
+    );
+    const overdue = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Overdue note",
+          body: "Check the bins.",
+          reviewBy: "2026-12-17T00:00:00.000Z",
+        })
+      ).json(),
+    );
+
+    const statuses = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner, "?status=stale")).json(),
+    );
+    expect(statuses.notes.map((note) => note.id)).toEqual([stale.id]);
+    const archivedList = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner, "?status=archived")).json(),
+    );
+    expect(archivedList.notes.map((note) => note.id)).toEqual([archived.id]);
+
+    const beforeReview = noteReviewResponseSchema.parse(
+      await (await listNoteReviews(fixture, owner)).json(),
+    );
+    expect(beforeReview.counts).toMatchObject({ stale: 2, duplicate: 0, conflict: 0, total: 2 });
+    expect(beforeReview.reviews.map((review) => review.id)).toEqual(
+      expect.arrayContaining([`stale:${stale.id}`, `stale:${overdue.id}`]),
+    );
+    expect(
+      beforeReview.reviews.some((review) => review.notes.some((note) => note.id === archived.id)),
+    ).toBe(false);
+
+    fixture.harness.clock.now = new Date("2026-12-18T12:30:00.000Z");
+    const reviewedResponse = await reviewNote(fixture, owner, stale.id);
+    expect(reviewedResponse.status).toBe(200);
+    const reviewed = noteSchema.parse(await reviewedResponse.json());
+    expect(reviewed).toMatchObject({
+      status: "active",
+      reviewBy: new Date(
+        fixture.harness.clock.now.getTime() + NOTE_REVIEW_DAYS * 24 * 60 * 60 * 1000,
+      ).toISOString(),
+    });
+    const afterReview = noteReviewResponseSchema.parse(
+      await (await listNoteReviews(fixture, owner)).json(),
+    );
+    expect(afterReview.reviews.map((review) => review.id)).toEqual([`stale:${overdue.id}`]);
+
+    const archivedUpdate = await updateNote(fixture, owner, overdue.id, { status: "archived" });
+    expect(archivedUpdate.status).toBe(200);
+    expect(
+      noteReviewResponseSchema.parse(await (await listNoteReviews(fixture, owner)).json()).counts
+        .total,
+    ).toBe(0);
+
+    expect((await apiRequest(fixture.harness.app, "/api/note-reviews")).status).toBe(401);
+    expect((await reviewNote(fixture, owner, stale.id, { origin: null })).status).toBe(403);
+    expect((await reviewNote(fixture, other, stale.id)).status).toBe(403);
+    expect((await reviewNote(fixture, owner, "missing-note")).status).toBe(404);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/notes/${stale.id}/review`, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("detects duplicate and conflicting notes and keeps an open contradiction register", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    fixture.harness.clock.now = new Date("2026-12-18T12:00:00.000Z");
+
+    const green = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Garden fence color sage green",
+          body: "Use sage green paint.",
+        })
+      ).json(),
+    );
+    const blue = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Garden fence color blue",
+          body: "Use blue paint.",
+        })
+      ).json(),
+    );
+    const duplicate = noteSchema.parse(
+      await (
+        await createNote(fixture, owner, {
+          title: "Fence painting",
+          body: "Use sage green paint.",
+        })
+      ).json(),
+    );
+
+    const reviews = noteReviewResponseSchema.parse(
+      await (await listNoteReviews(fixture, owner)).json(),
+    );
+    expect(reviews.counts).toMatchObject({ conflict: 1, duplicate: 1 });
+    expect(
+      reviews.reviews.some(
+        (review) =>
+          review.kind === "conflict" &&
+          review.notes.some((note) => note.id === green.id) &&
+          review.notes.some((note) => note.id === blue.id),
+      ),
+    ).toBe(true);
+    expect(
+      reviews.reviews.some(
+        (review) =>
+          review.kind === "duplicate" &&
+          review.notes.some((note) => note.id === green.id) &&
+          review.notes.some((note) => note.id === duplicate.id),
+      ),
+    ).toBe(true);
+
+    const listed = noteContradictionListResponseSchema.parse(
+      await (await listContradictions(fixture, owner)).json(),
+    );
+    expect(listed.contradictions).toHaveLength(1);
+    const open = listed.contradictions[0];
+    if (!open) throw new Error("Missing contradiction fixture");
+    expect(open).toMatchObject({ status: "open", resolvedAt: null });
+    expect([open.left.id, open.right.id].sort()).toEqual([green.id, blue.id].sort());
+
+    expect((await resolveContradiction(fixture, owner, open.id, { origin: null })).status).toBe(
+      403,
+    );
+    expect((await resolveContradiction(fixture, other, open.id)).status).toBe(403);
+    expect((await resolveContradiction(fixture, owner, "missing")).status).toBe(404);
+    const resolvedResponse = await resolveContradiction(fixture, owner, open.id);
+    expect(resolvedResponse.status).toBe(200);
+    const resolved = noteContradictionResolveResponseSchema.parse(await resolvedResponse.json());
+    expect(resolved.contradiction).toMatchObject({ id: open.id, status: "resolved" });
+    expect((await resolveContradiction(fixture, owner, open.id)).status).toBe(409);
+
+    expect(
+      noteContradictionListResponseSchema.parse(
+        await (await listContradictions(fixture, owner)).json(),
+      ).contradictions,
+    ).toHaveLength(0);
+    const afterResolve = noteReviewResponseSchema.parse(
+      await (await listNoteReviews(fixture, owner)).json(),
+    );
+    expect(afterResolve.counts).toMatchObject({ conflict: 0, duplicate: 1 });
+    expect(
+      noteContradictionListResponseSchema.parse(
+        await (await listContradictions(fixture, other)).json(),
+      ).contradictions,
+    ).toHaveLength(0);
+
+    await updateNote(fixture, owner, blue.id, { body: "Use navy blue paint." });
+    const reopened = noteContradictionListResponseSchema.parse(
+      await (await listContradictions(fixture, owner)).json(),
+    );
+    expect(reopened.contradictions).toHaveLength(1);
+    const openAgain = reopened.contradictions[0];
+    if (!openAgain) throw new Error("Missing reopened contradiction");
+    expect(openAgain).toMatchObject({ status: "open", resolvedAt: null });
+
+    expect(
+      (await resolveContradiction(fixture, owner, openAgain.id, { rawBody: "{" })).status,
+    ).toBe(400);
+    expect(
+      (
+        await resolveContradiction(fixture, owner, openAgain.id, {
+          body: { archiveNoteId: "not-in-pair" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await resolveContradiction(fixture, owner, openAgain.id, {
+          body: { archiveNoteId: duplicate.id },
+        })
+      ).status,
+    ).toBe(400);
+
+    const archivedResolution = await resolveContradiction(fixture, owner, openAgain.id, {
+      body: { archiveNoteId: blue.id },
+    });
+    expect(archivedResolution.status).toBe(200);
+    expect(
+      noteContradictionResolveResponseSchema.parse(await archivedResolution.json()).contradiction,
+    ).toMatchObject({ id: openAgain.id, status: "resolved" });
+    const archivedBlue = noteSchema.parse(
+      await (await readNoteRequest(fixture, owner, blue.id)).json(),
+    );
+    expect(archivedBlue).toMatchObject({ status: "archived" });
+    const activeGreen = noteSchema.parse(
+      await (await readNoteRequest(fixture, owner, green.id)).json(),
+    );
+    expect(activeGreen).toMatchObject({ status: "active" });
+    expect(
+      (await readFile(notePath(fixture, owner, blue.id), "utf8")).includes("status: archived"),
+    ).toBe(true);
+    expect(
+      noteListResponseSchema
+        .parse(await (await listNotes(fixture, owner, "?status=archived")).json())
+        .notes.map((note) => note.id),
+    ).toEqual([blue.id]);
+    expect(
+      noteContradictionListResponseSchema.parse(
+        await (await listContradictions(fixture, owner)).json(),
+      ).contradictions,
+    ).toHaveLength(0);
+    expect(
+      noteReviewResponseSchema.parse(await (await listNoteReviews(fixture, owner)).json()).counts,
+    ).toMatchObject({ conflict: 0, duplicate: 1 });
+  });
+
+  it("quarantines raw captures in the inbox until promotion or discard", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+
+    const captured = noteInboxItemSchema.parse(
+      await (
+        await ingestNote(fixture, owner, {
+          kind: "text",
+          text: "Raw unreviewed capture.",
+          title: "Raw capture",
+          tags: ["home"],
+        })
+      ).json(),
+    );
+    expect(
+      noteInboxListResponseSchema.parse(await (await listInbox(fixture, owner)).json()).items,
+    ).toEqual([
+      expect.objectContaining({
+        id: captured.id,
+        title: "Raw capture",
+        excerpt: "Raw unreviewed capture.",
+        tags: ["home"],
+      }),
+    ]);
+    expect(
+      noteInboxItemSchema.parse(await (await readInboxItem(fixture, owner, captured.id)).json()),
+    ).toEqual(captured);
+
+    const promotedResponse = await promoteInboxItem(
+      fixture,
+      owner,
+      captured.id,
+      {
+        title: "Reviewed capture",
+        body: "Edited before promotion.",
+        tags: ["reviewed"],
+        epistemic: "verified",
+      },
+      { origin: null },
+    );
+    expect(promotedResponse.status).toBe(403);
+    expect((await promoteInboxItem(fixture, owner, captured.id, {}, { rawBody: "{" })).status).toBe(
+      400,
+    );
+    expect((await promoteInboxItem(fixture, owner, captured.id, { tags: ["a,b"] })).status).toBe(
+      400,
+    );
+    const promoted = await promoteInboxItem(fixture, owner, captured.id, {
+      title: "Reviewed capture",
+      body: "Edited before promotion.",
+      tags: ["reviewed"],
+      epistemic: "verified",
+    });
+    expect(promoted.status).toBe(201);
+    const note = noteInboxPromoteResponseSchema.parse(await promoted.json()).note;
+    expect(note).toMatchObject({
+      title: "Reviewed capture",
+      body: "Edited before promotion.",
+      tags: ["reviewed"],
+      epistemic: "verified",
+      status: "active",
+      reviewBy: null,
+    });
+    expect(
+      noteInboxListResponseSchema.parse(await (await listInbox(fixture, owner)).json()).items,
+    ).toHaveLength(0);
+
+    const second = noteInboxItemSchema.parse(
+      await (await ingestNote(fixture, owner, { kind: "text", text: "Discard me." })).json(),
+    );
+    expect((await discardInboxItem(fixture, owner, second.id, { origin: null })).status).toBe(403);
+    const discarded = await discardInboxItem(fixture, owner, second.id);
+    expect(discarded.status).toBe(200);
+    expect(noteInboxDeleteResponseSchema.parse(await discarded.json()).ok).toBe(true);
+    expect(
+      noteInboxListResponseSchema.parse(await (await listInbox(fixture, owner)).json()).items,
+    ).toHaveLength(0);
+    expect(
+      noteListResponseSchema
+        .parse(await (await listNotes(fixture, owner)).json())
+        .notes.map((item) => item.id),
+    ).toEqual([note.id]);
+
+    expect((await readInboxItem(fixture, owner, "missing-inbox")).status).toBe(404);
+    expect((await promoteInboxItem(fixture, owner, "missing-inbox")).status).toBe(404);
+    expect((await discardInboxItem(fixture, owner, "missing-inbox")).status).toBe(404);
+    expect((await apiRequest(fixture.harness.app, "/api/note-inbox")).status).toBe(401);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/note-inbox/${captured.id}/promote`, {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, `/api/note-inbox/${captured.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+    ).toBe(401);
   });
 
   it("lists only the caller's pending note proposals and resolves accept and dismiss", async () => {

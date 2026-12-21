@@ -1,15 +1,28 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstat, readdir, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
+  buildNoteReviewResponse,
   NOTE_BODY_MAX_CHARS,
+  NOTE_REVIEW_DAYS,
   type Note,
+  type NoteSummary,
+  noteContradictionListResponseSchema,
+  noteContradictionResolveInputSchema,
+  noteContradictionResolveResponseSchema,
+  noteContradictionSchema,
   noteCreateInputSchema,
   noteDeleteResponseSchema,
   noteDraftRequestSchema,
   noteDraftResponseSchema,
   noteExcerpt,
   noteIdSchema,
+  noteInboxDeleteResponseSchema,
+  noteInboxItemSchema,
+  noteInboxListResponseSchema,
+  noteInboxPromoteInputSchema,
+  noteInboxPromoteResponseSchema,
+  noteInboxSummarySchema,
   noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
@@ -20,15 +33,21 @@ import {
   noteProposalStatusSchema,
   noteSchema,
   noteSourceUrlSchema,
-  noteSummarySchema,
+  noteSummaryFrom,
   noteUpdateInputSchema,
 } from "@refrisson/shared";
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { CredentialConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
-import { auditEvents, noteProposals, notes as notesTable } from "./db/schema.js";
+import {
+  auditEvents,
+  noteContradictions,
+  noteInbox as noteInboxTable,
+  noteProposals,
+  notes as notesTable,
+} from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
 import { curateCapturedPage, draftChatNote, noteTitleFromText } from "./note-curation.js";
 import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
@@ -38,6 +57,7 @@ import type { PageFetcher } from "./web-tools.js";
 
 export const NOTE_FORMAT = "refrisson-note-v1";
 const NOTE_FILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.md$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function fetchErrorStatus(error: SafeFetchError): 400 | 502 | 504 {
   if (error.code === "TIMEOUT") return 504;
@@ -135,6 +155,8 @@ export function serializeNoteFile(note: Note): string {
     `tags: ${parsed.tags.join(", ")}`,
     `source_url: ${parsed.sourceUrl ?? ""}`,
     `epistemic: ${parsed.epistemic ?? ""}`,
+    `status: ${parsed.status}`,
+    `review_by: ${parsed.reviewBy ?? ""}`,
     `created_at: ${parsed.createdAt}`,
     `updated_at: ${parsed.updatedAt}`,
     "---",
@@ -178,6 +200,8 @@ export function parseNoteFile(content: string, expectedId?: string): Note {
     tags,
     sourceUrl: fields.get("source_url") || null,
     epistemic: fields.get("epistemic") || null,
+    status: fields.get("status") || "active",
+    reviewBy: fields.get("review_by") || null,
     createdAt: fields.get("created_at"),
     updatedAt: fields.get("updated_at"),
   });
@@ -269,12 +293,97 @@ export function syncNoteIndex(db: AppDatabase, userId: string, notes: readonly N
         tagsJson: JSON.stringify(note.tags),
         sourceUrl: note.sourceUrl,
         epistemic: note.epistemic,
+        status: note.status,
+        reviewBy: note.reviewBy ? new Date(note.reviewBy) : null,
         createdAt: new Date(note.createdAt),
         updatedAt: new Date(note.updatedAt),
       };
       tx.insert(notesTable)
         .values(values)
         .onConflictDoUpdate({ target: notesTable.id, set: values })
+        .run();
+    }
+  });
+}
+
+function notePairFingerprint(left: Note, right: Note): string {
+  const [first, second] = [left, right].sort((a, b) => a.id.localeCompare(b.id));
+  return createHash("sha256")
+    .update(JSON.stringify([first?.title, first?.body, second?.title, second?.body]))
+    .digest("hex");
+}
+
+export function syncNoteContradictions(
+  db: AppDatabase,
+  userId: string,
+  notes: readonly Note[],
+  now: Date = new Date(),
+): void {
+  const conflicts = buildNoteReviewResponse(notes, now).reviews.filter(
+    (review) => review.kind === "conflict",
+  );
+  const byId = new Map(notes.map((note) => [note.id, note]));
+  db.transaction((tx) => {
+    const existing = tx
+      .select()
+      .from(noteContradictions)
+      .where(eq(noteContradictions.userId, userId))
+      .all();
+    const existingByPair = new Map(
+      existing.map((row) => [`${row.leftNoteId}:${row.rightNoteId}`, row]),
+    );
+    const seen = new Set<string>();
+    for (const review of conflicts) {
+      const ids = review.notes.map((note) => note.id).sort();
+      const leftNote = ids[0] ? byId.get(ids[0]) : undefined;
+      const rightNote = ids[1] ? byId.get(ids[1]) : undefined;
+      if (!leftNote || !rightNote) continue;
+      const pairKey = `${leftNote.id}:${rightNote.id}`;
+      seen.add(pairKey);
+      const fingerprint = notePairFingerprint(leftNote, rightNote);
+      const row = existingByPair.get(pairKey);
+      if (!row) {
+        tx.insert(noteContradictions)
+          .values({
+            id: randomUUID(),
+            userId,
+            spaceId: null,
+            leftNoteId: leftNote.id,
+            rightNoteId: rightNote.id,
+            fingerprint,
+            summary: review.summary,
+            status: "open",
+            resolvedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .run();
+      } else if (row.fingerprint !== fingerprint) {
+        tx.update(noteContradictions)
+          .set({
+            fingerprint,
+            summary: review.summary,
+            status: "open",
+            resolvedAt: null,
+            updatedAt: now,
+          })
+          .where(eq(noteContradictions.id, row.id))
+          .run();
+      } else if (row.status === "open" && row.summary !== review.summary) {
+        tx.update(noteContradictions)
+          .set({ summary: review.summary, updatedAt: now })
+          .where(eq(noteContradictions.id, row.id))
+          .run();
+      }
+    }
+    const removeIds = existing
+      .filter((row) => !seen.has(`${row.leftNoteId}:${row.rightNoteId}`))
+      .map((row) => row.id);
+    if (removeIds.length > 0) {
+      tx.delete(noteContradictions)
+        .where(
+          and(eq(noteContradictions.userId, userId), inArray(noteContradictions.id, removeIds)),
+        )
         .run();
     }
   });
@@ -287,18 +396,46 @@ export async function rebuildNoteIndex(
 ): Promise<Note[]> {
   const notes = await readNotes(vaultRoot, userId);
   syncNoteIndex(db, userId, notes);
+  syncNoteContradictions(db, userId, notes);
   return notes;
 }
 
-function noteSummary(note: Note) {
-  return noteSummarySchema.parse({
-    id: note.id,
-    title: note.title,
-    tags: note.tags,
-    excerpt: noteExcerpt(note.body),
-    epistemic: note.epistemic,
-    createdAt: note.createdAt,
-    updatedAt: note.updatedAt,
+type NoteInboxRow = typeof noteInboxTable.$inferSelect;
+type NoteContradictionRow = typeof noteContradictions.$inferSelect;
+
+export function parseTagsJson(tagsJson: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(tagsJson);
+    return Array.isArray(parsed)
+      ? parsed.filter((tag): tag is string => typeof tag === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function toStoredInboxItem(row: NoteInboxRow) {
+  return noteInboxItemSchema.parse({
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    tags: parseTagsJson(row.tagsJson),
+    sourceUrl: row.sourceUrl,
+    epistemic: row.epistemic,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  });
+}
+
+function toInboxSummary(row: NoteInboxRow) {
+  return noteInboxSummarySchema.parse({
+    id: row.id,
+    title: row.title,
+    tags: parseTagsJson(row.tagsJson),
+    excerpt: noteExcerpt(row.body),
+    sourceUrl: row.sourceUrl,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   });
 }
 
@@ -408,18 +545,47 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
   }
 
   function writeProposalAudit(userId: string, action: string, proposalId: string): void {
+    writeNoteAudit(userId, action, "note_proposal", proposalId);
+  }
+
+  function writeNoteAudit(
+    userId: string,
+    action: string,
+    targetType: string,
+    targetId: string,
+  ): void {
     options.db
       .insert(auditEvents)
       .values({
         id: randomUUID(),
         userId,
         action,
-        targetType: "note_proposal",
-        targetId: proposalId,
+        targetType,
+        targetId,
         metadataJson: "{}",
         createdAt: now(),
       })
       .run();
+  }
+
+  function noteSummaries(notes: readonly Note[]): Map<string, NoteSummary> {
+    return new Map(notes.map((note) => [note.id, noteSummaryFrom(note)]));
+  }
+
+  function toStoredContradiction(row: NoteContradictionRow, notesById: Map<string, NoteSummary>) {
+    const left = notesById.get(row.leftNoteId);
+    const right = notesById.get(row.rightNoteId);
+    if (!left || !right) return null;
+    return noteContradictionSchema.parse({
+      id: row.id,
+      status: row.status,
+      left,
+      right,
+      summary: row.summary,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+    });
   }
 
   app.get("/api/notes", async (c) => {
@@ -439,9 +605,11 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     try {
       const query = parsedQuery.data.q?.toLowerCase();
       const tag = parsedQuery.data.tag;
+      const status = parsedQuery.data.status;
       const notes = (await readNotes(options.vaultRoot, userId))
         .filter(
           (note) =>
+            (!status || note.status === status) &&
             (!tag || note.tags.includes(tag)) &&
             (!query ||
               note.title.toLowerCase().includes(query) ||
@@ -453,7 +621,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
             right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id),
         );
       return c.json(
-        noteListResponseSchema.parse({ notes: notes.map((note) => noteSummary(note)) }),
+        noteListResponseSchema.parse({ notes: notes.map((note) => noteSummaryFrom(note)) }),
         200,
       );
     } catch (error) {
@@ -476,6 +644,300 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     } catch (error) {
       return errorResponse(c, error);
     }
+  });
+
+  app.get("/api/note-reviews", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    try {
+      const timestamp = now();
+      const notes = await readNotes(options.vaultRoot, userId);
+      syncNoteContradictions(options.db, userId, notes, timestamp);
+      const resolvedRows = options.db
+        .select()
+        .from(noteContradictions)
+        .where(
+          and(eq(noteContradictions.userId, userId), eq(noteContradictions.status, "resolved")),
+        )
+        .all();
+      const resolvedPairs = new Set(
+        resolvedRows.map((row) => `${row.leftNoteId}:${row.rightNoteId}`),
+      );
+      return c.json(buildNoteReviewResponse(notes, timestamp, resolvedPairs), 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.get("/api/note-contradictions", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    try {
+      const notes = await readNotes(options.vaultRoot, userId);
+      syncNoteContradictions(options.db, userId, notes, now());
+      const rows = options.db
+        .select()
+        .from(noteContradictions)
+        .where(and(eq(noteContradictions.userId, userId), eq(noteContradictions.status, "open")))
+        .orderBy(desc(noteContradictions.createdAt), desc(noteContradictions.id))
+        .all();
+      const notesById = noteSummaries(notes);
+      const contradictions = rows
+        .map((row) => toStoredContradiction(row, notesById))
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      return c.json(noteContradictionListResponseSchema.parse({ contradictions }), 200);
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.post("/api/note-contradictions/:id/resolve", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const contradictionId = c.req.param("id");
+    if (!contradictionId) return c.json({ error: "Contradiction not found" }, 404);
+
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      body = text.trim().length === 0 ? {} : JSON.parse(text);
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteContradictionResolveInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    return withUserLock(userId, async () => {
+      const row = options.db
+        .select()
+        .from(noteContradictions)
+        .where(eq(noteContradictions.id, contradictionId))
+        .get();
+      if (!row) return c.json({ error: "Contradiction not found" }, 404);
+      if (row.userId !== userId) return c.json({ error: "Forbidden" }, 403);
+      if (row.status !== "open") {
+        return c.json(
+          { error: "Contradiction already resolved", code: "NOTE_CONTRADICTION_RESOLVED" },
+          409,
+        );
+      }
+      const archiveNoteId = parsed.data.archiveNoteId ?? null;
+      if (
+        archiveNoteId !== null &&
+        archiveNoteId !== row.leftNoteId &&
+        archiveNoteId !== row.rightNoteId
+      ) {
+        return c.json({ error: "Archived note must be part of the contradiction" }, 400);
+      }
+      try {
+        const timestamp = now();
+        const notes = await readNotes(options.vaultRoot, userId);
+        let nextNotes = notes;
+        if (archiveNoteId) {
+          const target = notes.find((note) => note.id === archiveNoteId);
+          if (!target) return c.json({ error: "Note not found" }, 404);
+          const archived = noteSchema.parse({
+            ...target,
+            status: "archived",
+            updatedAt: timestamp.toISOString(),
+          });
+          await writeNoteFile(options.vaultRoot, userId, archived);
+          nextNotes = notes.map((note) => (note.id === archiveNoteId ? archived : note));
+          syncNoteIndex(options.db, userId, nextNotes);
+          syncNoteContradictions(options.db, userId, nextNotes, timestamp);
+        } else {
+          options.db
+            .update(noteContradictions)
+            .set({ status: "resolved", resolvedAt: timestamp, updatedAt: timestamp })
+            .where(eq(noteContradictions.id, row.id))
+            .run();
+        }
+        writeNoteAudit(userId, "note.contradiction_resolved", "note_contradiction", row.id);
+        const contradiction = toStoredContradiction(
+          { ...row, status: "resolved", resolvedAt: timestamp, updatedAt: timestamp },
+          noteSummaries(nextNotes),
+        );
+        if (!contradiction) return c.json({ error: "Contradiction not found" }, 404);
+        return c.json(noteContradictionResolveResponseSchema.parse({ contradiction }), 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  function inboxRow(id: string): NoteInboxRow | undefined {
+    return options.db.select().from(noteInboxTable).where(eq(noteInboxTable.id, id)).get();
+  }
+
+  function inboxOwnershipError(
+    c: Context,
+    userId: string,
+    row: NoteInboxRow | undefined,
+  ): Response | null {
+    if (!row) return c.json({ error: "Inbox item not found" }, 404);
+    if (row.userId !== userId) return c.json({ error: "Forbidden" }, 403);
+    return null;
+  }
+
+  app.get("/api/note-inbox", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    try {
+      const rows = options.db
+        .select()
+        .from(noteInboxTable)
+        .where(eq(noteInboxTable.userId, userId))
+        .orderBy(desc(noteInboxTable.createdAt), desc(noteInboxTable.id))
+        .all();
+      return c.json(
+        noteInboxListResponseSchema.parse({ items: rows.map((row) => toInboxSummary(row)) }),
+        200,
+      );
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.get("/api/note-inbox/:id", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const inboxId = noteIdFrom(c);
+    if (!inboxId) return c.json({ error: "Inbox item not found" }, 404);
+    const row = inboxRow(inboxId);
+    const ownership = inboxOwnershipError(c, userId, row);
+    if (ownership) return ownership;
+    if (!row) return c.json({ error: "Inbox item not found" }, 404);
+    return c.json(toStoredInboxItem(row), 200);
+  });
+
+  app.post("/api/note-inbox/:id/promote", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const inboxId = noteIdFrom(c);
+    if (!inboxId) return c.json({ error: "Inbox item not found" }, 404);
+
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      body = text.trim().length === 0 ? {} : JSON.parse(text);
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteInboxPromoteInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    return withUserLock(userId, async () => {
+      const row = inboxRow(inboxId);
+      const ownership = inboxOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Inbox item not found" }, 404);
+      try {
+        const existing = await readNotes(options.vaultRoot, userId);
+        const timestamp = now().toISOString();
+        const item = toStoredInboxItem(row);
+        const note = noteSchema.parse({
+          id: randomUUID(),
+          title: parsed.data.title ?? item.title,
+          body: parsed.data.body ?? item.body,
+          tags: parsed.data.tags ?? item.tags,
+          sourceUrl: item.sourceUrl,
+          epistemic: parsed.data.epistemic === undefined ? item.epistemic : parsed.data.epistemic,
+          status: "active",
+          reviewBy: null,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        });
+        await writeNoteFile(options.vaultRoot, userId, note);
+        const nextNotes = [...existing, note];
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, now());
+        options.db.delete(noteInboxTable).where(eq(noteInboxTable.id, row.id)).run();
+        writeNoteAudit(userId, "note.capture_promoted", "note", note.id);
+        return c.json(noteInboxPromoteResponseSchema.parse({ note }), 201);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.delete("/api/note-inbox/:id", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const inboxId = noteIdFrom(c);
+    if (!inboxId) return c.json({ error: "Inbox item not found" }, 404);
+
+    return withUserLock(userId, async () => {
+      const row = inboxRow(inboxId);
+      const ownership = inboxOwnershipError(c, userId, row);
+      if (ownership) return ownership;
+      if (!row) return c.json({ error: "Inbox item not found" }, 404);
+      try {
+        options.db.delete(noteInboxTable).where(eq(noteInboxTable.id, row.id)).run();
+        writeNoteAudit(userId, "note.capture_discarded", "note_inbox", row.id);
+        return c.json(noteInboxDeleteResponseSchema.parse({ ok: true }), 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
+  });
+
+  app.post("/api/notes/:id/review", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const noteId = noteIdFrom(c);
+    if (!noteId) return c.json({ error: "Note not found" }, 404);
+    const ownership = ownershipError(c, userId, noteId);
+    if (ownership) return ownership;
+
+    return withUserLock(userId, async () => {
+      try {
+        const notes = await readNotes(options.vaultRoot, userId);
+        const current = notes.find((note) => note.id === noteId);
+        if (!current) return c.json({ error: "Note not found" }, 404);
+        const timestamp = now();
+        const updated = noteSchema.parse({
+          ...current,
+          status: "active",
+          reviewBy: new Date(timestamp.getTime() + NOTE_REVIEW_DAYS * DAY_MS).toISOString(),
+          updatedAt: timestamp.toISOString(),
+        });
+        await writeNoteFile(options.vaultRoot, userId, updated);
+        const nextNotes = notes.map((note) => (note.id === noteId ? updated : note));
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, timestamp);
+        writeNoteAudit(userId, "note.reviewed", "note", noteId);
+        return c.json(updated, 200);
+      } catch (error) {
+        return errorResponse(c, error);
+      }
+    });
   });
 
   app.post("/api/notes", async (c) => {
@@ -511,11 +973,15 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           body: parsed.data.body,
           tags: parsed.data.tags,
           epistemic: parsed.data.epistemic,
+          status: parsed.data.status,
+          reviewBy: parsed.data.reviewBy,
           createdAt: timestamp,
           updatedAt: timestamp,
         });
         await writeNoteFile(options.vaultRoot, userId, note);
-        syncNoteIndex(options.db, userId, [...existing, note]);
+        const nextNotes = [...existing, note];
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, now());
         return c.json(note, 201);
       } catch (error) {
         return errorResponse(c, error);
@@ -602,7 +1068,9 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           updatedAt: timestamp,
         });
         await writeNoteFile(options.vaultRoot, userId, note);
-        syncNoteIndex(options.db, userId, [...existing, note]);
+        const nextNotes = [...existing, note];
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, now());
         options.db
           .update(noteProposals)
           .set({
@@ -747,20 +1215,34 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
 
     return withUserLock(userId, async () => {
       try {
-        const existing = await readNotes(options.vaultRoot, userId);
-        const timestamp = now().toISOString();
-        const note = noteSchema.parse({
+        const timestamp = now();
+        const timestampIso = timestamp.toISOString();
+        const item = noteInboxItemSchema.parse({
           id: randomUUID(),
           title: noteTitle,
           body: noteBody,
           tags: parsed.data.tags,
           sourceUrl,
-          createdAt: timestamp,
-          updatedAt: timestamp,
+          epistemic: null,
+          createdAt: timestampIso,
+          updatedAt: timestampIso,
         });
-        await writeNoteFile(options.vaultRoot, userId, note);
-        syncNoteIndex(options.db, userId, [...existing, note]);
-        return c.json(note, 201);
+        options.db
+          .insert(noteInboxTable)
+          .values({
+            id: item.id,
+            userId,
+            spaceId: null,
+            title: item.title,
+            body: item.body,
+            tagsJson: JSON.stringify(item.tags),
+            sourceUrl: item.sourceUrl,
+            epistemic: null,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          .run();
+        return c.json(item, 201);
       } catch (error) {
         return errorResponse(c, error);
       }
@@ -841,11 +1323,16 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         const tags = parsed.data.tags ?? current.tags;
         const epistemic =
           parsed.data.epistemic === undefined ? current.epistemic : parsed.data.epistemic;
+        const status = parsed.data.status ?? current.status;
+        const reviewBy =
+          parsed.data.reviewBy === undefined ? current.reviewBy : parsed.data.reviewBy;
         if (
           title === current.title &&
           noteBody === current.body &&
           tags === current.tags &&
-          epistemic === current.epistemic
+          epistemic === current.epistemic &&
+          status === current.status &&
+          reviewBy === current.reviewBy
         ) {
           return c.json(current, 200);
         }
@@ -856,14 +1343,14 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           body: noteBody,
           tags,
           epistemic,
+          status,
+          reviewBy,
           updatedAt: now().toISOString(),
         });
         await writeNoteFile(options.vaultRoot, userId, updated);
-        syncNoteIndex(
-          options.db,
-          userId,
-          notes.map((note) => (note.id === noteId ? updated : note)),
-        );
+        const nextNotes = notes.map((note) => (note.id === noteId ? updated : note));
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, now());
         return c.json(updated, 200);
       } catch (error) {
         return errorResponse(c, error);
@@ -887,11 +1374,9 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         const current = notes.find((note) => note.id === noteId);
         if (!current) return c.json({ error: "Note not found" }, 404);
         await removeNoteFile(options.vaultRoot, userId, noteId);
-        syncNoteIndex(
-          options.db,
-          userId,
-          notes.filter((note) => note.id !== noteId),
-        );
+        const nextNotes = notes.filter((note) => note.id !== noteId);
+        syncNoteIndex(options.db, userId, nextNotes);
+        syncNoteContradictions(options.db, userId, nextNotes, now());
         return c.json(noteDeleteResponseSchema.parse({ ok: true }), 200);
       } catch (error) {
         return errorResponse(c, error);

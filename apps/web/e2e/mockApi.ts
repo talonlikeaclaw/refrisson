@@ -10,10 +10,13 @@ import type {
   MemoryHistoryAction,
   MemoryHistoryEntry,
   Note,
+  NoteContradiction,
+  NoteInboxItem,
   ProviderCredentialMetadata,
 } from "@refrisson/shared";
 import {
   buildMemoryReviewResponse,
+  buildNoteReviewResponse,
   noteCreateInputSchema,
   noteDraftRequestSchema,
   noteDraftResponseSchema,
@@ -28,6 +31,8 @@ export type MockCitation = Citation;
 export type MockMemory = MemoryEntry;
 export type MockAuditEvent = AuditEvent;
 export type MockNote = Note;
+export type MockNoteInboxItem = NoteInboxItem;
+export type MockNoteContradiction = NoteContradiction;
 
 export interface MockPasskey {
   id: string;
@@ -99,6 +104,8 @@ export interface MockApiState {
   memories: MockMemory[];
   memoryHistory: Record<string, MemoryHistoryEntry[]>;
   notes: MockNote[];
+  noteInbox: MockNoteInboxItem[];
+  resolvedContradictions: string[];
   auditEvents: MockAuditEvent[];
   memoryProposal: string;
   memoryToolProposal: { text: string; reason?: string } | null;
@@ -156,6 +163,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     memories: [],
     memoryHistory: {},
     notes: [],
+    noteInbox: [],
+    resolvedContradictions: [],
     auditEvents: [
       {
         id: "audit-signin-1",
@@ -302,9 +311,48 @@ function mockNoteSummary(note: MockNote) {
     tags: note.tags,
     excerpt: noteExcerpt(note.body),
     epistemic: note.epistemic,
+    status: note.status,
+    reviewBy: note.reviewBy,
     createdAt: note.createdAt,
     updatedAt: note.updatedAt,
   };
+}
+
+function mockNoteInboxSummary(item: MockNoteInboxItem) {
+  return {
+    id: item.id,
+    title: item.title,
+    tags: item.tags,
+    excerpt: noteExcerpt(item.body),
+    sourceUrl: item.sourceUrl,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+function mockNoteContradictions(state: MockApiState): MockNoteContradiction[] {
+  const resolved = new Set(state.resolvedContradictions);
+  const reviews = buildNoteReviewResponse(state.notes, mockNow(state));
+  return reviews.reviews.flatMap((review) => {
+    if (review.kind !== "conflict") return [];
+    const left = review.notes[0];
+    const right = review.notes[1];
+    if (!left || !right) return [];
+    const pairId = [left.id, right.id].sort().join(":");
+    if (resolved.has(pairId)) return [];
+    return [
+      {
+        id: `contradiction-${pairId}`,
+        status: "open" as const,
+        left,
+        right,
+        summary: review.summary,
+        createdAt: review.notes[0]?.createdAt ?? mockNow(state).toISOString(),
+        updatedAt: mockNow(state).toISOString(),
+        resolvedAt: null,
+      },
+    ];
+  });
 }
 
 function pushAuditEvent(
@@ -648,6 +696,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         exportedAt: "2026-12-16T09:00:00.000Z",
         memories: state.memories,
         notes: state.notes,
+        noteInbox: state.noteInbox,
         conversations: [],
         auditEvents: state.auditEvents,
       });
@@ -658,7 +707,9 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       if (method === "GET") {
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
         const tag = url.searchParams.get("tag");
+        const status = url.searchParams.get("status");
         const notes = [...state.notes]
+          .filter((note) => !status || note.status === status)
           .filter((note) => !tag || note.tags.includes(tag))
           .filter(
             (note) =>
@@ -688,6 +739,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           tags: parsed.data.tags,
           sourceUrl: null,
           epistemic: parsed.data.epistemic,
+          status: parsed.data.status,
+          reviewBy: parsed.data.reviewBy,
           createdAt,
           updatedAt: createdAt,
         };
@@ -782,8 +835,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         title = parsed.data.title ?? (cleaned.slice(0, 200).trimEnd() || "Captured note");
         body = parsed.data.text;
       }
-      const note: MockNote = {
-        id: `note-${randomUUID()}`,
+      const item: MockNoteInboxItem = {
+        id: `inbox-${randomUUID()}`,
         title,
         body,
         tags: parsed.data.tags,
@@ -792,8 +845,159 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         createdAt,
         updatedAt: createdAt,
       };
+      state.noteInbox.push(item);
+      await json(route, item, 201);
+      return;
+    }
+
+    if (path === "/api/note-inbox" && method === "GET") {
+      const items = [...state.noteInbox].sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
+      );
+      await json(route, { items: items.map((item) => mockNoteInboxSummary(item)) });
+      return;
+    }
+
+    const noteInboxActionMatch = /^\/api\/note-inbox\/([^/]+)\/(promote)$/.exec(path);
+    if (noteInboxActionMatch && method === "POST") {
+      const id = decodeURIComponent(noteInboxActionMatch[1] ?? "");
+      const index = state.noteInbox.findIndex((item) => item.id === id);
+      const item = index >= 0 ? state.noteInbox[index] : undefined;
+      if (!item) {
+        await json(route, { error: "Inbox item not found" }, 404);
+        return;
+      }
+      let body: { title?: string; body?: string; tags?: string[]; epistemic?: Note["epistemic"] } =
+        {};
+      try {
+        body = (request.postDataJSON() ?? {}) as typeof body;
+      } catch {
+        body = {};
+      }
+      const createdAt = tick(state);
+      const note: MockNote = {
+        id: `note-${randomUUID()}`,
+        title: (body.title ?? item.title).replace(/\s+/g, " ").trim(),
+        body: (body.body ?? item.body).replace(/\r\n?/g, "\n"),
+        tags: body.tags ?? item.tags,
+        sourceUrl: item.sourceUrl,
+        epistemic: body.epistemic === undefined ? item.epistemic : body.epistemic,
+        status: "active",
+        reviewBy: null,
+        createdAt,
+        updatedAt: createdAt,
+      };
       state.notes.push(note);
-      await json(route, note, 201);
+      state.noteInbox.splice(index, 1);
+      pushAuditEvent(state, "note.capture_promoted", "note", note.id);
+      await json(route, { note }, 201);
+      return;
+    }
+
+    const noteInboxMatch = /^\/api\/note-inbox\/([^/]+)$/.exec(path);
+    if (noteInboxMatch) {
+      const id = decodeURIComponent(noteInboxMatch[1] ?? "");
+      const index = state.noteInbox.findIndex((item) => item.id === id);
+      const item = index >= 0 ? state.noteInbox[index] : undefined;
+      if (!item) {
+        await json(route, { error: "Inbox item not found" }, 404);
+        return;
+      }
+      if (method === "GET") {
+        await json(route, item);
+        return;
+      }
+      if (method === "DELETE") {
+        state.noteInbox.splice(index, 1);
+        pushAuditEvent(state, "note.capture_discarded", "note_inbox", id);
+        await json(route, { ok: true });
+        return;
+      }
+    }
+
+    if (path === "/api/note-reviews" && method === "GET") {
+      await json(
+        route,
+        buildNoteReviewResponse(state.notes, mockNow(state), new Set(state.resolvedContradictions)),
+      );
+      return;
+    }
+
+    if (path === "/api/note-contradictions" && method === "GET") {
+      await json(route, { contradictions: mockNoteContradictions(state) });
+      return;
+    }
+
+    const contradictionResolveMatch = /^\/api\/note-contradictions\/([^/]+)\/resolve$/.exec(path);
+    if (contradictionResolveMatch && method === "POST") {
+      const id = decodeURIComponent(contradictionResolveMatch[1] ?? "");
+      const contradiction = mockNoteContradictions(state).find((item) => item.id === id);
+      if (!contradiction) {
+        await json(route, { error: "Contradiction not found" }, 404);
+        return;
+      }
+      let body: { archiveNoteId?: string | null } = {};
+      try {
+        body = (request.postDataJSON() ?? {}) as typeof body;
+      } catch {
+        body = {};
+      }
+      const archiveNoteId = body.archiveNoteId ?? null;
+      if (
+        archiveNoteId !== null &&
+        archiveNoteId !== contradiction.left.id &&
+        archiveNoteId !== contradiction.right.id
+      ) {
+        await json(route, { error: "Archived note must be part of the contradiction" }, 400);
+        return;
+      }
+      const resolvedAt = tick(state);
+      if (archiveNoteId) {
+        const noteIndex = state.notes.findIndex((note) => note.id === archiveNoteId);
+        const note = state.notes[noteIndex];
+        if (!note) {
+          await json(route, { error: "Note not found" }, 404);
+          return;
+        }
+        state.notes[noteIndex] = { ...note, status: "archived", updatedAt: resolvedAt };
+      } else {
+        const pairId = [contradiction.left.id, contradiction.right.id].sort().join(":");
+        if (!state.resolvedContradictions.includes(pairId)) {
+          state.resolvedContradictions.push(pairId);
+        }
+      }
+      pushAuditEvent(state, "note.contradiction_resolved", "note_contradiction", id);
+      await json(route, {
+        contradiction: {
+          ...contradiction,
+          status: "resolved",
+          resolvedAt,
+          updatedAt: resolvedAt,
+        },
+      });
+      return;
+    }
+
+    const noteReviewMatch = /^\/api\/notes\/([^/]+)\/review$/.exec(path);
+    if (noteReviewMatch && method === "POST") {
+      const id = decodeURIComponent(noteReviewMatch[1] ?? "");
+      const noteIndex = state.notes.findIndex((note) => note.id === id);
+      const note = noteIndex >= 0 ? state.notes[noteIndex] : undefined;
+      if (!note) {
+        await json(route, { error: "Note not found" }, 404);
+        return;
+      }
+      const now = tick(state);
+      const updated: MockNote = {
+        ...note,
+        status: "active",
+        reviewBy: new Date(Date.parse(now) + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        updatedAt: now,
+      };
+      state.notes[noteIndex] = updated;
+      pushAuditEvent(state, "note.reviewed", "note", id);
+      await json(route, updated);
       return;
     }
 
@@ -821,11 +1025,15 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const tags = parsed.data.tags ?? note.tags;
         const epistemic =
           parsed.data.epistemic === undefined ? note.epistemic : parsed.data.epistemic;
+        const status = parsed.data.status ?? note.status;
+        const reviewBy = parsed.data.reviewBy === undefined ? note.reviewBy : parsed.data.reviewBy;
         if (
           title === note.title &&
           body === note.body &&
           tags === note.tags &&
-          epistemic === note.epistemic
+          epistemic === note.epistemic &&
+          status === note.status &&
+          reviewBy === note.reviewBy
         ) {
           await json(route, note);
           return;
@@ -836,6 +1044,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           body,
           tags,
           epistemic,
+          status,
+          reviewBy,
           updatedAt: tick(state),
         };
         state.notes[noteIndex] = updated;
@@ -1391,6 +1601,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         tags: body.tags ?? proposal.tags,
         sourceUrl: null,
         epistemic: null,
+        status: "active",
+        reviewBy: null,
         createdAt,
         updatedAt: createdAt,
       };

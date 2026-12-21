@@ -72,6 +72,51 @@ afterEach(async () => {
 });
 
 describe("note tools", () => {
+  it("searches and reads only active notes", async () => {
+    const fixture = await createTwoAccountFixture();
+    const active = await postNote(fixture, fixture.owner, {
+      title: "Active fence note",
+      body: "Paint the fence sage green.",
+    });
+    const staleResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+      method: "POST",
+      body: {
+        title: "Stale fence note",
+        body: "Paint the fence blue.",
+        status: "stale",
+      },
+    });
+    expect(staleResponse.status).toBe(201);
+    const stale = noteSchema.parse(await staleResponse.json());
+    const archivedResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+      method: "POST",
+      body: {
+        title: "Archived fence note",
+        body: "Paint the fence white.",
+        status: "archived",
+      },
+    });
+    expect(archivedResponse.status).toBe(201);
+    const archived = noteSchema.parse(await archivedResponse.json());
+
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const result = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "fence paint" });
+    expect(result.isError).toBe(false);
+    const text = resultText(result);
+    expect(text).toContain(active.title);
+    expect(text).not.toContain(stale.title);
+    expect(text).not.toContain(archived.title);
+    const archivedRead = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: archived.id });
+    expect(archivedRead.isError).toBe(true);
+    const context = await run.prepareContext("fence paint");
+    expect(context).toContain(active.title);
+    expect(context).not.toContain(stale.title);
+    expect(context).not.toContain(archived.title);
+  });
+
   it("searches account notes, emits stable citations, and reads by ID", async () => {
     const fixture = await createTwoAccountFixture();
     fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
@@ -97,6 +142,8 @@ describe("note tools", () => {
       tags: [],
       sourceUrl: "https://example.com/symfony/upgrade",
       epistemic: "verified",
+      status: "active",
+      reviewBy: null,
       createdAt: "2026-12-19T12:00:00.000Z",
       updatedAt: "2026-12-19T12:00:00.000Z",
     });

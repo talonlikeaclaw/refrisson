@@ -14,13 +14,14 @@ import {
   memoryImportInputSchema,
   memoryImportResponseSchema,
   type Note,
+  type NoteInboxItem,
   noteSchema,
 } from "@refrisson/shared";
 import { and, asc, eq } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
-import { auditEvents, conversations, messages } from "./db/schema.js";
+import { auditEvents, conversations, messages, noteInbox as noteInboxTable } from "./db/schema.js";
 import {
   MEMORY_FILE_PATH,
   MemoryFileError,
@@ -30,7 +31,15 @@ import {
   serializeMemoryFile,
   syncMemoryIndex,
 } from "./memory.js";
-import { NoteFileError, noteUserLock, readNotes, syncNoteIndex, writeNoteFile } from "./notes.js";
+import {
+  NoteFileError,
+  noteUserLock,
+  parseTagsJson,
+  readNotes,
+  syncNoteContradictions,
+  syncNoteIndex,
+  writeNoteFile,
+} from "./notes.js";
 import { writeVaultFile } from "./vault.js";
 
 export interface ExportRoutesOptions {
@@ -156,9 +165,52 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
       await writeNoteFile(options.vaultRoot, userId, note);
     }
     if (added.length > 0) {
-      syncNoteIndex(options.db, userId, [...existing, ...added]);
+      const nextNotes = [...existing, ...added];
+      syncNoteIndex(options.db, userId, nextNotes);
+      syncNoteContradictions(options.db, userId, nextNotes, now());
     }
     return { imported: added.length, skipped };
+  }
+
+  function importNoteInbox(
+    userId: string,
+    items: readonly NoteInboxItem[],
+  ): { imported: number; skipped: number } {
+    const existing = options.db
+      .select()
+      .from(noteInboxTable)
+      .where(eq(noteInboxTable.userId, userId))
+      .all();
+    const seen = new Set(existing.map((row) => `${row.title}\n${row.body}`));
+    let imported = 0;
+    let skipped = 0;
+    for (const item of items) {
+      const key = `${item.title}\n${item.body}`;
+      if (seen.has(key)) {
+        skipped++;
+        continue;
+      }
+      seen.add(key);
+      const createdAt = new Date(item.createdAt);
+      const updatedAt = new Date(item.updatedAt);
+      options.db
+        .insert(noteInboxTable)
+        .values({
+          id: randomUUID(),
+          userId,
+          spaceId: null,
+          title: item.title,
+          body: item.body,
+          tagsJson: JSON.stringify(item.tags),
+          sourceUrl: item.sourceUrl,
+          epistemic: item.epistemic,
+          createdAt,
+          updatedAt,
+        })
+        .run();
+      imported++;
+    }
+    return { imported, skipped };
   }
 
   function importConversations(userId: string, archive: AccountExport): number {
@@ -249,11 +301,27 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
       .where(eq(auditEvents.userId, userId))
       .orderBy(asc(auditEvents.createdAt))
       .all();
+    const inboxRows = options.db
+      .select()
+      .from(noteInboxTable)
+      .where(eq(noteInboxTable.userId, userId))
+      .orderBy(asc(noteInboxTable.createdAt), asc(noteInboxTable.id))
+      .all();
     return accountExportSchema.parse({
       format: ACCOUNT_EXPORT_FORMAT,
       exportedAt: now().toISOString(),
       memories,
       notes: [...notes].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      noteInbox: inboxRows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        body: row.body,
+        tags: parseTagsJson(row.tagsJson),
+        sourceUrl: row.sourceUrl,
+        epistemic: row.epistemic,
+        createdAt: toIso(row.createdAt),
+        updatedAt: toIso(row.updatedAt),
+      })),
       conversations: exportedConversations,
       auditEvents: auditRows.map((row) => ({
         id: row.id,
@@ -402,6 +470,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           }));
           const memoryResult = await importMemories(userId, memoryItems);
           const noteResult = await importNotes(userId, input.notes);
+          const noteInboxResult = importNoteInbox(userId, input.noteInbox);
           const conversationsImported = importConversations(userId, {
             ...input,
             exportedAt: now().toISOString(),
@@ -410,12 +479,14 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           writeAudit(userId, "account.imported", "account", userId, {
             memories: memoryResult,
             notes: noteResult,
+            noteInbox: noteInboxResult,
             conversationsImported,
           });
           return c.json(
             accountImportResponseSchema.parse({
               memories: memoryResult,
               notes: noteResult,
+              noteInbox: noteInboxResult,
               conversationsImported,
             }),
             200,

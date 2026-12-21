@@ -2584,6 +2584,12 @@
   gap: 8px;
 }
 
+.note-contradictions .button {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
 .memory-edit {
   display: flex;
   flex-direction: column;
@@ -2943,6 +2949,52 @@
   border-color: color-mix(in srgb, var(--source-note) 55%, var(--color-border));
   background: color-mix(in srgb, var(--source-note) 14%, var(--color-ground-raised));
   color: var(--source-note-ink);
+}
+
+.note-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  text-transform: uppercase;
+}
+
+.note-status--active {
+  border-color: color-mix(in srgb, var(--source-memory) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--source-memory) 14%, var(--color-ground-raised));
+  color: var(--source-memory-ink);
+}
+
+.note-status--stale {
+  border-color: color-mix(in srgb, var(--source-web) 60%, var(--color-border));
+  background: color-mix(in srgb, var(--source-web) 16%, var(--color-ground-raised));
+  color: var(--source-web-ink);
+}
+
+.note-status--archived {
+  background: color-mix(in srgb, var(--color-shell) 6%, var(--color-ground-raised));
+  color: var(--color-muted);
+}
+
+.note-status--quarantined {
+  border-color: color-mix(in srgb, var(--source-note) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--source-note) 14%, var(--color-ground-raised));
+  color: var(--source-note-ink);
+}
+
+.note-review-date {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
 }
 
 .note-card__date,

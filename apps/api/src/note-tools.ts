@@ -198,7 +198,8 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
 
   async function accountNotes(): Promise<Note[] | null> {
     try {
-      return await readNotes(options.vaultRoot, options.userId);
+      const notes = await readNotes(options.vaultRoot, options.userId);
+      return notes.filter((note) => note.status === "active");
     } catch {
       return null;
     }

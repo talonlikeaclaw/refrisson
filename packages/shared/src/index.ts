@@ -473,6 +473,10 @@ const noteCaptureTextSchema = z
 export const noteEpistemicSchema = z.enum(["verified", "assumption", "opinion"]);
 export type NoteEpistemic = z.infer<typeof noteEpistemicSchema>;
 
+export const noteStatusSchema = z.enum(["active", "stale", "archived"]);
+export type NoteStatus = z.infer<typeof noteStatusSchema>;
+export const NOTE_REVIEW_DAYS = 30;
+
 export const noteSchema = z.object({
   id: noteIdSchema,
   title: noteTitleSchema,
@@ -480,6 +484,8 @@ export const noteSchema = z.object({
   tags: noteTagsSchema,
   sourceUrl: noteSourceUrlSchema.nullable().default(null),
   epistemic: noteEpistemicSchema.nullable().default(null),
+  status: noteStatusSchema.default("active"),
+  reviewBy: z.iso.datetime().nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -491,6 +497,8 @@ export const noteSummarySchema = z.object({
   tags: noteTagsSchema,
   excerpt: z.string().max(200),
   epistemic: noteEpistemicSchema.nullable().default(null),
+  status: noteStatusSchema.default("active"),
+  reviewBy: z.iso.datetime().nullable().default(null),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -501,8 +509,10 @@ export const noteCreateInputSchema = z.object({
   body: noteBodySchema.optional().default(""),
   tags: noteTagsSchema.optional().default([]),
   epistemic: noteEpistemicSchema.nullable().default(null),
+  status: noteStatusSchema.optional().default("active"),
+  reviewBy: z.iso.datetime().nullable().optional().default(null),
 });
-export type NoteCreateInput = z.infer<typeof noteCreateInputSchema>;
+export type NoteCreateInput = z.input<typeof noteCreateInputSchema>;
 
 export const noteUpdateInputSchema = z
   .object({
@@ -510,6 +520,8 @@ export const noteUpdateInputSchema = z
     body: noteBodySchema.optional(),
     tags: noteTagsSchema.optional(),
     epistemic: noteEpistemicSchema.nullable().optional(),
+    status: noteStatusSchema.optional(),
+    reviewBy: z.iso.datetime().nullable().optional(),
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     message: "At least one field is required",
@@ -547,6 +559,7 @@ export type NoteDraftResponse = z.infer<typeof noteDraftResponseSchema>;
 export const noteListQuerySchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   tag: noteTagSchema.optional(),
+  status: noteStatusSchema.optional(),
 });
 export type NoteListQuery = z.infer<typeof noteListQuerySchema>;
 
@@ -559,6 +572,229 @@ export const noteDeleteResponseSchema = z.object({
   ok: z.literal(true),
 });
 export type NoteDeleteResponse = z.infer<typeof noteDeleteResponseSchema>;
+
+export const noteReviewKindSchema = z.enum(["stale", "duplicate", "conflict"]);
+export type NoteReviewKind = z.infer<typeof noteReviewKindSchema>;
+
+export const noteReviewSchema = z.object({
+  id: z.string().trim().min(1).max(300),
+  kind: noteReviewKindSchema,
+  notes: z.array(noteSummarySchema).min(1).max(2),
+  summary: z.string().trim().min(1).max(300),
+});
+export type NoteReview = z.infer<typeof noteReviewSchema>;
+
+export const noteReviewCountsSchema = z
+  .object({
+    stale: z.number().int().min(0),
+    duplicate: z.number().int().min(0),
+    conflict: z.number().int().min(0),
+    total: z.number().int().min(0),
+  })
+  .refine((counts) => counts.total === counts.stale + counts.duplicate + counts.conflict, {
+    message: "Total must match review counts",
+    path: ["total"],
+  });
+export type NoteReviewCounts = z.infer<typeof noteReviewCountsSchema>;
+
+export const noteReviewResponseSchema = z.object({
+  generatedAt: z.iso.datetime(),
+  weekOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Week must be a date"),
+  counts: noteReviewCountsSchema,
+  reviews: z.array(noteReviewSchema),
+});
+export type NoteReviewResponse = z.infer<typeof noteReviewResponseSchema>;
+
+const NOTE_REVIEW_KIND_ORDER: Record<NoteReviewKind, number> = {
+  conflict: 0,
+  duplicate: 1,
+  stale: 2,
+};
+
+export function noteSummaryFrom(note: Note): NoteSummary {
+  return noteSummarySchema.parse({
+    id: note.id,
+    title: note.title,
+    tags: note.tags,
+    excerpt: noteExcerpt(note.body),
+    epistemic: note.epistemic,
+    status: note.status,
+    reviewBy: note.reviewBy,
+    createdAt: note.createdAt,
+    updatedAt: note.updatedAt,
+  });
+}
+
+export function noteConflictPairId(leftId: string, rightId: string): string {
+  return [leftId, rightId].sort().join(":");
+}
+
+export function buildNoteReviewResponse(
+  notes: readonly Note[],
+  now: Date,
+  resolvedConflictPairs: ReadonlySet<string> = new Set(),
+): NoteReviewResponse {
+  const live = notes
+    .filter((note) => note.status !== "archived")
+    .sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+  const summaries = new Map(live.map((note) => [note.id, noteSummaryFrom(note)]));
+  const titleTokens = new Map(live.map((note) => [note.id, memoryReviewTokens(note.title)]));
+  const bodyTokens = new Map(live.map((note) => [note.id, memoryReviewTokens(note.body)]));
+  const reviews: NoteReview[] = [];
+
+  for (const note of live) {
+    const overdue =
+      note.status === "active" &&
+      note.reviewBy !== null &&
+      Date.parse(note.reviewBy) <= now.getTime();
+    if (note.status === "stale" || overdue) {
+      const summary = summaries.get(note.id);
+      if (!summary) continue;
+      reviews.push({
+        id: `stale:${note.id}`,
+        kind: "stale",
+        notes: [summary],
+        summary: "Review date has passed or the note is marked stale.",
+      });
+    }
+  }
+
+  for (let leftIndex = 0; leftIndex < live.length; leftIndex += 1) {
+    const left = live[leftIndex];
+    if (!left) continue;
+    const leftTitle = titleTokens.get(left.id) ?? [];
+    const leftBody = bodyTokens.get(left.id) ?? [];
+    for (let rightIndex = leftIndex + 1; rightIndex < live.length; rightIndex += 1) {
+      const right = live[rightIndex];
+      if (!right) continue;
+      const rightTitle = titleTokens.get(right.id) ?? [];
+      const rightBody = bodyTokens.get(right.id) ?? [];
+      const pairId = noteConflictPairId(left.id, right.id);
+      const leftTitleText = leftTitle.join(" ");
+      const rightTitleText = rightTitle.join(" ");
+      const leftBodyText = leftBody.join(" ");
+      const rightBodyText = rightBody.join(" ");
+      const duplicate =
+        (leftTitleText === rightTitleText && leftBodyText === rightBodyText) ||
+        (leftBodyText.length > 0 && leftBodyText === rightBodyText);
+      const leftSummary = summaries.get(left.id);
+      const rightSummary = summaries.get(right.id);
+      if (!leftSummary || !rightSummary) continue;
+      if (duplicate) {
+        reviews.push({
+          id: `duplicate:${pairId}`,
+          kind: "duplicate",
+          notes: [leftSummary, rightSummary],
+          summary: "These notes have the same content. Edit or delete one of them.",
+        });
+      } else if (tokensConflict(leftTitle, rightTitle) && !resolvedConflictPairs.has(pairId)) {
+        reviews.push({
+          id: `conflict:${pairId}`,
+          kind: "conflict",
+          notes: [leftSummary, rightSummary],
+          summary: "These notes share a subject but differ. Resolve the contradiction.",
+        });
+      }
+    }
+  }
+
+  reviews.sort(
+    (left, right) =>
+      NOTE_REVIEW_KIND_ORDER[left.kind] - NOTE_REVIEW_KIND_ORDER[right.kind] ||
+      left.id.localeCompare(right.id),
+  );
+  const counts = { stale: 0, duplicate: 0, conflict: 0, total: reviews.length };
+  for (const review of reviews) {
+    counts[review.kind] += 1;
+  }
+  return noteReviewResponseSchema.parse({
+    generatedAt: now.toISOString(),
+    weekOf: memoryReviewWeekOf(now),
+    counts,
+    reviews,
+  });
+}
+
+export const noteContradictionStatusSchema = z.enum(["open", "resolved"]);
+export type NoteContradictionStatus = z.infer<typeof noteContradictionStatusSchema>;
+
+export const noteContradictionSchema = z.object({
+  id: z.string().min(1),
+  status: noteContradictionStatusSchema,
+  left: noteSummarySchema,
+  right: noteSummarySchema,
+  summary: z.string().trim().min(1).max(300),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  resolvedAt: z.iso.datetime().nullable(),
+});
+export type NoteContradiction = z.infer<typeof noteContradictionSchema>;
+
+export const noteContradictionListResponseSchema = z.object({
+  contradictions: z.array(noteContradictionSchema),
+});
+export type NoteContradictionListResponse = z.infer<typeof noteContradictionListResponseSchema>;
+
+export const noteContradictionResolveInputSchema = z.object({
+  archiveNoteId: noteIdSchema.nullable().optional(),
+});
+export type NoteContradictionResolveInput = z.infer<typeof noteContradictionResolveInputSchema>;
+
+export const noteContradictionResolveResponseSchema = z.object({
+  contradiction: noteContradictionSchema,
+});
+export type NoteContradictionResolveResponse = z.infer<
+  typeof noteContradictionResolveResponseSchema
+>;
+
+export const noteInboxItemSchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+  body: noteBodySchema,
+  tags: noteTagsSchema,
+  sourceUrl: noteSourceUrlSchema.nullable().default(null),
+  epistemic: noteEpistemicSchema.nullable().default(null),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type NoteInboxItem = z.infer<typeof noteInboxItemSchema>;
+
+export const noteInboxSummarySchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+  tags: noteTagsSchema,
+  excerpt: z.string().max(200),
+  sourceUrl: noteSourceUrlSchema.nullable().default(null),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type NoteInboxSummary = z.infer<typeof noteInboxSummarySchema>;
+
+export const noteInboxListResponseSchema = z.object({
+  items: z.array(noteInboxSummarySchema),
+});
+export type NoteInboxListResponse = z.infer<typeof noteInboxListResponseSchema>;
+
+export const noteInboxPromoteInputSchema = z.object({
+  title: noteTitleSchema.optional(),
+  body: noteBodySchema.optional(),
+  tags: noteTagsSchema.optional(),
+  epistemic: noteEpistemicSchema.nullable().optional(),
+});
+export type NoteInboxPromoteInput = z.infer<typeof noteInboxPromoteInputSchema>;
+
+export const noteInboxPromoteResponseSchema = z.object({
+  note: noteSchema,
+});
+export type NoteInboxPromoteResponse = z.infer<typeof noteInboxPromoteResponseSchema>;
+
+export const noteInboxDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type NoteInboxDeleteResponse = z.infer<typeof noteInboxDeleteResponseSchema>;
 
 export const ACCOUNT_EXPORT_FORMAT = "refrisson-account-export-v1";
 export const ACCOUNT_IMPORT_MAX_CONVERSATIONS = 500;
@@ -586,6 +822,7 @@ export const accountExportSchema = z.object({
   exportedAt: z.iso.datetime(),
   memories: z.array(memoryEntrySchema),
   notes: z.array(noteSchema),
+  noteInbox: z.array(noteInboxItemSchema).optional().default([]),
   conversations: z.array(accountExportConversationSchema),
   auditEvents: z.array(auditEventSchema),
 });
@@ -595,6 +832,7 @@ export const accountImportInputSchema = z.object({
   format: z.literal(ACCOUNT_EXPORT_FORMAT),
   memories: z.array(memoryEntrySchema).max(MEMORY_IMPORT_MAX_ENTRIES).optional().default([]),
   notes: z.array(noteSchema).max(MEMORY_IMPORT_MAX_ENTRIES).optional().default([]),
+  noteInbox: z.array(noteInboxItemSchema).max(MEMORY_IMPORT_MAX_ENTRIES).optional().default([]),
   conversations: z
     .array(accountExportConversationSchema)
     .max(ACCOUNT_IMPORT_MAX_CONVERSATIONS)
@@ -606,6 +844,7 @@ export type AccountImportInput = z.infer<typeof accountImportInputSchema>;
 export const accountImportResponseSchema = z.object({
   memories: memoryImportResponseSchema,
   notes: memoryImportResponseSchema,
+  noteInbox: memoryImportResponseSchema,
   conversationsImported: z.number().int().min(0),
 });
 export type AccountImportResponse = z.infer<typeof accountImportResponseSchema>;

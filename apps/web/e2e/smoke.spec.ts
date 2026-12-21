@@ -1172,19 +1172,24 @@ test.describe("chat UI", () => {
     await expect(page.locator(".note-card").filter({ hasText: "Fence paint" })).toBeVisible();
   });
 
-  test("captures URL and text notes from the Notes page", async ({ page }) => {
+  test("quarantines captures in the inbox until promoted or discarded", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     const state = createMockApiState();
     await installMockApi(page, state);
 
     await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Capture inbox" })).toBeVisible();
+    await expect(page.getByText("No captures need review.")).toBeVisible();
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Capture note" })).toBeVisible();
     await page.getByLabel("Page URL").fill("https://example.test/garden");
     await page.getByLabel("Title (optional)").fill("Garden article");
     await page.getByLabel("Tags").fill("garden");
-    await page.getByRole("button", { name: "Capture note" }).click();
-    await expect(page.getByText("Note captured.")).toBeVisible();
+    await page.getByRole("button", { name: "Capture for review" }).click();
+    await expect(page.getByText("Capture quarantined for review.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
+    await expect.poll(() => state.notes).toHaveLength(0);
+    await expect.poll(() => state.noteInbox.map((item) => item.title)).toEqual(["Garden article"]);
     await expect(page.getByLabel("Note title")).toHaveValue("Garden article");
     await expect(page.getByRole("link", { name: "example.test" })).toHaveAttribute(
       "href",
@@ -1231,9 +1236,13 @@ test.describe("chat UI", () => {
       previewOverflow.previewClientWidth + 1,
     );
     expect(previewOverflow.preScrollWidth).toBeGreaterThan(previewOverflow.preClientWidth);
+    await page.getByRole("button", { name: "Promote to note" }).click();
+    await expect(page.getByText("Capture promoted to note.")).toBeVisible();
+    await expect.poll(() => state.noteInbox).toHaveLength(0);
     await expect
       .poll(() => state.notes.map((note) => note.sourceUrl))
       .toEqual(["https://example.test/garden"]);
+    await expect(page.getByRole("heading", { name: "Edit note" })).toBeVisible();
     await page.getByRole("button", { name: "Close editor" }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Garden article" })).toBeVisible();
 
@@ -1241,14 +1250,95 @@ test.describe("chat UI", () => {
     await page.getByRole("radio", { name: "Text" }).check();
     await page.getByLabel("Captured text").fill("Bins schedule\n\nBins go out on Tuesday.");
     await page.getByLabel("Tags").fill("home");
-    await page.getByRole("button", { name: "Capture note" }).click();
-    await expect(page.getByText("Note captured.")).toBeVisible();
+    await page.getByRole("button", { name: "Capture for review" }).click();
+    await expect(page.getByText("Capture quarantined for review.")).toBeVisible();
     await expect(page.getByLabel("Note title")).toHaveValue("Bins schedule");
     await expect(page.getByLabel("Note body")).toHaveValue(
       "Bins schedule\n\nBins go out on Tuesday.",
     );
     await expect(page.getByRole("link", { name: "example.test" })).toHaveCount(0);
-    await expect.poll(() => state.notes.map((note) => note.title)).toContain("Bins schedule");
+    await page.getByRole("button", { name: "Discard capture" }).click();
+    await page.getByRole("button", { name: "Confirm discard" }).click();
+    await expect(page.getByText("Capture discarded.")).toBeVisible();
+    await expect.poll(() => state.noteInbox).toHaveLength(0);
+    await expect.poll(() => state.notes.map((note) => note.title)).toEqual(["Garden article"]);
+  });
+
+  test("reviews note lifecycle, stale notes, and open contradictions", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const baseTime = "2026-12-18T12:00:00.000Z";
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-green",
+          title: "Garden fence color sage green",
+          body: "Use sage green paint.",
+          tags: ["garden"],
+          sourceUrl: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: baseTime,
+          updatedAt: baseTime,
+        },
+        {
+          id: "note-blue",
+          title: "Garden fence color blue",
+          body: "Use blue paint.",
+          tags: ["garden"],
+          sourceUrl: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: baseTime,
+          updatedAt: baseTime,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Note review" })).toBeVisible();
+    await expect(page.getByText("1 conflict")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Contradiction register" })).toBeVisible();
+    await expect(page.getByText("Open contradiction")).toBeVisible();
+    await page.getByRole("button", { name: 'Archive "Garden fence color blue"' }).click();
+    await expect(
+      page.getByText('Archived "Garden fence color blue" and resolved contradiction.'),
+    ).toBeVisible();
+    await expect(page.getByText("No open contradictions.")).toBeVisible();
+    await expect
+      .poll(() => state.notes.find((note) => note.id === "note-blue")?.status)
+      .toBe("archived");
+    expect(state.notes.find((note) => note.id === "note-green")?.status).toBe("active");
+    await expect(page.getByText("0 conflict")).toBeVisible();
+
+    await page.getByRole("button", { name: "New note" }).click();
+    await page.getByLabel("Note title").fill("Stale garden note");
+    await page.getByLabel("Status").selectOption("stale");
+    await page.getByLabel("Review by").fill("2026-12-30");
+    await page.getByLabel("Note body").fill("Review the garden beds.");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(page.getByText("Note saved.")).toBeVisible();
+    await expect
+      .poll(() => state.notes.find((note) => note.title === "Stale garden note"))
+      .toMatchObject({
+        status: "stale",
+        reviewBy: "2026-12-30T00:00:00.000Z",
+      });
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(page.getByText("1 stale")).toBeVisible();
+    const staleCard = page.locator(".note-card").filter({ hasText: "Stale garden note" });
+    await expect(staleCard.locator(".note-status")).toHaveText("Stale");
+    await page.getByRole("button", { name: "Stale", exact: true }).click();
+    await expect(staleCard).toBeVisible();
+    await page.getByRole("button", { name: "All statuses", exact: true }).click();
+    await page.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(page.getByText("Note marked reviewed.")).toBeVisible();
+    await expect
+      .poll(() => state.notes.find((note) => note.title === "Stale garden note")?.status)
+      .toBe("active");
+    await expect(page.getByText("No notes need review.")).toBeVisible();
   });
 
   test("runs incognito chats without saving history or memory traces", async ({ page }) => {
