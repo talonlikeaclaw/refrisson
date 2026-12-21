@@ -11,6 +11,7 @@ import {
 } from "../lib/settingsApi";
 import { AlertIcon, CheckIcon, KeyIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
+import { LiquidInput } from "./LiquidControls";
 
 export function SettingsCredentialsPanel() {
   const [credentials, setCredentials] = useState<ProviderCredentialMetadata[]>([]);
@@ -220,41 +221,44 @@ export function SettingsCredentialsPanel() {
 
       <form className="settings-form" onSubmit={handleSave}>
         <div className="settings-form__grid">
-          <label className="settings-field">
-            <span>Provider</span>
-            <input
-              type="text"
-              name="provider"
+          <div className="settings-field">
+            <label htmlFor="credential-provider">Provider</label>
+            <LiquidInput
+              autoCapitalize="none"
+              autoComplete="off"
+              disabled={saving}
+              id="credential-provider"
+              inputMode="text"
               list="provider-options"
-              placeholder="opencode-go"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
               maxLength={64}
+              name="provider"
+              onValueChange={setProvider}
               pattern="[a-z0-9][a-z0-9._-]*"
-              title="Lowercase letters, digits, dots, underscores, or hyphens"
-              value={provider}
-              onChange={(event) => setProvider(event.target.value)}
-              disabled={saving}
+              placeholder="opencode-go"
               required
-            />
-          </label>
-          <label className="settings-field">
-            <span>API key</span>
-            <input
-              type="password"
-              name="apiKey"
-              placeholder="Paste key"
-              autoComplete="off"
-              autoCapitalize="none"
               spellCheck={false}
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              disabled={saving}
-              required
-              minLength={4}
+              title="Lowercase letters, digits, dots, underscores, or hyphens"
+              type="text"
+              value={provider}
             />
-          </label>
+          </div>
+          <div className="settings-field">
+            <label htmlFor="credential-api-key">API key</label>
+            <LiquidInput
+              autoCapitalize="none"
+              autoComplete="off"
+              disabled={saving}
+              id="credential-api-key"
+              minLength={4}
+              name="apiKey"
+              onValueChange={setApiKey}
+              placeholder="Paste key"
+              required
+              spellCheck={false}
+              type="password"
+              value={apiKey}
+            />
+          </div>
         </div>
         <datalist id="provider-options">
           <option value="opencode-go" />

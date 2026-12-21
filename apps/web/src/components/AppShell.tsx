@@ -1,6 +1,6 @@
+import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { formatModelLabel } from "../lib/chat";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
 import { isStandaloneDisplay } from "../lib/pwa";
@@ -16,11 +16,11 @@ import {
   ShareIcon,
   SidebarIcon,
 } from "./Icons";
+import { LiquidButtonGroup, LiquidButtonGroupItem } from "./LiquidControls";
 import { SunlitCarafe } from "./SunlitCarafe";
 
 export interface ChatMeta {
   title: string;
-  model: string | null;
   incognito: boolean;
 }
 
@@ -55,14 +55,40 @@ export function AppShell() {
   const standalone = isStandaloneDisplay();
   const [chatMeta, setChatMeta] = useState<ChatMeta>({
     title: "New chat",
-    model: null,
     incognito: false,
   });
   const [shareStatus, setShareStatus] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
   const firstRouteRef = useRef(true);
+  const dockSliderRef = useRef<HTMLSpanElement>(null);
+  const lastDockIndexRef = useRef<number | null>(null);
   const documentTitle = pageTitle(location.pathname, chatMeta);
+  const activeDockIndex = Math.max(
+    0,
+    navItems.findIndex(({ to, end }) =>
+      end
+        ? location.pathname === to
+        : location.pathname === to || location.pathname.startsWith(`${to}/`),
+    ),
+  );
+
+  useEffect(() => {
+    const previous = lastDockIndexRef.current;
+    lastDockIndexRef.current = activeDockIndex;
+    const slider = dockSliderRef.current;
+    if (!slider || previous === null || previous === activeDockIndex) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    slider.animate(
+      [
+        { scale: "1 1" },
+        { scale: "1.06 1.16", offset: 0.38 },
+        { scale: "0.98 0.95", offset: 0.72 },
+        { scale: "1 1" },
+      ],
+      { duration: 560, easing: "cubic-bezier(0.22, 1.3, 0.4, 1)" },
+    );
+  }, [activeDockIndex]);
 
   useEffect(() => {
     document.title = `${documentTitle} — Refrisson`;
@@ -158,7 +184,7 @@ export function AppShell() {
           </div>
         </aside>
 
-        <div className="app-column">
+        <div className={`app-column${standalone ? " app-column--standalone" : ""}`}>
           <header className="topbar">
             <div className="topbar__start">
               <Link className="brand" to="/" aria-label="Refrisson home">
@@ -179,9 +205,6 @@ export function AppShell() {
                   {location.pathname === "/" && chatMeta.incognito ? "Incognito" : "Private"}
                 </span>
               </span>
-              <span className="model-chip" title={chatMeta.model ?? "Default model"}>
-                {formatModelLabel(chatMeta.model)}
-              </span>
               {shareStatus ? (
                 <span className="share-status" role="status" aria-live="polite">
                   {shareStatus}
@@ -189,30 +212,20 @@ export function AppShell() {
               ) : null}
               {standalone ? (
                 <div className="standalone-controls">
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={handleBack}
-                    aria-label="Back"
-                  >
-                    <BackIcon />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => window.location.reload()}
-                    aria-label="Refresh"
-                  >
-                    <RefreshIcon />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    onClick={() => void handleShare()}
-                    aria-label="Share"
-                  >
-                    <ShareIcon />
-                  </button>
+                  <LiquidButtonGroup aria-label="App controls" size="md" tone="shell">
+                    <LiquidButtonGroupItem reveal="Back" onClick={handleBack}>
+                      <BackIcon />
+                    </LiquidButtonGroupItem>
+                    <LiquidButtonGroupItem
+                      reveal="Refresh"
+                      onClick={() => window.location.reload()}
+                    >
+                      <RefreshIcon />
+                    </LiquidButtonGroupItem>
+                    <LiquidButtonGroupItem reveal="Share" onClick={() => void handleShare()}>
+                      <ShareIcon />
+                    </LiquidButtonGroupItem>
+                  </LiquidButtonGroup>
                 </div>
               ) : null}
             </div>
@@ -224,13 +237,21 @@ export function AppShell() {
             </div>
           ) : null}
 
-          <div className="app-body">
+          <div
+            className={`app-body${location.pathname === "/" && online ? " app-body--chat" : ""}`}
+          >
             <main className="main" id="main" ref={mainRef} tabIndex={-1}>
               <Outlet context={{ setChatMeta } satisfies ShellContext} />
             </main>
           </div>
 
           <nav className="bottom-dock" aria-label="Primary navigation">
+            <span
+              ref={dockSliderRef}
+              className="dock-slider"
+              aria-hidden="true"
+              style={{ "--dock-index": activeDockIndex } as CSSProperties}
+            />
             {navItems.map(({ to, label, Icon, end }) => (
               <NavLink key={to} to={to} end={end} className="dock-link">
                 <Icon className="dock-icon" />

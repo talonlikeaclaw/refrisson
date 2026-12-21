@@ -47,7 +47,8 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
   "img-src 'self' data:",
   "font-src 'self'",
-  "style-src 'self'",
+  // Hashes cover the two static style blocks injected by vendored liquid-glass components.
+  "style-src 'self' 'sha256-WP7qEDPMIxTkvrE6rPwrTgl5mDVytHOdUGrtSUVS6iA=' 'sha256-tSfLFUgbugM56wcI0Q179TgasVn8qhZfMU/alr+XZ9g='",
   "script-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",

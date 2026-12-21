@@ -13,6 +13,7 @@ import {
   SearchIcon,
   TrashIcon,
 } from "./Icons";
+import { LiquidTabs } from "./LiquidControls";
 
 interface ConversationHistoryProps {
   open: boolean;
@@ -130,8 +131,8 @@ export function ConversationHistory({
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={onNewChat}
               disabled={busy}
+              onClick={onNewChat}
             >
               <PlusIcon />
               <span>New chat</span>
@@ -155,25 +156,16 @@ export function ConversationHistory({
           />
         </label>
 
-        <fieldset className="history-tabs">
-          <legend className="sr-only">Conversation status</legend>
-          <button
-            type="button"
-            className="history-tab"
-            aria-pressed={!archivedView}
-            onClick={() => onArchivedViewChange(false)}
-          >
-            Active
-          </button>
-          <button
-            type="button"
-            className="history-tab"
-            aria-pressed={archivedView}
-            onClick={() => onArchivedViewChange(true)}
-          >
-            Archived
-          </button>
-        </fieldset>
+        <LiquidTabs
+          aria-label="Conversation filter"
+          onValueChange={(value) => onArchivedViewChange(value === "archived")}
+          options={[
+            { value: "active", label: "Active" },
+            { value: "archived", label: "Archived" },
+          ]}
+          size="md"
+          value={archivedView ? "archived" : "active"}
+        />
 
         {error ? (
           <p className="history-error" role="alert">
@@ -277,7 +269,7 @@ export function ConversationHistory({
                       <div className="history-actions">
                         <button
                           type="button"
-                          className="history-action"
+                          className="button button--quiet button--compact history-action"
                           onClick={() => startRename(conversation)}
                         >
                           <EditIcon />
@@ -285,7 +277,7 @@ export function ConversationHistory({
                         </button>
                         <button
                           type="button"
-                          className="history-action"
+                          className="button button--quiet button--compact history-action"
                           onClick={() => onTogglePin(conversation)}
                         >
                           <PinIcon />
@@ -293,7 +285,7 @@ export function ConversationHistory({
                         </button>
                         <button
                           type="button"
-                          className="history-action"
+                          className="button button--quiet button--compact history-action"
                           onClick={() => onToggleArchive(conversation)}
                         >
                           <ArchiveIcon />
@@ -320,7 +312,7 @@ export function ConversationHistory({
                         ) : (
                           <button
                             type="button"
-                            className="history-action history-action--danger"
+                            className="button button--danger button--compact history-action history-action--danger"
                             onClick={() => setConfirmDeleteId(conversation.id)}
                           >
                             <TrashIcon />

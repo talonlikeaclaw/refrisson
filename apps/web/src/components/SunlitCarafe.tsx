@@ -47,22 +47,8 @@ export function SunlitCarafe({ className }: SunlitCarafeProps) {
       {/* Sunlight gathers behind the glass. */}
       <circle cx="172" cy="58" r="48" fill={`url(#${sunGradient})`} />
 
-      {/* Caustic light rests on the stone counter. */}
+      {/* Caustic pool rests on the stone counter. */}
       <ellipse cx="118" cy="196" rx="86" ry="14" fill={`url(#${poolGradient})`} />
-      <path
-        d="M34 190c30-15 67-15 103-3 26 9 47 9 63 1"
-        stroke="var(--carafe-rim)"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        opacity="0.72"
-      />
-      <path
-        d="M52 204c35-10 72-5 102 5 16 5 32 5 46 0"
-        stroke="var(--carafe-outline)"
-        strokeWidth="1.2"
-        strokeLinecap="round"
-        opacity="0.42"
-      />
 
       {/* Glass vessel. */}
       <path

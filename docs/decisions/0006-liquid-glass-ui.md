@@ -1,0 +1,17 @@
+# 0006 — Liquid Glass UI stack and surface direction
+
+- **Status:** accepted (2026-12-21)
+- **Context:** Refrisson used CSS custom properties only, with flat Stone surfaces and Bottle Green glass chrome on the top bar and bottom dock (ADR 0001). A visual spike tested Bilal Gursen's MIT-licensed Liquid Glass UI components (`bilalgursen/liquid-glass`) and the maintainer approved moving the full web style toward glass surfaces and controls. The components render real WebGL2 lenses for buttons, tabs, inputs, cards, and switches, and require Tailwind CSS v4, an `@/` source alias, React 19, and UI SDK for most controls.
+- **Decision:**
+  - Keep CSS custom properties in `tokens.css` as the source of truth for colors, spacing, radii, glass rims, shadows, and ambient light. Add Tailwind CSS v4 through `@tailwindcss/vite` with Preflight for the vendored Liquid Glass components. Remove duplicate global resets that conflict with Tailwind layers.
+  - Vendor selected Liquid Glass UI files verbatim under `apps/web/src/components/liquid-glass/`: `GlassButton`, `GlassActionButton`, `GlassTabs`, `GlassButtonGroup`, `GlassCard`, `GlassInput`, `Switch`, and their shared engine/runtime files. Pin `@ui-sdk/core` and `@ui-sdk/react` to `0.1.0-beta.13`. Do not edit vendored files; customize through props, `className`, app tokens, and `--glass-tint`.
+  - Wrap vendored controls in `apps/web/src/components/LiquidControls.tsx`. The wrappers render matching opaque fallbacks when the user selects solid surfaces or the device requests reduced transparency. Without WebGL2, the library's own CSS fallbacks remain in effect.
+  - Use the vendored controls where their verbs match the task: `GlassButton` for composer send/stop and key actions; `GlassActionButton` for the sign-in passkey commit; `GlassTabs` for theme, memory/note filters, and conversation status; `GlassButtonGroup` for top-bar app controls, chat actions, and composer tools; `GlassCard` for auth, empty-chat, and install-hint surfaces; `GlassInput` for short auth/settings/note fields; `Switch` for the solid-surfaces setting. Dense card action rows and textareas use matching CSS glass treatments.
+  - Add a `liquid-glass-theme.css` layer for the ambient light backdrop, frosted panels, pill glass buttons, glass fields, composer, history sheet, solid fallbacks, and component-specific layout. Map Tailwind's `dark:` variant to Refrisson's resolved `data-theme="dark"` attribute plus the OS preference.
+  - Keep the strict CSP. List the two static style blocks injected by the vendored components by SHA-256 hash in `style-src`; do not add `'unsafe-inline'` or `'unsafe-eval'`. Recompute the hashes whenever vendored component source changes.
+  - Disable `noUncheckedIndexedAccess` for `apps/web` because the verbatim vendored engine files do not satisfy it. Keep the rest of the strict TypeScript settings enabled.
+- **Consequences:**
+  - The web bundle includes Tailwind preflight, the Liquid Glass engine, and pinned beta UI SDK packages for controls that need behavior. The browser test suite must exercise the strict CSP and solid-surface fallback.
+  - Tabs are radio groups instead of pressed buttons; existing browser tests use radio roles for filter and theme controls.
+  - Glass controls inside a floating glass card use tinted material so nested clear-glass backdrop sampling stays readable. Long prose and textareas remain on tinted panel backings.
+  - Updating a vendored component requires copying the new upstream files and recalculating the API CSP style hashes.

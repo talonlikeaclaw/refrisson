@@ -4,6 +4,7 @@ import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { AlertIcon, CheckIcon, KeyIcon, PlusIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
+import { LiquidInput } from "./LiquidControls";
 
 interface PasskeyItem {
   id: string;
@@ -186,19 +187,20 @@ export function SettingsPasskeysPanel() {
       )}
 
       <form className="settings-form settings-form--inline" onSubmit={handleAdd}>
-        <label className="settings-field">
-          <span>Passkey name</span>
-          <input
-            type="text"
-            name="passkeyName"
-            placeholder="Laptop"
+        <div className="settings-field">
+          <label htmlFor="passkey-name">Passkey name</label>
+          <LiquidInput
             autoComplete="off"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
             disabled={adding}
+            id="passkey-name"
             maxLength={80}
+            name="passkeyName"
+            onValueChange={setName}
+            placeholder="Laptop"
+            type="text"
+            value={name}
           />
-        </label>
+        </div>
         <button type="submit" className="button button--primary" disabled={adding}>
           <PlusIcon />
           <span>{adding ? "Waiting for passkey…" : "Add passkey"}</span>

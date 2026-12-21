@@ -15,6 +15,7 @@ import { AssistantTurn } from "../components/AssistantTurn";
 import { ConversationHistory } from "../components/ConversationHistory";
 import {
   AlertIcon,
+  ChevronIcon,
   CloseIcon,
   EditIcon,
   HistoryIcon,
@@ -26,8 +27,14 @@ import {
   StopIcon,
 } from "../components/Icons";
 import { InstallHint } from "../components/InstallHint";
+import {
+  LiquidButton,
+  LiquidButtonGroup,
+  LiquidButtonGroupItem,
+  LiquidCard,
+} from "../components/LiquidControls";
 import { SunlitCarafe } from "../components/SunlitCarafe";
-import { sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
+import { formatModelLabel, sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
 import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
   ApiError,
@@ -60,6 +67,7 @@ import {
   listPendingNoteProposals,
 } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
+import { readComposerCollapsed, saveComposerCollapsed } from "../lib/preferences";
 
 interface PendingSend {
   conversationId: string;
@@ -125,6 +133,7 @@ export function ChatPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
+  const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -171,10 +180,9 @@ export function ChatPage() {
   useEffect(() => {
     setChatMeta({
       title: activeConversation?.title ?? (incognitoActive ? "Incognito chat" : "New chat"),
-      model: latestModel,
       incognito: incognitoActive,
     });
-  }, [activeConversation?.title, incognitoActive, latestModel, setChatMeta]);
+  }, [activeConversation?.title, incognitoActive, setChatMeta]);
 
   function handleThreadScroll() {
     const thread = threadRef.current;
@@ -209,14 +217,14 @@ export function ChatPage() {
     const content = threadContentRef.current;
     if (!thread || !content) return undefined;
     const pin = () => {
-      if (!stickToBottomRef.current) return;
+      if (!stickToBottomRef.current || !hasMessages) return;
       scrollThreadToBottom(thread, lastThreadScrollTopRef);
     };
     const observer = new ResizeObserver(pin);
     observer.observe(content);
     observer.observe(thread);
     return () => observer.disconnect();
-  }, []);
+  }, [hasMessages]);
 
   useEffect(() => {
     if (!targetMessageId || visibleMessages.length === 0) return;
@@ -1281,19 +1289,16 @@ export function ChatPage() {
     <section className="chat-page" aria-label="Chat">
       <div className="chat-toolbar">
         <div className="chat-toolbar__inner">
-          <button type="button" className="toolbar-button" onClick={() => setHistoryOpen(true)}>
-            <HistoryIcon />
-            <span>History</span>
-          </button>
-          <button
-            type="button"
-            className="toolbar-button"
-            onClick={handleNewChat}
-            disabled={status === "streaming"}
-          >
-            <PlusIcon />
-            <span>New chat</span>
-          </button>
+          <LiquidButtonGroup aria-label="Chat actions" size="md" tone="clear" tint={0.52} blur={5}>
+            <LiquidButtonGroupItem onClick={() => setHistoryOpen(true)}>
+              <HistoryIcon />
+              <span>History</span>
+            </LiquidButtonGroupItem>
+            <LiquidButtonGroupItem disabled={status === "streaming"} onClick={handleNewChat}>
+              <PlusIcon />
+              <span>New chat</span>
+            </LiquidButtonGroupItem>
+          </LiquidButtonGroup>
         </div>
       </div>
 
@@ -1318,48 +1323,50 @@ export function ChatPage() {
           ) : !hasMessages ? (
             <div className="chat-empty">
               <SunlitCarafe className="chat-empty__carafe" />
-              <div className="chat-empty__copy">
-                <h2>{incognitoActive ? "Start an incognito chat" : "Start a conversation"}</h2>
-              </div>
-              <ul className="tool-guide" aria-label="How chat tools behave">
-                <li className="tool-guide__item tool-guide__item--web">
-                  <span className="tool-guide__icon" aria-hidden="true">
-                    <SearchIcon />
-                  </span>
-                  <span className="tool-guide__copy">
-                    <strong className="tool-guide__title">Web search</strong>
-                    <span className="tool-guide__text">
-                      {incognitoActive
-                        ? "Web pages; saved context off."
-                        : "Web pages; saved context paused."}
+              <LiquidCard blur={14} className="chat-empty__card">
+                <div className="chat-empty__copy">
+                  <h2>{incognitoActive ? "Start an incognito chat" : "Start a conversation"}</h2>
+                </div>
+                <ul className="tool-guide" aria-label="How chat tools behave">
+                  <li className="tool-guide__item tool-guide__item--web">
+                    <span className="tool-guide__icon" aria-hidden="true">
+                      <SearchIcon />
                     </span>
-                  </span>
-                </li>
-                <li className="tool-guide__item tool-guide__item--incognito">
-                  <span className="tool-guide__icon" aria-hidden="true">
-                    <IncognitoIcon />
-                  </span>
-                  <span className="tool-guide__copy">
-                    <strong className="tool-guide__title">Incognito</strong>
-                    <span className="tool-guide__text">
-                      {incognitoActive
-                        ? "On; memory, notes, history off."
-                        : "Nothing saved or used."}
+                    <span className="tool-guide__copy">
+                      <strong className="tool-guide__title">Web search</strong>
+                      <span className="tool-guide__text">
+                        {incognitoActive
+                          ? "Web pages; saved context off."
+                          : "Web pages; saved context paused."}
+                      </span>
                     </span>
-                  </span>
-                </li>
-                <li className="tool-guide__item tool-guide__item--memory">
-                  <span className="tool-guide__icon" aria-hidden="true">
-                    <MemoryIcon />
-                  </span>
-                  <span className="tool-guide__copy">
-                    <strong className="tool-guide__title">Notes &amp; memory</strong>
-                    <span className="tool-guide__text">
-                      {incognitoActive ? "Off for this chat." : "Recalled when relevant; cited."}
+                  </li>
+                  <li className="tool-guide__item tool-guide__item--incognito">
+                    <span className="tool-guide__icon" aria-hidden="true">
+                      <IncognitoIcon />
                     </span>
-                  </span>
-                </li>
-              </ul>
+                    <span className="tool-guide__copy">
+                      <strong className="tool-guide__title">Incognito</strong>
+                      <span className="tool-guide__text">
+                        {incognitoActive
+                          ? "On; memory, notes, history off."
+                          : "Nothing saved or used."}
+                      </span>
+                    </span>
+                  </li>
+                  <li className="tool-guide__item tool-guide__item--memory">
+                    <span className="tool-guide__icon" aria-hidden="true">
+                      <MemoryIcon />
+                    </span>
+                    <span className="tool-guide__copy">
+                      <strong className="tool-guide__title">Notes &amp; memory</strong>
+                      <span className="tool-guide__text">
+                        {incognitoActive ? "Off for this chat." : "Recalled when relevant; cited."}
+                      </span>
+                    </span>
+                  </li>
+                </ul>
+              </LiquidCard>
             </div>
           ) : (
             visibleMessages.map((message, messageIndex) =>
@@ -1520,7 +1527,11 @@ export function ChatPage() {
       </div>
 
       <div className="composer-wrap">
-        <form className="composer" onSubmit={handleSubmit} aria-label="Message composer">
+        <form
+          className={`composer${composerCollapsed ? " composer--collapsed" : ""}`}
+          onSubmit={handleSubmit}
+          aria-label="Message composer"
+        >
           <div className="composer__row">
             <label className="sr-only" htmlFor="chat-message">
               Message
@@ -1537,59 +1548,92 @@ export function ChatPage() {
               maxLength={20000}
               disabled={!online || selectionLoading}
             />
+            <button
+              type="button"
+              className={`icon-button composer__toggle${
+                composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
+              }`}
+              aria-label={composerCollapsed ? "Show chat tools" : "Hide chat tools"}
+              aria-expanded={!composerCollapsed}
+              aria-controls="composer-extra"
+              title={
+                composerCollapsed
+                  ? searchEnabled || incognitoActive
+                    ? "Show chat tools (a tool is active)"
+                    : "Show chat tools"
+                  : "Hide chat tools"
+              }
+              onClick={() => {
+                const next = !composerCollapsed;
+                setComposerCollapsed(next);
+                saveComposerCollapsed(next);
+              }}
+            >
+              <ChevronIcon />
+            </button>
             {status === "streaming" ? (
-              <button
-                type="button"
-                className="send-button"
-                onClick={() => void handleStop()}
+              <LiquidButton
                 aria-label="Stop reply"
-              >
-                <StopIcon />
-              </button>
+                icon={<StopIcon />}
+                iconOnly
+                onClick={() => void handleStop()}
+                size="lg"
+                type="button"
+              />
             ) : (
-              <button
-                type="submit"
-                className="send-button"
-                disabled={input.trim().length === 0 || composerDisabled}
+              <LiquidButton
                 aria-label="Send message"
-              >
-                <SendIcon />
-              </button>
+                disabled={input.trim().length === 0 || composerDisabled}
+                icon={<SendIcon />}
+                iconOnly
+                size="lg"
+                type="submit"
+              />
             )}
           </div>
-          <div className="composer__tools">
-            <button
-              type="button"
-              className={`search-toggle${searchEnabled ? " is-active" : ""}`}
-              aria-pressed={searchEnabled}
-              aria-label="Web search"
-              onClick={() => setSearchEnabled((current) => !current)}
-              disabled={composerDisabled}
-            >
-              <SearchIcon />
-              <span>Web search</span>
-              <span className="search-toggle__state" aria-hidden="true">
-                {searchEnabled ? "On" : "Off"}
+          <div className="composer__extra" id="composer-extra">
+            <div className="composer__tools">
+              <LiquidButtonGroup aria-label="Chat tools" size="md" tone="surface">
+                <LiquidButtonGroupItem
+                  aria-label="Web search"
+                  aria-pressed={searchEnabled}
+                  className={`composer-tool composer-tool--search${searchEnabled ? " is-active" : ""}`}
+                  disabled={composerDisabled}
+                  onClick={() => setSearchEnabled((current) => !current)}
+                >
+                  <SearchIcon />
+                  <span>Web search</span>
+                  <span className="search-toggle__state" aria-hidden="true">
+                    {searchEnabled ? "On" : "Off"}
+                  </span>
+                </LiquidButtonGroupItem>
+                <LiquidButtonGroupItem
+                  aria-label="Incognito chat"
+                  aria-pressed={incognitoActive}
+                  className={`composer-tool composer-tool--incognito${incognitoActive ? " is-active" : ""}`}
+                  disabled={composerDisabled}
+                  onClick={() => void handleToggleIncognito()}
+                >
+                  <IncognitoIcon />
+                  <span>Incognito</span>
+                  <span className="search-toggle__state" aria-hidden="true">
+                    {incognitoActive ? "On" : "Off"}
+                  </span>
+                </LiquidButtonGroupItem>
+              </LiquidButtonGroup>
+            </div>
+            <div className="composer__meta">
+              <p className="composer__note" role="status">
+                {composerNote}
+              </p>
+              <span
+                className="model-chip"
+                title={latestModel ? `Model: ${formatModelLabel(latestModel)}` : "Default model"}
+              >
+                {formatModelLabel(latestModel)}
               </span>
-            </button>
-            <button
-              type="button"
-              className={`search-toggle incognito-toggle${incognitoActive ? " is-active" : ""}`}
-              aria-pressed={incognitoActive}
-              aria-label="Incognito chat"
-              onClick={() => void handleToggleIncognito()}
-              disabled={composerDisabled}
-            >
-              <IncognitoIcon />
-              <span>Incognito</span>
-              <span className="search-toggle__state" aria-hidden="true">
-                {incognitoActive ? "On" : "Off"}
-              </span>
-            </button>
+            </div>
           </div>
-          <p className="composer__note" role="status">
-            {composerNote}
-          </p>
         </form>
       </div>
 

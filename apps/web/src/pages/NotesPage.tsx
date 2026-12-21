@@ -24,6 +24,7 @@ import {
   TrashIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
+import { LiquidButton, LiquidInput, LiquidTabs } from "../components/LiquidControls";
 import { formatMemoryDate, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { safeMarkdownUrl } from "../lib/markdown";
@@ -51,6 +52,8 @@ function redirectIfUnauthorized(cause: unknown): boolean {
   }
   return false;
 }
+
+const TAG_FILTER_LIMIT = 6;
 
 function collectTags(notes: readonly NoteSummary[]): string[] {
   return [...new Set(notes.flatMap((note) => note.tags))].sort((left, right) =>
@@ -84,8 +87,8 @@ const statusLabels: Record<NoteStatus, string> = {
 
 const statusValues: NoteStatus[] = ["active", "stale", "archived"];
 
-const statusTabs: Array<{ value: NoteStatus | null; label: string }> = [
-  { value: null, label: "All statuses" },
+const statusTabs: Array<{ value: NoteStatus | "all"; label: string }> = [
+  { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "stale", label: "Stale" },
   { value: "archived", label: "Archived" },
@@ -142,10 +145,10 @@ export function NotesPage() {
   const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [showAllTags, setShowAllTags] = useState(false);
   const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
   const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
-  const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
   const [reviewWorkingId, setReviewWorkingId] = useState<string | null>(null);
@@ -249,7 +252,6 @@ export function NotesPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
     const controller = new AbortController();
-    setReviewsLoading(true);
     setReviewsError(null);
     Promise.all([listNoteReviews(controller.signal), listNoteContradictions(controller.signal)])
       .then(([reviews, register]) => {
@@ -261,9 +263,6 @@ export function NotesPage() {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
         setReviewsError(cause instanceof Error ? cause.message : "Could not load note reviews.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setReviewsLoading(false);
       });
     return () => controller.abort();
   }, [reviewsReloadKey]);
@@ -707,6 +706,13 @@ export function NotesPage() {
   const inboxOpen = inboxEditingId !== null;
   const editorOpen = creating || editingId !== null || captureOpen || inboxOpen;
   const filtered = appliedQuery.trim().length > 0 || tagFilter !== null || statusFilter !== null;
+  const previewTags = allTags.slice(0, TAG_FILTER_LIMIT);
+  const visibleTags = showAllTags
+    ? allTags
+    : tagFilter && !previewTags.includes(tagFilter)
+      ? [...previewTags, tagFilter]
+      : previewTags;
+  const hiddenTagCount = allTags.length - visibleTags.length;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
@@ -757,37 +763,32 @@ export function NotesPage() {
                     Search
                   </button>
                 </form>
-                <button
-                  type="button"
-                  className="button button--quiet button--compact notes-capture-button"
+                <LiquidButton
+                  className="notes-capture-button"
+                  icon={<NotesIcon />}
                   onClick={startCapture}
+                  size="md"
+                  variant="quiet"
                 >
-                  <NotesIcon />
-                  <span>Capture</span>
-                </button>
-                <button
-                  type="button"
-                  className="button button--primary button--compact notes-new-button"
+                  Capture
+                </LiquidButton>
+                <LiquidButton
+                  className="notes-new-button"
+                  icon={<PlusIcon />}
                   onClick={startCreate}
+                  size="md"
                 >
-                  <PlusIcon />
-                  <span>New note</span>
-                </button>
+                  New note
+                </LiquidButton>
               </div>
-              <fieldset className="memory-tabs notes-status-filters">
-                <legend className="sr-only">Note status</legend>
-                {statusTabs.map((tab) => (
-                  <button
-                    key={tab.label}
-                    type="button"
-                    className="memory-tab"
-                    aria-pressed={statusFilter === tab.value}
-                    onClick={() => selectStatusFilter(tab.value)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </fieldset>
+              <LiquidTabs
+                aria-label="Note lifecycle"
+                className="notes-status-filters"
+                onValueChange={(value) => selectStatusFilter(value === "all" ? null : value)}
+                options={statusTabs}
+                size="md"
+                value={statusFilter ?? "all"}
+              />
               {allTags.length > 0 ? (
                 <fieldset className="notes-tag-filters">
                   <legend className="sr-only">Filter by tag</legend>
@@ -799,7 +800,7 @@ export function NotesPage() {
                   >
                     All tags
                   </button>
-                  {allTags.map((tag) => (
+                  {visibleTags.map((tag) => (
                     <button
                       key={tag}
                       type="button"
@@ -810,224 +811,19 @@ export function NotesPage() {
                       {tag}
                     </button>
                   ))}
+                  {allTags.length > TAG_FILTER_LIMIT && (showAllTags || hiddenTagCount > 0) ? (
+                    <button
+                      type="button"
+                      className="notes-tag-filter notes-tag-filter--more"
+                      aria-expanded={showAllTags}
+                      onClick={() => setShowAllTags((current) => !current)}
+                    >
+                      {showAllTags ? "Show fewer" : `+${hiddenTagCount} more`}
+                    </button>
+                  ) : null}
                 </fieldset>
               ) : null}
             </div>
-
-            <section className="panel note-inbox" aria-labelledby="note-inbox-title">
-              <div className="panel__head">
-                <span className="panel__icon" aria-hidden="true">
-                  <NotesIcon />
-                </span>
-                <h2 id="note-inbox-title">Capture inbox</h2>
-              </div>
-              {inboxListError ? (
-                <div className="memory-review__error" role="alert">
-                  <p>
-                    <AlertIcon />
-                    <span>{inboxListError}</span>
-                  </p>
-                  <button
-                    type="button"
-                    className="button button--quiet button--compact"
-                    onClick={refreshInbox}
-                  >
-                    Try again
-                  </button>
-                </div>
-              ) : inboxItems.length === 0 ? (
-                <p className="memory-review__empty">No captures need review.</p>
-              ) : (
-                <ul className="notes-list">
-                  {inboxItems.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        className="note-card"
-                        aria-pressed={inboxEditingId === item.id}
-                        onClick={() => void openInbox(item)}
-                      >
-                        <span className="note-card__title">{item.title}</span>
-                        <span
-                          className={`note-card__excerpt${item.excerpt ? "" : " note-card__excerpt--empty"}`}
-                        >
-                          {item.excerpt || "Empty capture"}
-                        </span>
-                        <span className="note-card__meta">
-                          <span className="note-status note-status--quarantined">Quarantined</span>
-                          {item.sourceUrl ? (
-                            <span className="note-card__date">
-                              {captureSourceLabel(item.sourceUrl)}
-                            </span>
-                          ) : null}
-                          <span className="note-card__date">
-                            Captured{" "}
-                            <time dateTime={item.createdAt}>
-                              {formatMemoryDate(item.createdAt)}
-                            </time>
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            <section className="panel memory-review" aria-labelledby="note-review-title">
-              <div className="panel__head">
-                <span className="panel__icon" aria-hidden="true">
-                  <HistoryIcon />
-                </span>
-                <div className="memory-review__heading">
-                  <h2 id="note-review-title">Note review</h2>
-                  {reviewData ? (
-                    <p className="memory-review__digest">
-                      <span>
-                        Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
-                      </span>
-                      <span>{reviewData.counts.stale} stale</span>
-                      <span>{reviewData.counts.duplicate} duplicate</span>
-                      <span>{reviewData.counts.conflict} conflict</span>
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-              {reviewsLoading && !reviewData ? (
-                <span
-                  className="skeleton skeleton--short"
-                  role="status"
-                  aria-label="Loading note review"
-                />
-              ) : reviewsError ? (
-                <div className="memory-review__error" role="alert">
-                  <p>
-                    <AlertIcon />
-                    <span>{reviewsError}</span>
-                  </p>
-                  <button
-                    type="button"
-                    className="button button--quiet button--compact"
-                    onClick={refreshReviews}
-                  >
-                    Try again
-                  </button>
-                </div>
-              ) : reviewData && reviewData.reviews.length > 0 ? (
-                <ul className="memory-review-list">
-                  {reviewData.reviews.map((review) => {
-                    const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
-                    return (
-                      <li
-                        key={review.id}
-                        className={`memory-review-item memory-review-item--${review.kind}`}
-                      >
-                        <span className="memory-review-kind">{reviewKindLabels[review.kind]}</span>
-                        <p className="memory-review-item__summary">{review.summary}</p>
-                        <div className="memory-review-item__memories">
-                          {review.notes.map((note) => (
-                            <p key={note.id} className="memory-review-item__text">
-                              {note.title}
-                            </p>
-                          ))}
-                        </div>
-                        <div className="memory-actions">
-                          {staleNote ? (
-                            <button
-                              type="button"
-                              className="button button--primary button--compact"
-                              onClick={() => void handleReview(staleNote)}
-                              disabled={reviewWorkingId === staleNote.id}
-                            >
-                              <CheckIcon />
-                              <span>
-                                {reviewWorkingId === staleNote.id ? "Saving…" : "Mark reviewed"}
-                              </span>
-                            </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="button button--quiet button--compact"
-                            onClick={() => openNote(review.notes[0] as NoteSummary)}
-                          >
-                            Open note
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : reviewData ? (
-                <p className="memory-review__empty">No notes need review.</p>
-              ) : null}
-            </section>
-
-            <section
-              className="panel memory-review note-contradictions"
-              aria-labelledby="note-contradictions-title"
-            >
-              <div className="panel__head">
-                <span className="panel__icon" aria-hidden="true">
-                  <AlertIcon />
-                </span>
-                <h2 id="note-contradictions-title">Contradiction register</h2>
-              </div>
-              {contradictions.length > 0 ? (
-                <ul className="memory-review-list">
-                  {contradictions.map((item) => (
-                    <li key={item.id} className="memory-review-item memory-review-item--conflict">
-                      <span className="memory-review-kind">Open contradiction</span>
-                      <p className="memory-review-item__summary">{item.summary}</p>
-                      <div className="memory-review-item__memories">
-                        <p className="memory-review-item__text">{item.left.title}</p>
-                        <p className="memory-review-item__text">{item.right.title}</p>
-                      </div>
-                      <p className="memory-review-item__summary">
-                        Archive the note you do not want to keep, or keep both active.
-                      </p>
-                      <div className="memory-actions">
-                        <button
-                          type="button"
-                          className="button button--primary button--compact"
-                          onClick={() => void handleResolveContradiction(item, item.left.id)}
-                          disabled={reviewWorkingId === item.id}
-                        >
-                          <CheckIcon />
-                          <span>
-                            {reviewWorkingId === item.id
-                              ? "Saving…"
-                              : `Archive "${item.left.title}"`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--primary button--compact"
-                          onClick={() => void handleResolveContradiction(item, item.right.id)}
-                          disabled={reviewWorkingId === item.id}
-                        >
-                          <CheckIcon />
-                          <span>
-                            {reviewWorkingId === item.id
-                              ? "Saving…"
-                              : `Archive "${item.right.title}"`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--quiet button--compact"
-                          onClick={() => void handleResolveContradiction(item)}
-                          disabled={reviewWorkingId === item.id}
-                        >
-                          <span>Keep both</span>
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="memory-review__empty">No open contradictions.</p>
-              )}
-            </section>
 
             {loading ? (
               <section className="panel" role="status" aria-label="Loading notes">
@@ -1132,6 +928,217 @@ export function NotesPage() {
                 </ul>
               </section>
             )}
+
+            {inboxListError || inboxItems.length > 0 ? (
+              <section className="panel note-inbox" aria-labelledby="note-inbox-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <NotesIcon />
+                  </span>
+                  <h2 id="note-inbox-title">Capture inbox</h2>
+                </div>
+                {inboxListError ? (
+                  <div className="memory-review__error" role="alert">
+                    <p>
+                      <AlertIcon />
+                      <span>{inboxListError}</span>
+                    </p>
+                    <button
+                      type="button"
+                      className="button button--quiet button--compact"
+                      onClick={refreshInbox}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="notes-list">
+                    {inboxItems.map((item) => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          className="note-card"
+                          aria-pressed={inboxEditingId === item.id}
+                          onClick={() => void openInbox(item)}
+                        >
+                          <span className="note-card__title">{item.title}</span>
+                          <span
+                            className={`note-card__excerpt${item.excerpt ? "" : " note-card__excerpt--empty"}`}
+                          >
+                            {item.excerpt || "Empty capture"}
+                          </span>
+                          <span className="note-card__meta">
+                            <span className="note-status note-status--quarantined">
+                              Quarantined
+                            </span>
+                            {item.sourceUrl ? (
+                              <span className="note-card__date">
+                                {captureSourceLabel(item.sourceUrl)}
+                              </span>
+                            ) : null}
+                            <span className="note-card__date">
+                              Captured{" "}
+                              <time dateTime={item.createdAt}>
+                                {formatMemoryDate(item.createdAt)}
+                              </time>
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            ) : null}
+
+            {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
+              <section className="panel memory-review" aria-labelledby="note-review-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <HistoryIcon />
+                  </span>
+                  <div className="memory-review__heading">
+                    <h2 id="note-review-title">Note review</h2>
+                    {reviewData ? (
+                      <p className="memory-review__digest">
+                        <span>
+                          Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                        </span>
+                        <span>{reviewData.counts.stale} stale</span>
+                        <span>{reviewData.counts.duplicate} duplicate</span>
+                        <span>{reviewData.counts.conflict} conflict</span>
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+                {reviewsError ? (
+                  <div className="memory-review__error" role="alert">
+                    <p>
+                      <AlertIcon />
+                      <span>{reviewsError}</span>
+                    </p>
+                    <button
+                      type="button"
+                      className="button button--quiet button--compact"
+                      onClick={refreshReviews}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : reviewData ? (
+                  <ul className="memory-review-list">
+                    {reviewData.reviews.map((review) => {
+                      const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
+                      return (
+                        <li
+                          key={review.id}
+                          className={`memory-review-item memory-review-item--${review.kind}`}
+                        >
+                          <span className="memory-review-kind">
+                            {reviewKindLabels[review.kind]}
+                          </span>
+                          <p className="memory-review-item__summary">{review.summary}</p>
+                          <div className="memory-review-item__memories">
+                            {review.notes.map((note) => (
+                              <p key={note.id} className="memory-review-item__text">
+                                {note.title}
+                              </p>
+                            ))}
+                          </div>
+                          <div className="memory-actions">
+                            {staleNote ? (
+                              <button
+                                type="button"
+                                className="button button--primary button--compact"
+                                onClick={() => void handleReview(staleNote)}
+                                disabled={reviewWorkingId === staleNote.id}
+                              >
+                                <CheckIcon />
+                                <span>
+                                  {reviewWorkingId === staleNote.id ? "Saving…" : "Mark reviewed"}
+                                </span>
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="button button--quiet button--compact"
+                              onClick={() => openNote(review.notes[0] as NoteSummary)}
+                            >
+                              Open note
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </section>
+            ) : null}
+
+            {contradictions.length > 0 ? (
+              <section
+                className="panel memory-review note-contradictions"
+                aria-labelledby="note-contradictions-title"
+              >
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <AlertIcon />
+                  </span>
+                  <h2 id="note-contradictions-title">Contradiction register</h2>
+                </div>
+                <ul className="memory-review-list">
+                  {contradictions.map((item) => (
+                    <li key={item.id} className="memory-review-item memory-review-item--conflict">
+                      <span className="memory-review-kind">Open contradiction</span>
+                      <p className="memory-review-item__summary">{item.summary}</p>
+                      <div className="memory-review-item__memories">
+                        <p className="memory-review-item__text">{item.left.title}</p>
+                        <p className="memory-review-item__text">{item.right.title}</p>
+                      </div>
+                      <p className="memory-review-item__summary">
+                        Archive the note you do not want to keep, or keep both active.
+                      </p>
+                      <div className="memory-actions">
+                        <button
+                          type="button"
+                          className="button button--primary button--compact"
+                          onClick={() => void handleResolveContradiction(item, item.left.id)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <CheckIcon />
+                          <span>
+                            {reviewWorkingId === item.id
+                              ? "Saving…"
+                              : `Archive "${item.left.title}"`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--primary button--compact"
+                          onClick={() => void handleResolveContradiction(item, item.right.id)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <CheckIcon />
+                          <span>
+                            {reviewWorkingId === item.id
+                              ? "Saving…"
+                              : `Archive "${item.right.title}"`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--quiet button--compact"
+                          onClick={() => void handleResolveContradiction(item)}
+                          disabled={reviewWorkingId === item.id}
+                        >
+                          <span>Keep both</span>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
           </section>
 
           {captureOpen ? (
@@ -1185,16 +1192,15 @@ export function NotesPage() {
                     <label className="note-field__label" htmlFor="note-capture-url">
                       Page URL
                     </label>
-                    <input
+                    <LiquidInput
+                      disabled={capturing}
                       id="note-capture-url"
-                      className="note-field__input"
-                      type="url"
                       inputMode="url"
-                      value={captureUrl}
-                      onChange={(event) => setCaptureUrl(event.target.value)}
+                      onValueChange={setCaptureUrl}
                       placeholder="https://example.com/article"
                       required
-                      disabled={capturing}
+                      type="url"
+                      value={captureUrl}
                     />
                     <p className="note-field__hint">
                       Extracts the main article as Markdown and curates it with your configured
@@ -1223,27 +1229,27 @@ export function NotesPage() {
                   <label className="note-field__label" htmlFor="note-capture-title-input">
                     Title (optional)
                   </label>
-                  <input
-                    id="note-capture-title-input"
-                    className="note-field__input"
-                    value={captureTitle}
-                    onChange={(event) => setCaptureTitle(event.target.value)}
-                    placeholder="Derived automatically"
-                    maxLength={200}
+                  <LiquidInput
                     disabled={capturing}
+                    id="note-capture-title-input"
+                    maxLength={200}
+                    onValueChange={setCaptureTitle}
+                    placeholder="Derived automatically"
+                    type="text"
+                    value={captureTitle}
                   />
                 </div>
                 <div className="note-field">
                   <label className="note-field__label" htmlFor="note-capture-tags">
                     Tags
                   </label>
-                  <input
-                    id="note-capture-tags"
-                    className="note-field__input"
-                    value={captureTags}
-                    onChange={(event) => setCaptureTags(event.target.value)}
-                    placeholder="garden, home"
+                  <LiquidInput
                     disabled={capturing}
+                    id="note-capture-tags"
+                    onValueChange={setCaptureTags}
+                    placeholder="garden, home"
+                    type="text"
+                    value={captureTags}
                   />
                   <p className="note-field__hint">Separate tags with commas.</p>
                 </div>
@@ -1324,28 +1330,28 @@ export function NotesPage() {
                     <label className="note-field__label" htmlFor="note-inbox-title-input">
                       Note title
                     </label>
-                    <input
-                      id="note-inbox-title-input"
-                      className="note-field__input"
-                      value={inboxTitle}
-                      onChange={(event) => setInboxTitle(event.target.value)}
-                      maxLength={200}
-                      required
+                    <LiquidInput
                       disabled={inboxSaving}
+                      id="note-inbox-title-input"
+                      maxLength={200}
+                      onValueChange={setInboxTitle}
+                      required
+                      type="text"
+                      value={inboxTitle}
                     />
                   </div>
                   <div className="note-field">
                     <label className="note-field__label" htmlFor="note-inbox-tags-input">
                       Tags
                     </label>
-                    <input
-                      id="note-inbox-tags-input"
-                      className="note-field__input"
-                      value={inboxTagsInput}
-                      onChange={(event) => setInboxTagsInput(event.target.value)}
-                      placeholder="garden, home"
+                    <LiquidInput
                       aria-describedby="note-inbox-tags-hint"
                       disabled={inboxSaving}
+                      id="note-inbox-tags-input"
+                      onValueChange={setInboxTagsInput}
+                      placeholder="garden, home"
+                      type="text"
+                      value={inboxTagsInput}
                     />
                     <p id="note-inbox-tags-hint" className="note-field__hint">
                       Separate tags with commas.
@@ -1504,28 +1510,28 @@ export function NotesPage() {
                     <label className="note-field__label" htmlFor="note-title-input">
                       Note title
                     </label>
-                    <input
-                      id="note-title-input"
-                      className="note-field__input"
-                      value={title}
-                      onChange={(event) => setTitle(event.target.value)}
-                      maxLength={200}
-                      required
+                    <LiquidInput
                       disabled={saving || deleting}
+                      id="note-title-input"
+                      maxLength={200}
+                      onValueChange={setTitle}
+                      required
+                      type="text"
+                      value={title}
                     />
                   </div>
                   <div className="note-field">
                     <label className="note-field__label" htmlFor="note-tags-input">
                       Tags
                     </label>
-                    <input
-                      id="note-tags-input"
-                      className="note-field__input"
-                      value={tagsInput}
-                      onChange={(event) => setTagsInput(event.target.value)}
-                      placeholder="garden, home"
+                    <LiquidInput
                       aria-describedby="note-tags-hint"
                       disabled={saving || deleting}
+                      id="note-tags-input"
+                      onValueChange={setTagsInput}
+                      placeholder="garden, home"
+                      type="text"
+                      value={tagsInput}
                     />
                     <p id="note-tags-hint" className="note-field__hint">
                       Separate tags with commas.

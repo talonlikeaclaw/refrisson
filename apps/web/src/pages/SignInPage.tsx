@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { KeyIcon } from "../components/Icons";
+import { LiquidActionButton, LiquidButton, LiquidInput } from "../components/LiquidControls";
 import { AuthApiError, verifyRecoveryCode } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
 import { getSetupStatus } from "../lib/settingsApi";
@@ -48,18 +49,20 @@ export function SignInPage() {
     );
   }
 
-  async function handlePasskey() {
+  async function handlePasskeyAction(): Promise<void> {
     setBusy("passkey");
     setError(null);
     try {
       const result = await authClient.signIn.passkey();
       if (result.error) {
-        setError(result.error.message ?? "Passkey sign-in failed. Try again.");
-        return;
+        const message = result.error.message ?? "Passkey sign-in failed. Try again.";
+        setError(message);
+        throw new Error(message);
       }
       window.location.assign("/");
-    } catch {
-      setError("Passkey sign-in failed. Try again.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Passkey sign-in failed. Try again.");
+      throw cause;
     } finally {
       setBusy(null);
     }
@@ -102,74 +105,77 @@ export function SignInPage() {
     >
       {mode === "passkey" ? (
         <div className="auth-actions">
-          <button
-            type="button"
-            className="button button--primary auth-submit"
-            onClick={() => void handlePasskey()}
+          <LiquidActionButton
+            className="w-full"
             disabled={busy !== null}
+            icon={<KeyIcon />}
+            onAction={handlePasskeyAction}
+            onActionError={() => undefined}
+            pendingLabel="Waiting for passkey…"
+            size="lg"
+            successLabel="Signed in"
           >
-            <KeyIcon />
-            <span>{busy === "passkey" ? "Waiting for passkey…" : "Sign in with a passkey"}</span>
-          </button>
-          <button
-            type="button"
-            className="button button--quiet auth-submit"
+            Sign in with a passkey
+          </LiquidActionButton>
+          <LiquidButton
+            className="auth-submit"
+            disabled={busy !== null}
             onClick={() => {
               setMode("recovery");
               setError(null);
             }}
-            disabled={busy !== null}
+            size="lg"
+            variant="quiet"
           >
             Use a recovery code
-          </button>
+          </LiquidButton>
         </div>
       ) : (
         <form className="auth-form" onSubmit={handleRecovery}>
-          <label className="auth-field">
-            <span>Email</span>
-            <input
-              type="email"
-              name="email"
+          <div className="auth-field">
+            <label htmlFor="signin-recovery-email">Email</label>
+            <LiquidInput
               autoComplete="username"
+              disabled={busy !== null}
+              id="signin-recovery-email"
+              name="email"
+              onValueChange={setEmail}
+              required
+              type="email"
               value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              required
-              disabled={busy !== null}
             />
-          </label>
-          <label className="auth-field">
-            <span>Recovery code</span>
-            <input
-              type="text"
-              name="code"
-              autoComplete="one-time-code"
-              inputMode="text"
+          </div>
+          <div className="auth-field">
+            <label htmlFor="signin-recovery-code">Recovery code</label>
+            <LiquidInput
               autoCapitalize="characters"
-              spellCheck={false}
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              required
+              autoComplete="one-time-code"
               disabled={busy !== null}
+              id="signin-recovery-code"
+              inputMode="text"
+              name="code"
+              onValueChange={setCode}
+              required
+              spellCheck={false}
+              type="text"
+              value={code}
             />
-          </label>
-          <button
-            type="submit"
-            className="button button--primary auth-submit"
-            disabled={busy !== null}
-          >
+          </div>
+          <LiquidButton className="auth-submit" disabled={busy !== null} size="lg" type="submit">
             {busy === "recovery" ? "Signing in…" : "Sign in with recovery code"}
-          </button>
-          <button
-            type="button"
-            className="button button--quiet auth-submit"
+          </LiquidButton>
+          <LiquidButton
+            className="auth-submit"
+            disabled={busy !== null}
             onClick={() => {
               setMode("passkey");
               setError(null);
             }}
-            disabled={busy !== null}
+            size="lg"
+            variant="quiet"
           >
             Use a passkey instead
-          </button>
+          </LiquidButton>
         </form>
       )}
 

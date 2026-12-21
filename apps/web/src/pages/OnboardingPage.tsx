@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { CheckIcon, CopyIcon, KeyIcon } from "../components/Icons";
+import { LiquidButton } from "../components/LiquidControls";
 import { AuthApiError, generateRecoveryCodes } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
 import { getSetupStatus } from "../lib/settingsApi";
@@ -183,15 +184,15 @@ export function OnboardingPage() {
 
       {step === "intro" ? (
         <div className="auth-actions">
-          <button
-            type="button"
-            className="button button--primary auth-submit"
-            onClick={() => void handleRegister()}
+          <LiquidButton
+            className="auth-submit"
             disabled={busy !== null}
+            icon={<KeyIcon />}
+            onClick={() => void handleRegister()}
+            size="lg"
           >
-            <KeyIcon />
-            <span>{busy === "register" ? "Waiting for passkey…" : "Create a passkey"}</span>
-          </button>
+            {busy === "register" ? "Waiting for passkey…" : "Create a passkey"}
+          </LiquidButton>
           {error ? (
             <p className="auth-error" role="alert">
               {error}
@@ -206,23 +207,24 @@ export function OnboardingPage() {
           <p className="auth-error" role="alert">
             {error ?? "Recovery codes are not available yet."}
           </p>
-          <button
-            type="button"
-            className="button button--primary auth-submit"
-            onClick={() => void createCodes()}
+          <LiquidButton
+            className="auth-submit"
             disabled={busy !== null}
+            onClick={() => void createCodes()}
+            size="lg"
           >
             {busy === "codes" ? "Creating codes…" : "Create recovery codes"}
-          </button>
+          </LiquidButton>
           {error ? (
-            <button
-              type="button"
-              className="button button--quiet auth-submit"
-              onClick={() => window.location.assign("/")}
+            <LiquidButton
+              className="auth-submit"
               disabled={busy !== null}
+              onClick={() => window.location.assign("/")}
+              size="lg"
+              variant="quiet"
             >
               Continue to chat without codes
-            </button>
+            </LiquidButton>
           ) : null}
         </div>
       ) : (
@@ -232,14 +234,15 @@ export function OnboardingPage() {
               <li key={recoveryCode}>{recoveryCode}</li>
             ))}
           </ul>
-          <button
-            type="button"
-            className="button button--quiet auth-submit"
+          <LiquidButton
+            className="auth-submit"
+            icon={<CopyIcon />}
             onClick={() => void handleCopy()}
+            size="lg"
+            variant="quiet"
           >
-            <CopyIcon />
-            <span>Copy all codes</span>
-          </button>
+            Copy all codes
+          </LiquidButton>
           <label className="auth-check">
             <input
               type="checkbox"
@@ -248,15 +251,15 @@ export function OnboardingPage() {
             />
             <span>I saved these codes in a safe place.</span>
           </label>
-          <button
-            type="button"
-            className="button button--primary auth-submit"
-            onClick={() => window.location.assign("/")}
+          <LiquidButton
+            className="auth-submit"
             disabled={!saved}
+            icon={<CheckIcon />}
+            onClick={() => window.location.assign("/")}
+            size="lg"
           >
-            <CheckIcon />
-            <span>Continue to chat</span>
-          </button>
+            Continue to chat
+          </LiquidButton>
         </div>
       )}
 

@@ -11,8 +11,15 @@
       "!.impeccable",
       "!**/.impeccable",
       "!DESIGN.md",
-      "!.git"
+      "!.git",
+      "!apps/web/src/components/liquid-glass",
+      "!apps/web/src/components/liquid-glass"
     ]
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
   },
   "formatter": {
     "enabled": true,

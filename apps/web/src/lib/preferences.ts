@@ -3,6 +3,8 @@ export type ThemePreference = "system" | "light" | "dark";
 const THEME_KEY = "refrisson.theme";
 const TRANSPARENCY_KEY = "refrisson.transparency";
 const SIDEBAR_KEY = "refrisson.sidebar";
+const COMPOSER_KEY = "refrisson.composer";
+export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
 function readStorage(key: string): string | null {
   try {
@@ -33,18 +35,32 @@ export function readReducedTransparency(): boolean {
   return readStorage(TRANSPARENCY_KEY) === "solid";
 }
 
+function resolveTheme(theme: ThemePreference): "light" | "dark" {
+  if (theme !== "system") return theme;
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "light";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
 export function applyPreferences(theme: ThemePreference, reducedTransparency: boolean): void {
   const root = document.documentElement;
-  if (theme === "system") {
-    delete root.dataset.theme;
-  } else {
-    root.dataset.theme = theme;
-  }
+  root.dataset.theme = resolveTheme(theme);
   if (reducedTransparency) {
     root.dataset.transparency = "solid";
   } else {
     delete root.dataset.transparency;
   }
+}
+
+export function watchSystemTheme(): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const update = () => {
+    if (readThemePreference() === "system") {
+      applyPreferences("system", readReducedTransparency());
+    }
+  };
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
 }
 
 export function applyStoredPreferences(): void {
@@ -59,6 +75,7 @@ export function saveThemePreference(theme: ThemePreference): void {
 export function saveReducedTransparency(reduced: boolean): void {
   writeStorage(TRANSPARENCY_KEY, reduced ? "solid" : "translucent");
   applyPreferences(readThemePreference(), reduced);
+  window.dispatchEvent(new Event(TRANSPARENCY_EVENT));
 }
 
 export function readSidebarCollapsed(): boolean {
@@ -67,4 +84,12 @@ export function readSidebarCollapsed(): boolean {
 
 export function saveSidebarCollapsed(collapsed: boolean): void {
   writeStorage(SIDEBAR_KEY, collapsed ? "collapsed" : "expanded");
+}
+
+export function readComposerCollapsed(): boolean {
+  return readStorage(COMPOSER_KEY) === "collapsed";
+}
+
+export function saveComposerCollapsed(collapsed: boolean): void {
+  writeStorage(COMPOSER_KEY, collapsed ? "collapsed" : "expanded");
 }

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { isStandaloneDisplay, shouldShowInstallHint } from "../lib/pwa";
 import { CloseIcon } from "./Icons";
+import { LiquidCard } from "./LiquidControls";
 
 const DISMISS_KEY = "refrisson.installHintDismissed";
 
@@ -36,7 +37,12 @@ export function InstallHint() {
   }
 
   return (
-    <aside className="install-hint" aria-label="Install Refrisson">
+    <LiquidCard
+      aria-label="Install Refrisson"
+      blur={12}
+      className="install-hint"
+      role="complementary"
+    >
       <div className="install-hint__head">
         <h2>Install Refrisson</h2>
         <button type="button" className="icon-button icon-button--light" onClick={handleDismiss}>
@@ -51,6 +57,6 @@ export function InstallHint() {
         <li>Keep Open as Web App on.</li>
         <li>Tap Add.</li>
       </ol>
-    </aside>
+    </LiquidCard>
   );
 }

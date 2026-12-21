@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useOnlineStatus } from "../lib/online";
+import { LiquidCard } from "./LiquidControls";
 import { SunlitCarafe } from "./SunlitCarafe";
 
 interface AuthLayoutProps {
@@ -29,11 +30,17 @@ export function AuthLayout({ title, intro, children }: AuthLayoutProps) {
           </span>
           <span className="brand-name">Refrisson</span>
         </div>
-        <section className="auth-card" aria-labelledby="auth-title">
+        <LiquidCard
+          aria-labelledby="auth-title"
+          blur={14}
+          className="auth-card"
+          material="tinted"
+          role="region"
+        >
           <h1 id="auth-title">{title}</h1>
           {intro ? <p className="auth-intro">{intro}</p> : null}
           {children}
-        </section>
+        </LiquidCard>
       </main>
     </div>
   );

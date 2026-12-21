@@ -30,7 +30,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 
 ## How it works
 
-- **Web app:** Vite, React, and TypeScript as an installable PWA.
+- **Web app:** Vite, React, TypeScript, Tailwind CSS v4, and vendored Liquid Glass UI components as an installable PWA.
 - **API:** Node 24 and Hono with Drizzle ORM and SQLite in WAL mode.
 - **Assistant runtime:** the Pi SDK runs sessions, tools, skills, and prompt templates. Custom tools are limited to notes, memory, and web search/fetch.
 - **Canonical data:** each account has a Markdown vault on disk. SQLite holds derived indexes and app state.

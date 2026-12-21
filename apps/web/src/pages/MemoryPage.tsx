@@ -18,6 +18,7 @@ import {
   SearchIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
+import { LiquidTabs } from "../components/LiquidControls";
 import { formatDateTime, formatMemoryDate } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import {
@@ -99,7 +100,6 @@ export function MemoryPage() {
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [histories, setHistories] = useState<Record<string, MemoryHistoryEntry[]>>({});
   const [reviewData, setReviewData] = useState<MemoryReviewResponse | null>(null);
-  const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
 
@@ -134,7 +134,6 @@ export function MemoryPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
     const controller = new AbortController();
-    setReviewsLoading(true);
     setReviewsError(null);
     getMemoryReviews(controller.signal)
       .then((response) => {
@@ -144,9 +143,6 @@ export function MemoryPage() {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
         setReviewsError(cause instanceof Error ? cause.message : "Could not load memory reviews.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setReviewsLoading(false);
       });
     return () => controller.abort();
   }, [reviewsReloadKey]);
@@ -371,7 +367,10 @@ export function MemoryPage() {
   return (
     <div className="page-scroll">
       <div className="page-column">
-        <p className="page-intro">These are notes the assistant can use in chat.</p>
+        <p className="page-intro">
+          These are memories the assistant can use in chat. Delete moves a memory to Deleted so you
+          can restore it. Forget removes it permanently.
+        </p>
 
         <section className="memory-toolbar" aria-label="Memory filters">
           <form className="memory-search" onSubmit={handleSearch}>
@@ -391,20 +390,13 @@ export function MemoryPage() {
               Search
             </button>
           </form>
-          <fieldset className="memory-tabs">
-            <legend className="sr-only">Memory status</legend>
-            {statusTabs.map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                className="memory-tab"
-                aria-pressed={statusFilter === tab.value}
-                onClick={() => selectStatusFilter(tab.value)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </fieldset>
+          <LiquidTabs
+            aria-label="Memory filter"
+            onValueChange={selectStatusFilter}
+            options={statusTabs}
+            size="md"
+            value={statusFilter}
+          />
           {actionMessage ? (
             <p className="memory-feedback" role="status">
               <CheckIcon />
@@ -419,84 +411,80 @@ export function MemoryPage() {
           ) : null}
         </section>
 
-        <section className="panel memory-review" aria-labelledby="memory-review-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <HistoryIcon />
-            </span>
-            <div className="memory-review__heading">
-              <h2 id="memory-review-title">Memory review</h2>
-              {reviewData ? (
-                <p className="memory-review__digest">
-                  <span>
-                    Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
-                  </span>
-                  <span>{reviewData.counts.stale} stale</span>
-                  <span>{reviewData.counts.duplicate} duplicate</span>
-                  <span>{reviewData.counts.conflict} conflict</span>
+        {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
+          <section className="panel memory-review" aria-labelledby="memory-review-title">
+            <div className="panel__head">
+              <span className="panel__icon" aria-hidden="true">
+                <HistoryIcon />
+              </span>
+              <div className="memory-review__heading">
+                <h2 id="memory-review-title">Memory review</h2>
+                {reviewData ? (
+                  <p className="memory-review__digest">
+                    <span>
+                      Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                    </span>
+                    <span>{reviewData.counts.stale} stale</span>
+                    <span>{reviewData.counts.duplicate} duplicate</span>
+                    <span>{reviewData.counts.conflict} conflict</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+            {reviewsError ? (
+              <div className="memory-review__error" role="alert">
+                <p>
+                  <AlertIcon />
+                  <span>{reviewsError}</span>
                 </p>
-              ) : null}
-            </div>
-          </div>
-          {reviewsLoading && !reviewData ? (
-            <span
-              className="skeleton skeleton--short"
-              role="status"
-              aria-label="Loading memory review"
-            />
-          ) : reviewsError ? (
-            <div className="memory-review__error" role="alert">
-              <p>
-                <AlertIcon />
-                <span>{reviewsError}</span>
-              </p>
-              <button
-                type="button"
-                className="button button--quiet button--compact"
-                onClick={refreshReviews}
-              >
-                Try again
-              </button>
-            </div>
-          ) : reviewData && reviewData.reviews.length > 0 ? (
-            <ul className="memory-review-list">
-              {reviewData.reviews.map((review) => {
-                const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
-                return (
-                  <li
-                    key={review.id}
-                    className={`memory-review-item memory-review-item--${review.kind}`}
-                  >
-                    <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
-                    <p className="memory-review-item__summary">{review.summary}</p>
-                    <div className="memory-review-item__memories">
-                      {review.memories.map((memory) => (
-                        <p key={memory.id} className="memory-review-item__text">
-                          {memory.text}
-                        </p>
-                      ))}
-                    </div>
-                    {staleMemory ? (
-                      <div className="memory-actions">
-                        <button
-                          type="button"
-                          className="button button--primary button--compact"
-                          onClick={() => void handleReview(staleMemory)}
-                          disabled={workingId === staleMemory.id}
-                        >
-                          <CheckIcon />
-                          <span>{workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}</span>
-                        </button>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={refreshReviews}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : reviewData ? (
+              <ul className="memory-review-list">
+                {reviewData.reviews.map((review) => {
+                  const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
+                  return (
+                    <li
+                      key={review.id}
+                      className={`memory-review-item memory-review-item--${review.kind}`}
+                    >
+                      <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
+                      <p className="memory-review-item__summary">{review.summary}</p>
+                      <div className="memory-review-item__memories">
+                        {review.memories.map((memory) => (
+                          <p key={memory.id} className="memory-review-item__text">
+                            {memory.text}
+                          </p>
+                        ))}
                       </div>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : reviewData ? (
-            <p className="memory-review__empty">No memories need review.</p>
-          ) : null}
-        </section>
+                      {staleMemory ? (
+                        <div className="memory-actions">
+                          <button
+                            type="button"
+                            className="button button--primary button--compact"
+                            onClick={() => void handleReview(staleMemory)}
+                            disabled={workingId === staleMemory.id}
+                          >
+                            <CheckIcon />
+                            <span>
+                              {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
+                            </span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </section>
+        ) : null}
 
         {loading ? (
           <section className="panel" role="status" aria-label="Loading memory">
@@ -680,8 +668,8 @@ export function MemoryPage() {
                               </button>
                               {confirmDeleteId === entry.id ? (
                                 <InlineConfirm
-                                  message="Delete this memory?"
-                                  confirmLabel="Delete"
+                                  message="Move this memory to Deleted? You can restore it later."
+                                  confirmLabel="Move to Deleted"
                                   busy={workingId === entry.id}
                                   onConfirm={() => void handleDelete(entry)}
                                   onCancel={() => setConfirmDeleteId(null)}
@@ -690,6 +678,7 @@ export function MemoryPage() {
                                 <button
                                   type="button"
                                   className="button button--quiet button--compact"
+                                  title="Move to Deleted. You can restore it later."
                                   onClick={() => {
                                     setActionError(null);
                                     setActionMessage(null);
@@ -698,7 +687,7 @@ export function MemoryPage() {
                                     setConfirmDeleteId(entry.id);
                                   }}
                                 >
-                                  Delete
+                                  Move to Deleted
                                 </button>
                               )}
                             </>
@@ -725,8 +714,8 @@ export function MemoryPage() {
                           </button>
                           {confirmForgetId === entry.id ? (
                             <InlineConfirm
-                              message="Forget this memory permanently? It stops recall and removes its history."
-                              confirmLabel="Forget"
+                              message="Forget this memory permanently? It stops recall, removes its history, and cannot be undone."
+                              confirmLabel="Forget permanently"
                               busy={workingId === entry.id}
                               onConfirm={() => void handleForget(entry)}
                               onCancel={() => setConfirmForgetId(null)}
@@ -735,6 +724,7 @@ export function MemoryPage() {
                             <button
                               type="button"
                               className="button button--danger button--compact"
+                              title="Permanently forget this memory and its history."
                               onClick={() => {
                                 setActionError(null);
                                 setActionMessage(null);
@@ -743,7 +733,7 @@ export function MemoryPage() {
                                 setConfirmForgetId(entry.id);
                               }}
                             >
-                              Forget
+                              Forget permanently
                             </button>
                           )}
                         </div>

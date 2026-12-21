@@ -1,6 +1,7 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
 import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
+import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
@@ -100,14 +101,14 @@ export function SettingsPage() {
           ) : null}
           <p>Sign out ends this session in this browser and clears local app data.</p>
           <div className="panel__actions">
-            <button
-              type="button"
-              className="button button--quiet"
-              onClick={() => void handleSignOut()}
+            <LiquidButton
               disabled={signingOut}
+              onClick={() => void handleSignOut()}
+              size="md"
+              variant="quiet"
             >
               {signingOut ? "Signing out…" : "Sign out"}
-            </button>
+            </LiquidButton>
           </div>
           {signOutError ? (
             <p className="form-error" role="alert">
@@ -132,36 +133,30 @@ export function SettingsPage() {
           </div>
           <fieldset className="settings-group">
             <legend className="sr-only">Theme</legend>
-            <div className="choice-row">
-              {themeChoices.map((choice) => (
-                <label className="choice" key={choice.value}>
-                  <input
-                    type="radio"
-                    name="theme"
-                    value={choice.value}
-                    checked={theme === choice.value}
-                    onChange={() => {
-                      setTheme(choice.value);
-                      saveThemePreference(choice.value);
-                    }}
-                  />
-                  <span>{choice.label}</span>
-                </label>
-              ))}
-            </div>
+            <LiquidTabs
+              aria-label="Theme"
+              className="max-w-full self-start"
+              onValueChange={(value) => {
+                setTheme(value);
+                saveThemePreference(value);
+              }}
+              options={themeChoices}
+              size="lg"
+              value={theme}
+            />
           </fieldset>
-          <label className="choice">
-            <input
-              type="checkbox"
+          <div className="settings-switch-row">
+            <LiquidSwitch
               checked={reducedTransparency}
-              onChange={(event) => {
-                const checked = event.target.checked;
+              className="settings-switch"
+              color="#1d6a54"
+              label="Use solid surfaces"
+              onChange={(checked) => {
                 setReducedTransparency(checked);
                 saveReducedTransparency(checked);
               }}
             />
-            <span>Use solid surfaces</span>
-          </label>
+          </div>
           <p className="form-hint">
             Solid surfaces remove glass depth and shadows. Refrisson also follows reduced motion and
             reduced transparency settings from your device.

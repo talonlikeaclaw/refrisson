@@ -10,7 +10,7 @@ web
 
 Confirmed: the default stack in `AGENTS.md` and `README.md`. The M0 bootstrap scaffold exists in `apps/web`, `apps/api`, and `packages/shared`. ADR 0001 records the tooling choices.
 
-- **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001). Self-hosted Work Sans and JetBrains Mono provide the type. Supporting libraries for later slices: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001), paired with Tailwind CSS v4 utilities and a vendored Liquid Glass UI component set (ADR 0006). Self-hosted Work Sans and JetBrains Mono provide the type. Supporting libraries for later slices: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK for sessions, tools, skills, and prompt templates.
 - **Auth:** Better Auth 1.7.30 with `@better-auth/passkey` 1.7.30, Drizzle SQLite tables, passkey sign-in, recovery codes, and HttpOnly cookie sessions. Do not write custom crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
@@ -103,7 +103,7 @@ These are explicitly undecided and recorded in the repository. Do not treat them
 - Provider authentication method and default provider/model (resolved in spike S1).
 - Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
 - Auth library selection: resolved to Better Auth in ADR 0003.
-- CSS approach: resolved to CSS custom properties in ADR 0001. Tailwind is not used.
+- CSS approach: resolved to CSS custom properties in ADR 0001 plus Tailwind CSS v4 for vendored Liquid Glass UI components in ADR 0006.
 - Optional monthly usage cap per account: default and hard values.
 - Whether a local OpenAI-compatible endpoint is included.
 - Instance name, icon, and theme intensity.

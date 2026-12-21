@@ -5,6 +5,7 @@ import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { createInvite, listInvites } from "../lib/settingsApi";
 import { AlertIcon, CheckIcon, CopyIcon } from "./Icons";
+import { LiquidInput } from "./LiquidControls";
 
 function inviteState(invite: InviteSummary): "Used" | "Expired" | "Open" {
   if (invite.usedAt) return "Used";
@@ -111,32 +112,34 @@ export function SettingsInvitesPanel() {
 
       <form className="settings-form" onSubmit={handleCreate}>
         <div className="settings-form__grid">
-          <label className="settings-field">
-            <span>Name (optional)</span>
-            <input
-              type="text"
-              name="inviteName"
-              placeholder="Person"
+          <div className="settings-field">
+            <label htmlFor="invite-name">Name (optional)</label>
+            <LiquidInput
               autoComplete="off"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
               disabled={creating}
+              id="invite-name"
               maxLength={120}
+              name="inviteName"
+              onValueChange={setName}
+              placeholder="Person"
+              type="text"
+              value={name}
             />
-          </label>
-          <label className="settings-field">
-            <span>Email</span>
-            <input
-              type="email"
-              name="inviteEmail"
-              placeholder="person@example.com"
+          </div>
+          <div className="settings-field">
+            <label htmlFor="invite-email">Email</label>
+            <LiquidInput
               autoComplete="off"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
               disabled={creating}
+              id="invite-email"
+              name="inviteEmail"
+              onValueChange={setEmail}
+              placeholder="person@example.com"
               required
+              type="email"
+              value={email}
             />
-          </label>
+          </div>
           <label className="settings-field settings-field--compact">
             <span>Expires after</span>
             <select
@@ -163,12 +166,13 @@ export function SettingsInvitesPanel() {
         <div className="invite-result">
           <p className="form-hint">One-time invite link</p>
           <div className="invite-link">
-            <input
-              type="text"
-              readOnly
-              value={createdUrl}
+            <LiquidInput
               aria-label="Invite link"
               onFocus={(event) => event.currentTarget.select()}
+              onValueChange={() => undefined}
+              readOnly
+              type="text"
+              value={createdUrl}
             />
             <button
               type="button"

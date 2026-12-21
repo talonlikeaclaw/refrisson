@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+/* The kit's dark: utilities follow Refrisson's explicit theme and the OS preference. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
+  }
+}

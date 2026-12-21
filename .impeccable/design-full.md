@@ -2,28 +2,29 @@
 name: Refrisson
 description: A private, self-hosted household assistant with cited answers and readable, reversible memory.
 colors:
-  shell: "#123B2E"
-  shell-deep: "#0C2A20"
-  shell-ink: "#F4F1EA"
-  ground: "#F4F1EA"
-  ground-raised: "#FAF8F3"
-  surface: "#FFFEFA"
-  ink: "#15201D"
-  muted: "#475851"
-  border: "rgba(18, 59, 46, 0.16)"
-  border-strong: "rgba(18, 59, 46, 0.32)"
+  shell: "#0F3A2C"
+  shell-deep: "#08261D"
+  shell-ink: "#F7F4EC"
+  ground: "#ECE5D6"
+  ground-raised: "#F7F3E9"
+  surface: "#FFFDF8"
+  ink: "#10201B"
+  muted: "#42574F"
+  border: "rgba(15, 58, 44, 0.16)"
+  border-strong: "rgba(15, 58, 44, 0.30)"
   aqua: "#4FB3BF"
   amber: "#E0A83A"
   violet: "#7C6BB0"
+  danger: "#B3261E"
   source-memory-ink: "#135C65"
   source-web-ink: "#744A06"
   source-note-ink: "#4A3D85"
-  dark-ground: "#0D1513"
-  dark-ground-raised: "#111C18"
-  dark-surface: "#16231F"
-  dark-ink: "#F1F5F2"
-  dark-muted: "#B9C9C2"
-  dark-shell: "#0B241D"
+  dark-ground: "#09130F"
+  dark-ground-raised: "#0E1B16"
+  dark-surface: "#14241E"
+  dark-ink: "#F2F7F4"
+  dark-muted: "#B6C9C1"
+  dark-shell: "#0B2A21"
   dark-source-memory-ink: "#7FD3DC"
   dark-source-web-ink: "#F0C06C"
   dark-source-note-ink: "#C9BDF0"
@@ -33,7 +34,7 @@ typography:
     fontSize: "1.25rem"
     fontWeight: 600
     lineHeight: 1.15
-    letterSpacing: "-0.015em"
+    letterSpacing: "-0.018em"
   body:
     fontFamily: "Work Sans Variable, Work Sans, ui-sans-serif, system-ui, sans-serif"
     fontSize: "16px"
@@ -46,10 +47,11 @@ typography:
     lineHeight: 1.2
     letterSpacing: "0.08em"
 rounded:
-  control: "12px"
-  panel: "16px"
-  composer: "18px"
-  send: "14px"
+  control: "16px"
+  panel: "24px"
+  composer: "28px"
+  send: "999px"
+  chrome: "24px"
   pill: "999px"
 spacing:
   space-1: "4px"
@@ -58,195 +60,127 @@ spacing:
   space-4: "16px"
   space-5: "24px"
   space-6: "32px"
-components:
-  button-primary:
-    backgroundColor: "{colors.shell}"
-    textColor: "{colors.shell-ink}"
-    rounded: "{rounded.control}"
-    padding: "0 14px"
-    height: "44px"
-  button-default:
-    backgroundColor: "{colors.ground-raised}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    padding: "0 14px"
-    height: "44px"
-  button-danger:
-    backgroundColor: "transparent"
-    textColor: "{colors.source-note-ink}"
-    rounded: "{rounded.control}"
-    padding: "0 14px"
-    height: "44px"
-  panel:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.panel}"
-    padding: "18px"
-  composer-input:
-    backgroundColor: "{colors.ground-raised}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    padding: "12px"
-    height: "48px"
-  composer-shell:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.composer}"
-    padding: "8px 10px 10px"
-  chip-toggle:
-    backgroundColor: "{colors.ground-raised}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.pill}"
-    padding: "0 12px"
-    height: "44px"
-  source-row:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.ink}"
-    rounded: "{rounded.control}"
-    padding: "10px 12px"
 ---
-
-<!-- Captured from apps/web/src/styles/tokens.css and the current web components. -->
 
 # Design System: Refrisson
 
 ## Overview
 
-**Creative North Star: "The Sunlit Carafe"**
+**Creative North Star: "The Sunlit Carafe, Refracted"**
 
-Refrisson is a working household assistant seen through a clear glass carafe on a pale stone counter. A deep bottle-green shell frames the app. The ground stays pale stone. Answers sit in plain ink. Light passing through the interface gathers into caustic ribbons that trace each source back to the reply.
+Refrisson is a working household assistant inside a sunlit glasshouse. A deep Bottle Green shell frames a warm Stone work area, where one soft warm sunlight wash from the upper right and Bottle Green depth at the lower left give the frosted panels and real WebGL glass controls light to bend. The carafe remains the signature object: it appears in the desktop rail, the auth screen, and the empty chat, where its glass controls sit in front of it.
 
-The material is glass, but the behaviour is a tool. Navigation, composer, memory review, and source rows stay conventional and legible on a phone. The world enters through four channels only: a bottle-green and stone palette, crisp workhorse type, a calm working density, and one signature move — provenance drawn as caustic ribbons from inline citation beads into source rows.
+The material is liquid glass, but the behavior is a calm tool. Short and primary controls use the vendored Liquid Glass UI set for real refraction and spring motion. Long reading text and textareas sit on tinted glass panel backings with strong contrast. Secondary and quiet actions use matching CSS glass pills so the screen stays calm and light tints do not turn glossy.
 
-**Key Characteristics:**
-
-- Bottle-green shell against pale stone ground, with aqua, sun amber, and violet as role-bound signal light.
-- Translucent glass panels with crisp rims and restrained soft-touch depth; no glass under body text.
-- Provenance as caustic ribbons: aqua for Memory, amber for Web, violet for Notes and conflict or Forget signals.
-- Standard web/PWA controls and navigation; expression never obscures the task.
-- Solid fallback tokens for reduced transparency, and a dark counterpart that keeps contrast.
+- **Bottle Green shell, warm Stone counter, ambient signal light:** Aqua, Sun Amber, and Violet stay role-bound to source kinds, active states, review status, conflicts, and focus.
+- **Real liquid glass controls:** Buttons, segmented tabs, toolbars, short inputs, switches, and selected cards come from the vendored Liquid Glass UI set through `LiquidControls`.
+- **Frosted tinted panels:** Panels and lists use translucent paper-glass backing, 1px rims, inset highlights, and soft depth. Long text never sits on unbacked blur.
+- **Solid fallback parity:** The Solid surfaces setting and reduced-transparency media replace WebGL glass and blur with opaque, bordered controls and panels.
+- **Provenance as caustic ribbons:** Inline citation beads connect to source rows with one active aqua, amber, or violet ribbon.
 
 ## Colors
 
-Palette strategy: Committed. A deep bottle-green shell owns the app frame. A pale stone ground carries the conversation. Aqua, sun amber, and violet are committed signal colours, never scattered decoration.
+Palette strategy: Committed. Bottle Green owns the shell and primary actions, warm Stone owns the working ground, and Aqua, Sun Amber, and Violet carry signal meaning. The redesigned tokens use slightly deeper greens and warmer stone so translucent white glass and dark glass both read clearly.
 
 ### Primary
 
-- **Bottle Green** (#123B2E): app shell, header, bottom dock, and primary text actions on light ground. Owns the frame of every screen.
-- **Aqua Glass** (#4FB3BF): active state, Memory source ribbons, active citation bead, and focus accent (paired with a solid dark outline). Carries "this source is live and used" in provenance.
+- **Bottle Green** (#0F3A2C): app shell, side rail, glass chrome, primary glass button fills, and primary text actions.
+- **Deep Bottle** (#08261D): auth screen base, shadows, and dark glass depth.
+- **Aqua Glass** (#4FB3BF): active Memory states, Memory ribbons, focus rings, and enabled chat-tool highlights.
 
 ### Secondary
 
-- **Sun Amber** (#E0A83A): Web source ribbons, pending memory proposal rim, and review-due state.
-- **Violet** (#7C6BB0): Notes source ribbons and markers (always paired with the NOTE label, never colour alone).
-- **Danger Red** (#B3261E light, #FF9D94 dark): destructive actions only — delete credential, passkey, session, memory, note, or history. Proposal dismissals use the neutral Quiet/Default style, not Danger.
+- **Sun Amber** (#E0A83A): Web source ribbons, review-due state, and Web tool guide accents.
+- **Violet** (#7C6BB0): Notes source ribbons, conflict markers, incognito highlights, and permanent-delete accents; always paired with a text label.
+- **Danger Red** (#B3261E light, #FF9D94 dark): destructive controls only, always labelled.
 
 ### Neutral
 
-- **Stone** (#F4F1EA): main working and reading ground; the counter under the glass.
-- **Ink** (#15201D): primary body text on Stone and light glass surfaces.
-- **Dark theme:** ground #0D1513, raised #111C18, surface #16231F, ink #F1F5F2, muted #B9C9C2, shell #0B241D. Source ink tokens lighten to #7FD3DC (memory), #F0C06C (web), and #C9BDF0 (note) for contrast. Muted text stays #475851 on light stone and #B9C9C2 on dark surfaces.
+- **Stone** (#ECE5D6): warm working ground with one soft warm sunlight wash and Bottle Green depth behind the frosted surfaces.
+- **Surface** (#FFFDF8): opaque text backing; translucent panels mix toward this color so body text keeps contrast.
+- **Ink** (#10201B): primary text on light panels. Muted text is #42574F.
+- **Dark theme:** ground #09130F, raised #0E1B16, surface #14241E, ink #F2F7F4, muted #B6C9C1, shell #0B2A21. Dark glass panels mix toward the dark surface, and signal inks lighten for contrast.
 
-**The Signal-Only Colour Rule.** Aqua, amber, and violet appear only where they carry meaning: a source kind, active state, review status, conflict, or focus. Chrome, headings, and message text stay Bottle Green or Ink.
-
-**The Solid Text Rule.** Body text, composer input, and button labels never sit on a translucent or blurred surface without an opaque backing that meets contrast. Glass sits behind or beside them, not under them.
+**The Signal-Only Colour Rule.** Aqua, amber, and violet carry meaning only. Chrome, headings, and prose stay Bottle Green or Ink.
 
 ## Typography
 
-Type character: a clear humanist grotesk for conversation and controls; a tabular monospaced voice for citation numbers, dates, review windows, and source metadata. The pairing should feel like clean appliance lettering and measured counter labels: calm, precise, and readable at phone size.
+Work Sans Variable carries conversation and controls; JetBrains Mono Variable carries citation numbers, dates, model chips, review windows, and source metadata. The pairing stays clean, humanist, and tabular where numbers update.
 
-Resolved pairing: **Work Sans Variable** for conversation and controls, **JetBrains Mono Variable** for citation numbers, dates, labels, model chips, and source metadata. Both load from Fontsource as self-hosted `woff2` files.
+- **Conversation text:** 16px minimum, comfortable 1.6–1.7 line-height, never below the mobile input floor.
+- **Headings:** tight tracking around -0.015em to -0.028em, balanced short titles.
+- **Labels:** uppercase mono labels at 0.66–0.72rem with 0.06–0.09em tracking for source kind, status, and field labels.
 
-### Hierarchy
-
-- **Conversation text:** body size with a comfortable reading line-height; readable on a phone and never below the 16px input floor.
-- **Source metadata:** tabular monospaced figures for citation numbers, review dates, and status; fixed width so rows do not shift while streaming.
-- **Labels:** small uppercase or condensed tags for source kind (`MEMORY`, `NOTE`, `WEB`) with wide tracking; never used for body prose.
-
-**The Fixed-Figure Rule.** Dates, citation numbers, and review windows use tabular figures so an updating row never reflows.
+**The Fixed-Figure Rule.** Dates, citation numbers, and review windows use tabular figures so rows never reflow.
 
 ## Layout
 
-Mobile-first, one primary column: app bar, scrolling conversation, composer, then bottom dock with Chat, Memory, Notes, and Settings. The bottle-green header and dock frame the conversation; work areas remain conventional. Desktop widens the conversation column and moves primary navigation to a side rail. Source rows and the memory manager use extra width for metadata, never for multi-column prose.
+Mobile-first one-column work area: floating glass top capsule, scrolling content, glass composer, and glass bottom dock. On Chat the thread scrolls the full height beneath the top bar and History/New chat controls; content fades at the top margin and bottom edge instead of clipping at a hard line. Desktop adds a full-height translucent Bottle Green side rail with a collapsible 76px icon mode and the carafe anchored at the bottom. The top bar remains one glass row in the main column.
 
-Resolved layout: spacing scale 4, 8, 12, 16, 24, and 32px. Conversation column max width 760px. The side rail appears at 900px and is 232px wide. The bottom dock uses a 64px content height plus the safe-area inset. The composer keeps 48px controls and 16px input text.
+Spacing uses 4, 8, 12, 16, 24, and 32px. Conversation width is 760px; memory and settings use a 720px column; notes use a wider two-pane layout on desktop. The bottom dock keeps 64px content height plus safe-area inset. Phone primary actions stay in thumb reach.
 
-**The One-Hand Rule.** Primary actions — composer, send, stop, citation open, memory confirm — sit within thumb reach on phones. Navigation keeps a 44pt target floor and inputs stay at 16px.
+**The One-Hand Rule.** Composer, send, stop, citation beads, and confirmation actions sit within thumb reach on phones. Navigation controls keep at least 44px targets and inputs keep 16px text.
 
 ## Elevation & Depth
 
-Depth is glass over stone. Translucent panels sit a step above the ground with a crisp 1px light rim, a soft ambient shadow, and a subtle inner highlight. Pressed states compress inward with a restrained inset shadow, never a bounce. Caustic ribbons are flat light, not shadows. With reduced transparency on, every glass panel becomes an opaque tone with a visible border. With reduced motion on, streaming glints and ribbon movement become instant state changes.
+Depth is liquid glass floating over sunlit stone. The working ground has a subtle fixed ambience: one soft warm sunlight wash from the upper right and Bottle Green depth at the lower left. Aqua, amber, and violet stay role-bound to signals. Panels, cards, and the composer use translucent paper tint plus backdrop blur, 1px light rims, inset highlights, and layered soft shadows.
 
-**The Crisp Rim Rule.** Every glass surface carries a 1px rim or border so structure survives without blur, high contrast, or motion.
+Glass controls render a WebGL2 lens with specular rims, caustic highlights, and spring responses. Controls inside a floating GlassCard use tinted material so their own fill stays readable instead of sampling the dark shell behind the card. With reduced transparency or the Solid surfaces setting, the wrappers render standard buttons, tabs, inputs, and switches and the CSS theme removes blur, shadows, and ambient light. Reduced motion stills glass springs and transitions.
+
+**The Crisp Rim Rule.** Every glass surface keeps a visible 1px rim or border so structure survives without blur, high contrast, or motion.
 
 ## Shapes
 
-Soft, rounded glass forms: generous corner radii on panels and composer, pill-shaped citation beads and status tags, and ribbon paths that curve like light through water. The bottle-green shell reads as a structured container, not a rounded blob; source rows keep clear alignment so they scan quickly. Avoid ornamental refraction patterns on controls.
-
-Resolved radii: panels and source shelves 16px, controls and source rows 12px, composer 18px, send button 14px, beads and status tags pill-shaped. Panels use an opaque surface plus a 1px rim and soft depth, so body text never sits on unbacked blur. Feedback badges and fields share the same rim language.
+Liquid glass uses large, soft forms: 24px panels and review cards, 20–22px compact cards and inner rows, 28px composer and auth card, 16px fields/selects, and pill buttons, tabs, chips, and send controls. Glass controls and CSS glass pills keep at least a 44px target height, including compact actions and icon-only controls. The shell remains structured and calm; corners do not turn navigation into a blob.
 
 ## Components
 
-Controls stay standard and familiar; the Carafe world enters through the shell, materials, provenance shelf, and signal-light roles. Every interactive control meets the 44px target floor unless it is an inline citation bead, which carries a 10px hit-area extension.
+### Vendored Liquid Glass Controls
 
-### Buttons
-- **Shape:** 12px radius, 44px minimum height, 14px horizontal padding, inline-flex with a 6px icon gap.
-- **Primary:** Bottle Green fill with shell-ink text and a matching 1px border; hover deepens to `shell-deep`; disabled drops to 50% opacity.
-- **Default:** `ground-raised` fill with ink text and a 1px `border-strong` rim; hover moves to `ground`.
-- **Quiet:** Transparent fill with the shared rim; used for dismissal and secondary actions beside a primary action.
-- **Danger:** Transparent fill with a danger-red-mixed rim and danger-red text; reserved for destructive deletes, always paired with a text label and never colour alone.
-- **Send:** 48px square with a 14px radius, Bottle Green fill, shell-ink icon, and a restrained 0.96 pressed scale; disabled dims to 42% opacity.
+`apps/web/src/components/liquid-glass/` contains verbatim copies of Bilal Gursen's MIT-licensed components and engine. `LiquidControls.tsx` wraps them and renders matching opaque fallbacks under solid surfaces.
 
-### Cards and Panels
-- **Shape:** 16px radius, 18px internal padding, 10px gap between rows.
-- **Surface:** Opaque `surface` backing with a 1px `border` rim and `shadow-panel`; glass sits around the panel, never under body text.
-- **Content:** Panels hold an optional uppercase mono `.panel-label`, a 1.1rem heading, and muted body copy capped at 65ch. Settings groups use fieldset semantics and wrap chip choices in an 8px gap.
+- **LiquidButton / GlassButton:** composer Send/Stop, Notes New note, onboarding Create passkey, and other primary actions. The primary variant uses Bottle Green tinted glass. Quiet, surface, and danger variants render matching CSS glass pills so light tints stay calm. All controls keep at least a 44px target; icons sit with the label or as 48px icon-only glass circles.
+- **LiquidActionButton / GlassActionButton:** the sign-in passkey commit. The arrow/key droplet floats apart at rest, melts into the body while pending, and shows the success check. One action button per screen.
+- **LiquidTabs / GlassTabs:** theme selector, Memory status filter, Notes lifecycle filter, and conversation-history Active/Archived switch. Items are radio buttons in a segmented glass track; selection travels as a glass lens. Solid mode renders native radio labels in a bordered segmented track.
+- **LiquidButtonGroup / GlassButtonGroup:** standalone PWA top-bar controls, Chat History/New chat toolbar, and composer Web search/Incognito toggles. Tinted surface groups sit on panels; shell groups sit on Bottle Green chrome. Items are plain buttons inside one glass body.
+- **LiquidInput / GlassInput:** short text fields in sign-in recovery, first-run setup, settings credentials/invites/passkeys, and note titles/tags/capture fields. Tinted paper glass keeps nested fields readable; clearable text pinches a droplet clear button bearing the generic accessible name `Clear field`.
+- **LiquidCard / GlassCard:** auth card, empty-chat tool guide card, and install hint. Cards use the glass layer's frosted bend with a CSS rim pseudo-element; solid mode swaps to an opaque card. Long forms and reading lists stay on ordinary CSS glass panels.
+- **LiquidSwitch / Switch:** Settings "Use solid surfaces" toggle. The knob swells into a clear lens while crossing the track; solid mode renders a standard role-switch button with opaque track.
 
-### Inputs and Fields
-- **Composer input:** `ground-raised` fill, 12px radius, 48px minimum height, 12px padding, and 16px text that never drops below the mobile readability floor; transparent border with the global focus ring.
-- **Proposal edit field:** Same fill, radius, 12px padding, and 16px text, with a `border-strong` rim and a 64px minimum height for multi-line editing.
-- **Choice controls:** Pill-shaped 44px labels on `ground-raised`; a checked choice shifts to a Bottle Green rim with a 10% shell tint and uses the native checkbox accent.
+### CSS Glass Buttons and Panels
 
-### Composer
-- **Shell:** `surface` fill, 18px radius, 8px top and 10px side/bottom padding, 1px `border-strong` rim, and `shadow-panel`; the composer is the dominant action at the bottom of the conversation column.
-- **Controls:** Search and scope toggles use 44px pill chips; an enabled search chip carries the aqua Memory rim and a 16% aqua tint, while the incognito composer chip uses the violet rim and `source-note-ink`.
-- **Layout:** The text field and send button share one bottom-aligned row with an 8px gap; the composer column caps at 760px.
+- **Standard buttons:** matching CSS glass pills with translucent surface fill, 1px rim, inset highlight, blur, hover lift, pressed inset shadow, and 48% disabled opacity. Primary uses Bottle Green; quiet uses translucent surface; danger uses a light red-tinted glass fill with danger text. Compact height is 44px.
+- **Panels:** 24px radius, 20px padding, translucent surface mix, 1px rim, inset highlight, and panel blur. Memory review and capture inbox cards use the same material with slightly denser fill.
+- **Inner rows and lists:** settings items, source rows, tool-guide rows, and history items use a lower-alpha surface mix without nested blur so hierarchy stays clear.
+- **Composer:** 28px radius glass shell with 20px field radius, float lift, aqua focus halo, and a 48px tinted glass Send/Stop button. Web search and Incognito sit in one compact glass toolbar; active states tint aqua/violet and update their text labels. A chevron beside Send collapses the tool and meta rows to a compact input bar for more reading space, remembers the choice, and marks the toggle with a dot when a hidden tool is active.
+- **Provenance shelf:** glass panel with caustic ribbon overlay, tinted citation beads, inner source rows, and signal-colour borders keyed to Memory/Web/Note. Active row shifts toward its beam colour; text never relies on colour alone.
+- **Forms and selects:** native textareas, selects, and date controls use translucent field fills, 16px radii, inset rims, blur, and aqua focus halos. Auth control surfaces use the multi-line text input on a tinted glass backing.
+- **Auth screen:** Deep Bottle Green with one soft warm sunlight glow, Bottle Green depth, and the large Sunlit Carafe behind a tinted 30px glass card. The primary action is a glass action button; the rest of the form uses glass inputs and CSS glass pills.
+- **History sheet:** 86% tinted surface glass bottom sheet on phones with strong backdrop blur, 28px top corners, glass search pill, segmented tabs, and tinted active rows.
 
-### Chips and Tags
-- **Shape:** Pill radius with 0 12px padding and 44px minimum height for interactive chips; non-interactive metadata chips are compact 30px pills.
-- **Style:** `ground-raised` backing, 1px `border`, and ink text; active or pressed chips change border and tint rather than becoming a solid saturated block.
-- **Signal tags:** Source kinds (`MEMORY`, `NOTE`, `WEB`) use 0.66rem uppercase mono with 0.08em tracking and the matching source ink colour; the colour always travels with the word.
+### Navigation and Chrome
 
-### Navigation
-- **Mobile dock:** Bottle Green shell with a subtle top highlight, four equal destinations, 56px link height, 12px radius, and the safe-area inset below. Each link stacks a 20px icon over a 0.7rem label; the current page uses a 10% light tint and an aqua icon, never colour alone.
-- **Desktop rail:** Appears at 900px, 232px wide, with a 1px light divider and 46px links in a 6px vertical stack; the active link mirrors the dock treatment.
-- **Top bar:** Bottle Green shell with the brand mark and title row; the brand mark is a 30px `ground` tile with a 9px radius and aqua rim. Page-title and shell controls use shell ink; the model chip is a compact mono pill on `shell-deep`.
-
-### Provenance Shelf and Citation Beads
-- **Citation beads:** Inline pill buttons, 24px minimum size, 24px hit extension, 0.72rem mono numerals, and a tinted fill from the source beam colour; the active bead gains an ink rim and a 1px beam-colour outline.
-- **Shelf:** 16px radius `ground-raised` panel with a 1px `border` rim, `shadow-soft`, and 12px padding; an SVG ribbon layer sits behind source rows and draws one active caustic trace at a time.
-- **Source rows:** 12px radius `surface` rows with 10px 12px padding inside the 56px toggle, a 28px circular index badge, uppercase mono kind label beside tabular metadata, and an ink title. The active row shifts its border toward the beam colour; detail blocks use `ground` backing with 10px radius and 8px internal gap.
-- **Rule:** The ribbon uses aqua for Memory, amber for Web, and violet for Notes. Reduced motion removes movement; reduced transparency and solid mode remove shadows and blur without removing the 1px rims.
-
-### Memory Proposal
-- **Shape:** 16px radius `surface` card with `shadow-panel` and 14px padding; the pending state uses a 55% amber-mixed rim to distinguish an editable proposal from a settled card.
-- **Labels:** An uppercase mono 0.7rem proposal label uses `source-web-ink`; settled cards fall back to the neutral border and a quiet status treatment.
-- **Actions:** Confirm uses the primary button, Edit uses the quiet button, and Forget uses the isolated danger treatment with its own text label.
+- **Top bar:** one-row Bottle Green glass capsule with brand mark, page title, privacy chip, and shell-toned GlassButtonGroup for standalone Back/Refresh/Share controls. Glass reveals control words under pointer or keyboard focus. The header gives the title the room; the current model chip sits in the composer status row.
+- **Side rail:** full-height translucent Bottle Green glass on desktop with soft bottle-green light at the bottom, circular glass collapse control, pill navigation links, active tint and inset highlight, and the carafe anchored below.
+- **Bottom dock:** floating Bottle Green glass capsule with four pill links, 56px touch height, a sliding translucent glass lens for the active link, and aqua active icon. The lens springs between links and swells slightly while travelling; reduced motion snaps it in place. Hidden at desktop widths.
 
 ## Do's and Don'ts
 
-### Do:
+### Do
 
-- **Do** keep controls standard and familiar: buttons, tabs, inputs, selects, and navigation read as web/PWA controls.
-- **Do** keep Bottle Green as the shell and Stone as the working ground in the light theme.
-- **Do** pair every colour signal with a text label or icon: source kind, review due, conflict, Forget.
-- **Do** provide solid fallbacks for reduced transparency and a dark counterpart that preserves contrast.
-- **Do** draw provenance as caustic ribbons tied to numbered inline citation beads, with one active trace at a time.
+- **Do** keep body text and long inputs on tinted panel backing with high contrast.
+- **Do** use `LiquidControls` wrappers for every vendored component so solid surfaces remain accessible.
+- **Do** preserve labels, roles, focus rings, 44px targets, and 16px mobile input text.
+- **Do** use tinted material for glass controls nested inside a GlassCard.
+- **Do** update the API CSP style hashes whenever a vendored component changes.
+- **Do** pair every signal colour with a label, icon, or text.
 
-### Don't:
+### Don't
 
-- **Don't** put body text, composer input, or controls on unbacked blur.
-- **Don't** scatter aqua, amber, and violet as decoration or use them for body text.
-- **Don't** let glass, shimmer, or caustic motion obscure state, delay reading, or run when reduced motion is set.
-- **Don't** render conflicts by colour alone; add a visible mark and text.
-- **Don't** turn the working chat shell into a decorative glass object; the world serves the task.
+- **Don't** edit vendored files under `components/liquid-glass/`; customize through props, `className`, and tokens.
+- **Don't** nest clear glass fields or buttons over a WebGL card; they lose backdrop sampling and contrast.
+- **Don't** put long prose, textareas, or dense form grids directly on unbacked blur.
+- **Don't** use aqua, amber, or violet as decoration or for body text.
+- **Don't** let glass motion obscure state, delay reading, or run under reduced motion.
+- **Don't** render conflicts or destructive actions by colour alone.
+- **Don't** weaken the strict CSP with `'unsafe-inline'` or `'unsafe-eval'`.

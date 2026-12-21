@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { AlertIcon, ArrowRightIcon } from "../components/Icons";
+import { LiquidButton, LiquidInput } from "../components/LiquidControls";
 import { authClient } from "../lib/authClient";
 import { ApiError } from "../lib/conversationApi";
 import { createSetupInvite, getSetupStatus } from "../lib/settingsApi";
@@ -120,36 +121,44 @@ export function SetupPage() {
       intro="Create the first account for this instance. You will add a passkey and save recovery codes next. After this, new accounts need an invite."
     >
       <form className="auth-form" onSubmit={handleSubmit}>
-        <label className="auth-field">
-          <span>Your name</span>
-          <input
-            type="text"
-            name="name"
+        <div className="auth-field">
+          <label htmlFor="setup-name">Your name</label>
+          <LiquidInput
             autoComplete="name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            required
             disabled={busy}
+            id="setup-name"
             maxLength={120}
-          />
-        </label>
-        <label className="auth-field">
-          <span>Email</span>
-          <input
-            type="email"
-            name="email"
-            autoComplete="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            name="name"
+            onValueChange={setName}
             required
-            disabled={busy}
-            maxLength={320}
+            type="text"
+            value={name}
           />
-        </label>
-        <button type="submit" className="button button--primary auth-submit" disabled={busy}>
-          <span>{busy ? "Starting setup…" : "Continue to passkey"}</span>
-          <ArrowRightIcon />
-        </button>
+        </div>
+        <div className="auth-field">
+          <label htmlFor="setup-email">Email</label>
+          <LiquidInput
+            autoComplete="email"
+            disabled={busy}
+            id="setup-email"
+            maxLength={320}
+            name="email"
+            onValueChange={setEmail}
+            required
+            type="email"
+            value={email}
+          />
+        </div>
+        <LiquidButton
+          className="auth-submit"
+          disabled={busy}
+          icon={<ArrowRightIcon />}
+          iconPosition="end"
+          size="lg"
+          type="submit"
+        >
+          {busy ? "Starting setup…" : "Continue to passkey"}
+        </LiquidButton>
         {error ? (
           <p className="auth-error" role="alert">
             {error}

@@ -506,12 +506,12 @@ test.describe("chat UI", () => {
     const restoredCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is sage green." });
-    await restoredCard.getByRole("button", { name: "Delete", exact: true }).click();
-    await restoredCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await restoredCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
+    await restoredCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
     await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
     await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Deleted", exact: true }).click();
+    await page.getByRole("radio", { name: "Deleted", exact: true }).click();
     const deletedCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is sage green." });
@@ -521,17 +521,17 @@ test.describe("chat UI", () => {
     await expect(page.getByText("Memory restored.")).toBeVisible();
     await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Active", exact: true }).click();
+    await page.getByRole("radio", { name: "Active", exact: true }).click();
     await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
 
     const activeFenceCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is sage green." });
-    await activeFenceCard.getByRole("button", { name: "Forget", exact: true }).click();
-    await activeFenceCard.getByRole("button", { name: "Forget", exact: true }).click();
+    await activeFenceCard.getByRole("button", { name: "Forget permanently", exact: true }).click();
+    await activeFenceCard.getByRole("button", { name: "Forget permanently", exact: true }).click();
     await expect(page.getByText("Memory forgotten.")).toBeVisible();
     await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
-    await page.getByRole("button", { name: "Deleted", exact: true }).click();
+    await page.getByRole("radio", { name: "Deleted", exact: true }).click();
     await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
   });
 
@@ -647,8 +647,8 @@ test.describe("chat UI", () => {
       .filter({ hasText: "The boiler service is due in March." });
     await expect(staleCard.locator(".memory-review-badge--stale")).toHaveCount(0);
 
-    await conflictCard.getByRole("button", { name: "Delete", exact: true }).click();
-    await conflictCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await conflictCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
+    await conflictCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
     await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
     await expect(reviewPanel.getByText("0 conflict", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toHaveCount(0);
@@ -1039,12 +1039,12 @@ test.describe("chat UI", () => {
     await dialog.getByRole("button", { name: "Archive", exact: true }).click();
     await expect(dialog.getByText("Garden plan")).toHaveCount(0);
 
-    await dialog.getByRole("button", { name: "Archived", exact: true }).click();
+    await dialog.getByRole("radio", { name: "Archived", exact: true }).click();
     await expect(dialog.getByText("Garden plan")).toBeVisible();
     await dialog.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(dialog.getByText("Garden plan")).toHaveCount(0);
 
-    await dialog.getByRole("button", { name: "Active", exact: true }).click();
+    await dialog.getByRole("radio", { name: "Active", exact: true }).click();
     await expect(dialog.getByText("Garden plan")).toBeVisible();
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
@@ -1178,8 +1178,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/notes");
-    await expect(page.getByRole("heading", { name: "Capture inbox" })).toBeVisible();
-    await expect(page.getByText("No captures need review.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Capture inbox" })).toHaveCount(0);
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Capture note" })).toBeVisible();
     await page.getByLabel("Page URL").fill("https://example.test/garden");
@@ -1306,12 +1305,12 @@ test.describe("chat UI", () => {
     await expect(
       page.getByText('Archived "Garden fence color blue" and resolved contradiction.'),
     ).toBeVisible();
-    await expect(page.getByText("No open contradictions.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Contradiction register" })).toHaveCount(0);
     await expect
       .poll(() => state.notes.find((note) => note.id === "note-blue")?.status)
       .toBe("archived");
     expect(state.notes.find((note) => note.id === "note-green")?.status).toBe("active");
-    await expect(page.getByText("0 conflict")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note review" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "New note" }).click();
     await page.getByLabel("Note title").fill("Stale garden note");
@@ -1330,15 +1329,15 @@ test.describe("chat UI", () => {
     await expect(page.getByText("1 stale")).toBeVisible();
     const staleCard = page.locator(".note-card").filter({ hasText: "Stale garden note" });
     await expect(staleCard.locator(".note-status")).toHaveText("Stale");
-    await page.getByRole("button", { name: "Stale", exact: true }).click();
+    await page.getByRole("radio", { name: "Stale", exact: true }).click();
     await expect(staleCard).toBeVisible();
-    await page.getByRole("button", { name: "All statuses", exact: true }).click();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
     await page.getByRole("button", { name: "Mark reviewed" }).click();
     await expect(page.getByText("Note marked reviewed.")).toBeVisible();
     await expect
       .poll(() => state.notes.find((note) => note.title === "Stale garden note")?.status)
       .toBe("active");
-    await expect(page.getByText("No notes need review.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note review" })).toHaveCount(0);
   });
 
   test("runs incognito chats without saving history or memory traces", async ({ page }) => {
@@ -1516,6 +1515,34 @@ test.describe("chat UI", () => {
     await expect(page).toHaveURL(/\/sign-in$/);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     expect(await page.evaluate(() => window.localStorage.getItem("refrisson.test"))).toBeNull();
+  });
+
+  test("switches theme and solid surfaces from appearance controls", async ({ page }) => {
+    await installMockApi(page, createMockApiState());
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+
+    const dark = page.getByRole("radio", { name: "Dark", exact: true });
+    await dark.click();
+    await expect(dark).toHaveAttribute("aria-checked", "true");
+    await expect
+      .poll(() => page.evaluate(() => window.localStorage.getItem("refrisson.theme")))
+      .toBe("dark");
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
+      .toBe("dark");
+
+    const solid = page.getByRole("switch", { name: "Use solid surfaces" });
+    await solid.click();
+    await expect(solid).toHaveAttribute("aria-checked", "true");
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset.transparency))
+      .toBe("solid");
+
+    await page.getByRole("radio", { name: "Light", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.dataset.theme))
+      .toBe("light");
   });
 });
 
