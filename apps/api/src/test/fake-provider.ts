@@ -83,13 +83,36 @@ function textChunks(textParts: string[], modelName: string): Array<Record<string
   return chunks;
 }
 
+export interface MockUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
 export function streamText(
   response: ServerResponse,
   parts: string[],
   modelName = defaultModel,
+  usage?: MockUsage,
 ): void {
   startSse(response);
   for (const chunk of textChunks(parts, modelName)) writeSseChunk(response, chunk);
+  if (usage) {
+    const promptTokens = usage.promptTokens ?? 0;
+    const completionTokens = usage.completionTokens ?? 0;
+    writeSseChunk(response, {
+      id: "chatcmpl-test",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: modelName,
+      choices: [],
+      usage: {
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens,
+        total_tokens: usage.totalTokens ?? promptTokens + completionTokens,
+      },
+    });
+  }
   response.end("data: [DONE]\n\n");
 }
 

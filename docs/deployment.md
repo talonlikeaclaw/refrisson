@@ -27,6 +27,8 @@ Set these values in `deploy/.env` before you start the container:
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
 - `PROVIDER_BASE_URLS`: JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models` and requires an entry for that provider. For a built-in Pi provider, model requests use that provider's native transport with the base URL override. For a custom provider name, model requests use the OpenAI-compatible `<baseUrl>/chat/completions` path with the configured model ID. No provider URL is hardcoded. Do not include credentials, query strings, or hashes in the URLs.
+- `MONTHLY_USAGE_CAP_TOKENS`: optional per-account global monthly token cap for the current UTC month, summed across all providers. Unset means no global cap. Use a positive integer.
+- `PROVIDER_MONTHLY_USAGE_CAP_TOKENS`: optional JSON object mapping provider names to positive integer monthly token caps for the current UTC month, for example `{"opencode-go":1000000,"opencode-zen":500000}`. Each cap applies only to that provider's usage. Provider names match `PROVIDER_BASE_URLS` and `DEFAULT_PROVIDER` rules. When an account reaches either the global or the selected provider's cap, new model calls fail with `USAGE_CAP_REACHED` before credential use or network access.
 
 To use a local OpenAI-compatible endpoint, choose a custom provider name and model ID, then set the operator configuration:
 

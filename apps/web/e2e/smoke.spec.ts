@@ -1765,6 +1765,7 @@ test.describe("chat UI", () => {
 
     const providerPanel = page.locator('section[aria-labelledby="provider-title"]');
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
+    await expect(page.locator('[data-slot="toast-region"][popover]')).toHaveCount(0);
     await providerPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
     await providerPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
     await providerPanel.getByRole("button", { name: "Save credential" }).click();
@@ -1786,6 +1787,20 @@ test.describe("chat UI", () => {
     await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
+
+    const usagePanel = page.locator('section[aria-labelledby="usage-title"]');
+    await expect(
+      usagePanel.locator(".settings-list").first().getByText("160 total tokens"),
+    ).toBeVisible();
+    await expect(
+      usagePanel.getByText("40 tokens remain under the global monthly cap."),
+    ).toBeVisible();
+    const providerItems = usagePanel.locator(".settings-subsection .settings-item");
+    await expect(providerItems.filter({ hasText: "opencode-go" })).toContainText("100 cap");
+    await expect(providerItems.filter({ hasText: "opencode-go" })).toContainText(
+      "Monthly cap reached for this provider.",
+    );
+    await expect(providerItems.filter({ hasText: "opencode-zen" })).toContainText("200 remaining");
 
     const invitesPanel = page.locator('section[aria-labelledby="invites-title"]');
     await invitesPanel.getByLabel("Name (optional)").fill("Friend");

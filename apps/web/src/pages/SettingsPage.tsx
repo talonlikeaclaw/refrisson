@@ -11,6 +11,7 @@ import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
+import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
@@ -228,6 +229,8 @@ export function SettingsPage() {
         </section>
 
         <SettingsCredentialsPanel />
+
+        <SettingsUsagePanel />
 
         <SettingsInvitesPanel />
 

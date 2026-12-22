@@ -21,6 +21,8 @@ import {
   providerCredentialTestResponseSchema,
   type SetupStatusResponse,
   setupStatusResponseSchema,
+  type UsageSummaryResponse,
+  usageSummaryResponseSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
 import { parseRequest } from "./requestValidation";
@@ -86,6 +88,11 @@ export async function listAuditEvents(
   const params = new URLSearchParams({ limit: String(limit) });
   const json = await requestJson(`/api/audit-events?${params.toString()}`, { signal });
   return auditListResponseSchema.parse(json);
+}
+
+export async function getUsageSummary(signal?: AbortSignal): Promise<UsageSummaryResponse> {
+  const json = await requestJson("/api/usage", { signal });
+  return usageSummaryResponseSchema.parse(json);
 }
 
 export async function saveProviderCredential(

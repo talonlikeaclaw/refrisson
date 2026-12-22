@@ -97,6 +97,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Bulk rotation requires environment and database access, runs in one SQLite transaction, preserves metadata and last-used time, writes provider-only audit events, and rolls back on any unreadable record.
 - Return only the last four characters and timestamps.
 - Provider adapter selection uses the configured provider and Pi runtime catalog. A custom provider name with a base URL registers only the OpenAI-compatible transport, and the runtime credential stays in process memory. Do not hardcode a provider name, model, or endpoint.
+- Usage rows store only account ID, provider, model, token counts, estimated cost, and time. They contain no prompt, reply, credential, or conversation text. Every usage summary query filters by account ID. `MONTHLY_USAGE_CAP_TOKENS` and `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` validation rejects non-positive, non-integer, invalid-provider, and unsafe values without printing environment values.
 - Never write credentials to logs, errors, prompts, or client storage.
 - Test that a database dump and logs contain no plaintext credential.
 
@@ -131,6 +132,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Startup finalizes orphan `streaming` messages and requests as errors. Graceful shutdown aborts turns and waits before closing SQLite.
 - Vault and data directories use private permissions. Database files and sidecars use mode `0600`; vault files use atomic `0600` writes.
 - Provider base URLs are explicit configuration. No provider credential test endpoint is hardcoded.
+- `GET /api/usage` requires a session and returns only the caller's current UTC month usage, with a provider breakdown. Global and per-provider cap checks run before credential decryption and provider network access. A capped conversation send stores no messages or request rows.
 - The SSRF blocklist includes the NAT64 local-use prefix `64:ff9b:1::/48`.
 - Citation URLs are restricted to HTTP and HTTPS in shared schemas and the source renderer.
 - Memory mutations serialize per account before reading and writing canonical files.
@@ -219,6 +221,14 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Missing sessions return `401`. Missing or untrusted origins return `403` on mutating routes.
 - Provider test sends the decrypted credential to the configured mock provider and returns clear errors for missing configuration, rejected credentials, and provider failure.
 - Database rows, raw SQLite bytes, audit rows, error responses, and logs contain no plaintext credential.
+
+## Current usage tests
+
+- `MONTHLY_USAGE_CAP_TOKENS` defaults to no cap, accepts a positive integer, and rejects zero, negative, decimal, non-numeric, and unsafe values. `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` parses per-provider positive integer caps and rejects invalid JSON, invalid provider names, and non-positive or non-integer values.
+- `GET /api/usage` requires a session, sums only the caller's current UTC month, clamps remaining tokens at zero, reports global and per-provider cap status, includes configured providers with zero usage, and excludes another account's rows.
+- A provider run with reported usage stores one row with provider, model, token counts, cost, and time.
+- A capped account fails with `USAGE_CAP_REACHED` before provider network access and before changing credential last-used time. Per-provider caps block only that provider, while the global cap blocks all providers. Another account still runs.
+- A capped conversation send returns `400`, stores no messages or request rows, and sends no provider request.
 
 ## Current provider call tests
 

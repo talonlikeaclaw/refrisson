@@ -124,6 +124,42 @@ export type ProviderCredentialDeleteResponse = z.infer<
   typeof providerCredentialDeleteResponseSchema
 >;
 
+export const usageProviderSummarySchema = z.object({
+  provider: z.string().trim().min(1).max(64),
+  calls: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  cacheReadTokens: z.number().int().min(0),
+  cacheWriteTokens: z.number().int().min(0),
+  totalTokens: z.number().int().min(0),
+  costUsd: z.number().min(0),
+  monthlyCapTokens: z.number().int().min(1).nullable(),
+  remainingTokens: z.number().int().min(0).nullable(),
+  capReached: z.boolean(),
+});
+export type UsageProviderSummary = z.infer<typeof usageProviderSummarySchema>;
+
+export const usageSummarySchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, "Month must be YYYY-MM"),
+  calls: z.number().int().min(0),
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  cacheReadTokens: z.number().int().min(0),
+  cacheWriteTokens: z.number().int().min(0),
+  totalTokens: z.number().int().min(0),
+  costUsd: z.number().min(0),
+  monthlyCapTokens: z.number().int().min(1).nullable(),
+  remainingTokens: z.number().int().min(0).nullable(),
+  capReached: z.boolean(),
+  providers: z.array(usageProviderSummarySchema),
+});
+export type UsageSummary = z.infer<typeof usageSummarySchema>;
+
+export const usageSummaryResponseSchema = z.object({
+  usage: usageSummarySchema,
+});
+export type UsageSummaryResponse = z.infer<typeof usageSummaryResponseSchema>;
+
 export const sourceKindSchema = z.enum(["memory", "web", "note"]);
 export type SourceKind = z.infer<typeof sourceKindSchema>;
 

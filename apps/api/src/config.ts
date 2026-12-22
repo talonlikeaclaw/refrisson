@@ -30,6 +30,11 @@ export interface CredentialConfig {
   defaultModel: string;
 }
 
+export interface UsageConfig {
+  monthlyCapTokens: number | null;
+  providerMonthlyCapTokens: Record<string, number>;
+}
+
 export type SearchProviderName = "brave" | "searxng";
 
 export interface SearchConfig {
@@ -161,6 +166,55 @@ export function loadCredentialConfig(env: NodeJS.ProcessEnv = process.env): Cred
     providerBaseUrls: loadProviderBaseUrls(env.PROVIDER_BASE_URLS),
     defaultProvider,
     defaultModel,
+  };
+}
+
+function loadMonthlyCap(raw: string | undefined, label: string): number | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new Error(`${label} must be a positive integer`);
+  }
+  const cap = Number(value);
+  if (!Number.isSafeInteger(cap)) {
+    throw new Error(`${label} must be a positive integer`);
+  }
+  return cap;
+}
+
+function loadProviderMonthlyCaps(raw: string | undefined): Record<string, number> {
+  if (!raw?.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("PROVIDER_MONTHLY_USAGE_CAP_TOKENS must be a JSON object");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("PROVIDER_MONTHLY_USAGE_CAP_TOKENS must be a JSON object");
+  }
+
+  const result: Record<string, number> = {};
+  for (const [provider, value] of Object.entries(parsed)) {
+    if (!PROVIDER_NAME.test(provider)) {
+      throw new Error(
+        `PROVIDER_MONTHLY_USAGE_CAP_TOKENS has an invalid provider name: ${provider}`,
+      );
+    }
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(
+        `PROVIDER_MONTHLY_USAGE_CAP_TOKENS entry for ${provider} must be a positive integer`,
+      );
+    }
+    result[provider] = value;
+  }
+  return result;
+}
+
+export function loadUsageConfig(env: NodeJS.ProcessEnv = process.env): UsageConfig {
+  return {
+    monthlyCapTokens: loadMonthlyCap(env.MONTHLY_USAGE_CAP_TOKENS, "MONTHLY_USAGE_CAP_TOKENS"),
+    providerMonthlyCapTokens: loadProviderMonthlyCaps(env.PROVIDER_MONTHLY_USAGE_CAP_TOKENS),
   };
 }
 

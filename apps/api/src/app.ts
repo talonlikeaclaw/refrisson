@@ -20,6 +20,7 @@ import { type ExportRoutesOptions, registerExportRoutes } from "./export.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
 import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
+import { registerUsageRoutes, type UsageRoutesOptions } from "./usage.js";
 
 export interface AppOptions {
   version: string;
@@ -35,6 +36,7 @@ export interface AppOptions {
   notes?: Omit<NoteRoutesOptions, "auth">;
   audit?: Omit<AuditRoutesOptions, "auth">;
   exports?: Omit<ExportRoutesOptions, "auth">;
+  usage?: Omit<UsageRoutesOptions, "auth">;
 }
 
 const REQUEST_BODY_LIMIT_BYTES = 512 * 1024;
@@ -212,6 +214,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Export routes require auth");
     }
     registerExportRoutes(app, { ...options.exports, auth: options.auth });
+  }
+
+  if (options.usage) {
+    if (!options.auth) {
+      throw new Error("Usage routes require auth");
+    }
+    registerUsageRoutes(app, { ...options.usage, auth: options.auth });
   }
 
   app.all("/api/*", (c) => {

@@ -7,7 +7,7 @@ import type { Hono } from "hono";
 import { expect } from "vitest";
 import { createApp } from "../app.js";
 import { type AppAuth, createAuth } from "../auth.js";
-import type { AuthConfig, CredentialConfig, SearchConfig } from "../config.js";
+import type { AuthConfig, CredentialConfig, SearchConfig, UsageConfig } from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
 import type { PageFetcher } from "../web-tools.js";
@@ -48,6 +48,7 @@ export interface Harness {
   db: OpenedDatabase;
   config: AuthConfig;
   credentialConfig: CredentialConfig;
+  usageConfig: UsageConfig;
   clock: { now: Date };
   auth: AppAuth;
   app: ReturnType<typeof createApp>;
@@ -65,6 +66,14 @@ export function testCredentialConfig(overrides: Partial<CredentialConfig> = {}):
   };
 }
 
+export function testUsageConfig(overrides: Partial<UsageConfig> = {}): UsageConfig {
+  return {
+    monthlyCapTokens: null,
+    providerMonthlyCapTokens: {},
+    ...overrides,
+  };
+}
+
 export function testSearchConfig(overrides: Partial<SearchConfig> = {}): SearchConfig {
   return {
     provider: "brave",
@@ -77,6 +86,7 @@ export async function createHarness(
   options: {
     config?: AuthConfig;
     credentialConfig?: Partial<CredentialConfig>;
+    usageConfig?: Partial<UsageConfig>;
     searchConfig?: Partial<SearchConfig>;
     fetchPage?: PageFetcher;
     clock?: { now: Date };
@@ -89,6 +99,7 @@ export async function createHarness(
   databases.push(db);
   const config = options.config ?? testConfig();
   const credentialConfig = testCredentialConfig(options.credentialConfig);
+  const usageConfig = testUsageConfig(options.usageConfig);
   const clock = options.clock ?? { now: new Date() };
   const auth = createAuth({ db: db.db, config, vaultRoot, now: () => clock.now });
   const app = createApp({
@@ -109,6 +120,7 @@ export async function createHarness(
     conversations: {
       db: db.db,
       credentialConfig,
+      usageConfig,
       searchConfig: testSearchConfig(options.searchConfig),
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
@@ -124,6 +136,7 @@ export async function createHarness(
     notes: {
       db: db.db,
       credentialConfig,
+      usageConfig,
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
       fetchPage: options.fetchPage,
@@ -138,8 +151,13 @@ export async function createHarness(
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
+    usage: {
+      db: db.db,
+      config: usageConfig,
+      now: () => clock.now,
+    },
   });
-  return { dir, vaultRoot, db, config, credentialConfig, clock, auth, app };
+  return { dir, vaultRoot, db, config, credentialConfig, usageConfig, clock, auth, app };
 }
 
 export function cookiePairs(response: Response): string[] {
@@ -423,12 +441,14 @@ export interface TwoAccountFixture {
 export async function createTwoAccountFixture(
   options: {
     credentialConfig?: Partial<CredentialConfig>;
+    usageConfig?: Partial<UsageConfig>;
     searchConfig?: Partial<SearchConfig>;
     fetchPage?: PageFetcher;
   } = {},
 ): Promise<TwoAccountFixture> {
   const harness = await createHarness({
     credentialConfig: options.credentialConfig,
+    usageConfig: options.usageConfig,
     searchConfig: options.searchConfig,
     fetchPage: options.fetchPage,
   });

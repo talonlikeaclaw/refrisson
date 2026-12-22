@@ -104,7 +104,7 @@ These are explicitly undecided and recorded in the repository. Do not treat them
 - Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
 - Auth library selection: resolved to Better Auth in ADR 0003.
 - CSS approach: resolved to CSS custom properties in ADR 0001 plus Tailwind CSS v4 for vendored Liquid Glass UI components in ADR 0006.
-- Optional monthly usage cap per account: default and hard values.
+- Optional monthly usage cap per account: instance global cap is `MONTHLY_USAGE_CAP_TOKENS` and per-provider caps are `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` (T3.3); per-account default and hard overrides remain open.
 - Whether a local OpenAI-compatible endpoint is included.
 - Instance name, icon, and theme intensity.
 - No external accessibility standard (such as a WCAG level) is recorded; the listed accessibility checks are the confirmed requirements.

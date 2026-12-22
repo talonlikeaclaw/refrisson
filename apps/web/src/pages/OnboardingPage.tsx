@@ -1,18 +1,20 @@
-import { useEffect, useState } from "react";
-import { Link, Navigate, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { CheckIcon, CopyIcon, KeyIcon } from "../components/Icons";
-import { LiquidButton } from "../components/LiquidControls";
+import { LiquidActionButton, LiquidButton } from "../components/LiquidControls";
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AuthApiError, generateRecoveryCodes } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
 import { passkeyErrorMessage } from "../lib/passkeyErrors";
+import { prefetchRoute } from "../lib/routePages";
 import { getSetupStatus } from "../lib/settingsApi";
 
 type Step = "intro" | "codes";
-type Busy = "register" | "codes" | null;
+type Busy = "codes" | null;
 
 export function OnboardingPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const invite = searchParams.get("invite");
   const { data, isPending } = authClient.useSession();
@@ -24,6 +26,7 @@ export function OnboardingPage() {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [setupRequired, setSetupRequired] = useState<boolean | null>(null);
+  const pendingRegistration = useRef<{ codes: string[]; error: string | null } | null>(null);
 
   useEffect(() => {
     if (copyStatus) {
@@ -32,6 +35,10 @@ export function OnboardingPage() {
     }
     return undefined;
   }, [copyStatus]);
+
+  useEffect(() => {
+    prefetchRoute("/");
+  }, []);
 
   useEffect(() => {
     if (invite) return undefined;
@@ -46,9 +53,9 @@ export function OnboardingPage() {
     return () => controller.abort();
   }, [invite]);
 
-  const onboardingInProgress = busy === "register" || registered || step === "codes";
+  const onboardingInProgress = registered || step === "codes";
 
-  if (isPending) {
+  if (isPending && !onboardingInProgress) {
     return (
       <AuthLayout title="Refrisson">
         <p className="auth-status" role="status">
@@ -114,35 +121,59 @@ export function OnboardingPage() {
     }
   }
 
-  async function handleRegister() {
-    if (registered) {
-      await createCodes();
-      return;
-    }
-    setBusy("register");
+  async function registerPasskey(): Promise<void> {
+    // Hold this page through the session update until the recovery codes step is shown.
+    setRegistered(true);
     setError(null);
-    try {
-      const result = await authClient.passkey.addPasskey({
+    pendingRegistration.current = null;
+    const result = await authClient.passkey
+      .addPasskey({
         context: invite,
         name: "This device",
         createSession: true,
-      });
-      if (result.error) {
-        const isInvalidInvite = "code" in result.error && result.error.code === "INVALID_INVITE";
-        setError(
-          isInvalidInvite
-            ? "This invite is invalid, expired, or already used. Ask the operator for a new invite link."
-            : passkeyErrorMessage(result.error, "Passkey setup failed. Try again."),
-        );
-        return;
-      }
-      setRegistered(true);
-      await createCodes();
-    } catch {
-      setError("Passkey setup failed. Check your connection and try again.");
-    } finally {
-      setBusy(null);
+      })
+      .catch(() => null);
+    if (!result) {
+      throw new Error("Passkey setup failed. Check your connection and try again.");
     }
+    if (result.error) {
+      const isInvalidInvite = "code" in result.error && result.error.code === "INVALID_INVITE";
+      throw new Error(
+        isInvalidInvite
+          ? "This invite is invalid, expired, or already used. Ask the operator for a new invite link."
+          : passkeyErrorMessage(result.error, "Passkey setup failed. Try again."),
+      );
+    }
+
+    let codes: string[] = [];
+    let codeError: string | null = null;
+    try {
+      codes = await generateRecoveryCodes();
+    } catch (cause) {
+      codeError =
+        cause instanceof AuthApiError
+          ? cause.message
+          : "Recovery codes could not be created. Try again.";
+    }
+    pendingRegistration.current = { codes, error: codeError };
+  }
+
+  function finishRegistration(): void {
+    const next = pendingRegistration.current;
+    if (!next) return;
+    pendingRegistration.current = null;
+    setCodes(next.codes);
+    setError(next.error);
+    setStep("codes");
+  }
+
+  function handleRegistrationError(cause: unknown): void {
+    setRegistered(false);
+    setError(
+      cause instanceof Error
+        ? cause.message
+        : "Passkey setup failed. Check your connection and try again.",
+    );
   }
 
   async function handleCopy() {
@@ -186,15 +217,18 @@ export function OnboardingPage() {
 
       {step === "intro" ? (
         <div className="auth-actions">
-          <LiquidButton
-            className="auth-submit"
-            disabled={busy !== null}
+          <LiquidActionButton
+            className="w-full"
             icon={<KeyIcon />}
-            onClick={() => void handleRegister()}
+            onAction={registerPasskey}
+            onActionError={handleRegistrationError}
+            pendingLabel="Waiting for passkey…"
             size="lg"
+            successLabel="Passkey created"
+            sweep={{ change: finishRegistration }}
           >
-            {busy === "register" ? "Waiting for passkey…" : "Create a passkey"}
-          </LiquidButton>
+            Create a passkey
+          </LiquidActionButton>
           {error ? (
             <p className="auth-error" role="alert">
               {error}
@@ -221,7 +255,7 @@ export function OnboardingPage() {
             <LiquidButton
               className="auth-submit"
               disabled={busy !== null}
-              onClick={() => window.location.assign("/")}
+              onClick={() => navigate("/", { replace: true })}
               size="lg"
               variant="quiet"
             >
@@ -253,15 +287,19 @@ export function OnboardingPage() {
               onChange={setSaved}
             />
           </div>
-          <LiquidButton
-            className="auth-submit"
+          <LiquidActionButton
+            className="w-full"
             disabled={!saved}
             icon={<CheckIcon />}
-            onClick={() => window.location.assign("/")}
+            onAction={() => undefined}
+            onActionError={() => undefined}
+            pendingLabel="Opening chat…"
             size="lg"
+            successLabel="Ready"
+            sweep={{ change: () => navigate("/", { replace: true }) }}
           >
             Continue to chat
-          </LiquidButton>
+          </LiquidActionButton>
         </div>
       )}
 

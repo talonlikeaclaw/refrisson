@@ -39,7 +39,7 @@ import {
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
-import type { CredentialConfig } from "./config.js";
+import type { CredentialConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import {
   auditEvents,
@@ -443,6 +443,7 @@ export interface NoteRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   credentialConfig: CredentialConfig;
+  usageConfig?: UsageConfig;
   vaultRoot: string;
   trustedOrigins: string[];
   fetchPage?: PageFetcher;
@@ -1193,9 +1194,11 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         {
           db: options.db,
           credentialConfig: options.credentialConfig,
+          usageConfig: options.usageConfig,
           vaultRoot: options.vaultRoot,
           userId,
           signal: c.req.raw.signal,
+          now,
         },
         {
           markdown: extracted.markdown,
@@ -1276,9 +1279,11 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       {
         db: options.db,
         credentialConfig: options.credentialConfig,
+        usageConfig: options.usageConfig,
         vaultRoot: options.vaultRoot,
         userId,
         signal: c.req.raw.signal,
+        now,
       },
       parsed.data.text,
     );

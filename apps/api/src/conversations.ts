@@ -31,7 +31,7 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
-import type { CredentialConfig, SearchConfig } from "./config.js";
+import type { CredentialConfig, SearchConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import { createCitationIndexAllocator, createMemoryTools } from "./memory-tools.js";
@@ -124,6 +124,7 @@ export interface ConversationRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   credentialConfig: CredentialConfig;
+  usageConfig?: UsageConfig;
   searchConfig: SearchConfig;
   vaultRoot: string;
   trustedOrigins: string[];
@@ -762,11 +763,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
         session = await createAssistantSession({
           db: options.db,
           credentialConfig: options.credentialConfig,
+          usageConfig: options.usageConfig,
           vaultRoot: options.vaultRoot,
           userId: input.userId,
           history,
           systemPrompt: TITLE_SYSTEM_PROMPT,
           includeVaultMemory: false,
+          now,
         });
       } catch {
         return;
@@ -1353,11 +1356,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
+        usageConfig: options.usageConfig,
         vaultRoot: options.vaultRoot,
         userId,
         history,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        now,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -1582,11 +1587,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
+        usageConfig: options.usageConfig,
         vaultRoot: options.vaultRoot,
         userId,
         history,
         systemPrompt: MEMORY_PROPOSAL_SYSTEM_PROMPT,
         includeVaultMemory: false,
+        now,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -1738,11 +1745,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
+        usageConfig: options.usageConfig,
         vaultRoot: options.vaultRoot,
         userId,
         history,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        now,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);
@@ -1929,11 +1938,13 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
+        usageConfig: options.usageConfig,
         vaultRoot: options.vaultRoot,
         userId,
         history,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        now,
       });
     } catch (error) {
       return sessionErrorResponse(c, error);

@@ -1,6 +1,6 @@
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { z } from "zod";
-import type { CredentialConfig } from "./config.js";
+import type { CredentialConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { type AssistantSession, createAssistantSession } from "./provider-call.js";
 
@@ -36,9 +36,11 @@ const curatedOutputSchema = z.object({
 export interface NoteCurationContext {
   db: AppDatabase;
   credentialConfig: CredentialConfig;
+  usageConfig?: UsageConfig;
   vaultRoot: string;
   userId: string;
   signal?: AbortSignal;
+  now?: () => Date;
 }
 
 interface CuratedText {
@@ -144,11 +146,13 @@ async function runCurationModel(input: {
     session = await createAssistantSession({
       db: context.db,
       credentialConfig: context.credentialConfig,
+      usageConfig: context.usageConfig,
       vaultRoot: context.vaultRoot,
       userId: context.userId,
       history: [],
       systemPrompt: input.systemPrompt,
       includeVaultMemory: false,
+      now: context.now,
     });
   } catch {
     return null;

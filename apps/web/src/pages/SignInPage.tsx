@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { KeyIcon } from "../components/Icons";
 import { LiquidActionButton, LiquidButton, LiquidInput } from "../components/LiquidControls";
@@ -12,6 +12,7 @@ import { getSetupStatus } from "../lib/settingsApi";
 type Mode = "passkey" | "recovery";
 
 export function SignInPage() {
+  const navigate = useNavigate();
   const { data, isPending } = authClient.useSession();
   const [mode, setMode] = useState<Mode>("passkey");
   const [email, setEmail] = useState("");
@@ -114,7 +115,7 @@ export function SignInPage() {
             pendingLabel="Waiting for passkey…"
             size="lg"
             successLabel="Signed in"
-            sweep={{ change: () => window.location.assign("/") }}
+            sweep={{ change: () => navigate("/", { replace: true }) }}
           >
             Sign in with a passkey
           </LiquidActionButton>

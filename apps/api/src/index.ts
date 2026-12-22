@@ -9,6 +9,7 @@ import {
   loadCredentialConfig,
   loadDataConfig,
   loadSearchConfig,
+  loadUsageConfig,
 } from "./config.js";
 import { recoverInterruptedTurns } from "./conversations.js";
 import { openAppDatabase } from "./db/index.js";
@@ -24,6 +25,7 @@ const data = loadDataConfig();
 const authConfig = loadAuthConfig();
 const credentialConfig = loadCredentialConfig();
 const searchConfig = loadSearchConfig();
+const usageConfig = loadUsageConfig();
 
 mkdirSync(data.dataDir, { recursive: true, mode: 0o700 });
 chmodSync(data.dataDir, 0o700);
@@ -56,6 +58,7 @@ const app = createApp({
   conversations: {
     db: database.db,
     credentialConfig,
+    usageConfig,
     searchConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
@@ -69,6 +72,7 @@ const app = createApp({
   notes: {
     db: database.db,
     credentialConfig,
+    usageConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },
@@ -79,6 +83,10 @@ const app = createApp({
     db: database.db,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
+  },
+  usage: {
+    db: database.db,
+    config: usageConfig,
   },
 });
 

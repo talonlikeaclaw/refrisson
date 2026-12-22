@@ -12,12 +12,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { type ChatStreamEvent, chatStreamEventSchema } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
-import type { CredentialConfig } from "./config.js";
+import type { CredentialConfig, UsageConfig } from "./config.js";
 import { credentialAad, decryptCredentialWithConfig } from "./credential-crypto.js";
 import type { AppDatabase } from "./db/index.js";
 import { providerKeys } from "./db/schema.js";
 import { parseMemoryFile, serializeMemoryFile } from "./memory.js";
 import { applyProviderAdapter, resolveProviderAdapter } from "./provider-adapter.js";
+import { getMonthlyTokenTotal, recordUsage } from "./usage.js";
 import { ensureAccountVault } from "./vault.js";
 
 export const ASSISTANT_TOOL_NAMES = [
@@ -78,7 +79,8 @@ export type ProviderCallErrorCode =
   | "CREDENTIAL_UNREADABLE"
   | "INVALID_CONFIGURATION"
   | "MODEL_NOT_FOUND"
-  | "TOOL_NOT_ALLOWED";
+  | "TOOL_NOT_ALLOWED"
+  | "USAGE_CAP_REACHED";
 
 export class ProviderCallError extends Error {
   readonly code: ProviderCallErrorCode;
@@ -111,6 +113,7 @@ export interface AssistantSession {
 export interface CreateAssistantSessionOptions {
   db: AppDatabase;
   credentialConfig: CredentialConfig;
+  usageConfig?: UsageConfig;
   vaultRoot: string;
   userId: string;
   provider?: string;
@@ -119,6 +122,7 @@ export interface CreateAssistantSessionOptions {
   history?: readonly AssistantHistoryMessage[];
   systemPrompt?: string;
   includeVaultMemory?: boolean;
+  now?: () => Date;
 }
 
 export function resolveProviderCredential(
@@ -324,6 +328,46 @@ function mapSessionEvent(event: AgentSessionEvent, secret: string): ChatStreamEv
   return null;
 }
 
+function readUsageNumber(value: unknown, integer: boolean): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return integer ? Math.floor(value) : value;
+}
+
+interface SessionUsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  messages: number;
+}
+
+function addSessionUsage(
+  totals: SessionUsageTotals,
+  usage: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    totalTokens: number;
+    cost: { total: number };
+  },
+): void {
+  totals.messages += 1;
+  totals.inputTokens += readUsageNumber(usage.input, true);
+  totals.outputTokens += readUsageNumber(usage.output, true);
+  totals.cacheReadTokens += readUsageNumber(usage.cacheRead, true);
+  totals.cacheWriteTokens += readUsageNumber(usage.cacheWrite, true);
+  totals.totalTokens +=
+    readUsageNumber(usage.totalTokens, true) ||
+    readUsageNumber(usage.input, true) +
+      readUsageNumber(usage.output, true) +
+      readUsageNumber(usage.cacheRead, true) +
+      readUsageNumber(usage.cacheWrite, true);
+  totals.costUsd += readUsageNumber(usage.cost.total, false);
+}
+
 export async function createAssistantSession(
   options: CreateAssistantSessionOptions,
 ): Promise<AssistantSession> {
@@ -334,6 +378,26 @@ export async function createAssistantSession(
   }
   if (!MODEL_NAME.test(modelId)) {
     throw new ProviderCallError("INVALID_CONFIGURATION", "Model ID is invalid");
+  }
+
+  const now = options.now ?? (() => new Date());
+  const currentTime = now();
+  const monthlyCapTokens = options.usageConfig?.monthlyCapTokens ?? null;
+  if (
+    monthlyCapTokens !== null &&
+    getMonthlyTokenTotal(options.db, options.userId, currentTime) >= monthlyCapTokens
+  ) {
+    throw new ProviderCallError("USAGE_CAP_REACHED", "Monthly usage cap reached for this account");
+  }
+  const providerCapTokens = options.usageConfig?.providerMonthlyCapTokens[provider] ?? null;
+  if (
+    providerCapTokens !== null &&
+    getMonthlyTokenTotal(options.db, options.userId, currentTime, provider) >= providerCapTokens
+  ) {
+    throw new ProviderCallError(
+      "USAGE_CAP_REACHED",
+      `Monthly usage cap reached for provider ${provider}`,
+    );
   }
 
   const tools = validateToolDefinitions(options.tools ?? []);
@@ -448,7 +512,19 @@ export async function createAssistantSession(
     async run(text, onEvent) {
       if (disposed) throw new Error("Assistant session is disposed");
       let sawError = false;
+      const usageTotals: SessionUsageTotals = {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        totalTokens: 0,
+        costUsd: 0,
+        messages: 0,
+      };
       const unsubscribe = currentSession.subscribe((event) => {
+        if (event.type === "message_end" && event.message.role === "assistant") {
+          addSessionUsage(usageTotals, event.message.usage);
+        }
         if (disposed) return;
         const mapped = mapSessionEvent(event, secret);
         if (!mapped) return;
@@ -473,6 +549,24 @@ export async function createAssistantSession(
         }
       } finally {
         unsubscribe();
+        if (usageTotals.messages > 0) {
+          try {
+            recordUsage(options.db, {
+              userId: options.userId,
+              provider,
+              model: modelId,
+              inputTokens: usageTotals.inputTokens,
+              outputTokens: usageTotals.outputTokens,
+              cacheReadTokens: usageTotals.cacheReadTokens,
+              cacheWriteTokens: usageTotals.cacheWriteTokens,
+              totalTokens: usageTotals.totalTokens,
+              costUsd: usageTotals.costUsd,
+              createdAt: now(),
+            });
+          } catch {
+            // Usage tracking must not break a completed reply.
+          }
+        }
       }
     },
     async abort() {

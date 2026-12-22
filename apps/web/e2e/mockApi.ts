@@ -13,6 +13,7 @@ import type {
   NoteContradiction,
   NoteInboxItem,
   ProviderCredentialMetadata,
+  UsageSummary,
 } from "@refrisson/shared";
 import {
   buildMemoryReviewResponse,
@@ -107,6 +108,7 @@ export interface MockApiState {
   noteInbox: MockNoteInboxItem[];
   resolvedContradictions: string[];
   auditEvents: MockAuditEvent[];
+  usage: UsageSummary;
   memoryProposal: string;
   memoryToolProposal: { text: string; reason?: string } | null;
   pendingProposals: MockMemoryProposal[];
@@ -176,6 +178,47 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
         createdAt: "2026-12-16T09:00:00.000Z",
       },
     ],
+    usage: {
+      month: "2026-12",
+      calls: 1,
+      inputTokens: 120,
+      outputTokens: 40,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalTokens: 160,
+      costUsd: 0.0012,
+      monthlyCapTokens: 200,
+      remainingTokens: 40,
+      capReached: false,
+      providers: [
+        {
+          provider: "opencode-go",
+          calls: 1,
+          inputTokens: 120,
+          outputTokens: 40,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 160,
+          costUsd: 0.0012,
+          monthlyCapTokens: 100,
+          remainingTokens: 0,
+          capReached: true,
+        },
+        {
+          provider: "opencode-zen",
+          calls: 0,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          totalTokens: 0,
+          costUsd: 0,
+          monthlyCapTokens: 200,
+          remainingTokens: 200,
+          capReached: false,
+        },
+      ],
+    },
     memoryProposal: "The garden fence paint is sage green.",
     memoryToolProposal: null,
     pendingProposals: [],
@@ -637,6 +680,15 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
 
     if (path === "/api/version") {
       await json(route, { name: "Refrisson", version: "0.1.0" });
+      return;
+    }
+
+    if (path === "/api/usage" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, { usage: state.usage });
       return;
     }
 

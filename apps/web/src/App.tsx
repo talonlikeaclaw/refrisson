@@ -1,5 +1,7 @@
-import { lazy, Suspense } from "react";
+import { toast } from "@ui-sdk/react/toast";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { AppShell } from "./components/AppShell";
 import { RequireAuth } from "./components/RequireAuth";
 import {
   ChatPage,
@@ -11,14 +13,41 @@ import {
   SignInPage,
 } from "./lib/routePages";
 
-const AppShell = lazy(() =>
-  import("./components/AppShell").then((module) => ({ default: module.AppShell })),
-);
 const GlassToaster = lazy(() =>
   import("./components/liquid-glass/glass-toast").then((module) => ({
     default: module.GlassToaster,
   })),
 );
+
+function subscribeToasts(listener: () => void): () => void {
+  return toast.subscribe(listener);
+}
+
+function hasQueuedToasts(): boolean {
+  return toast.toasts().length > 0;
+}
+
+function AppToaster() {
+  const hasToasts = useSyncExternalStore(subscribeToasts, hasQueuedToasts, () => false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (hasToasts) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), 450);
+    return () => window.clearTimeout(timer);
+  }, [hasToasts, mounted]);
+
+  if (!mounted && !hasToasts) return null;
+  return (
+    <Suspense fallback={null}>
+      <GlassToaster align="end" side="bottom" title="Notifications" />
+    </Suspense>
+  );
+}
 
 function RouteFallback() {
   return (
@@ -52,9 +81,7 @@ export function App() {
           </Route>
         </Routes>
       </Suspense>
-      <Suspense fallback={null}>
-        <GlassToaster align="end" side="bottom" title="Notifications" />
-      </Suspense>
+      <AppToaster />
     </>
   );
 }
