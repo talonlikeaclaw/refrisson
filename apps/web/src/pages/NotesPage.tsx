@@ -25,6 +25,7 @@ import {
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidButton, LiquidInput, LiquidTabs } from "../components/LiquidControls";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatMemoryDate, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { safeMarkdownUrl } from "../lib/markdown";
@@ -137,6 +138,7 @@ function listTitle(query: string, tag: string | null, status: NoteStatus | null)
 }
 
 export function NotesPage() {
+  const refreshSignal = useAppRefreshSignal();
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -218,7 +220,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, appliedQuery, tagFilter, statusFilter]);
+  }, [reloadKey, appliedQuery, tagFilter, statusFilter, refreshSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: noteReloadKey retries the fetch.
   useEffect(() => {
@@ -247,7 +249,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setNoteLoading(false);
       });
     return () => controller.abort();
-  }, [editingId, noteReloadKey]);
+  }, [editingId, noteReloadKey, refreshSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
@@ -265,7 +267,7 @@ export function NotesPage() {
         setReviewsError(cause instanceof Error ? cause.message : "Could not load note reviews.");
       });
     return () => controller.abort();
-  }, [reviewsReloadKey]);
+  }, [reviewsReloadKey, refreshSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: inboxReloadKey retries the fetch.
   useEffect(() => {
@@ -282,7 +284,7 @@ export function NotesPage() {
         setInboxListError(cause instanceof Error ? cause.message : "Could not load the inbox.");
       });
     return () => controller.abort();
-  }, [inboxReloadKey]);
+  }, [inboxReloadKey, refreshSignal]);
 
   function refreshReviews() {
     setReviewsReloadKey((current) => current + 1);

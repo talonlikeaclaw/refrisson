@@ -1,5 +1,6 @@
 import type { AuditEvent } from "@refrisson/shared";
 import { useEffect, useState } from "react";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { listAuditEvents } from "../lib/settingsApi";
@@ -10,6 +11,7 @@ const actionLabels: Record<string, string> = {
   "credential.added": "Added a credential",
   "credential.replaced": "Replaced a credential",
   "credential.deleted": "Removed a credential",
+  "credential.rotated": "Rotated a credential",
   "recovery.generated": "Generated recovery codes",
   "memory.edited": "Edited a memory",
   "memory.deleted": "Moved a memory to Deleted",
@@ -18,6 +20,7 @@ const actionLabels: Record<string, string> = {
 };
 
 export function SettingsAuditPanel() {
+  const refreshSignal = useAppRefreshSignal();
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -43,7 +46,7 @@ export function SettingsAuditPanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey]);
+  }, [reloadKey, refreshSignal]);
 
   return (
     <section className="panel" aria-labelledby="audit-log-title">

@@ -117,6 +117,47 @@ describe("provider call path", () => {
     await session.dispose();
   });
 
+  it("decrypts an older credential version with the previous master key", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Rotated key reply."]);
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner);
+    const oldKey = fixture.harness.credentialConfig.masterKey;
+    const rotatedConfig = {
+      ...fixture.harness.credentialConfig,
+      masterKey: randomBytes(32),
+      keyVersion: 2,
+      previousMasterKeys: { 1: oldKey },
+    };
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: rotatedConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const events: ChatStreamEvent[] = [];
+    await session.run("Hello after rotation setup", (event) => events.push(event));
+    expect(eventText(events)).toBe("Rotated key reply.");
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]?.authorization).toBe(`Bearer ${ownerSecret}`);
+    expect(JSON.stringify(events)).not.toContain(ownerSecret);
+    const rows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(rows[0]?.keyVersion).toBe(1);
+    expect(rows[0]?.lastUsedAt).toBeInstanceOf(Date);
+    await session.dispose();
+
+    await expect(
+      createAssistantSession({
+        db: fixture.harness.db.db,
+        credentialConfig: { ...rotatedConfig, previousMasterKeys: {} },
+        vaultRoot: fixture.harness.vaultRoot,
+        userId: fixture.owner.id,
+      }),
+    ).rejects.toMatchObject({ code: "CREDENTIAL_UNREADABLE" });
+    expect(mock.requests).toHaveLength(1);
+  });
+
   it("uses the Refrisson assistant prompt and sends no tools when search is off", async () => {
     const { fixture, mock } = await createFixture((_request, response) => {
       streamText(response, ["Plain reply."]);

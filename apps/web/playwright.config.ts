@@ -13,7 +13,7 @@ process.env.REFRISSON_E2E_DATA_DIR = dataDir;
 
 const port = Number(process.env.REFRISSON_E2E_PORT ?? 20000 + (process.pid % 30000));
 process.env.REFRISSON_E2E_PORT = String(port);
-const origin = `http://127.0.0.1:${port}`;
+const origin = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",

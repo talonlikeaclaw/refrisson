@@ -19,6 +19,7 @@ import {
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidTabs } from "../components/LiquidControls";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime, formatMemoryDate } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import {
@@ -79,6 +80,7 @@ function listTitle(statusFilter: StatusFilter, query: string): string {
 }
 
 export function MemoryPage() {
+  const refreshSignal = useAppRefreshSignal();
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -129,7 +131,7 @@ export function MemoryPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, appliedQuery, statusFilter]);
+  }, [reloadKey, appliedQuery, statusFilter, refreshSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
@@ -145,7 +147,7 @@ export function MemoryPage() {
         setReviewsError(cause instanceof Error ? cause.message : "Could not load memory reviews.");
       });
     return () => controller.abort();
-  }, [reviewsReloadKey]);
+  }, [reviewsReloadKey, refreshSignal]);
 
   function refreshReviews() {
     setReviewsReloadKey((current) => current + 1);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -48,6 +49,7 @@ function timestampLabel(value: string | Date | undefined): string | null {
 
 export function SettingsSessionsPanel() {
   const { data: current } = authClient.useSession();
+  const refreshSignal = useAppRefreshSignal();
   const [sessions, setSessions] = useState<SessionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,7 +93,7 @@ export function SettingsSessionsPanel() {
     return () => {
       ignore = true;
     };
-  }, [reloadKey]);
+  }, [reloadKey, refreshSignal]);
 
   async function handleRevoke(session: SessionItem) {
     setRevokingId(session.id);

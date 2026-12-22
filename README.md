@@ -87,7 +87,7 @@ Open `/setup` on a fresh instance to create the first account. The setup form cr
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
 ```
 
-For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. Set `DEFAULT_PROVIDER` and `DEFAULT_MODEL` only when you want to change the defaults `opencode-go` and `deepseek-v4.1-flash`. Set `PROVIDER_BASE_URLS` as a JSON object if you want to override provider endpoints for credential tests and model calls. See [`docs/deployment.md`](docs/deployment.md).
+For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. To rotate it, set `CREDENTIAL_KEY_VERSION`, list old keys in `CREDENTIAL_PREVIOUS_MASTER_KEYS`, and run `pnpm --filter @refrisson/api credential:rotate`; see [`docs/deployment.md`](docs/deployment.md). Set `DEFAULT_PROVIDER` and `DEFAULT_MODEL` only when you want to change the defaults `opencode-go` and `deepseek-v4.1-flash`. Set `PROVIDER_BASE_URLS` as a JSON object if you want to override provider endpoints for credential tests and model calls. See [`docs/deployment.md`](docs/deployment.md).
 
 Docker preview:
 

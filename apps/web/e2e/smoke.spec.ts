@@ -6,6 +6,12 @@ import {
   type MockMessage,
 } from "./mockApi";
 
+declare global {
+  interface Window {
+    __softRefreshMarker?: string;
+  }
+}
+
 test.describe("chat UI", () => {
   test.use({ serviceWorkers: "block" });
 
@@ -263,6 +269,10 @@ test.describe("chat UI", () => {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
     await expect(page.locator(".suggestion-list")).toHaveCount(0);
+    await expect(page.locator(".composer")).toHaveClass(/composer--collapsed/);
+    await expect(page.locator(".composer__extra")).toBeHidden();
+    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await expect(page.locator(".composer__extra")).toBeVisible();
     const guide = page.getByRole("list", { name: "How chat tools behave" });
     await expect(guide).toContainText("Web search");
     await expect(guide).toContainText("Incognito");
@@ -293,6 +303,196 @@ test.describe("chat UI", () => {
     );
     expect(Math.abs((await composerHeight()) - initialHeight)).toBeLessThanOrEqual(1);
     expect(Math.abs((await guideHeight()) - initialGuideHeight)).toBeLessThanOrEqual(1);
+  });
+
+  test("centers the mobile empty chat and uses app ground behind the safe area", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMockApi(
+      page,
+      createMockApiState({
+        credentials: [
+          {
+            id: "credential-mobile",
+            provider: "opencode-go",
+            lastFour: "1234",
+            algorithm: "aes-256-gcm",
+            keyVersion: 1,
+            createdAt: "2026-12-16T10:00:00.000Z",
+            lastUsedAt: null,
+          },
+        ],
+      }),
+    );
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const geometry = await page.evaluate(() => {
+      const toolbar = document.querySelector(".chat-toolbar")?.getBoundingClientRect();
+      const empty = document.querySelector(".chat-empty")?.getBoundingClientRect();
+      const composer = document.querySelector(".composer-wrap")?.getBoundingClientRect();
+      const carafe = document.querySelector(".chat-empty__carafe");
+      const thread = document.querySelector(".thread-scroll");
+      const frame = document.querySelector(".app-frame");
+      if (!toolbar || !empty || !composer || !carafe || !thread || !frame) {
+        throw new Error("Missing empty chat layout elements");
+      }
+      const carafeStyle = getComputedStyle(carafe);
+      const threadStyle = getComputedStyle(thread);
+      return {
+        emptyCenter: empty.top + empty.height / 2,
+        availableCenter: (toolbar.bottom + composer.top) / 2,
+        carafeFilter: carafeStyle.filter,
+        threadMask: threadStyle.maskImage || threadStyle.webkitMaskImage,
+        frameBackground: getComputedStyle(frame).backgroundColor,
+        htmlBackground: getComputedStyle(document.documentElement).backgroundColor,
+        bodyBackground: getComputedStyle(document.body).backgroundColor,
+      };
+    });
+
+    expect(Math.abs(geometry.emptyCenter - geometry.availableCenter)).toBeLessThanOrEqual(4);
+    expect(geometry.carafeFilter).toBe("none");
+    expect(geometry.threadMask).toBe("none");
+    expect(geometry.htmlBackground).toBe(geometry.frameBackground);
+    expect(geometry.bodyBackground).toBe(geometry.frameBackground);
+  });
+
+  test("shows missing-provider guidance above the composer and links to setup", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState({ requireCredential: true });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    await expect(page.getByText("Connect a model provider")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Set up provider" })).toBeVisible();
+
+    const noticeGeometry = await page.evaluate(() => {
+      const card = document.querySelector(".chat-empty__card")?.getBoundingClientRect();
+      const onboarding = document.querySelector(".chat-onboarding")?.getBoundingClientRect();
+      const composer = document.querySelector(".composer")?.getBoundingClientRect();
+      if (!card || !onboarding || !composer) throw new Error("Missing onboarding geometry");
+      return {
+        gapAbove: onboarding.top - card.bottom,
+        gapBelow: composer.top - onboarding.bottom,
+      };
+    });
+    expect(noticeGeometry.gapAbove).toBeGreaterThanOrEqual(12);
+    expect(noticeGeometry.gapBelow).toBeGreaterThanOrEqual(12);
+
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Hello there");
+    await page.getByRole("button", { name: "Send message" }).click();
+
+    const banner = page.locator(".chat-error-wrap .stream-error");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText("No credential is configured for provider opencode-go");
+    await expect(banner).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    await expect(page.locator(".chat-onboarding")).toHaveCount(0);
+
+    const iconColor = await banner
+      .locator("svg")
+      .first()
+      .evaluate((element) => getComputedStyle(element).color);
+    const dangerColor = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--color-danger)";
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    expect(iconColor).toBe(dangerColor);
+
+    await page.getByRole("link", { name: "Configure provider" }).click();
+    await expect(page).toHaveURL(/\/settings#provider-credentials$/);
+    const providerPanel = page.locator("#provider-credentials");
+    await expect(providerPanel).toBeInViewport();
+    await providerPanel.getByLabel("Provider").fill("opencode-go");
+    await providerPanel.getByLabel("API key").fill("sk-test-secret-1234");
+    await providerPanel.getByRole("button", { name: "Save credential" }).click();
+    await expect(providerPanel.getByText("opencode-go", { exact: true })).toBeVisible();
+
+    const credentialsLoaded = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/providers/credentials") &&
+        response.request().method() === "GET",
+    );
+    await page.getByRole("link", { name: "Chat", exact: true }).click();
+    await credentialsLoaded;
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.locator(".chat-onboarding")).toHaveCount(0);
+
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Hello again");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Here is a plan.")).toBeVisible();
+  });
+
+  test("soft refreshes the active conversation from the standalone header", async ({ page }) => {
+    const base = "2026-12-16T10:00:00.000Z";
+    const state = createMockApiState();
+    addMockConversation(state, "First title", [
+      {
+        id: "soft-refresh-user",
+        conversationId: "conversation-1",
+        role: "user",
+        content: "Hello",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        citations: [],
+        feedback: null,
+        createdAt: base,
+        updatedAt: base,
+      },
+      {
+        id: "soft-refresh-assistant",
+        conversationId: "conversation-1",
+        role: "assistant",
+        content: "First answer",
+        status: "complete",
+        model: "opencode-go/deepseek-v4.1-flash",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: base,
+        updatedAt: base,
+      },
+    ]);
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      window.__softRefreshMarker = "kept";
+    });
+    await page.goto("/?conversation=conversation-1");
+    await expect(page.getByText("First answer")).toBeVisible();
+    await expect(page.locator(".page-title")).toHaveText("First title");
+
+    const conversation = state.conversations[0];
+    const messages = state.messages["conversation-1"];
+    if (!conversation || !messages) throw new Error("Expected seeded conversation");
+    conversation.title = "Second title";
+    messages.push({
+      id: "soft-refresh-assistant-2",
+      conversationId: "conversation-1",
+      role: "assistant",
+      content: "Second answer",
+      status: "complete",
+      model: "opencode-go/deepseek-v4.1-flash",
+      sequence: 3,
+      citations: [],
+      feedback: null,
+      createdAt: base,
+      updatedAt: base,
+    });
+
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(page.getByText("Second answer")).toBeVisible();
+    await expect(page.locator(".page-title")).toHaveText("Second title");
+    expect(await page.evaluate(() => window.__softRefreshMarker)).toBe("kept");
   });
 
   test("saves a reply to memory and links back to its source message", async ({ page }) => {
@@ -691,6 +891,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
     const searchToggle = page.getByRole("button", { name: "Web search" });
     await expect(searchToggle).toHaveAttribute("aria-pressed", "false");
     await searchToggle.click();
@@ -818,6 +1019,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
     const toggle = page.getByRole("button", { name: "Web search" });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator(".composer__note")).toHaveText("Notes and memory when relevant.");
@@ -884,6 +1086,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
     await page.getByRole("button", { name: "Web search" }).click();
     await page
       .getByRole("textbox", { name: "Message", exact: true })
@@ -925,6 +1128,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
     const toggle = page.getByRole("button", { name: "Web search" });
     await toggle.click();
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
@@ -1364,6 +1568,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
     const toggle = page.getByRole("button", { name: "Incognito chat" });
     const badge = page.locator(".privacy-badge");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -1456,6 +1661,7 @@ test.describe("chat UI", () => {
     await providerPanel.getByRole("button", { name: "Save credential" }).click();
     await expect(providerPanel.getByText("opencode-go", { exact: true })).toBeVisible();
     await expect(providerPanel.getByText("•••• 1234")).toBeVisible();
+    await expect(providerPanel.getByText("Key v1")).toBeVisible();
     await expect(providerPanel.getByLabel("API key")).toHaveValue("");
     expect(
       await page.evaluate(

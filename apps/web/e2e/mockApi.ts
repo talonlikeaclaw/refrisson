@@ -119,6 +119,7 @@ export interface MockApiState {
   memoryCitations: MockCitation[];
   toolEvents: MockToolEvent[];
   searchFailure: { status: number; error: string; code: string } | null;
+  requireCredential: boolean;
   searchRequests: Array<{ path: string; search: boolean }>;
   gateNextSend: boolean;
   pendingStream: PendingStream | null;
@@ -187,6 +188,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     memoryCitations: [],
     toolEvents: [],
     searchFailure: null,
+    requireCredential: false,
     searchRequests: [],
     gateNextSend: false,
     pendingStream: null,
@@ -1347,6 +1349,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           await json(route, { error: "Invalid request" }, 400);
           return;
         }
+        if (state.requireCredential && state.credentials.length === 0) {
+          await json(
+            route,
+            {
+              error: "No credential is configured for provider opencode-go",
+              code: "CREDENTIAL_REQUIRED",
+            },
+            400,
+          );
+          return;
+        }
         if (search && state.searchFailure) {
           await json(
             route,
@@ -1661,6 +1674,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         search = false;
       }
       state.searchRequests.push({ path, search });
+      if (state.requireCredential && state.credentials.length === 0) {
+        await json(
+          route,
+          {
+            error: "No credential is configured for provider opencode-go",
+            code: "CREDENTIAL_REQUIRED",
+          },
+          400,
+        );
+        return;
+      }
       if (search && state.searchFailure) {
         await json(
           route,
@@ -1717,6 +1741,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       const content = (body.content ?? "").trim();
       const search = body.search === true;
       state.searchRequests.push({ path, search });
+      if (state.requireCredential && state.credentials.length === 0) {
+        await json(
+          route,
+          {
+            error: "No credential is configured for provider opencode-go",
+            code: "CREDENTIAL_REQUIRED",
+          },
+          400,
+        );
+        return;
+      }
       if (search && state.searchFailure) {
         await json(
           route,

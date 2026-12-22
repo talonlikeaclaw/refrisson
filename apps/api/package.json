@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "invite:create": "tsx src/invite-cli.ts"
+    "invite:create": "tsx src/invite-cli.ts",
+    "credential:rotate": "tsx src/credential-cli.ts"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.30",

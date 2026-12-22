@@ -13,7 +13,7 @@ import {
 import { type ChatStreamEvent, chatStreamEventSchema } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import type { CredentialConfig } from "./config.js";
-import { credentialAad, decryptCredential } from "./credential-crypto.js";
+import { credentialAad, decryptCredentialWithConfig } from "./credential-crypto.js";
 import type { AppDatabase } from "./db/index.js";
 import { providerKeys } from "./db/schema.js";
 import { parseMemoryFile, serializeMemoryFile } from "./memory.js";
@@ -145,14 +145,14 @@ export function resolveProviderCredential(
   }
 
   try {
-    const apiKey = decryptCredential(
+    const apiKey = decryptCredentialWithConfig(
       {
         ciphertext: row.ciphertext,
         nonce: row.nonce,
         algorithm: row.algorithm,
         keyVersion: row.keyVersion,
       },
-      { key: config.masterKey, keyVersion: config.keyVersion },
+      config,
       credentialAad(userId, provider),
     );
     db.update(providerKeys)

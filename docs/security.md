@@ -93,6 +93,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 - Each account uses its own provider credential. No shared instance-wide key.
 - Encrypt at rest with AES-256-GCM. Keep the master key in environment or secret storage.
+- `CREDENTIAL_PREVIOUS_MASTER_KEYS` accepts only positive integer versions mapped to base64 32-byte keys and rejects the current version. Decryption uses the stored record version and fails closed when no matching key exists.
+- Bulk rotation requires environment and database access, runs in one SQLite transaction, preserves metadata and last-used time, writes provider-only audit events, and rolls back on any unreadable record.
 - Return only the last four characters and timestamps.
 - Never write credentials to logs, errors, prompts, or client storage.
 - Test that a database dump and logs contain no plaintext credential.
@@ -115,8 +117,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
 - `no-store` on `/api/*`.
 - Zod validation for API request bodies and shared event schemas.
-- Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment.
-- Credential responses return metadata only. Audit metadata stores the provider name only.
+- Provider credentials use AES-256-GCM with a per-record nonce, AAD binding, and a master key from the environment. Older key versions decrypt only through `CREDENTIAL_PREVIOUS_MASTER_KEYS`. Credential test and provider calls update last-used time. The rotation command re-encrypts all records in one transaction and fails closed without partial writes.
+- Credential responses return metadata only. Audit metadata stores the provider name only. Credential add, replace, delete, and rotation events write no secret material.
 - Credential tests use a 10-second timeout, no redirects, and an explicit configured base URL.
 - Pi sessions use a per-account `ModelRuntime`, an in-memory session manager, and a temporary runtime file outside the vault. The decrypted credential stays in process memory.
 - The Pi resource loader disables global discovery and loads only account vault context files and skills when context is enabled. Incognito and search-enabled turns disable all vault context.
@@ -299,5 +301,4 @@ Provider failure must show a clear error. Never fabricate a citation.
 - XSS and Markdown sanitizer tests.
 - Cross-account authorization tests for each new user-owned route as routes land.
 - Prompt-injection eval runs with recorded results.
-- Credential key rotation and lifecycle hardening (T3.1).
 - Backup restore drill.

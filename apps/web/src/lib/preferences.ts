@@ -87,7 +87,7 @@ export function saveSidebarCollapsed(collapsed: boolean): void {
 }
 
 export function readComposerCollapsed(): boolean {
-  return readStorage(COMPOSER_KEY) === "collapsed";
+  return readStorage(COMPOSER_KEY) !== "expanded";
 }
 
 export function saveComposerCollapsed(collapsed: boolean): void {

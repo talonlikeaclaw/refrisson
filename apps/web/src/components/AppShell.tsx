@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { requestAppRefresh } from "../lib/appRefresh";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
 import { isStandaloneDisplay } from "../lib/pwa";
@@ -216,10 +217,7 @@ export function AppShell() {
                     <LiquidButtonGroupItem reveal="Back" onClick={handleBack}>
                       <BackIcon />
                     </LiquidButtonGroupItem>
-                    <LiquidButtonGroupItem
-                      reveal="Refresh"
-                      onClick={() => window.location.reload()}
-                    >
+                    <LiquidButtonGroupItem reveal="Refresh" onClick={requestAppRefresh}>
                       <RefreshIcon />
                     </LiquidButtonGroupItem>
                     <LiquidButtonGroupItem reveal="Share" onClick={() => void handleShare()}>

@@ -71,6 +71,25 @@ describe("auth configuration", () => {
       }),
     ).toThrow("BETTER_AUTH_SECRET");
   });
+
+  it("rejects IP addresses as passkey RP IDs", () => {
+    for (const origin of ["http://127.0.0.1:3000", "http://[::1]:3000"]) {
+      expect(() =>
+        loadAuthConfig({
+          APP_ORIGIN: origin,
+          BETTER_AUTH_SECRET: TEST_SECRET,
+        }),
+      ).toThrow(
+        "PASSKEY_RP_ID must be a domain name, not an IP address; use localhost for local development",
+      );
+    }
+    expect(
+      loadAuthConfig({
+        APP_ORIGIN: "http://localhost:3000",
+        BETTER_AUTH_SECRET: TEST_SECRET,
+      }).rpID,
+    ).toBe("localhost");
+  });
 });
 
 describe("invites", () => {

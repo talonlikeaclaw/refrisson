@@ -861,7 +861,6 @@
   position: relative;
   z-index: 2;
   margin-bottom: -18px;
-  filter: drop-shadow(0 20px 26px rgba(8, 38, 29, 0.2));
 }
 
 .chat-empty__card {

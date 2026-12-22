@@ -9,7 +9,7 @@ import type {
 } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../components/AppShell";
 import { AssistantTurn } from "../components/AssistantTurn";
 import { ConversationHistory } from "../components/ConversationHistory";
@@ -34,6 +34,7 @@ import {
   LiquidCard,
 } from "../components/LiquidControls";
 import { SunlitCarafe } from "../components/SunlitCarafe";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatModelLabel, sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
 import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
@@ -68,6 +69,7 @@ import {
 } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 import { readComposerCollapsed, saveComposerCollapsed } from "../lib/preferences";
+import { listProviderCredentials } from "../lib/settingsApi";
 
 interface PendingSend {
   conversationId: string;
@@ -91,11 +93,27 @@ function isAbortError(cause: unknown): boolean {
   return cause instanceof DOMException && cause.name === "AbortError";
 }
 
+interface ChatError {
+  message: string;
+  code?: string;
+}
+
 function messageFromCause(cause: unknown, fallback: string): string {
   if (cause instanceof ApiError || cause instanceof Error) {
     return cause.message;
   }
   return fallback;
+}
+
+function chatErrorFromCause(cause: unknown, fallback: string): ChatError {
+  return {
+    message: messageFromCause(cause, fallback),
+    code: cause instanceof ApiError ? cause.code : undefined,
+  };
+}
+
+function isCredentialError(error: ChatError | null): boolean {
+  return error?.code === "CREDENTIAL_REQUIRED" || error?.code === "CREDENTIAL_UNREADABLE";
 }
 
 function scrollThreadToBottom(thread: HTMLDivElement, lastScrollTop: { current: number }): void {
@@ -111,6 +129,7 @@ function scrollThreadToBottom(thread: HTMLDivElement, lastScrollTop: { current: 
 export function ChatPage() {
   const { setChatMeta } = useOutletContext<ShellContext>();
   const online = useOnlineStatus();
+  const refreshSignal = useAppRefreshSignal();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlConversationId = searchParams.get("conversation");
   const [ephemeralConversationId, setEphemeralConversationId] = useState<string | null>(null);
@@ -127,7 +146,9 @@ export function ChatPage() {
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"idle" | "streaming">("idle");
   const [streamingId, setStreamingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ChatError | null>(null);
+  const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
+  const [providerReloadKey, setProviderReloadKey] = useState(0);
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
   const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -155,6 +176,9 @@ export function ChatPage() {
   const abortRef = useRef<AbortController | null>(null);
   const streamConversationRef = useRef<string | null>(null);
   const loadRequestRef = useRef(0);
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const reloadMessagesRef = useRef<((conversationId: string) => Promise<void>) | null>(null);
   const editInputRef = useRef<HTMLTextAreaElement>(null);
 
   const selectionMatches = selectedId === null || activeConversation?.id === selectedId;
@@ -170,6 +194,7 @@ export function ChatPage() {
   const lastAssistantId =
     [...visibleMessages].reverse().find((message) => message.role === "assistant")?.id ?? null;
   const hasMessages = visibleMessages.length > 0;
+  const emptyChat = !hasMessages && !selectionLoading;
 
   function resetThreadFollow() {
     stickToBottomRef.current = true;
@@ -326,7 +351,7 @@ export function ChatPage() {
           return;
         }
         setLoadFailed(true);
-        setError(messageFromCause(cause, "Could not load this conversation."));
+        setError(chatErrorFromCause(cause, "Could not load this conversation."));
       })
       .finally(() => {
         if (!controller.signal.aborted && loadRequestRef.current === requestToken) {
@@ -338,6 +363,21 @@ export function ChatPage() {
       controller.abort();
     };
   }, [selectedId, conversationReloadKey]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: providerReloadKey refreshes provider readiness.
+  useEffect(() => {
+    const controller = new AbortController();
+    listProviderCredentials(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setProviderConfigured(response.credentials.length > 0);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+        }
+      });
+    return () => controller.abort();
+  }, [providerReloadKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: historyRefreshKey reloads history after mutations.
   useEffect(() => {
@@ -372,6 +412,17 @@ export function ChatPage() {
       controller.abort();
     };
   }, [historyQuery, archivedView, historyRefreshKey]);
+
+  useEffect(() => {
+    if (refreshSignal === 0) return;
+    const conversationId = selectedIdRef.current;
+    setProviderReloadKey((current) => current + 1);
+    if (!conversationId) {
+      setHistoryRefreshKey((current) => current + 1);
+      return;
+    }
+    if (statusRef.current !== "streaming") void reloadMessagesRef.current?.(conversationId);
+  }, [refreshSignal]);
 
   async function loadMoreHistory() {
     if (!historyNextCursor || historyLoading) return;
@@ -417,7 +468,7 @@ export function ChatPage() {
         window.location.assign("/sign-in");
         return;
       }
-      setError(messageFromCause(cause, "Could not load older messages."));
+      setError(chatErrorFromCause(cause, "Could not load older messages."));
     } finally {
       setLoadingMessages(false);
     }
@@ -515,10 +566,12 @@ export function ChatPage() {
         return;
       }
       if (!isAbortError(cause)) {
-        setError(messageFromCause(cause, "Could not refresh messages."));
+        setError(chatErrorFromCause(cause, "Could not refresh messages."));
       }
     }
   }
+
+  reloadMessagesRef.current = reloadMessages;
 
   async function runTurn(request: TurnRequest) {
     const controller = new AbortController();
@@ -740,7 +793,9 @@ export function ChatPage() {
         } else {
           await reloadMessages(request.conversationId);
         }
-        setError(messageFromCause(cause, "The reply failed. Try again."));
+        const replyError = chatErrorFromCause(cause, "The reply failed. Try again.");
+        if (replyError.code === "CREDENTIAL_REQUIRED") setProviderConfigured(false);
+        setError(replyError);
       }
     } finally {
       if (abortRef.current === controller) {
@@ -786,7 +841,7 @@ export function ChatPage() {
         }
         setStatus("idle");
         setInput(text);
-        setError(messageFromCause(cause, "Could not start a conversation."));
+        setError(chatErrorFromCause(cause, "Could not start a conversation."));
         return;
       }
     }
@@ -972,7 +1027,7 @@ export function ChatPage() {
         return;
       }
       if (!(cause instanceof ApiError && cause.status === 404)) {
-        setError(messageFromCause(cause, "Could not end the incognito chat."));
+        setError(chatErrorFromCause(cause, "Could not end the incognito chat."));
       }
     }
   }
@@ -1286,7 +1341,7 @@ export function ChatPage() {
       : "Notes and memory when relevant.";
 
   return (
-    <section className="chat-page" aria-label="Chat">
+    <section className={`chat-page${emptyChat ? " chat-page--empty" : ""}`} aria-label="Chat">
       <div className="chat-toolbar">
         <div className="chat-toolbar__inner">
           <LiquidButtonGroup aria-label="Chat actions" size="md" tone="clear" tint={0.52} blur={5}>
@@ -1474,44 +1529,6 @@ export function ChatPage() {
             )
           )}
 
-          {error ? (
-            <div className="stream-error" role="alert">
-              <div className="stream-error__copy">
-                <AlertIcon />
-                <p>{error}</p>
-              </div>
-              <div className="stream-error__actions">
-                {pendingSend ? (
-                  <button
-                    type="button"
-                    className="button button--primary button--compact"
-                    onClick={handleRetryFailedSend}
-                    disabled={status === "streaming" || !online}
-                  >
-                    Try again
-                  </button>
-                ) : selectedId && loadFailed ? (
-                  <button
-                    type="button"
-                    className="button button--primary button--compact"
-                    onClick={() => setConversationReloadKey((current) => current + 1)}
-                    disabled={status === "streaming"}
-                  >
-                    Try again
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="button button--quiet button--compact"
-                  onClick={() => setError(null)}
-                >
-                  <CloseIcon />
-                  <span>Dismiss</span>
-                </button>
-              </div>
-            </div>
-          ) : null}
-
           {showLatest && hasMessages ? (
             <button type="button" className="latest-jump" onClick={scrollToLatest}>
               ↓ Latest
@@ -1525,6 +1542,68 @@ export function ChatPage() {
           </div>
         </div>
       </div>
+
+      {error ? (
+        <div className="chat-error-wrap">
+          <div className="stream-error" role="alert">
+            <div className="stream-error__copy">
+              <AlertIcon />
+              <p>{error.message}</p>
+            </div>
+            <div className="stream-error__actions">
+              {isCredentialError(error) ? (
+                <Link
+                  className="button button--primary button--compact"
+                  to="/settings#provider-credentials"
+                >
+                  Configure provider
+                </Link>
+              ) : pendingSend ? (
+                <button
+                  type="button"
+                  className="button button--primary button--compact"
+                  onClick={handleRetryFailedSend}
+                  disabled={status === "streaming" || !online}
+                >
+                  Try again
+                </button>
+              ) : selectedId && loadFailed ? (
+                <button
+                  type="button"
+                  className="button button--primary button--compact"
+                  onClick={() => setConversationReloadKey((current) => current + 1)}
+                  disabled={status === "streaming"}
+                >
+                  Try again
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="button button--quiet button--compact"
+                onClick={() => setError(null)}
+              >
+                <CloseIcon />
+                <span>Dismiss</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : providerConfigured === false ? (
+        <div className="chat-error-wrap">
+          <div className="chat-onboarding" role="status">
+            <p>
+              <strong>Connect a model provider</strong>
+              <span>Add a provider API key in Settings to start chatting.</span>
+            </p>
+            <Link
+              className="button button--primary button--compact"
+              to="/settings#provider-credentials"
+            >
+              Set up provider
+            </Link>
+          </div>
+        </div>
+      ) : null}
 
       <div className="composer-wrap">
         <form

@@ -9,9 +9,11 @@ import {
   providerCredentialMetadataSchema,
   providerCredentialTestResponseSchema,
 } from "@refrisson/shared";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadCredentialConfig } from "./config.js";
 import { credentialAad, decryptCredential } from "./credential-crypto.js";
+import { rotateProviderCredentials } from "./credentials.js";
 import { auditEvents, providerKeys } from "./db/schema.js";
 import { createProviderTester } from "./provider-test.js";
 import {
@@ -142,22 +144,59 @@ describe("credential configuration", () => {
       }),
     ).toThrow("DEFAULT_MODEL must be a model ID");
 
+    const previousKey = randomBytes(32).toString("base64");
     const defaults = loadCredentialConfig({ CREDENTIAL_MASTER_KEY: masterKey });
     expect(defaults.defaultProvider).toBe("opencode-go");
     expect(defaults.defaultModel).toBe("deepseek-v4.1-flash");
+    expect(defaults.previousMasterKeys).toEqual({});
 
     const config = loadCredentialConfig({
       CREDENTIAL_MASTER_KEY: masterKey,
       CREDENTIAL_KEY_VERSION: "2",
+      CREDENTIAL_PREVIOUS_MASTER_KEYS: JSON.stringify({ 1: previousKey }),
       PROVIDER_BASE_URLS: JSON.stringify({ "opencode-go": "https://api.example.test/v1/" }),
       DEFAULT_PROVIDER: "local-provider",
       DEFAULT_MODEL: "local-model",
     });
     expect(config.masterKey.length).toBe(32);
     expect(config.keyVersion).toBe(2);
+    expect(config.previousMasterKeys[1]).toEqual(Buffer.from(previousKey, "base64"));
     expect(config.providerBaseUrls).toEqual({ "opencode-go": "https://api.example.test/v1" });
     expect(config.defaultProvider).toBe("local-provider");
     expect(config.defaultModel).toBe("local-model");
+  });
+
+  it("rejects malformed previous master key maps and current-version duplicates", () => {
+    const masterKey = randomBytes(32).toString("base64");
+    const previousKey = randomBytes(32).toString("base64");
+    const parse = (raw: string, version = "2") =>
+      loadCredentialConfig({
+        CREDENTIAL_MASTER_KEY: masterKey,
+        CREDENTIAL_KEY_VERSION: version,
+        CREDENTIAL_PREVIOUS_MASTER_KEYS: raw,
+      });
+
+    expect(() => parse("{")).toThrow("CREDENTIAL_PREVIOUS_MASTER_KEYS must be a JSON object");
+    expect(() => parse("[]")).toThrow("CREDENTIAL_PREVIOUS_MASTER_KEYS must be a JSON object");
+    expect(() => parse("null")).toThrow("CREDENTIAL_PREVIOUS_MASTER_KEYS must be a JSON object");
+    expect(() => parse(JSON.stringify({ 0: previousKey }))).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS has an invalid key version: 0",
+    );
+    expect(() => parse(JSON.stringify({ 1.5: previousKey }))).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS has an invalid key version: 1.5",
+    );
+    expect(() => parse(JSON.stringify({ 2: previousKey }))).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS must not include CREDENTIAL_KEY_VERSION 2",
+    );
+    expect(() => parse(JSON.stringify({ 1: 123 }))).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS entry for version 1 must be a base64-encoded 32-byte key",
+    );
+    expect(() => parse(JSON.stringify({ 1: "not-a-key" }))).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS entry for version 1 must be a base64-encoded 32-byte key",
+    );
+    expect(() => parse(JSON.stringify({ 1: previousKey }), "1")).toThrow(
+      "CREDENTIAL_PREVIOUS_MASTER_KEYS must not include CREDENTIAL_KEY_VERSION 1",
+    );
   });
 });
 
@@ -298,6 +337,185 @@ describe("provider credentials API", () => {
     expect(rows[0]?.lastUsedAt).toBeInstanceOf(Date);
   });
 
+  it("tests older credentials with previous master keys and rejects missing versions", async () => {
+    const { fixture, providerMock } = await createFixtureWithProvider();
+    const metadata = await addCredential(fixture);
+    const oldKey = fixture.harness.credentialConfig.masterKey;
+    Object.assign(fixture.harness.credentialConfig, {
+      masterKey: randomBytes(32),
+      keyVersion: 2,
+      previousMasterKeys: { 1: oldKey },
+    });
+
+    const response = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${metadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain(secret);
+    expect(providerMock.requests).toEqual([{ url: "/models", authorization: `Bearer ${secret}` }]);
+    const rows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(rows[0]?.keyVersion).toBe(1);
+    expect(rows[0]?.lastUsedAt).toBeInstanceOf(Date);
+
+    fixture.harness.credentialConfig.previousMasterKeys = {};
+    const missingResponse = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${metadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(missingResponse.status).toBe(500);
+    const missingText = await missingResponse.text();
+    expect(missingText).not.toContain(secret);
+    expect(JSON.parse(missingText)).toEqual({ error: "Credential cannot be read" });
+    expect(providerMock.requests).toHaveLength(1);
+  });
+
+  it("rotates stored credentials and preserves metadata and audit privacy", async () => {
+    const { fixture, providerMock } = await createFixtureWithProvider();
+    fixture.harness.clock.now = new Date("2026-12-21T10:00:00.000Z");
+    const ownerMetadata = await addCredential(fixture);
+    const otherSecret = "other-provider-secret-5678";
+    const otherMetadata = await addCredential(fixture, otherSecret, fixture.other);
+    fixture.harness.clock.now = new Date("2026-12-21T11:00:00.000Z");
+    const testResponse = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${ownerMetadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(testResponse.status).toBe(200);
+
+    const beforeRows = await fixture.harness.db.db.select().from(providerKeys);
+    const oldKey = fixture.harness.credentialConfig.masterKey;
+    const newKey = randomBytes(32);
+    const rotatedConfig = {
+      ...fixture.harness.credentialConfig,
+      masterKey: newKey,
+      keyVersion: 2,
+      previousMasterKeys: { 1: oldKey },
+    };
+    const rotationTime = new Date("2026-12-21T13:00:00.000Z");
+    const result = rotateProviderCredentials({
+      db: fixture.harness.db.db,
+      config: rotatedConfig,
+      now: () => rotationTime,
+    });
+    expect(result).toEqual({ rotated: 2, unchanged: 0 });
+
+    const afterRows = await fixture.harness.db.db.select().from(providerKeys);
+    const plaintextByUser = new Map([
+      [fixture.owner.id, secret],
+      [fixture.other.id, otherSecret],
+    ]);
+    for (const before of beforeRows) {
+      const after = afterRows.find((row) => row.id === before.id);
+      expect(after).toMatchObject({
+        id: before.id,
+        userId: before.userId,
+        provider: before.provider,
+        algorithm: "aes-256-gcm",
+        keyVersion: 2,
+        lastFour: before.lastFour,
+      });
+      expect(after?.ciphertext).not.toBe(before.ciphertext);
+      expect(after?.nonce).not.toBe(before.nonce);
+      expect(after?.createdAt.getTime()).toBe(before.createdAt.getTime());
+      expect(after?.lastUsedAt?.getTime() ?? null).toBe(before.lastUsedAt?.getTime() ?? null);
+      if (!after) throw new Error("Expected rotated credential");
+      const plaintext = plaintextByUser.get(after.userId);
+      if (!plaintext) throw new Error("Expected test plaintext");
+      expect(
+        decryptCredential(
+          after,
+          { key: newKey, keyVersion: 2 },
+          credentialAad(after.userId, after.provider),
+        ),
+      ).toBe(plaintext);
+    }
+
+    const audits = await fixture.harness.db.db.select().from(auditEvents);
+    const rotatedAudits = audits.filter((event) => event.action === "credential.rotated");
+    expect(rotatedAudits).toHaveLength(2);
+    expect(rotatedAudits.map((event) => event.userId).sort()).toEqual(
+      [fixture.owner.id, fixture.other.id].sort(),
+    );
+    expect(rotatedAudits.map((event) => event.targetId).sort()).toEqual(
+      [ownerMetadata.id, otherMetadata.id].sort(),
+    );
+    for (const event of rotatedAudits) {
+      expect(JSON.parse(event.metadataJson)).toEqual({ provider });
+      expect(event.createdAt.getTime()).toBe(rotationTime.getTime());
+    }
+    expect(JSON.stringify(rotatedAudits)).not.toContain(secret);
+    expect(JSON.stringify(rotatedAudits)).not.toContain(otherSecret);
+
+    const again = rotateProviderCredentials({
+      db: fixture.harness.db.db,
+      config: rotatedConfig,
+      now: () => new Date("2026-12-21T14:00:00.000Z"),
+    });
+    expect(again).toEqual({ rotated: 0, unchanged: 2 });
+    const auditsAfter = await fixture.harness.db.db.select().from(auditEvents);
+    expect(auditsAfter.filter((event) => event.action === "credential.rotated")).toHaveLength(2);
+
+    Object.assign(fixture.harness.credentialConfig, rotatedConfig);
+    const rotatedTest = await apiRequest(
+      fixture.harness.app,
+      `/api/providers/credentials/${ownerMetadata.id}/test`,
+      { account: fixture.owner, method: "POST" },
+    );
+    expect(rotatedTest.status).toBe(200);
+    expect(providerMock.requests.at(-1)?.authorization).toBe(`Bearer ${secret}`);
+  });
+
+  it("rolls back rotation when any credential cannot be decrypted", async () => {
+    const { fixture } = await createFixtureWithProvider();
+    await addCredential(fixture);
+    const otherSecret = "other-provider-secret-5678";
+    await addCredential(fixture, otherSecret, fixture.other);
+    const rows = await fixture.harness.db.db.select().from(providerKeys);
+    const sorted = [...rows].sort((left, right) =>
+      left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+    );
+    const last = sorted.at(-1);
+    if (!last) throw new Error("Expected stored credentials");
+    await fixture.harness.db.db
+      .update(providerKeys)
+      .set({ keyVersion: 99 })
+      .where(eq(providerKeys.id, last.id));
+
+    const beforeRows = await fixture.harness.db.db.select().from(providerKeys);
+    const beforeAudits = await fixture.harness.db.db.select().from(auditEvents);
+    const oldKey = fixture.harness.credentialConfig.masterKey;
+    let failure: unknown;
+    try {
+      rotateProviderCredentials({
+        db: fixture.harness.db.db,
+        config: {
+          ...fixture.harness.credentialConfig,
+          masterKey: randomBytes(32),
+          keyVersion: 2,
+          previousMasterKeys: { 1: oldKey },
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toBe("Unsupported credential key version");
+    expect((failure as Error).message).not.toContain(secret);
+    expect((failure as Error).message).not.toContain(otherSecret);
+
+    const afterRows = await fixture.harness.db.db.select().from(providerKeys);
+    for (const before of beforeRows) {
+      expect(afterRows.find((row) => row.id === before.id)).toEqual(before);
+    }
+    const afterAudits = await fixture.harness.db.db.select().from(auditEvents);
+    expect(afterAudits).toHaveLength(beforeAudits.length);
+    expect(afterAudits.some((event) => event.action === "credential.rotated")).toBe(false);
+  });
+
   it("returns clear errors when the provider is missing, rejects the key, or fails", async () => {
     const unconfiguredFixture = await createTwoAccountFixture();
     const unconfiguredMetadata = await addCredential(unconfiguredFixture);
@@ -414,8 +632,19 @@ describe("provider credentials API", () => {
         { account: fixture.owner, method: "POST" },
       );
       expect(testResponse.status).toBe(200);
+      const rotation = rotateProviderCredentials({
+        db: fixture.harness.db.db,
+        config: {
+          ...fixture.harness.credentialConfig,
+          masterKey: randomBytes(32),
+          keyVersion: 2,
+          previousMasterKeys: { 1: fixture.harness.credentialConfig.masterKey },
+        },
+      });
+      expect(rotation).toEqual({ rotated: 1, unchanged: 0 });
 
       const rows = await fixture.harness.db.db.select().from(providerKeys);
+      expect(rows[0]?.keyVersion).toBe(2);
       expect(JSON.stringify(rows)).not.toContain(secret);
       const audits = await fixture.harness.db.db.select().from(auditEvents);
       expect(JSON.stringify(audits)).not.toContain(secret);

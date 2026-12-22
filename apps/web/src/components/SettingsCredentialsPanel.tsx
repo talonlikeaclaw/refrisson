@@ -1,5 +1,6 @@
 import type { ProviderCredentialMetadata } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -14,6 +15,7 @@ import { InlineConfirm } from "./InlineConfirm";
 import { LiquidInput } from "./LiquidControls";
 
 export function SettingsCredentialsPanel() {
+  const refreshSignal = useAppRefreshSignal();
   const [credentials, setCredentials] = useState<ProviderCredentialMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export function SettingsCredentialsPanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey]);
+  }, [reloadKey, refreshSignal]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -120,7 +122,7 @@ export function SettingsCredentialsPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="provider-title">
+    <section className="panel" aria-labelledby="provider-title" id="provider-credentials">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <KeyIcon />
@@ -178,6 +180,7 @@ export function SettingsCredentialsPanel() {
                     "Never"
                   )}
                 </span>
+                <span>Key v{credential.keyVersion}</span>
               </p>
               <div className="settings-item__actions">
                 {confirmDeleteId === credential.id ? (

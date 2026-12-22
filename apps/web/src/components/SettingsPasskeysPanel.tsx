@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -14,6 +15,7 @@ interface PasskeyItem {
 }
 
 export function SettingsPasskeysPanel() {
+  const refreshSignal = useAppRefreshSignal();
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function SettingsPasskeysPanel() {
     return () => {
       ignore = true;
     };
-  }, [reloadKey]);
+  }, [reloadKey, refreshSignal]);
 
   async function handleAdd(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

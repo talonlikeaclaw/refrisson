@@ -1,5 +1,6 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
 import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
@@ -9,6 +10,7 @@ import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
+import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
 import {
@@ -28,9 +30,12 @@ const themeChoices: { value: ThemePreference; label: string }[] = [
 
 export function SettingsPage() {
   const { data: session } = authClient.useSession();
+  const location = useLocation();
+  const refreshSignal = useAppRefreshSignal();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
   const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
   const [version, setVersion] = useState<string | null>(null);
+  const [versionReloadKey, setVersionReloadKey] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const standalone = isStandaloneDisplay();
@@ -38,6 +43,21 @@ export function SettingsPage() {
     .slice(0, 1)
     .toUpperCase();
 
+  useEffect(() => {
+    if (!location.hash) return undefined;
+    const id = decodeURIComponent(location.hash.slice(1));
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(id)?.scrollIntoView({ block: "start" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.hash]);
+
+  useEffect(() => {
+    if (refreshSignal === 0) return;
+    setVersionReloadKey((current) => current + 1);
+  }, [refreshSignal]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: versionReloadKey retries the version fetch.
   useEffect(() => {
     let ignore = false;
     fetch("/api/version")
@@ -54,7 +74,7 @@ export function SettingsPage() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [versionReloadKey]);
 
   async function handleSignOut() {
     setSigningOut(true);

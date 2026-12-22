@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import path from "node:path";
 
 export interface DataConfig {
@@ -23,6 +24,7 @@ export interface AuthConfig {
 export interface CredentialConfig {
   masterKey: Buffer;
   keyVersion: number;
+  previousMasterKeys: Record<number, Buffer>;
   providerBaseUrls: Record<string, string>;
   defaultProvider: string;
   defaultModel: string;
@@ -44,17 +46,59 @@ const BASE64_32_BYTE_KEY = /^[A-Za-z0-9+/]{43}=?$/;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
-function loadMasterKey(raw: string | undefined): Buffer {
-  const value = raw?.trim();
-  if (!value) throw new Error("CREDENTIAL_MASTER_KEY is required");
+function decodeMasterKey(value: string, label: string): Buffer {
   if (!BASE64_32_BYTE_KEY.test(value)) {
-    throw new Error("CREDENTIAL_MASTER_KEY must be a base64-encoded 32-byte key");
+    throw new Error(`${label} must be a base64-encoded 32-byte key`);
   }
   const key = Buffer.from(value, "base64");
   if (key.length !== 32) {
-    throw new Error("CREDENTIAL_MASTER_KEY must be a base64-encoded 32-byte key");
+    throw new Error(`${label} must be a base64-encoded 32-byte key`);
   }
   return key;
+}
+
+function loadMasterKey(raw: string | undefined): Buffer {
+  const value = raw?.trim();
+  if (!value) throw new Error("CREDENTIAL_MASTER_KEY is required");
+  return decodeMasterKey(value, "CREDENTIAL_MASTER_KEY");
+}
+
+function loadPreviousMasterKeys(
+  raw: string | undefined,
+  currentVersion: number,
+): Record<number, Buffer> {
+  if (!raw?.trim()) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("CREDENTIAL_PREVIOUS_MASTER_KEYS must be a JSON object");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("CREDENTIAL_PREVIOUS_MASTER_KEYS must be a JSON object");
+  }
+
+  const result: Record<number, Buffer> = {};
+  for (const [rawVersion, value] of Object.entries(parsed)) {
+    if (!/^[1-9]\d*$/.test(rawVersion)) {
+      throw new Error(`CREDENTIAL_PREVIOUS_MASTER_KEYS has an invalid key version: ${rawVersion}`);
+    }
+    const version = Number(rawVersion);
+    if (!Number.isSafeInteger(version)) {
+      throw new Error(`CREDENTIAL_PREVIOUS_MASTER_KEYS has an invalid key version: ${rawVersion}`);
+    }
+    if (version === currentVersion) {
+      throw new Error(
+        `CREDENTIAL_PREVIOUS_MASTER_KEYS must not include CREDENTIAL_KEY_VERSION ${version}`,
+      );
+    }
+    const label = `CREDENTIAL_PREVIOUS_MASTER_KEYS entry for version ${version}`;
+    if (typeof value !== "string") {
+      throw new Error(`${label} must be a base64-encoded 32-byte key`);
+    }
+    result[version] = decodeMasterKey(value.trim(), label);
+  }
+  return result;
 }
 
 function loadProviderBaseUrls(raw: string | undefined): Record<string, string> {
@@ -113,6 +157,7 @@ export function loadCredentialConfig(env: NodeJS.ProcessEnv = process.env): Cred
   return {
     masterKey: loadMasterKey(env.CREDENTIAL_MASTER_KEY),
     keyVersion,
+    previousMasterKeys: loadPreviousMasterKeys(env.CREDENTIAL_PREVIOUS_MASTER_KEYS, keyVersion),
     providerBaseUrls: loadProviderBaseUrls(env.PROVIDER_BASE_URLS),
     defaultProvider,
     defaultModel,
@@ -202,6 +247,11 @@ export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig
   const rpID = env.PASSKEY_RP_ID?.trim() || originURL.hostname;
   if (!rpID || rpID.includes("://") || rpID.includes("/") || /\s/.test(rpID)) {
     throw new Error("PASSKEY_RP_ID must be a hostname");
+  }
+  if (isIP(rpID.replace(/^\[|\]$/g, "")) !== 0) {
+    throw new Error(
+      "PASSKEY_RP_ID must be a domain name, not an IP address; use localhost for local development",
+    );
   }
   if (originURL.hostname !== rpID && !originURL.hostname.endsWith(`.${rpID}`)) {
     throw new Error("PASSKEY_RP_ID must match APP_ORIGIN host or a parent domain");

@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import type { CredentialConfig } from "./config.js";
 import {
   type CredentialKey,
   credentialAad,
   decryptCredential,
+  decryptCredentialWithConfig,
   encryptCredential,
 } from "./credential-crypto.js";
 
@@ -58,6 +60,30 @@ describe("credential encryption", () => {
     expect(() => decryptCredential(encrypted, makeKey(), aad)).toThrow();
     expect(() => decryptCredential({ ...encrypted, keyVersion: 2 }, makeKey(2), aad)).toThrow();
     expect(() => decryptCredential({ ...encrypted, algorithm: "aes-256-cbc" }, key, aad)).toThrow();
+  });
+
+  it("selects the key by stored version and rejects an unknown version", () => {
+    const oldKey = makeKey(1);
+    const currentKey = makeKey(2);
+    const config: CredentialConfig = {
+      masterKey: currentKey.key,
+      keyVersion: currentKey.keyVersion,
+      previousMasterKeys: { 1: oldKey.key },
+      providerBaseUrls: {},
+      defaultProvider: "test-provider",
+      defaultModel: "test-model",
+    };
+    const older = encryptCredential(secret, oldKey, aad);
+    const current = encryptCredential(secret, currentKey, aad);
+
+    expect(decryptCredentialWithConfig(older, config, aad)).toBe(secret);
+    expect(decryptCredentialWithConfig(current, config, aad)).toBe(secret);
+    expect(() =>
+      decryptCredentialWithConfig(older, { ...config, previousMasterKeys: {} }, aad),
+    ).toThrow("Unsupported credential key version");
+    expect(() => decryptCredentialWithConfig({ ...older, keyVersion: 3 }, config, aad)).toThrow(
+      "Unsupported credential key version",
+    );
   });
 
   it("rejects invalid keys and malformed records", () => {

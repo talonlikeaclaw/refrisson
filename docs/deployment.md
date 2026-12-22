@@ -19,10 +19,11 @@ curl http://127.0.0.1:3000/api/health
 
 Set these values in `deploy/.env` before you start the container:
 
-- `APP_ORIGIN`: exact public origin, such as `https://assistant.example.internal`. It must match the browser origin. Do not add a path.
+- `APP_ORIGIN`: exact public origin, such as `https://assistant.example.internal`. It must match the browser origin. Do not add a path. Use a domain name, not an IP address; passkeys do not work with IP origins. For local checks use `http://localhost:3000` or `http://localhost:5173`.
 - `BETTER_AUTH_SECRET`: at least 32 characters for cookie signing, invite signing, and recovery-code hashes.
-- `CREDENTIAL_MASTER_KEY`: required. Base64 for 32 bytes. Keep it stable. A changed key makes stored credentials unreadable.
+- `CREDENTIAL_MASTER_KEY`: required. Base64 for 32 bytes. Use `credential:rotate` before retiring an old key.
 - `CREDENTIAL_KEY_VERSION`: optional positive integer. Defaults to `1`.
+- `CREDENTIAL_PREVIOUS_MASTER_KEYS`: optional JSON object from old positive integer key version to a base64-encoded 32-byte key. Keep old versions here during rotation. Do not include the current `CREDENTIAL_KEY_VERSION`.
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
 - `PROVIDER_BASE_URLS`: JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models` and requires an entry for that provider. Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers when an entry is set. No provider URL is hardcoded. Do not include credentials, query strings, or hashes in the URLs.
@@ -102,6 +103,37 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec app \
 ```
 
 The command prints a one-time `/onboarding?invite=...` URL. Send it to the invited person over a private channel. The URL is single use and expires after 7 days by default. The person opens the URL in the browser, creates a passkey, and saves the recovery codes shown once.
+
+## Credential key rotation
+
+Rotate the provider credential master key from the operator shell. Keep the app stopped or idle during the swap. The rotation command updates all accounts in one SQLite transaction and fails without changes if any record cannot be decrypted.
+
+1. Generate a new key and choose a higher version. Update `CREDENTIAL_MASTER_KEY`, `CREDENTIAL_KEY_VERSION`, and `CREDENTIAL_PREVIOUS_MASTER_KEYS` in `deploy/.env` (or the service environment). Example for moving from version 1 to 2:
+
+```bash
+export OLD_KEY="<old-base64-32-byte-key>"
+export NEW_KEY="$(openssl rand -base64 32)"
+export CREDENTIAL_MASTER_KEY="$NEW_KEY"
+export CREDENTIAL_KEY_VERSION=2
+export CREDENTIAL_PREVIOUS_MASTER_KEYS="{\"1\":\"$OLD_KEY\"}"
+```
+
+2. Restart the app with the new environment so it loads the new key version. Then run the rotation command against the same `DATA_DIR` and database:
+
+```bash
+pnpm --filter @refrisson/api credential:rotate
+```
+
+For the container, recreate the service with the updated `deploy/.env`, then run the built command:
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up -d
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec app \
+  node apps/api/dist/credential-cli.js
+```
+
+3. Expected output reports the rotated count, the unchanged count, and the database path. Each rotated credential gets one `credential.rotated` audit event with the provider name only.
+4. Run the command again and confirm it reports `Rotated 0 credential(s)`. Remove `CREDENTIAL_PREVIOUS_MASTER_KEYS` from the environment, restart the app, and confirm credential test or model calls still work. Stored credentials now use only the current key version.
 
 ## Backups
 

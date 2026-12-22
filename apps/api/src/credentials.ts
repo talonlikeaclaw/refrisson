@@ -11,7 +11,11 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import type { CredentialConfig } from "./config.js";
-import { credentialAad, decryptCredential, encryptCredential } from "./credential-crypto.js";
+import {
+  credentialAad,
+  decryptCredentialWithConfig,
+  encryptCredential,
+} from "./credential-crypto.js";
 import type { AppDatabase } from "./db/index.js";
 import { auditEvents, providerKeys } from "./db/schema.js";
 import { createProviderTester, ProviderTestError, type ProviderTester } from "./provider-test.js";
@@ -56,6 +60,64 @@ function metadataFromRow(row: CredentialMetadataRow) {
     keyVersion: row.keyVersion,
     createdAt: row.createdAt.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+  });
+}
+
+export interface CredentialRotationOptions {
+  db: AppDatabase;
+  config: CredentialConfig;
+  now?: () => Date;
+}
+
+export interface CredentialRotationResult {
+  rotated: number;
+  unchanged: number;
+}
+
+export function rotateProviderCredentials(
+  options: CredentialRotationOptions,
+): CredentialRotationResult {
+  const now = options.now ?? (() => new Date());
+  return options.db.transaction((tx) => {
+    const rows = tx.select().from(providerKeys).orderBy(asc(providerKeys.id)).all();
+    const rotatedAt = now();
+    let rotated = 0;
+    let unchanged = 0;
+    for (const row of rows) {
+      if (row.keyVersion === options.config.keyVersion) {
+        unchanged++;
+        continue;
+      }
+      const aad = credentialAad(row.userId, row.provider);
+      const apiKey = decryptCredentialWithConfig(row, options.config, aad);
+      const encrypted = encryptCredential(
+        apiKey,
+        { key: options.config.masterKey, keyVersion: options.config.keyVersion },
+        aad,
+      );
+      tx.update(providerKeys)
+        .set({
+          ciphertext: encrypted.ciphertext,
+          nonce: encrypted.nonce,
+          algorithm: encrypted.algorithm,
+          keyVersion: encrypted.keyVersion,
+        })
+        .where(eq(providerKeys.id, row.id))
+        .run();
+      tx.insert(auditEvents)
+        .values({
+          id: randomUUID(),
+          userId: row.userId,
+          action: "credential.rotated",
+          targetType: "provider_credential",
+          targetId: row.id,
+          metadataJson: JSON.stringify({ provider: row.provider }),
+          createdAt: rotatedAt,
+        })
+        .run();
+      rotated++;
+    }
+    return { rotated, unchanged };
   });
 }
 
@@ -207,9 +269,9 @@ export function registerCredentialRoutes(app: Hono, options: CredentialRoutesOpt
 
     let apiKey: string;
     try {
-      apiKey = decryptCredential(
+      apiKey = decryptCredentialWithConfig(
         row,
-        { key: options.config.masterKey, keyVersion: options.config.keyVersion },
+        options.config,
         credentialAad(row.userId, row.provider),
       );
     } catch {

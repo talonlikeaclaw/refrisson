@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import type { CredentialConfig } from "./config.js";
 
 export const CREDENTIAL_ALGORITHM = "aes-256-gcm" as const;
 
@@ -57,6 +58,21 @@ export function encryptCredential(
     algorithm: CREDENTIAL_ALGORITHM,
     keyVersion: key.keyVersion,
   };
+}
+
+export function decryptCredentialWithConfig(
+  record: EncryptedCredentialRecord,
+  config: CredentialConfig,
+  aad: string,
+): string {
+  const key =
+    record.keyVersion === config.keyVersion
+      ? config.masterKey
+      : config.previousMasterKeys[record.keyVersion];
+  if (!key) {
+    throw new Error("Unsupported credential key version");
+  }
+  return decryptCredential(record, { key, keyVersion: record.keyVersion }, aad);
 }
 
 export function decryptCredential(
