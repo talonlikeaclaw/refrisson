@@ -36,7 +36,7 @@ The differentiator is control. Memory stays readable and reversible. Every answe
 - Quick web search with inline citations and source cards.
 - Markdown memory with proposals, review, conflicts, forget, audit, and export.
 - Notes with search, AI-curated URL capture, text capture, and curated "Save to notes" drafts.
-- Per-account encrypted provider credential with configurable provider and model.
+- Per-account encrypted provider credential with configurable provider and model: set a default in Settings and swap the active conversation's model in Chat.
 - Optional Web Push after install, with quiet hours and a test button.
 - Settings, appearance, reduced transparency, data export, account deletion, and audit log.
 - Mobile-first accessibility and safe-area layout.
@@ -147,6 +147,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 
 - Full encrypted credential lifecycle with AES-256-GCM, key rotation path, last-four display, test, and delete.
 - Provider adapter boundary for OpenAI-compatible or local endpoints.
+- Account model selector: choose a default provider and model in Settings, and swap the active conversation's model in Chat without changing the default.
 - Per-account usage view and optional monthly cap.
 - Settings: profile name, timezone, appearance, reduced transparency, notification settings, credential screen, install guide, privacy page.
 - Audit log for sign-in, credential changes, memory deletes, exports, and account deletion.
@@ -158,6 +159,8 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - Database dump, logs, and browser storage contain no plaintext credentials.
 - An account with no credential cannot start a model call and gets a clear message.
 - The configured provider and model work, and no provider is hardcoded in core logic.
+- Settings sets an account default provider and model, Chat swaps the active conversation's model without changing that default, and each assistant message records the provider and model actually used.
+- An unavailable or unconfigured model selection fails with a clear error before any message is stored.
 - Credential security tests pass.
 
 ### M4 — Notifications and polish
