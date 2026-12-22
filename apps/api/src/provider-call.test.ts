@@ -35,11 +35,12 @@ async function storeCredential(
   fixture: TwoAccountFixture,
   apiKey: string,
   account: TestAccount,
+  providerName = provider,
 ): Promise<void> {
   const response = await apiRequest(fixture.harness.app, "/api/providers/credentials", {
     account,
     method: "POST",
-    body: { provider, apiKey },
+    body: { provider: providerName, apiKey },
   });
   expect(response.status).toBe(201);
 }
@@ -156,6 +157,70 @@ describe("provider call path", () => {
       }),
     ).rejects.toMatchObject({ code: "CREDENTIAL_UNREADABLE" });
     expect(mock.requests).toHaveLength(1);
+  });
+
+  it("streams from a configured OpenAI-compatible local provider and model", async () => {
+    const localProvider = "local-llm";
+    const localModel = "local-model";
+    const mock = await startMockProvider((request, response) => {
+      expect(request.authorization).toBe(`Bearer ${ownerSecret}`);
+      expect(request.url).toBe("/chat/completions");
+      expect(request.body?.model).toBe(localModel);
+      streamText(response, ["Local ", "reply."], localModel);
+    });
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: {
+        defaultProvider: localProvider,
+        defaultModel: localModel,
+        providerBaseUrls: { [localProvider]: mock.baseUrl },
+      },
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner, localProvider);
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const events: ChatStreamEvent[] = [];
+    await session.run("Hello local model", (event) => events.push(event));
+
+    expect(session.provider).toBe(localProvider);
+    expect(session.model).toBe(localModel);
+    expect(eventText(events)).toBe("Local reply.");
+    expect(events.at(-1)?.type).toBe("done");
+    expect(JSON.stringify(events)).not.toContain(ownerSecret);
+    expect(session.systemPrompt).not.toContain(ownerSecret);
+    expect(mock.requests).toHaveLength(1);
+    expect(JSON.stringify(mock.requests[0]?.body)).not.toContain(ownerSecret);
+    expect(await readVaultStarterFiles(fixture.harness.vaultRoot, fixture.owner.id)).not.toContain(
+      ownerSecret,
+    );
+    const credentialRows = await fixture.harness.db.db.select().from(providerKeys);
+    expect(credentialRows.find((row) => row.provider === localProvider)?.lastUsedAt).toBeInstanceOf(
+      Date,
+    );
+    await session.dispose();
+  });
+
+  it("rejects a custom provider without a base URL before network access", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["unexpected"]);
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner, "local-llm");
+
+    await expect(
+      createAssistantSession({
+        db: fixture.harness.db.db,
+        credentialConfig: fixture.harness.credentialConfig,
+        vaultRoot: fixture.harness.vaultRoot,
+        userId: fixture.owner.id,
+        provider: "local-llm",
+        model: "local-model",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_CONFIGURATION" });
+    expect(mock.requests).toHaveLength(0);
   });
 
   it("uses the Refrisson assistant prompt and sends no tools when search is off", async () => {

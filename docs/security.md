@@ -96,6 +96,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `CREDENTIAL_PREVIOUS_MASTER_KEYS` accepts only positive integer versions mapped to base64 32-byte keys and rejects the current version. Decryption uses the stored record version and fails closed when no matching key exists.
 - Bulk rotation requires environment and database access, runs in one SQLite transaction, preserves metadata and last-used time, writes provider-only audit events, and rolls back on any unreadable record.
 - Return only the last four characters and timestamps.
+- Provider adapter selection uses the configured provider and Pi runtime catalog. A custom provider name with a base URL registers only the OpenAI-compatible transport, and the runtime credential stays in process memory. Do not hardcode a provider name, model, or endpoint.
 - Never write credentials to logs, errors, prompts, or client storage.
 - Test that a database dump and logs contain no plaintext credential.
 

@@ -26,7 +26,18 @@ Set these values in `deploy/.env` before you start the container:
 - `CREDENTIAL_PREVIOUS_MASTER_KEYS`: optional JSON object from old positive integer key version to a base64-encoded 32-byte key. Keep old versions here during rotation. Do not include the current `CREDENTIAL_KEY_VERSION`.
 - `DEFAULT_PROVIDER`: optional provider name. Defaults to `opencode-go`.
 - `DEFAULT_MODEL`: optional model ID. Defaults to `deepseek-v4.1-flash`.
-- `PROVIDER_BASE_URLS`: JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models` and requires an entry for that provider. Pi model requests call `<baseUrl>/chat/completions` for OpenAI-compatible providers when an entry is set. No provider URL is hardcoded. Do not include credentials, query strings, or hashes in the URLs.
+- `PROVIDER_BASE_URLS`: JSON object that maps provider names to base URLs. The credential test route calls `<baseUrl>/models` and requires an entry for that provider. For a built-in Pi provider, model requests use that provider's native transport with the base URL override. For a custom provider name, model requests use the OpenAI-compatible `<baseUrl>/chat/completions` path with the configured model ID. No provider URL is hardcoded. Do not include credentials, query strings, or hashes in the URLs.
+
+To use a local OpenAI-compatible endpoint, choose a custom provider name and model ID, then set the operator configuration:
+
+```bash
+export DEFAULT_PROVIDER=local-llm
+export DEFAULT_MODEL=local-model
+export PROVIDER_BASE_URLS='{"local-llm":"http://127.0.0.1:11434/v1"}'
+```
+
+Each account still stores its own provider credential under the custom provider name. An empty or dummy credential can be used only when the local endpoint accepts it, because V1 requires a stored credential for every model call. The endpoint must allow the container to reach its host address. Use HTTPS when the endpoint crosses an untrusted network.
+
 - `APP_NAME`: optional instance display name. Defaults to `Refrisson`. It is used for the version response and passkey prompts.
 - `SEARCH_PROVIDER`: optional search provider name. Use `brave` or `searxng`. Defaults to `brave`.
 - `SEARCH_BASE_URL`: optional search provider base URL. Brave defaults to `https://api.search.brave.com/res/v1`. SearXNG requires this value. Do not include credentials, query strings, or hashes in the URL. Brave credentials are stored in Settings; SearXNG needs no credential.

@@ -17,6 +17,7 @@ import { credentialAad, decryptCredentialWithConfig } from "./credential-crypto.
 import type { AppDatabase } from "./db/index.js";
 import { providerKeys } from "./db/schema.js";
 import { parseMemoryFile, serializeMemoryFile } from "./memory.js";
+import { applyProviderAdapter, resolveProviderAdapter } from "./provider-adapter.js";
 import { ensureAccountVault } from "./vault.js";
 
 export const ASSISTANT_TOOL_NAMES = [
@@ -358,10 +359,18 @@ export async function createAssistantSession(
       modelsPath: null,
       allowModelNetwork: false,
     });
-    const baseUrl = options.credentialConfig.providerBaseUrls[provider];
-    if (baseUrl) {
-      modelRuntime.registerProvider(provider, { baseUrl });
+    const adapter = resolveProviderAdapter(
+      provider,
+      options.credentialConfig.providerBaseUrls[provider],
+      modelRuntime.getProvider(provider) !== undefined,
+    );
+    if (!adapter) {
+      throw new ProviderCallError(
+        "INVALID_CONFIGURATION",
+        `Provider ${provider} requires a base URL in PROVIDER_BASE_URLS`,
+      );
     }
+    applyProviderAdapter(modelRuntime, adapter, modelId);
     await modelRuntime.setRuntimeApiKey(provider, secret);
 
     const model = modelRuntime.getModel(provider, modelId);
