@@ -6,7 +6,9 @@ import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { createInvite, listInvites } from "../lib/settingsApi";
 import { AlertIcon, CheckIcon, CopyIcon } from "./Icons";
-import { LiquidInput } from "./LiquidControls";
+import { LiquidButton, LiquidInput } from "./LiquidControls";
+import { GlassBadge } from "./liquid-glass/glass-badge";
+import { GlassSelect } from "./liquid-glass/glass-select";
 
 function inviteState(invite: InviteSummary): "Used" | "Expired" | "Open" {
   if (invite.usedAt) return "Used";
@@ -118,6 +120,7 @@ export function SettingsInvitesPanel() {
             <label htmlFor="invite-name">Name (optional)</label>
             <LiquidInput
               autoComplete="off"
+              clearLabel="Clear invite name"
               disabled={creating}
               id="invite-name"
               maxLength={120}
@@ -132,6 +135,7 @@ export function SettingsInvitesPanel() {
             <label htmlFor="invite-email">Email</label>
             <LiquidInput
               autoComplete="off"
+              clearLabel="Clear invite email"
               disabled={creating}
               id="invite-email"
               name="inviteEmail"
@@ -142,20 +146,22 @@ export function SettingsInvitesPanel() {
               value={email}
             />
           </div>
-          <label className="settings-field settings-field--compact">
-            <span>Expires after</span>
-            <select
-              name="inviteExpiry"
-              value={expiresInDays}
-              onChange={(event) => setExpiresInDays(event.target.value)}
-              disabled={creating}
-            >
-              <option value="1">1 day</option>
-              <option value="7">7 days</option>
-              <option value="14">14 days</option>
-              <option value="30">30 days</option>
-            </select>
-          </label>
+          <GlassSelect
+            className="w-full"
+            disabled={creating}
+            tempo="quick"
+            label="Expires after"
+            onValueChange={(value) => {
+              if (value) setExpiresInDays(value);
+            }}
+            options={[
+              { value: "1", label: "1 day" },
+              { value: "7", label: "7 days" },
+              { value: "14", label: "14 days" },
+              { value: "30", label: "30 days" },
+            ]}
+            value={expiresInDays}
+          />
         </div>
         <div className="panel__actions">
           <button type="submit" className="button button--primary" disabled={creating}>
@@ -170,20 +176,21 @@ export function SettingsInvitesPanel() {
           <div className="invite-link">
             <LiquidInput
               aria-label="Invite link"
+              clearable={false}
               onFocus={(event) => event.currentTarget.select()}
               onValueChange={() => undefined}
               readOnly
               type="text"
               value={createdUrl}
             />
-            <button
-              type="button"
-              className="button button--quiet button--compact"
+            <LiquidButton
+              icon={<CopyIcon />}
               onClick={() => void handleCopy()}
+              size="lg"
+              variant="quiet"
             >
-              <CopyIcon />
-              <span>{copyStatus === "Invite link copied." ? "Copied" : "Copy link"}</span>
-            </button>
+              {copyStatus === "Invite link copied." ? "Copied" : "Copy link"}
+            </LiquidButton>
           </div>
           <span className="sr-only" role="status" aria-live="polite">
             {copyStatus}
@@ -223,7 +230,20 @@ export function SettingsInvitesPanel() {
                   <span className="settings-item__title">
                     {invite.name?.trim() ? `${invite.name.trim()} · ${invite.email}` : invite.email}
                   </span>
-                  <span className="settings-badge">{inviteState(invite)}</span>
+                  {inviteState(invite) === "Expired" ? (
+                    <span className="settings-badge">Expired</span>
+                  ) : (
+                    <GlassBadge
+                      className={
+                        inviteState(invite) === "Open"
+                          ? "bg-emerald-600 text-white"
+                          : "bg-neutral-600 text-white"
+                      }
+                      dotColor={inviteState(invite) === "Open" ? "#a7f3d0" : "#d4d4d8"}
+                    >
+                      {inviteState(invite)}
+                    </GlassBadge>
+                  )}
                 </div>
                 <p className="settings-item__meta">
                   <span>

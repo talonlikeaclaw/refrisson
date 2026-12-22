@@ -2,10 +2,11 @@ import { type FormEvent, useEffect, useState } from "react";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
+import { passkeyErrorMessage } from "../lib/passkeyErrors";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { AlertIcon, CheckIcon, KeyIcon, PlusIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
-import { LiquidInput } from "./LiquidControls";
+import { LiquidButton, LiquidInput } from "./LiquidControls";
 
 interface PasskeyItem {
   id: string;
@@ -65,12 +66,7 @@ export function SettingsPasskeysPanel() {
       });
       if (result.error) {
         if (redirectIfUnauthorized(result.error)) return;
-        const code = "code" in result.error ? result.error.code : undefined;
-        setError(
-          code === "REGISTRATION_CANCELLED"
-            ? "Passkey setup was cancelled."
-            : (result.error.message ?? "Passkey could not be added."),
-        );
+        setError(passkeyErrorMessage(result.error, "Passkey could not be added."));
         return;
       }
       setName("");
@@ -193,6 +189,7 @@ export function SettingsPasskeysPanel() {
           <label htmlFor="passkey-name">Passkey name</label>
           <LiquidInput
             autoComplete="off"
+            clearLabel="Clear passkey name"
             disabled={adding}
             id="passkey-name"
             maxLength={80}
@@ -203,10 +200,9 @@ export function SettingsPasskeysPanel() {
             value={name}
           />
         </div>
-        <button type="submit" className="button button--primary" disabled={adding}>
-          <PlusIcon />
-          <span>{adding ? "Waiting for passkey…" : "Add passkey"}</span>
-        </button>
+        <LiquidButton disabled={adding} icon={<PlusIcon />} size="lg" type="submit">
+          {adding ? "Waiting for passkey…" : "Add passkey"}
+        </LiquidButton>
       </form>
 
       {status ? (

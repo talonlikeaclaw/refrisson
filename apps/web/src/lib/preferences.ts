@@ -4,6 +4,7 @@ const THEME_KEY = "refrisson.theme";
 const TRANSPARENCY_KEY = "refrisson.transparency";
 const SIDEBAR_KEY = "refrisson.sidebar";
 const COMPOSER_KEY = "refrisson.composer";
+const TEXT_SCALE_KEY = "refrisson.textScale";
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
 function readStorage(key: string): string | null {
@@ -44,11 +45,26 @@ function resolveTheme(theme: ThemePreference): "light" | "dark" {
 export function applyPreferences(theme: ThemePreference, reducedTransparency: boolean): void {
   const root = document.documentElement;
   root.dataset.theme = resolveTheme(theme);
+  root.style.fontSize = `${readTextScale()}%`;
   if (reducedTransparency) {
     root.dataset.transparency = "solid";
   } else {
     delete root.dataset.transparency;
   }
+}
+
+export function readTextScale(): number {
+  const stored = readStorage(TEXT_SCALE_KEY);
+  if (!stored) return 100;
+  const raw = Number(stored);
+  if (!Number.isFinite(raw)) return 100;
+  return Math.min(120, Math.max(90, Math.round(raw / 5) * 5));
+}
+
+export function saveTextScale(value: number): void {
+  const next = Math.min(120, Math.max(90, Math.round(value / 5) * 5));
+  writeStorage(TEXT_SCALE_KEY, String(next));
+  document.documentElement.style.fontSize = `${next}%`;
 }
 
 export function watchSystemTheme(): () => void {

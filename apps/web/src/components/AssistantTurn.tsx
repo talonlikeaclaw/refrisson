@@ -30,6 +30,18 @@ import {
   ThumbDownIcon,
   ThumbUpIcon,
 } from "./Icons";
+import {
+  GlassAccordion,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionTrigger,
+} from "./liquid-glass/glass-accordion";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from "./liquid-glass/glass-dropdown-menu";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 
 interface RibbonPath {
@@ -365,7 +377,6 @@ export function AssistantTurn({
   const [sourcesOpen, setSourcesOpen] = useState(() =>
     typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
   );
-  const [actionsOpen, setActionsOpen] = useState(false);
   const citedIndexes = new Set<number>();
   for (const match of message.content.matchAll(/\[(\d+)\]/g)) {
     citedIndexes.add(Number(match[1]));
@@ -399,10 +410,9 @@ export function AssistantTurn({
   const shelfRef = useRef<HTMLElement>(null);
   const proposalRef = useRef<HTMLDivElement>(null);
   const proposalInputRef = useRef<HTMLTextAreaElement>(null);
-  const rememberButtonRef = useRef<HTMLButtonElement>(null);
+  const moreActionsRef = useRef<HTMLButtonElement>(null);
   const proposalWasOpenRef = useRef(false);
   const noteCardRef = useRef<HTMLDivElement>(null);
-  const noteButtonRef = useRef<HTMLButtonElement>(null);
   const noteTitleRef = useRef<HTMLInputElement>(null);
   const noteWasOpenRef = useRef(false);
 
@@ -424,7 +434,7 @@ export function AssistantTurn({
     }
     if (proposalWasOpenRef.current) {
       proposalWasOpenRef.current = false;
-      const frame = window.requestAnimationFrame(() => rememberButtonRef.current?.focus());
+      const frame = window.requestAnimationFrame(() => moreActionsRef.current?.focus());
       return () => window.cancelAnimationFrame(frame);
     }
     return undefined;
@@ -439,7 +449,7 @@ export function AssistantTurn({
     }
     if (noteWasOpenRef.current) {
       noteWasOpenRef.current = false;
-      noteButtonRef.current?.focus();
+      moreActionsRef.current?.focus();
     }
   }, [noteOpen]);
 
@@ -648,32 +658,37 @@ export function AssistantTurn({
   return (
     <div className="assistant-turn" ref={turnRef}>
       {message.tools.length > 0 ? (
-        <details className="tool-steps">
-          <summary className="tool-steps__summary">
-            <span>{toolsSummaryLabel(message.tools)}</span>
-            <span className="tool-steps__count">{message.tools.length}</span>
-            {streaming && runningTool ? (
-              <span className="tool-steps__live" aria-live="polite">
-                Working
+        <GlassAccordion className="tool-steps" tempo="quick" variant="tiles">
+          <GlassAccordionItem value="tools">
+            <GlassAccordionTrigger>
+              <span className="tool-steps__heading">
+                <span>{toolsSummaryLabel(message.tools)}</span>
+                <span className="tool-steps__count">{message.tools.length}</span>
+                {streaming && runningTool ? (
+                  <span className="tool-steps__live" aria-live="polite">
+                    Working
+                  </span>
+                ) : null}
               </span>
-            ) : null}
-            <ChevronIcon className="tool-steps__chevron" />
-          </summary>
-          <ol className="tool-steps__list">
-            {message.tools.map((tool) => (
-              <li key={tool.toolCallId} className={`tool-step tool-step--${tool.status}`}>
-                <div className="tool-step__head">
-                  <span className="tool-step__label">{toolLabel(tool.toolName)}</span>
-                  {toolArgsSummary(tool.args) ? (
-                    <span className="tool-step__args">{toolArgsSummary(tool.args)}</span>
-                  ) : null}
-                  <span className="tool-step__status">{toolStatusLabel(tool.status)}</span>
-                </div>
-                {tool.output ? <pre className="tool-step__output">{tool.output}</pre> : null}
-              </li>
-            ))}
-          </ol>
-        </details>
+            </GlassAccordionTrigger>
+            <GlassAccordionContent>
+              <ol className="tool-steps__list">
+                {message.tools.map((tool) => (
+                  <li key={tool.toolCallId} className={`tool-step tool-step--${tool.status}`}>
+                    <div className="tool-step__head">
+                      <span className="tool-step__label">{toolLabel(tool.toolName)}</span>
+                      {toolArgsSummary(tool.args) ? (
+                        <span className="tool-step__args">{toolArgsSummary(tool.args)}</span>
+                      ) : null}
+                      <span className="tool-step__status">{toolStatusLabel(tool.status)}</span>
+                    </div>
+                    {tool.output ? <pre className="tool-step__output">{tool.output}</pre> : null}
+                  </li>
+                ))}
+              </ol>
+            </GlassAccordionContent>
+          </GlassAccordionItem>
+        </GlassAccordion>
       ) : null}
       {streaming && runningTool ? (
         <p className="tool-activity" role="status">
@@ -906,59 +921,39 @@ export function AssistantTurn({
             </>
           ) : null}
           {showMemoryAction || showNoteAction ? (
-            <>
-              <button
-                type="button"
-                className={`message-action message-action--more${actionsOpen ? " is-active" : ""}`}
-                aria-label="More actions"
-                aria-expanded={actionsOpen}
-                aria-controls={`message-actions-${message.id}`}
-                onClick={() => setActionsOpen((current) => !current)}
-                title="More actions"
-              >
-                <MoreIcon />
-              </button>
-              <div
-                id={`message-actions-${message.id}`}
-                className={`message-actions__menu${actionsOpen ? " is-open" : ""}`}
-              >
+            <GlassDropdownMenu tempo="quick">
+              <GlassDropdownMenuTrigger asChild>
+                <button
+                  ref={moreActionsRef}
+                  type="button"
+                  className="message-action message-action--more"
+                  aria-label="More actions"
+                  title="More actions"
+                >
+                  <MoreIcon />
+                </button>
+              </GlassDropdownMenuTrigger>
+              <GlassDropdownMenuContent align="end">
                 {showMemoryAction ? (
-                  <button
-                    ref={rememberButtonRef}
-                    type="button"
-                    className="message-action"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      void openProposal();
-                    }}
+                  <GlassDropdownMenuItem
                     disabled={actionsDisabled}
-                    aria-label="Remember this"
+                    onSelect={() => void openProposal()}
                   >
                     <MemoryIcon />
-                    <span className="message-action__label">Remember this</span>
-                  </button>
+                    Remember this
+                  </GlassDropdownMenuItem>
                 ) : null}
                 {showNoteAction ? (
-                  <button
-                    ref={noteButtonRef}
-                    type="button"
-                    className="message-action"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      void openNoteDraft();
-                    }}
+                  <GlassDropdownMenuItem
                     disabled={actionsDisabled || noteDrafting}
-                    aria-busy={noteDrafting}
-                    aria-label={noteDrafting ? "Drafting note" : "Save to notes"}
+                    onSelect={() => void openNoteDraft()}
                   >
                     <NotesIcon />
-                    <span className="message-action__label">
-                      {noteDrafting ? "Drafting note…" : "Save to notes"}
-                    </span>
-                  </button>
+                    {noteDrafting ? "Drafting note…" : "Save to notes"}
+                  </GlassDropdownMenuItem>
                 ) : null}
-              </div>
-            </>
+              </GlassDropdownMenuContent>
+            </GlassDropdownMenu>
           ) : null}
         </fieldset>
       ) : null}

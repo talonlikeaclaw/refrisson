@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import {
   addMockConversation,
   createMockApiState,
@@ -6,9 +6,41 @@ import {
   type MockMessage,
 } from "./mockApi";
 
+function notifications(page: Page) {
+  return page.getByRole("region", { name: "Notifications" });
+}
+
+async function chooseOption(page: Page, label: string, option: string): Promise<void> {
+  await page.getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+async function slideToConfirm(page: Page, name: string): Promise<void> {
+  const slider = page.getByRole("slider", { name });
+  // Alert dialogs move focus to their least destructive action on mount. Wait for that to land
+  // before focusing the slider, or the deferred move can steal focus mid-hold and cancel it.
+  await expect(page.getByRole("alertdialog").getByRole("button", { name: "Cancel" })).toBeFocused();
+  await slider.focus();
+  await expect(slider).toBeFocused();
+  await page.keyboard.down(" ");
+  await page.waitForTimeout(1100);
+  await page.keyboard.up(" ");
+}
+
+async function setReviewDate(page: Page, date: string): Promise<void> {
+  const [year, month, day] = date.split("-");
+  await page.getByRole("spinbutton", { name: "month" }).focus();
+  await page.keyboard.type(month);
+  await page.getByRole("spinbutton", { name: "day" }).focus();
+  await page.keyboard.type(day);
+  await page.getByRole("spinbutton", { name: "year" }).focus();
+  await page.keyboard.type(year);
+}
+
 declare global {
   interface Window {
     __softRefreshMarker?: string;
+    __cspViolations?: string[];
   }
 }
 
@@ -40,7 +72,7 @@ test.describe("chat UI", () => {
     await expect(page).toHaveURL(/\/setup$/);
     await expect(page.getByRole("heading", { name: "Set up Refrisson" })).toBeVisible();
     await page.getByLabel("Your name").fill("Admin");
-    await page.getByLabel("Email").fill("admin@example.test");
+    await page.getByLabel("Email", { exact: true }).fill("admin@example.test");
     await page.getByRole("button", { name: "Continue to passkey" }).click();
 
     await expect(page).toHaveURL(/\/onboarding\?invite=setup-invite-token$/);
@@ -52,10 +84,9 @@ test.describe("chat UI", () => {
     const state = createMockApiState({ signedIn: false });
     await installMockApi(page, state);
     await page.addInitScript(() => {
-      const target = window as unknown as { __cspViolations?: string[] };
-      target.__cspViolations = [];
+      window.__cspViolations = [];
       window.addEventListener("securitypolicyviolation", (event) => {
-        target.__cspViolations?.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+        window.__cspViolations?.push(`${event.effectiveDirective}: ${event.blockedURI}`);
       });
     });
 
@@ -65,17 +96,62 @@ test.describe("chat UI", () => {
     await page.evaluate(async () => {
       await document.fonts.ready;
     });
-    const violations = () =>
-      page.evaluate(
-        () => (window as unknown as { __cspViolations?: string[] }).__cspViolations ?? [],
-      );
+    const violations = () => page.evaluate(() => window.__cspViolations ?? []);
     await expect.poll(violations).toEqual([]);
 
     await page.getByRole("button", { name: "Use a recovery code" }).click();
-    await page.getByLabel("Email").fill("person@example.test");
-    await page.getByLabel("Recovery code").fill("TEST-CODE");
+    await page.getByLabel("Email", { exact: true }).fill("person@example.test");
+    await page.getByLabel("Recovery code", { exact: true }).fill("TEST-CODE");
     await page.getByRole("button", { name: "Sign in with recovery code" }).click();
-    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(page.locator(".auth-error")).toBeVisible();
+    await expect.poll(violations).toEqual([]);
+  });
+
+  test("serves signed-in glass controls under CSP without violations", async ({ page }) => {
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-csp",
+          title: "Garden plan",
+          body: "Paint the fence.",
+          tags: ["garden"],
+          sourceUrl: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          updatedAt: "2026-12-16T10:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      window.__cspViolations = [];
+      window.addEventListener("securitypolicyviolation", (event) => {
+        window.__cspViolations?.push(`${event.effectiveDirective}: ${event.blockedURI}`);
+      });
+    });
+    const violations = () => page.evaluate(() => window.__cspViolations ?? []);
+
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
+    await page.getByRole("combobox", { name: "Provider preset" }).click();
+    await page.getByRole("option", { name: "opencode-go", exact: true }).click();
+    await page.getByRole("button", { name: "Generate recovery codes" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+
+    await page.goto("/notes");
+    await page.getByRole("button", { name: "All tags" }).click();
+    await page.getByRole("menuitemradio", { name: "garden" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "New note" }).click();
+    await page.getByRole("combobox", { name: "Status" }).click();
+    await page.getByRole("option", { name: "Stale", exact: true }).click();
+
+    await page.goto("/memory");
+    await expect(page.getByRole("combobox", { name: "Search memories" })).toBeVisible();
+    await page.waitForTimeout(500);
     await expect.poll(violations).toEqual([]);
   });
 
@@ -235,8 +311,9 @@ test.describe("chat UI", () => {
     await expect(page.locator(".latest-jump")).toHaveCount(0);
 
     const toolSteps = page.locator(".tool-steps");
-    await expect(toolSteps.locator("summary")).toContainText("Note tools");
-    await toolSteps.locator("summary").click();
+    const toolTrigger = toolSteps.getByRole("button", { name: /Note tools/ });
+    await expect(toolTrigger).toContainText("Note tools");
+    await toolTrigger.click();
     await expect(toolSteps).toContainText("Search notes");
     await expect(toolSteps).toContainText("Read note");
     await expect(toolSteps).toContainText("garden fence");
@@ -255,10 +332,10 @@ test.describe("chat UI", () => {
     );
 
     await expect(page.getByRole("button", { name: "More actions" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save to notes" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toHaveCount(0);
     await page.getByRole("button", { name: "More actions" }).click();
-    await expect(page.getByRole("button", { name: "Save to notes" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Remember this" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Remember this" })).toBeVisible();
   });
 
   test("keeps composer height stable and explains tools on the empty chat", async ({ page }) => {
@@ -411,10 +488,12 @@ test.describe("chat UI", () => {
     await expect(page).toHaveURL(/\/settings#provider-credentials$/);
     const providerPanel = page.locator("#provider-credentials");
     await expect(providerPanel).toBeInViewport();
-    await providerPanel.getByLabel("Provider").fill("opencode-go");
-    await providerPanel.getByLabel("API key").fill("sk-test-secret-1234");
+    await providerPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
+    await providerPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
     await providerPanel.getByRole("button", { name: "Save credential" }).click();
-    await expect(providerPanel.getByText("opencode-go", { exact: true })).toBeVisible();
+    await expect(
+      providerPanel.locator(".settings-item").filter({ hasText: "opencode-go" }),
+    ).toBeVisible();
 
     const credentialsLoaded = page.waitForResponse(
       (response) =>
@@ -514,7 +593,7 @@ test.describe("chat UI", () => {
     });
 
     await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("button", { name: "Remember this" }).click();
+    await page.getByRole("menuitem", { name: "Remember this" }).click();
     const proposal = page.getByRole("textbox", { name: "Memory proposal" });
     await expect(proposal).toHaveValue("The garden fence is sage green.");
     await expect(page.getByRole("button", { name: "Save memory" })).toBeInViewport();
@@ -670,18 +749,26 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/memory");
-    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
-    await expect(page.getByText("Bins go out on Tuesday.")).toBeVisible();
+    const fenceText = () =>
+      page.locator(".memory-card__text").filter({ hasText: "The fence paint is sage green." });
+    const forestText = () =>
+      page.locator(".memory-card__text").filter({ hasText: "The fence paint is forest green." });
+    const binsText = () =>
+      page.locator(".memory-card__text").filter({ hasText: "Bins go out on Tuesday." });
+    await expect(fenceText()).toBeVisible();
+    await expect(binsText()).toBeVisible();
 
-    const search = page.getByLabel("Search memories");
+    const search = page.getByRole("combobox", { name: "Search memories" });
     await search.fill("sage");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
-    await expect(page.getByText("Bins go out on Tuesday.")).toHaveCount(0);
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "The fence paint is sage green." }),
+    ).toBeVisible();
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Bins go out on Tuesday." }),
+    ).toHaveCount(0);
 
     await search.fill("");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
-    await expect(page.getByText("Bins go out on Tuesday.")).toBeVisible();
+    await expect(binsText()).toBeVisible();
 
     const fenceCard = page
       .locator(".memory-card")
@@ -689,27 +776,30 @@ test.describe("chat UI", () => {
     await fenceCard.getByRole("button", { name: "Edit", exact: true }).click();
     await page.getByLabel("Edit memory text").fill("The fence paint is forest green.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByText("Memory updated.")).toBeVisible();
-    await expect(page.getByText("The fence paint is forest green.")).toBeVisible();
+    await expect(notifications(page).getByText("Memory updated.")).toBeVisible();
+    await expect(forestText()).toBeVisible();
 
     const editedCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is forest green." });
     await editedCard.getByRole("button", { name: "History", exact: true }).click();
-    const historyPanel = editedCard.locator(".memory-history");
+    const historyPanel = page.locator(".memory-history");
     await expect(historyPanel.getByText("Before edit")).toBeVisible();
     await expect(historyPanel.getByText("The fence paint is sage green.")).toBeVisible();
     await historyPanel.getByRole("button", { name: "Restore this version" }).click();
-    await expect(page.getByText("Memory restored.")).toBeVisible();
-    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+    await expect(notifications(page).getByText("Memory restored.")).toBeVisible();
+    await expect(fenceText()).toBeVisible();
 
     const restoredCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is sage green." });
     await restoredCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
-    await restoredCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
-    await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
-    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Move to Deleted", exact: true })
+      .click();
+    await expect(notifications(page).getByText("Memory moved to Deleted.")).toBeVisible();
+    await expect(fenceText()).toHaveCount(0);
 
     await page.getByRole("radio", { name: "Deleted", exact: true }).click();
     const deletedCard = page
@@ -718,21 +808,21 @@ test.describe("chat UI", () => {
     await expect(deletedCard).toBeVisible();
     await expect(deletedCard.locator(".memory-status")).toHaveText("deleted");
     await deletedCard.getByRole("button", { name: "Restore", exact: true }).click();
-    await expect(page.getByText("Memory restored.")).toBeVisible();
-    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+    await expect(notifications(page).getByText("Memory restored.")).toBeVisible();
+    await expect(fenceText()).toHaveCount(0);
 
     await page.getByRole("radio", { name: "Active", exact: true }).click();
-    await expect(page.getByText("The fence paint is sage green.")).toBeVisible();
+    await expect(fenceText()).toBeVisible();
 
     const activeFenceCard = page
       .locator(".memory-card")
       .filter({ hasText: "The fence paint is sage green." });
     await activeFenceCard.getByRole("button", { name: "Forget permanently", exact: true }).click();
-    await activeFenceCard.getByRole("button", { name: "Forget permanently", exact: true }).click();
-    await expect(page.getByText("Memory forgotten.")).toBeVisible();
-    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+    await slideToConfirm(page, "Slide to forget permanently");
+    await expect(notifications(page).getByText("Memory forgotten.")).toBeVisible();
+    await expect(fenceText()).toHaveCount(0);
     await page.getByRole("radio", { name: "Deleted", exact: true }).click();
-    await expect(page.getByText("The fence paint is sage green.")).toHaveCount(0);
+    await expect(fenceText()).toHaveCount(0);
   });
 
   test("shows the memory review digest, flags conflicts and duplicates, and marks stale memories reviewed", async ({
@@ -823,9 +913,10 @@ test.describe("chat UI", () => {
     const reviewPanel = page.locator(".memory-review");
     await expect(reviewPanel.getByRole("heading", { name: "Memory review" })).toBeVisible();
     await expect(reviewPanel.getByText("Week of 2026-12-14")).toBeVisible();
-    await expect(reviewPanel.getByText("1 stale", { exact: true })).toBeVisible();
-    await expect(reviewPanel.getByText("1 duplicate", { exact: true })).toBeVisible();
-    await expect(reviewPanel.getByText("1 conflict", { exact: true })).toBeVisible();
+    const digest = reviewPanel.locator(".memory-review__digest");
+    await expect(digest).toContainText("1 stale");
+    await expect(digest).toContainText("1 duplicate");
+    await expect(digest).toContainText("1 conflict");
     await expect(reviewPanel.getByText("Stale", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("Duplicate", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("Conflict", { exact: true })).toBeVisible();
@@ -839,8 +930,8 @@ test.describe("chat UI", () => {
     await expect(conflictCard.locator(".memory-review-badge--conflict")).toHaveText("Conflict");
 
     await reviewPanel.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(page.getByText("Memory marked reviewed.")).toBeVisible();
-    await expect(reviewPanel.getByText("0 stale", { exact: true })).toBeVisible();
+    await expect(notifications(page).getByText("Memory marked reviewed.")).toBeVisible();
+    await expect(digest).toContainText("0 stale");
     await expect(reviewPanel.getByText("The boiler service is due in March.")).toHaveCount(0);
     const staleCard = page
       .locator(".memory-card")
@@ -848,12 +939,15 @@ test.describe("chat UI", () => {
     await expect(staleCard.locator(".memory-review-badge--stale")).toHaveCount(0);
 
     await conflictCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
-    await conflictCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
-    await expect(page.getByText("Memory moved to Deleted.")).toBeVisible();
-    await expect(reviewPanel.getByText("0 conflict", { exact: true })).toBeVisible();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Move to Deleted", exact: true })
+      .click();
+    await expect(notifications(page).getByText("Memory moved to Deleted.")).toBeVisible();
+    await expect(digest).toContainText("0 conflict");
     await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toHaveCount(0);
     await expect(reviewPanel.getByText("The shed door paint is sage green.")).toHaveCount(0);
-    await expect(reviewPanel.getByText("1 duplicate", { exact: true })).toBeVisible();
+    await expect(digest).toContainText("1 duplicate");
   });
 
   test("shows cited sources with ribbon provenance, collapsed by default", async ({ page }) => {
@@ -981,7 +1075,9 @@ test.describe("chat UI", () => {
     await expect(memoryRow).not.toHaveClass(/is-active/);
 
     const toolSteps = page.locator(".tool-steps");
-    await expect(toolSteps.locator("summary")).toContainText("Memory tools");
+    await expect(toolSteps.getByRole("button", { name: /Memory tools/ })).toContainText(
+      "Memory tools",
+    );
 
     const helpful = page.getByRole("button", { name: "Helpful", exact: true });
     const notHelpful = page.getByRole("button", { name: "Not helpful", exact: true });
@@ -1097,13 +1193,12 @@ test.describe("chat UI", () => {
     });
     await expect(page.getByText("Forecast ready")).toBeVisible();
 
-    const details = page.locator("details.tool-steps");
+    const details = page.locator(".tool-steps");
     await expect(details).toBeVisible();
-    expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(false);
-    await expect(details.locator("summary")).toContainText("Web tools");
-    await expect(details.locator("summary")).toContainText("2");
-    await details.locator("summary").click();
-    expect(await details.evaluate((element) => (element as HTMLDetailsElement).open)).toBe(true);
+    const toolsToggle = details.getByRole("button", { name: /Web tools/ });
+    await expect(toolsToggle).toContainText("Web tools");
+    await expect(toolsToggle).toContainText("2");
+    await toolsToggle.click();
     await expect(details.getByText("Web search", { exact: true })).toBeVisible();
     await expect(details.getByText("Will it rain on Saturday?")).toBeVisible();
     await expect(details.getByText("Read page", { exact: true })).toBeVisible();
@@ -1135,7 +1230,7 @@ test.describe("chat UI", () => {
     await composer.fill("Will it rain on Saturday?");
     await page.getByRole("button", { name: "Send message" }).click();
 
-    await expect(page.getByRole("alert")).toContainText("Search provider request failed");
+    await expect(page.locator(".stream-error")).toContainText("Search provider request failed");
     await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
     await expect(composer).toHaveValue("Will it rain on Saturday?");
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -1222,37 +1317,49 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "History" }).click();
     const dialog = page.getByRole("dialog", { name: "Conversation history" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByText("Kitchen plans")).toBeVisible();
-    await expect(dialog.getByText("Garden notes")).toBeVisible();
+    const historyList = dialog.locator(".history-list");
+    await expect(historyList).toContainText("Kitchen plans");
+    await expect(historyList).toContainText("Garden notes");
 
-    await dialog.getByRole("searchbox", { name: "Search conversations" }).fill("garden");
-    await expect(dialog.getByText("Garden notes")).toBeVisible();
-    await expect(dialog.getByText("Kitchen plans")).toHaveCount(0);
-    await dialog.getByRole("searchbox", { name: "Search conversations" }).fill("");
-    await expect(dialog.getByText("Kitchen plans")).toBeVisible();
+    const historySearch = dialog.getByRole("combobox", { name: "Search conversations" });
+    await historySearch.fill("garden");
+    await expect(historyList).toContainText("Garden notes");
+    await expect(historyList).not.toContainText("Kitchen plans");
+    await historySearch.fill("");
+    await expect(historyList).toContainText("Kitchen plans");
 
     await dialog.getByRole("button", { name: "Actions for Garden notes" }).click();
-    await dialog.getByRole("button", { name: "Rename" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
     await dialog.getByRole("textbox", { name: "Conversation title" }).fill("Garden plan");
     await dialog.getByRole("button", { name: "Save" }).click();
-    await expect(dialog.getByText("Garden plan")).toBeVisible();
+    await expect(historyList).toContainText("Garden plan");
 
-    await dialog.getByRole("button", { name: "Pin", exact: true }).click();
-    await expect(dialog.getByText(/Pinned/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Actions for Garden plan" }).click();
+    await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
+    await expect(historyList).toContainText(/Pinned/);
 
-    await dialog.getByRole("button", { name: "Archive", exact: true }).click();
-    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Actions for Garden plan" }).click();
+    await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+    await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toHaveCount(
+      0,
+    );
 
     await dialog.getByRole("radio", { name: "Archived", exact: true }).click();
-    await expect(dialog.getByText("Garden plan")).toBeVisible();
-    await dialog.getByRole("button", { name: "Restore", exact: true }).click();
-    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+    await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Actions for Garden plan" }).click();
+    await page.getByRole("menuitem", { name: "Restore", exact: true }).click();
+    await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toHaveCount(
+      0,
+    );
 
     await dialog.getByRole("radio", { name: "Active", exact: true }).click();
-    await expect(dialog.getByText("Garden plan")).toBeVisible();
-    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await dialog.getByRole("button", { name: "Delete", exact: true }).click();
-    await expect(dialog.getByText("Garden plan")).toHaveCount(0);
+    await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Actions for Garden plan" }).click();
+    await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+    await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toHaveCount(
+      0,
+    );
   });
 
   test("creates, searches, filters, edits, and deletes notes", async ({ page }) => {
@@ -1267,20 +1374,20 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "New note" }).click();
     await expect(page.getByRole("heading", { name: "New note" })).toBeVisible();
     await expect(page.locator(".note-editor__actions")).toHaveCSS("position", "static");
-    await page.getByLabel("Note title").fill("Garden plan");
-    await page.getByLabel("Tags").fill("garden, spring");
-    await page.getByLabel("Evidence").selectOption("opinion");
+    await page.getByLabel("Note title", { exact: true }).fill("Garden plan");
+    await page.getByLabel("Tags", { exact: true }).fill("garden, spring");
+    await chooseOption(page, "Evidence", "Opinion");
     await page
       .getByLabel("Note body")
       .fill("## Tasks\n\n- Paint the fence\n- Buy **sage green** paint");
     await page.getByRole("button", { name: "Save note" }).click();
-    await expect(page.getByText("Note saved.")).toBeVisible();
-    await expect(page.getByLabel("Note title")).toHaveValue("Garden plan");
-    await expect(page.getByLabel("Evidence")).toHaveValue("opinion");
+    await expect(notifications(page).getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
+    await expect(page.getByRole("combobox", { name: "Evidence" })).toContainText("Opinion");
     await expect
       .poll(() => state.notes.find((note) => note.title === "Garden plan")?.epistemic)
       .toBe("opinion");
-    await page.locator(".note-preview-disclosure summary").click();
+    await page.getByRole("button", { name: "Preview" }).click();
     await expect(
       page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
     ).toBeVisible();
@@ -1295,37 +1402,37 @@ test.describe("chat UI", () => {
     ).toHaveText("Opinion");
 
     await page.getByRole("button", { name: "New note" }).click();
-    await page.getByLabel("Note title").fill("Bins schedule");
-    await page.getByLabel("Tags").fill("home");
+    await page.getByLabel("Note title", { exact: true }).fill("Bins schedule");
+    await page.getByLabel("Tags", { exact: true }).fill("home");
     await page.getByLabel("Note body").fill("Bins go out on Tuesday.");
     await page.getByRole("button", { name: "Save note" }).click();
-    await expect(page.getByText("Note saved.")).toBeVisible();
-    await expect(page.getByLabel("Note title")).toHaveValue("Bins schedule");
+    await expect(notifications(page).getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Bins schedule");
     await page.getByRole("button", { name: "Close editor" }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
 
-    const search = page.getByLabel("Search notes");
+    const search = page.getByRole("combobox", { name: "Search notes" });
     await search.fill("fence");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toHaveCount(0);
     await search.fill("");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
 
-    await page.getByRole("button", { name: "home", exact: true }).click();
+    await page.getByRole("button", { name: "All tags", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "home", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
-    await page.getByRole("button", { name: "All tags", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "All tags", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
 
     await page.locator(".note-card").filter({ hasText: "Garden plan" }).click();
-    await expect(page.getByLabel("Note title")).toHaveValue("Garden plan");
-    await page.getByLabel("Note title").fill("Garden tasks");
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
+    await page.getByLabel("Note title", { exact: true }).fill("Garden tasks");
     await page.getByLabel("Note body").fill("## Tasks\n\n- Paint the fence\n- Water the herbs");
     await page.getByRole("button", { name: "Save note" }).click();
-    await expect(page.getByText("Note saved.")).toBeVisible();
-    await expect(page.getByLabel("Note title")).toHaveValue("Garden tasks");
+    await expect(notifications(page).getByText("Note saved.")).toBeVisible();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden tasks");
     await page.getByRole("button", { name: "Close editor" }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
@@ -1334,10 +1441,10 @@ test.describe("chat UI", () => {
       .toContain("Water the herbs");
 
     await page.locator(".note-card").filter({ hasText: "Garden tasks" }).click();
-    await expect(page.getByLabel("Note title")).toHaveValue("Garden tasks");
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden tasks");
     await page.getByRole("button", { name: "Delete note" }).click();
-    await page.getByRole("button", { name: "Delete permanently" }).click();
-    await expect(page.getByText("Note deleted.")).toBeVisible();
+    await slideToConfirm(page, "Slide to delete permanently");
+    await expect(notifications(page).getByText("Note deleted.")).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toHaveCount(0);
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
     await expect.poll(() => state.notes.map((note) => note.title)).toEqual(["Bins schedule"]);
@@ -1358,7 +1465,7 @@ test.describe("chat UI", () => {
     await expect(page.getByText(/Use sage green paint/i)).toBeVisible({ timeout: 10_000 });
 
     await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("button", { name: "Save to notes" }).click();
+    await page.getByRole("menuitem", { name: "Save to notes" }).click();
     await expect(page.getByRole("textbox", { name: "Note title" })).toHaveValue("Paint plan");
     await expect(page.getByRole("textbox", { name: "Note body" })).toHaveValue(
       "## Paint plan\n\nUse sage green paint on the fence.",
@@ -1387,13 +1494,13 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Capture note" })).toBeVisible();
     await page.getByLabel("Page URL").fill("https://example.test/garden");
     await page.getByLabel("Title (optional)").fill("Garden article");
-    await page.getByLabel("Tags").fill("garden");
+    await page.getByLabel("Tags", { exact: true }).fill("garden");
     await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page.getByText("Capture quarantined for review.")).toBeVisible();
+    await expect(notifications(page).getByText("Capture quarantined for review.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
     await expect.poll(() => state.notes).toHaveLength(0);
     await expect.poll(() => state.noteInbox.map((item) => item.title)).toEqual(["Garden article"]);
-    await expect(page.getByLabel("Note title")).toHaveValue("Garden article");
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden article");
     await expect(page.getByRole("link", { name: "example.test" })).toHaveAttribute(
       "href",
       "https://example.test/garden",
@@ -1421,7 +1528,7 @@ test.describe("chat UI", () => {
         "```",
       ].join("\n"),
     );
-    await page.locator(".note-preview-disclosure summary").click();
+    await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.locator(".note-preview table")).toContainText("UD-Q4_K_M");
     await expect(page.locator(".note-preview pre")).toContainText(
       "--model unsloth/Qwen4-35B-A3B-GGUF/",
@@ -1440,7 +1547,7 @@ test.describe("chat UI", () => {
     );
     expect(previewOverflow.preScrollWidth).toBeGreaterThan(previewOverflow.preClientWidth);
     await page.getByRole("button", { name: "Promote to note" }).click();
-    await expect(page.getByText("Capture promoted to note.")).toBeVisible();
+    await expect(notifications(page).getByText("Capture promoted to note.")).toBeVisible();
     await expect.poll(() => state.noteInbox).toHaveLength(0);
     await expect
       .poll(() => state.notes.map((note) => note.sourceUrl))
@@ -1452,17 +1559,17 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Capture", exact: true }).click();
     await page.getByRole("radio", { name: "Text" }).check();
     await page.getByLabel("Captured text").fill("Bins schedule\n\nBins go out on Tuesday.");
-    await page.getByLabel("Tags").fill("home");
+    await page.getByLabel("Tags", { exact: true }).fill("home");
     await page.getByRole("button", { name: "Capture for review" }).click();
-    await expect(page.getByText("Capture quarantined for review.")).toBeVisible();
-    await expect(page.getByLabel("Note title")).toHaveValue("Bins schedule");
+    await expect(notifications(page).getByText("Capture quarantined for review.")).toBeVisible();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Bins schedule");
     await expect(page.getByLabel("Note body")).toHaveValue(
       "Bins schedule\n\nBins go out on Tuesday.",
     );
     await expect(page.getByRole("link", { name: "example.test" })).toHaveCount(0);
     await page.getByRole("button", { name: "Discard capture" }).click();
-    await page.getByRole("button", { name: "Confirm discard" }).click();
-    await expect(page.getByText("Capture discarded.")).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm discard" }).click();
+    await expect(notifications(page).getByText("Capture discarded.")).toBeVisible();
     await expect.poll(() => state.noteInbox).toHaveLength(0);
     await expect.poll(() => state.notes.map((note) => note.title)).toEqual(["Garden article"]);
   });
@@ -1507,7 +1614,9 @@ test.describe("chat UI", () => {
     await expect(page.getByText("Open contradiction")).toBeVisible();
     await page.getByRole("button", { name: 'Archive "Garden fence color blue"' }).click();
     await expect(
-      page.getByText('Archived "Garden fence color blue" and resolved contradiction.'),
+      notifications(page).getByText(
+        'Archived "Garden fence color blue" and resolved contradiction.',
+      ),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Contradiction register" })).toHaveCount(0);
     await expect
@@ -1517,12 +1626,12 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Note review" })).toHaveCount(0);
 
     await page.getByRole("button", { name: "New note" }).click();
-    await page.getByLabel("Note title").fill("Stale garden note");
-    await page.getByLabel("Status").selectOption("stale");
-    await page.getByLabel("Review by").fill("2026-12-30");
+    await page.getByLabel("Note title", { exact: true }).fill("Stale garden note");
+    await chooseOption(page, "Status", "Stale");
+    await setReviewDate(page, "2026-12-30");
     await page.getByLabel("Note body").fill("Review the garden beds.");
     await page.getByRole("button", { name: "Save note" }).click();
-    await expect(page.getByText("Note saved.")).toBeVisible();
+    await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect
       .poll(() => state.notes.find((note) => note.title === "Stale garden note"))
       .toMatchObject({
@@ -1537,7 +1646,7 @@ test.describe("chat UI", () => {
     await expect(staleCard).toBeVisible();
     await page.getByRole("radio", { name: "All", exact: true }).click();
     await page.getByRole("button", { name: "Mark reviewed" }).click();
-    await expect(page.getByText("Note marked reviewed.")).toBeVisible();
+    await expect(notifications(page).getByText("Note marked reviewed.")).toBeVisible();
     await expect
       .poll(() => state.notes.find((note) => note.title === "Stale garden note")?.status)
       .toBe("active");
@@ -1587,8 +1696,8 @@ test.describe("chat UI", () => {
     await expect(badge).toContainText("Incognito");
     await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
     await expect(page.locator(".tool-steps")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Remember this" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save to notes" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Remember this" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toHaveCount(0);
     await expect(page.locator(".source-row--memory")).toHaveCount(0);
 
     await page.getByRole("button", { name: "History" }).click();
@@ -1642,7 +1751,7 @@ test.describe("chat UI", () => {
       .locator(".settings-item")
       .filter({ hasText: "Phone passkey" });
     await phonePasskey.getByRole("button", { name: "Remove", exact: true }).click();
-    await phonePasskey.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expect(passkeysPanel.getByText("Phone passkey")).toHaveCount(0);
     await expect(
       passkeysPanel.getByText("Add another passkey before removing this one."),
@@ -1650,19 +1759,21 @@ test.describe("chat UI", () => {
 
     const recoveryPanel = page.locator('section[aria-labelledby="recovery-title"]');
     await recoveryPanel.getByRole("button", { name: "Generate recovery codes" }).click();
-    await recoveryPanel.getByRole("button", { name: "Generate codes" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Generate codes" }).click();
     await expect(recoveryPanel.getByText("AAAA-BBBB-CCCC")).toBeVisible();
     await expect(recoveryPanel.getByText("Save these codes in a safe place.")).toBeVisible();
 
     const providerPanel = page.locator('section[aria-labelledby="provider-title"]');
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
-    await providerPanel.getByLabel("Provider").fill("opencode-go");
-    await providerPanel.getByLabel("API key").fill("sk-test-secret-1234");
+    await providerPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
+    await providerPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
     await providerPanel.getByRole("button", { name: "Save credential" }).click();
-    await expect(providerPanel.getByText("opencode-go", { exact: true })).toBeVisible();
+    await expect(
+      providerPanel.locator(".settings-item").filter({ hasText: "opencode-go" }),
+    ).toBeVisible();
     await expect(providerPanel.getByText("•••• 1234")).toBeVisible();
     await expect(providerPanel.getByText("Key v1")).toBeVisible();
-    await expect(providerPanel.getByLabel("API key")).toHaveValue("");
+    await expect(providerPanel.getByLabel("API key", { exact: true })).toHaveValue("");
     expect(
       await page.evaluate(
         () => `${JSON.stringify(window.localStorage)}${JSON.stringify(window.sessionStorage)}`,
@@ -1673,12 +1784,12 @@ test.describe("chat UI", () => {
       providerPanel.getByText(/Test passed for opencode-go ending in 1234/),
     ).toBeVisible();
     await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
-    await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
 
     const invitesPanel = page.locator('section[aria-labelledby="invites-title"]');
     await invitesPanel.getByLabel("Name (optional)").fill("Friend");
-    await invitesPanel.getByLabel("Email").fill("friend@example.test");
+    await invitesPanel.getByLabel("Email", { exact: true }).fill("friend@example.test");
     await invitesPanel.getByRole("button", { name: "Create invite link" }).click();
     await expect(invitesPanel.getByLabel("Invite link")).toHaveValue(
       /\/onboarding\?invite=invite-token-1$/,
@@ -1693,7 +1804,7 @@ test.describe("chat UI", () => {
       .locator(".settings-item")
       .filter({ hasText: "Safari on iOS" });
     await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
-    await otherSession.getByRole("button", { name: "Revoke", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
     await expect(sessionsPanel.getByText("Safari on iOS")).toHaveCount(0);
 
     const auditPanel = page.locator('section[aria-labelledby="audit-log-title"]');

@@ -125,6 +125,7 @@ export function SetupPage() {
           <label htmlFor="setup-name">Your name</label>
           <LiquidInput
             autoComplete="name"
+            clearLabel="Clear name"
             disabled={busy}
             id="setup-name"
             maxLength={120}
@@ -139,6 +140,7 @@ export function SetupPage() {
           <label htmlFor="setup-email">Email</label>
           <LiquidInput
             autoComplete="email"
+            clearLabel="Clear email"
             disabled={busy}
             id="setup-email"
             maxLength={320}

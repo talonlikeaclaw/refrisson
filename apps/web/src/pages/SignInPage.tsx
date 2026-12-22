@@ -6,6 +6,7 @@ import { KeyIcon } from "../components/Icons";
 import { LiquidActionButton, LiquidButton, LiquidInput } from "../components/LiquidControls";
 import { AuthApiError, verifyRecoveryCode } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
+import { passkeyErrorMessage } from "../lib/passkeyErrors";
 import { getSetupStatus } from "../lib/settingsApi";
 
 type Mode = "passkey" | "recovery";
@@ -55,11 +56,10 @@ export function SignInPage() {
     try {
       const result = await authClient.signIn.passkey();
       if (result.error) {
-        const message = result.error.message ?? "Passkey sign-in failed. Try again.";
+        const message = passkeyErrorMessage(result.error, "Passkey sign-in failed. Try again.");
         setError(message);
         throw new Error(message);
       }
-      window.location.assign("/");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Passkey sign-in failed. Try again.");
       throw cause;
@@ -114,6 +114,7 @@ export function SignInPage() {
             pendingLabel="Waiting for passkey…"
             size="lg"
             successLabel="Signed in"
+            sweep={{ change: () => window.location.assign("/") }}
           >
             Sign in with a passkey
           </LiquidActionButton>
@@ -136,6 +137,7 @@ export function SignInPage() {
             <label htmlFor="signin-recovery-email">Email</label>
             <LiquidInput
               autoComplete="username"
+              clearLabel="Clear email"
               disabled={busy !== null}
               id="signin-recovery-email"
               name="email"
@@ -150,6 +152,7 @@ export function SignInPage() {
             <LiquidInput
               autoCapitalize="characters"
               autoComplete="one-time-code"
+              clearLabel="Clear recovery code"
               disabled={busy !== null}
               id="signin-recovery-code"
               inputMode="text"

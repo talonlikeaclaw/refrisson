@@ -10,6 +10,7 @@ import {
 } from "@refrisson/shared";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 import { type AuditRoutesOptions, registerAuditRoutes } from "./audit.js";
 import type { AppAuth } from "./auth.js";
@@ -47,8 +48,11 @@ const CONTENT_SECURITY_POLICY = [
   "frame-ancestors 'none'",
   "img-src 'self' data:",
   "font-src 'self'",
-  // Hashes cover the two static style blocks injected by vendored liquid-glass components.
-  "style-src 'self' 'sha256-WP7qEDPMIxTkvrE6rPwrTgl5mDVytHOdUGrtSUVS6iA=' 'sha256-tSfLFUgbugM56wcI0Q179TgasVn8qhZfMU/alr+XZ9g='",
+  // Hashes cover the static style blocks injected by vendored liquid-glass components:
+  // GlassLayer, GlassActionButton, GlassPopup, GlassCounter, the sweep page effect, and the
+  // empty sweep rule sheet that receives insertRule calls. UI SDK writes through
+  // adoptedStyleSheets because index.html carries an empty csp-nonce meta.
+  "style-src 'self' 'sha256-WP7qEDPMIxTkvrE6rPwrTgl5mDVytHOdUGrtSUVS6iA=' 'sha256-tSfLFUgbugM56wcI0Q179TgasVn8qhZfMU/alr+XZ9g=' 'sha256-wrTJ3KbYm8BEspy5fhe/M37ufqzrYZ2e1kTyI3tdU4Y=' 'sha256-euAKswbOUeh99ZOTZfIYqZs9zY4twWC1GVKFnp69HQQ=' 'sha256-jL8rxGOsTBlMShYDQ8ZXN0vWqi/TSz7RJuo+yTUOwdU=' 'sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU='",
   "script-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",
@@ -67,8 +71,24 @@ export function createApp(options: AppOptions): Hono {
     c.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     if (c.req.path.startsWith("/api/")) {
       c.header("Cache-Control", "no-store");
+    } else if (c.req.path.startsWith("/assets/")) {
+      // Vite fingerprints these filenames, so their contents never change in place.
+      c.header("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (c.req.path.startsWith("/icons/")) {
+      c.header("Cache-Control", "public, max-age=86400");
+    } else {
+      // index.html and the service worker must be checked so a deploy is picked up.
+      c.header("Cache-Control", "no-cache");
     }
     await next();
+  });
+
+  const compressResponse = compress({ threshold: 1024 });
+  app.use("*", async (c, next) => {
+    if (c.req.path.startsWith("/api/")) {
+      return next();
+    }
+    return compressResponse(c, next);
   });
 
   const onBodyTooLarge = (c: Context) =>

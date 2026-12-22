@@ -1344,7 +1344,7 @@ export function ChatPage() {
     <section className={`chat-page${emptyChat ? " chat-page--empty" : ""}`} aria-label="Chat">
       <div className="chat-toolbar">
         <div className="chat-toolbar__inner">
-          <LiquidButtonGroup aria-label="Chat actions" size="md" tone="clear" tint={0.52} blur={5}>
+          <LiquidButtonGroup aria-label="Chat actions" size="lg" tone="clear" tint={0.52} blur={5}>
             <LiquidButtonGroupItem onClick={() => setHistoryOpen(true)}>
               <HistoryIcon />
               <span>History</span>
@@ -1378,7 +1378,7 @@ export function ChatPage() {
           ) : !hasMessages ? (
             <div className="chat-empty">
               <SunlitCarafe className="chat-empty__carafe" />
-              <LiquidCard blur={14} className="chat-empty__card">
+              <LiquidCard blur={14} className="chat-empty__card" material="tinted">
                 <div className="chat-empty__copy">
                   <h2>{incognitoActive ? "Start an incognito chat" : "Start a conversation"}</h2>
                 </div>
@@ -1627,14 +1627,16 @@ export function ChatPage() {
               maxLength={20000}
               disabled={!online || selectionLoading}
             />
-            <button
-              type="button"
-              className={`icon-button composer__toggle${
+            <LiquidButton
+              className={`composer__toggle${
                 composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
               }`}
               aria-label={composerCollapsed ? "Show chat tools" : "Hide chat tools"}
               aria-expanded={!composerCollapsed}
               aria-controls="composer-extra"
+              icon={<ChevronIcon />}
+              iconOnly
+              size="lg"
               title={
                 composerCollapsed
                   ? searchEnabled || incognitoActive
@@ -1642,14 +1644,13 @@ export function ChatPage() {
                     : "Show chat tools"
                   : "Hide chat tools"
               }
+              variant="quiet"
               onClick={() => {
                 const next = !composerCollapsed;
                 setComposerCollapsed(next);
                 saveComposerCollapsed(next);
               }}
-            >
-              <ChevronIcon />
-            </button>
+            />
             {status === "streaming" ? (
               <LiquidButton
                 aria-label="Stop reply"
@@ -1672,7 +1673,7 @@ export function ChatPage() {
           </div>
           <div className="composer__extra" id="composer-extra">
             <div className="composer__tools">
-              <LiquidButtonGroup aria-label="Chat tools" size="md" tone="surface">
+              <LiquidButtonGroup aria-label="Chat tools" size="lg" tone="surface">
                 <LiquidButtonGroupItem
                   aria-label="Web search"
                   aria-pressed={searchEnabled}

@@ -6,6 +6,7 @@ import type {
   MemoryReviewResponse,
   MemoryStatus,
 } from "@refrisson/shared";
+import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -15,10 +16,18 @@ import {
   HistoryIcon,
   MemoryIcon,
   RefreshIcon,
-  SearchIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidTabs } from "../components/LiquidControls";
+import { GlassCounter } from "../components/liquid-glass/glass-counter";
+import {
+  GlassPopover,
+  GlassPopoverClose,
+  GlassPopoverContent,
+  GlassPopoverTitle,
+  GlassPopoverTrigger,
+} from "../components/liquid-glass/glass-popover";
+import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime, formatMemoryDate } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
@@ -85,7 +94,6 @@ export function MemoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -96,7 +104,6 @@ export function MemoryPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmForgetId, setConfirmForgetId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
   const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -161,26 +168,22 @@ export function MemoryPage() {
     });
   }
 
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAppliedQuery(query);
+  function handleSearchChange(next: string) {
+    setAppliedQuery(next.trim());
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
     setEditingId(null);
     setHistoryOpenId(null);
     setHistoryError(null);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function clearSearch() {
-    setQuery("");
     setAppliedQuery("");
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
     setEditingId(null);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function selectStatusFilter(next: StatusFilter) {
@@ -191,7 +194,6 @@ export function MemoryPage() {
     setHistoryOpenId(null);
     setHistoryError(null);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function startEdit(entry: MemoryEntry) {
@@ -202,7 +204,6 @@ export function MemoryPage() {
     setHistoryOpenId(null);
     setHistoryError(null);
     setActionError(null);
-    setActionMessage(null);
   }
 
   async function handleSaveEdit(event: FormEvent<HTMLFormElement>, entry: MemoryEntry) {
@@ -214,13 +215,12 @@ export function MemoryPage() {
     }
     setSavingId(entry.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       const updated = await updateMemory(entry.id, { text });
       setMemories((current) => current.map((item) => (item.id === entry.id ? updated : item)));
       clearHistoryCache(entry.id);
       setEditingId(null);
-      setActionMessage("Memory updated.");
+      toast.success("Memory updated.", { id: "memory-status" });
       refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -233,7 +233,6 @@ export function MemoryPage() {
   async function handleDelete(entry: MemoryEntry) {
     setWorkingId(entry.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       const updated = await deleteMemory(entry.id);
       setConfirmDeleteId(null);
@@ -247,7 +246,7 @@ export function MemoryPage() {
         }
         return current.map((item) => (item.id === entry.id ? updated : item));
       });
-      setActionMessage("Memory moved to Deleted.");
+      toast.success("Memory moved to Deleted.", { id: "memory-status" });
       refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -260,7 +259,6 @@ export function MemoryPage() {
   async function handleForget(entry: MemoryEntry) {
     setWorkingId(entry.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       await forgetMemory(entry.id);
       setConfirmForgetId(null);
@@ -270,11 +268,12 @@ export function MemoryPage() {
       setHistoryError(null);
       clearHistoryCache(entry.id);
       setMemories((current) => current.filter((item) => item.id !== entry.id));
-      setActionMessage("Memory forgotten.");
+      toast.success("Memory forgotten.", { id: "memory-status" });
       refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not forget this memory.");
+      throw cause;
     } finally {
       setWorkingId(null);
     }
@@ -283,7 +282,6 @@ export function MemoryPage() {
   async function handleRestore(entry: MemoryEntry, eventId?: string) {
     setWorkingId(entry.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       const updated = await restoreMemory(entry.id, eventId);
       setConfirmDeleteId(null);
@@ -298,7 +296,7 @@ export function MemoryPage() {
         }
         return current.map((item) => (item.id === entry.id ? updated : item));
       });
-      setActionMessage("Memory restored.");
+      toast.success("Memory restored.", { id: "memory-status" });
       refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -311,12 +309,11 @@ export function MemoryPage() {
   async function handleReview(entry: MemoryEntry) {
     setWorkingId(entry.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       const updated = await reviewMemory(entry.id);
       clearHistoryCache(entry.id);
       setMemories((current) => current.map((item) => (item.id === entry.id ? updated : item)));
-      setActionMessage("Memory marked reviewed.");
+      toast.success("Memory marked reviewed.", { id: "memory-status" });
       refreshReviews();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -375,36 +372,37 @@ export function MemoryPage() {
         </p>
 
         <section className="memory-toolbar" aria-label="Memory filters">
-          <form className="memory-search" onSubmit={handleSearch}>
-            <SearchIcon />
-            <label className="sr-only" htmlFor="memory-search-input">
-              Search memories
-            </label>
-            <input
-              id="memory-search-input"
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search memories"
-              maxLength={200}
-            />
-            <button type="submit" className="button button--quiet button--compact">
-              Search
-            </button>
-          </form>
+          <GlassSearch
+            className="memory-search-glass w-full"
+            empty="No memories match this search."
+            label="Search memories"
+            layers={[
+              {
+                value: "memories",
+                label: "Memories",
+                icon: <MemoryIcon />,
+                items: memories.map((entry) => ({
+                  value: entry.id,
+                  label: entry.text,
+                  description: statusLabel(entry),
+                })),
+              },
+            ]}
+            blur={8}
+            onAction={(item) => {
+              const entry = memories.find((memory) => memory.id === item.value);
+              if (entry) startEdit(entry);
+            }}
+            onQueryChange={handleSearchChange}
+            placeholder="Search memories"
+          />
           <LiquidTabs
             aria-label="Memory filter"
             onValueChange={selectStatusFilter}
             options={statusTabs}
-            size="md"
+            size="lg"
             value={statusFilter}
           />
-          {actionMessage ? (
-            <p className="memory-feedback" role="status">
-              <CheckIcon />
-              <span>{actionMessage}</span>
-            </p>
-          ) : null}
           {actionError ? (
             <p className="memory-feedback memory-feedback--error" role="alert">
               <AlertIcon />
@@ -426,9 +424,15 @@ export function MemoryPage() {
                     <span>
                       Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
                     </span>
-                    <span>{reviewData.counts.stale} stale</span>
-                    <span>{reviewData.counts.duplicate} duplicate</span>
-                    <span>{reviewData.counts.conflict} conflict</span>
+                    <span>
+                      <GlassCounter value={reviewData.counts.stale} /> stale
+                    </span>
+                    <span>
+                      <GlassCounter value={reviewData.counts.duplicate} /> duplicate
+                    </span>
+                    <span>
+                      <GlassCounter value={reviewData.counts.conflict} /> conflict
+                    </span>
                   </p>
                 ) : null}
               </div>
@@ -683,7 +687,6 @@ export function MemoryPage() {
                                   title="Move to Deleted. You can restore it later."
                                   onClick={() => {
                                     setActionError(null);
-                                    setActionMessage(null);
                                     setEditingId(null);
                                     setConfirmForgetId(null);
                                     setConfirmDeleteId(entry.id);
@@ -704,22 +707,78 @@ export function MemoryPage() {
                               <span>{workingId === entry.id ? "Restoring…" : "Restore"}</span>
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="button button--quiet button--compact"
-                            aria-expanded={historyOpen}
-                            aria-controls={`memory-history-${entry.id}`}
-                            onClick={() => void toggleHistory(entry)}
+                          <GlassPopover
+                            open={historyOpen}
+                            tempo="quick"
+                            onOpenChange={(open) => {
+                              if (open !== historyOpen) void toggleHistory(entry);
+                            }}
                           >
-                            <HistoryIcon />
-                            <span>History</span>
-                          </button>
+                            <GlassPopoverTrigger className="memory-history-trigger">
+                              <HistoryIcon />
+                              <span>History</span>
+                            </GlassPopoverTrigger>
+                            <GlassPopoverContent
+                              align="start"
+                              className="memory-history-popover"
+                              over="edge"
+                              side="bottom"
+                            >
+                              <GlassPopoverTitle>Memory history</GlassPopoverTitle>
+                              <div className="memory-history" id={`memory-history-${entry.id}`}>
+                                {historyLoadingId === entry.id ? (
+                                  <span
+                                    className="skeleton skeleton--short"
+                                    role="status"
+                                    aria-label="Loading memory history"
+                                  />
+                                ) : historyError ? (
+                                  <p className="memory-proposal__error" role="alert">
+                                    <AlertIcon />
+                                    <span>{historyError}</span>
+                                  </p>
+                                ) : !history || history.length === 0 ? (
+                                  <p className="memory-history__empty">
+                                    No earlier versions for this memory.
+                                  </p>
+                                ) : (
+                                  <ul className="memory-history__list">
+                                    {history.map((event) => (
+                                      <li key={event.eventId} className="memory-history__item">
+                                        <div className="memory-history__meta">
+                                          <span className="memory-history__action">
+                                            {historyActionLabel(event.action)}
+                                          </span>
+                                          <time dateTime={event.at}>
+                                            {formatDateTime(event.at)}
+                                          </time>
+                                        </div>
+                                        <p className="memory-history__text">
+                                          {event.snapshot.text}
+                                        </p>
+                                        <button
+                                          type="button"
+                                          className="button button--quiet button--compact"
+                                          onClick={() => void handleRestore(entry, event.eventId)}
+                                          disabled={workingId === entry.id}
+                                        >
+                                          Restore this version
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                              <GlassPopoverClose>Close</GlassPopoverClose>
+                            </GlassPopoverContent>
+                          </GlassPopover>
                           {confirmForgetId === entry.id ? (
                             <InlineConfirm
                               message="Forget this memory permanently? It stops recall, removes its history, and cannot be undone."
                               confirmLabel="Forget permanently"
+                              slideInstruction="Slide to forget permanently"
                               busy={workingId === entry.id}
-                              onConfirm={() => void handleForget(entry)}
+                              onConfirm={() => handleForget(entry)}
                               onCancel={() => setConfirmForgetId(null)}
                             />
                           ) : (
@@ -729,7 +788,6 @@ export function MemoryPage() {
                               title="Permanently forget this memory and its history."
                               onClick={() => {
                                 setActionError(null);
-                                setActionMessage(null);
                                 setEditingId(null);
                                 setConfirmDeleteId(null);
                                 setConfirmForgetId(entry.id);
@@ -739,48 +797,6 @@ export function MemoryPage() {
                             </button>
                           )}
                         </div>
-                        {historyOpen ? (
-                          <div className="memory-history" id={`memory-history-${entry.id}`}>
-                            {historyLoadingId === entry.id ? (
-                              <span
-                                className="skeleton skeleton--short"
-                                role="status"
-                                aria-label="Loading memory history"
-                              />
-                            ) : historyError ? (
-                              <p className="memory-proposal__error" role="alert">
-                                <AlertIcon />
-                                <span>{historyError}</span>
-                              </p>
-                            ) : !history || history.length === 0 ? (
-                              <p className="memory-history__empty">
-                                No earlier versions for this memory.
-                              </p>
-                            ) : (
-                              <ul className="memory-history__list">
-                                {history.map((event) => (
-                                  <li key={event.eventId} className="memory-history__item">
-                                    <div className="memory-history__meta">
-                                      <span className="memory-history__action">
-                                        {historyActionLabel(event.action)}
-                                      </span>
-                                      <time dateTime={event.at}>{formatDateTime(event.at)}</time>
-                                    </div>
-                                    <p className="memory-history__text">{event.snapshot.text}</p>
-                                    <button
-                                      type="button"
-                                      className="button button--quiet button--compact"
-                                      onClick={() => void handleRestore(entry, event.eventId)}
-                                      disabled={workingId === entry.id}
-                                    >
-                                      Restore this version
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </div>
-                        ) : null}
                       </>
                     )}
                   </li>

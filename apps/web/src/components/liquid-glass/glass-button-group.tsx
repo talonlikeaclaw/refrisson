@@ -51,7 +51,7 @@ import {
 
 import type { GlassTempo } from './engine'
 import { GLASS_REVEAL, GlassLayer, GlassReveal, GlassSwap, followGlass, type GlassMaterial } from './glass-layer'
-import { GlassPopupAnchor, GlassPopupContext } from './glass-popup'
+import { GlassPopupAnchor, GlassPopupAnchorContext, GlassPopupContext } from './glass-popup'
 
 export type GlassButtonGroupSize = 'sm' | 'md' | 'lg'
 export type GlassButtonGroupOrientation = 'horizontal' | 'vertical'
@@ -198,7 +198,9 @@ export function GlassButtonGroup({
     >
       {/* The glass layer must be the host's first child. */}
       {popup ? <GlassPopupAnchor popup={popup} /> : <GlassLayer material={material} tint={tint} blur={blur} optics={vertical ? STACKED : undefined} />}
-      <GroupContext.Provider value={{ size, vertical }}>{children}</GroupContext.Provider>
+      <GlassPopupAnchorContext.Provider value={!!popup}>
+        <GroupContext.Provider value={{ size, vertical }}>{children}</GroupContext.Provider>
+      </GlassPopupAnchorContext.Provider>
     </Frame>
   )
 }

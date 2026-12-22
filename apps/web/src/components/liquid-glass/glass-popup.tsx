@@ -1701,6 +1701,8 @@ export const OVER_CENTER =
 export const OVER_EDGE = 'data-[side=bottom]:[transform:translateY(calc(var(--anchor-height)*-1))] data-[side=top]:[transform:translateY(var(--anchor-height))]'
 
 export const GlassPopupContext = createContext<GlassPopup | null>(null)
+/** Whether an ancestor (a GlassButtonGroup) already rendered the popup's anchor. */
+export const GlassPopupAnchorContext = createContext(false)
 
 const canvasStyle = { position: 'absolute', zIndex: -1, maxWidth: 'none', pointerEvents: 'none', width: 0, height: 0 } as const
 

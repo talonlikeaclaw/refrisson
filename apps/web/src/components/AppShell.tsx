@@ -5,6 +5,7 @@ import { requestAppRefresh } from "../lib/appRefresh";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
 import { isStandaloneDisplay } from "../lib/pwa";
+import { prefetchRoute } from "../lib/routePages";
 import {
   BackIcon,
   ChatIcon,
@@ -174,6 +175,8 @@ export function AppShell() {
                 className="side-link"
                 aria-label={label}
                 title={sidebarCollapsed ? label : undefined}
+                onMouseEnter={() => prefetchRoute(to)}
+                onFocus={() => prefetchRoute(to)}
               >
                 <Icon />
                 <span>{label}</span>
@@ -213,7 +216,7 @@ export function AppShell() {
               ) : null}
               {standalone ? (
                 <div className="standalone-controls">
-                  <LiquidButtonGroup aria-label="App controls" size="md" tone="shell">
+                  <LiquidButtonGroup aria-label="App controls" size="lg" tone="shell">
                     <LiquidButtonGroupItem reveal="Back" onClick={handleBack}>
                       <BackIcon />
                     </LiquidButtonGroupItem>
@@ -251,7 +254,14 @@ export function AppShell() {
               style={{ "--dock-index": activeDockIndex } as CSSProperties}
             />
             {navItems.map(({ to, label, Icon, end }) => (
-              <NavLink key={to} to={to} end={end} className="dock-link">
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                className="dock-link"
+                onMouseEnter={() => prefetchRoute(to)}
+                onFocus={() => prefetchRoute(to)}
+              >
                 <Icon className="dock-icon" />
                 <span>{label}</span>
               </NavLink>

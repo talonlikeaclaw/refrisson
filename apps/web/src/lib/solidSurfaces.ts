@@ -5,21 +5,26 @@ const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
 
 function getSnapshot(): boolean {
   if (typeof window === "undefined") return false;
-  return readReducedTransparency() || window.matchMedia(REDUCED_TRANSPARENCY_QUERY).matches;
+  const matches =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia(REDUCED_TRANSPARENCY_QUERY).matches
+      : false;
+  return readReducedTransparency() || matches;
 }
 
 function subscribe(change: () => void): () => void {
-  const media = window.matchMedia(REDUCED_TRANSPARENCY_QUERY);
+  const media =
+    typeof window.matchMedia === "function" ? window.matchMedia(REDUCED_TRANSPARENCY_QUERY) : null;
   const onStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === "refrisson.transparency") change();
   };
   window.addEventListener(TRANSPARENCY_EVENT, change);
   window.addEventListener("storage", onStorage);
-  media.addEventListener("change", change);
+  media?.addEventListener("change", change);
   return () => {
     window.removeEventListener(TRANSPARENCY_EVENT, change);
     window.removeEventListener("storage", onStorage);
-    media.removeEventListener("change", change);
+    media?.removeEventListener("change", change);
   };
 }
 

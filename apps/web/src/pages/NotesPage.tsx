@@ -9,22 +9,39 @@ import type {
   NoteSummary,
 } from "@refrisson/shared";
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
+import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertIcon,
   CheckIcon,
-  ChevronIcon,
   ExternalLinkIcon,
   HistoryIcon,
   NotesIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidButton, LiquidInput, LiquidTabs } from "../components/LiquidControls";
+import {
+  GlassAccordion,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionTrigger,
+} from "../components/liquid-glass/glass-accordion";
+import { GlassCounter } from "../components/liquid-glass/glass-counter";
+import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuLabel,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuTrigger,
+} from "../components/liquid-glass/glass-menu";
+import { GlassSearch } from "../components/liquid-glass/glass-search";
+import { GlassSelect } from "../components/liquid-glass/glass-select";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatMemoryDate, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
@@ -54,8 +71,6 @@ function redirectIfUnauthorized(cause: unknown): boolean {
   return false;
 }
 
-const TAG_FILTER_LIMIT = 6;
-
 function collectTags(notes: readonly NoteSummary[]): string[] {
   return [...new Set(notes.flatMap((note) => note.tags))].sort((left, right) =>
     left.localeCompare(right),
@@ -69,6 +84,8 @@ function captureSourceLabel(sourceUrl: string): string {
     return sourceUrl;
   }
 }
+
+const TAG_FILTER_LIMIT = 10;
 
 type CaptureKind = "url" | "text";
 
@@ -144,10 +161,8 @@ export function NotesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [query, setQuery] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [showAllTags, setShowAllTags] = useState(false);
   const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
   const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
@@ -192,7 +207,6 @@ export function NotesPage() {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
@@ -294,35 +308,29 @@ export function NotesPage() {
     setInboxReloadKey((current) => current + 1);
   }
 
-  function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setAppliedQuery(query.trim());
+  function handleSearchChange(next: string) {
+    setAppliedQuery(next.trim());
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function clearFilters() {
-    setQuery("");
     setAppliedQuery("");
     setTagFilter(null);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function selectTag(tag: string | null) {
     setTagFilter(tag);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function selectStatusFilter(value: NoteStatus | null) {
     setStatusFilter(value);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function resetInboxEditor() {
@@ -350,7 +358,6 @@ export function NotesPage() {
     setNoteError(null);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function startCapture() {
@@ -370,7 +377,6 @@ export function NotesPage() {
     setNoteError(null);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   function closeCapture() {
@@ -388,7 +394,6 @@ export function NotesPage() {
     setNoteError(null);
     setConfirmDelete(false);
     setActionError(null);
-    setActionMessage(null);
   }
 
   async function openInbox(item: NoteInboxSummary) {
@@ -406,7 +411,6 @@ export function NotesPage() {
     setInboxError(null);
     setConfirmDiscard(false);
     setActionError(null);
-    setActionMessage(null);
     try {
       const full = await getNoteInboxItem(item.id);
       if (full.id !== item.id) return;
@@ -449,7 +453,6 @@ export function NotesPage() {
     }
     setSaving(true);
     setActionError(null);
-    setActionMessage(null);
     setConfirmDelete(false);
     const reviewBy = reviewDate.trim() ? `${reviewDate.trim()}T00:00:00.000Z` : null;
     try {
@@ -487,7 +490,7 @@ export function NotesPage() {
       }
       refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Note saved.");
+      toast.success("Note saved.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not save this note.");
@@ -515,7 +518,6 @@ export function NotesPage() {
     setCapturing(true);
     setCaptureError(null);
     setActionError(null);
-    setActionMessage(null);
     try {
       let item: NoteInboxItem;
       if (captureKind === "url") {
@@ -552,7 +554,7 @@ export function NotesPage() {
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Capture quarantined for review.");
+      toast.success("Capture quarantined for review.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setCaptureError(cause instanceof Error ? cause.message : "Could not capture this note.");
@@ -577,7 +579,6 @@ export function NotesPage() {
     setInboxSaving(true);
     setInboxError(null);
     setActionError(null);
-    setActionMessage(null);
     setConfirmDiscard(false);
     try {
       const saved = await promoteNoteInboxItem(inboxEditingId, {
@@ -602,7 +603,7 @@ export function NotesPage() {
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Capture promoted to note.");
+      toast.success("Capture promoted to note.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setInboxError(cause instanceof Error ? cause.message : "Could not promote this capture.");
@@ -616,12 +617,11 @@ export function NotesPage() {
     setInboxSaving(true);
     setInboxError(null);
     setActionError(null);
-    setActionMessage(null);
     try {
       await discardNoteInboxItem(inboxEditingId);
       resetInboxEditor();
       refreshInbox();
-      setActionMessage("Capture discarded.");
+      toast.success("Capture discarded.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setInboxError(cause instanceof Error ? cause.message : "Could not discard this capture.");
@@ -633,7 +633,6 @@ export function NotesPage() {
   async function handleReview(note: NoteSummary) {
     setReviewWorkingId(note.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       const updated = await reviewNote(note.id);
       if (editingId === note.id) {
@@ -643,7 +642,7 @@ export function NotesPage() {
       }
       refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Note marked reviewed.");
+      toast.success("Note marked reviewed.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not review this note.");
@@ -655,7 +654,6 @@ export function NotesPage() {
   async function handleResolveContradiction(item: NoteContradiction, archiveNoteId?: string) {
     setReviewWorkingId(item.id);
     setActionError(null);
-    setActionMessage(null);
     try {
       await resolveNoteContradiction(item.id, archiveNoteId ? { archiveNoteId } : {});
       if (archiveNoteId && editingId === archiveNoteId) {
@@ -668,9 +666,13 @@ export function NotesPage() {
       setReloadKey((current) => current + 1);
       if (archiveNoteId) {
         const archivedTitle = archiveNoteId === item.left.id ? item.left.title : item.right.title;
-        setActionMessage(`Archived "${archivedTitle}" and resolved contradiction.`);
+        toast.success(`Archived "${archivedTitle}" and resolved contradiction.`, {
+          id: "notes-status",
+        });
       } else {
-        setActionMessage("Contradiction marked resolved; both notes stay active.");
+        toast.success("Contradiction marked resolved; both notes stay active.", {
+          id: "notes-status",
+        });
       }
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -686,7 +688,6 @@ export function NotesPage() {
     if (!editingId) return;
     setDeleting(true);
     setActionError(null);
-    setActionMessage(null);
     try {
       await deleteNote(editingId);
       setConfirmDelete(false);
@@ -696,10 +697,11 @@ export function NotesPage() {
       setNoteError(null);
       refreshReviews();
       setReloadKey((current) => current + 1);
-      setActionMessage("Note deleted.");
+      toast.success("Note deleted.", { id: "notes-status" });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setActionError(cause instanceof Error ? cause.message : "Could not delete this note.");
+      throw cause;
     } finally {
       setDeleting(false);
     }
@@ -709,12 +711,8 @@ export function NotesPage() {
   const editorOpen = creating || editingId !== null || captureOpen || inboxOpen;
   const filtered = appliedQuery.trim().length > 0 || tagFilter !== null || statusFilter !== null;
   const previewTags = allTags.slice(0, TAG_FILTER_LIMIT);
-  const visibleTags = showAllTags
-    ? allTags
-    : tagFilter && !previewTags.includes(tagFilter)
-      ? [...previewTags, tagFilter]
-      : previewTags;
-  const hiddenTagCount = allTags.length - visibleTags.length;
+  const visibleTags =
+    tagFilter && !previewTags.includes(tagFilter) ? [...previewTags, tagFilter] : previewTags;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
@@ -728,12 +726,6 @@ export function NotesPage() {
             Private Markdown notes with tags, lifecycle review, and quarantined capture.
           </p>
 
-          {actionMessage ? (
-            <p className="note-feedback" role="status">
-              <CheckIcon />
-              <span>{actionMessage}</span>
-            </p>
-          ) : null}
           {actionError ? (
             <p className="note-feedback note-feedback--error" role="alert">
               <AlertIcon />
@@ -748,28 +740,35 @@ export function NotesPage() {
           <section className="notes-list-pane" aria-label="Notes list">
             <div className="notes-toolbar">
               <div className="notes-toolbar__row">
-                <form className="memory-search notes-search" onSubmit={handleSearch}>
-                  <SearchIcon />
-                  <label className="sr-only" htmlFor="notes-search-input">
-                    Search notes
-                  </label>
-                  <input
-                    id="notes-search-input"
-                    type="search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Search notes"
-                    maxLength={200}
-                  />
-                  <button type="submit" className="button button--quiet button--compact">
-                    Search
-                  </button>
-                </form>
+                <GlassSearch
+                  className="notes-search-glass w-full"
+                  empty="No notes match this search."
+                  label="Search notes"
+                  layers={[
+                    {
+                      value: "notes",
+                      label: "Notes",
+                      icon: <NotesIcon />,
+                      items: notes.map((note) => ({
+                        value: note.id,
+                        label: note.title,
+                        description: note.excerpt ?? undefined,
+                      })),
+                    },
+                  ]}
+                  blur={8}
+                  onAction={(item) => {
+                    const note = notes.find((entry) => entry.id === item.value);
+                    if (note) openNote(note);
+                  }}
+                  onQueryChange={handleSearchChange}
+                  placeholder="Search notes"
+                />
                 <LiquidButton
                   className="notes-capture-button"
                   icon={<NotesIcon />}
                   onClick={startCapture}
-                  size="md"
+                  size="lg"
                   variant="quiet"
                 >
                   Capture
@@ -778,7 +777,7 @@ export function NotesPage() {
                   className="notes-new-button"
                   icon={<PlusIcon />}
                   onClick={startCreate}
-                  size="md"
+                  size="lg"
                 >
                   New note
                 </LiquidButton>
@@ -788,20 +787,12 @@ export function NotesPage() {
                 className="notes-status-filters"
                 onValueChange={(value) => selectStatusFilter(value === "all" ? null : value)}
                 options={statusTabs}
-                size="md"
+                size="lg"
                 value={statusFilter ?? "all"}
               />
               {allTags.length > 0 ? (
                 <fieldset className="notes-tag-filters">
                   <legend className="sr-only">Filter by tag</legend>
-                  <button
-                    type="button"
-                    className="notes-tag-filter"
-                    aria-pressed={tagFilter === null}
-                    onClick={() => selectTag(null)}
-                  >
-                    All tags
-                  </button>
                   {visibleTags.map((tag) => (
                     <button
                       key={tag}
@@ -813,16 +804,23 @@ export function NotesPage() {
                       {tag}
                     </button>
                   ))}
-                  {allTags.length > TAG_FILTER_LIMIT && (showAllTags || hiddenTagCount > 0) ? (
-                    <button
-                      type="button"
-                      className="notes-tag-filter notes-tag-filter--more"
-                      aria-expanded={showAllTags}
-                      onClick={() => setShowAllTags((current) => !current)}
-                    >
-                      {showAllTags ? "Show fewer" : `+${hiddenTagCount} more`}
-                    </button>
-                  ) : null}
+                  <GlassMenu tempo="quick">
+                    <GlassMenuTrigger className="notes-tag-filter">All tags</GlassMenuTrigger>
+                    <GlassMenuContent align="start" className="max-h-72 overflow-y-auto">
+                      <GlassMenuRadioGroup
+                        onValueChange={(value) => selectTag(value === "__all__" ? null : value)}
+                        value={tagFilter ?? "__all__"}
+                      >
+                        <GlassMenuLabel>Filter by tag</GlassMenuLabel>
+                        <GlassMenuRadioItem value="__all__">All tags</GlassMenuRadioItem>
+                        {allTags.map((tag) => (
+                          <GlassMenuRadioItem key={tag} value={tag}>
+                            {tag}
+                          </GlassMenuRadioItem>
+                        ))}
+                      </GlassMenuRadioGroup>
+                    </GlassMenuContent>
+                  </GlassMenu>
                 </fieldset>
               ) : null}
             </div>
@@ -1006,9 +1004,15 @@ export function NotesPage() {
                         <span>
                           Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
                         </span>
-                        <span>{reviewData.counts.stale} stale</span>
-                        <span>{reviewData.counts.duplicate} duplicate</span>
-                        <span>{reviewData.counts.conflict} conflict</span>
+                        <span>
+                          <GlassCounter value={reviewData.counts.stale} /> stale
+                        </span>
+                        <span>
+                          <GlassCounter value={reviewData.counts.duplicate} /> duplicate
+                        </span>
+                        <span>
+                          <GlassCounter value={reviewData.counts.conflict} /> conflict
+                        </span>
                       </p>
                     ) : null}
                   </div>
@@ -1195,6 +1199,7 @@ export function NotesPage() {
                       Page URL
                     </label>
                     <LiquidInput
+                      clearLabel="Clear capture URL"
                       disabled={capturing}
                       id="note-capture-url"
                       inputMode="url"
@@ -1232,6 +1237,7 @@ export function NotesPage() {
                     Title (optional)
                   </label>
                   <LiquidInput
+                    clearLabel="Clear capture title"
                     disabled={capturing}
                     id="note-capture-title-input"
                     maxLength={200}
@@ -1246,6 +1252,7 @@ export function NotesPage() {
                     Tags
                   </label>
                   <LiquidInput
+                    clearLabel="Clear capture tags"
                     disabled={capturing}
                     id="note-capture-tags"
                     onValueChange={setCaptureTags}
@@ -1333,6 +1340,7 @@ export function NotesPage() {
                       Note title
                     </label>
                     <LiquidInput
+                      clearLabel="Clear inbox title"
                       disabled={inboxSaving}
                       id="note-inbox-title-input"
                       maxLength={200}
@@ -1348,6 +1356,7 @@ export function NotesPage() {
                     </label>
                     <LiquidInput
                       aria-describedby="note-inbox-tags-hint"
+                      clearLabel="Clear inbox tags"
                       disabled={inboxSaving}
                       id="note-inbox-tags-input"
                       onValueChange={setInboxTagsInput}
@@ -1359,27 +1368,20 @@ export function NotesPage() {
                       Separate tags with commas.
                     </p>
                   </div>
-                  <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-inbox-epistemic-input">
-                      Evidence
-                    </label>
-                    <select
-                      id="note-inbox-epistemic-input"
-                      className="note-field__input"
-                      value={inboxEpistemic}
-                      onChange={(event) =>
-                        setInboxEpistemic(event.target.value as NoteEpistemic | "")
-                      }
-                      disabled={inboxSaving}
-                    >
-                      <option value="">Not specified</option>
-                      {epistemicValues.map((value) => (
-                        <option key={value} value={value}>
-                          {epistemicLabels[value]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <GlassSelect
+                    className="w-full"
+                    tempo="quick"
+                    disabled={inboxSaving}
+                    label="Evidence"
+                    onValueChange={(value) =>
+                      setInboxEpistemic(value && value !== "none" ? (value as NoteEpistemic) : "")
+                    }
+                    options={[
+                      { value: "none", label: "Not specified" },
+                      ...epistemicValues.map((value) => ({ value, label: epistemicLabels[value] })),
+                    ]}
+                    value={inboxEpistemic || "none"}
+                  />
                   <div className="note-field">
                     <label className="note-field__label" htmlFor="note-inbox-body-input">
                       Note body
@@ -1396,13 +1398,18 @@ export function NotesPage() {
                     />
                   </div>
                   {inboxBody.trim().length > 0 ? (
-                    <details className="note-preview-disclosure">
-                      <summary>
-                        <span>Preview</span>
-                        <ChevronIcon className="note-preview-disclosure__chevron" />
-                      </summary>
-                      <NotePreview content={inboxBody} />
-                    </details>
+                    <GlassAccordion
+                      className="note-preview-disclosure"
+                      tempo="quick"
+                      variant="tiles"
+                    >
+                      <GlassAccordionItem value="preview">
+                        <GlassAccordionTrigger>Preview</GlassAccordionTrigger>
+                        <GlassAccordionContent>
+                          <NotePreview content={inboxBody} />
+                        </GlassAccordionContent>
+                      </GlassAccordionItem>
+                    </GlassAccordion>
                   ) : null}
                   {inboxError ? (
                     <p className="note-feedback note-feedback--error" role="alert">
@@ -1513,6 +1520,7 @@ export function NotesPage() {
                       Note title
                     </label>
                     <LiquidInput
+                      clearLabel="Clear note title"
                       disabled={saving || deleting}
                       id="note-title-input"
                       maxLength={200}
@@ -1528,6 +1536,7 @@ export function NotesPage() {
                     </label>
                     <LiquidInput
                       aria-describedby="note-tags-hint"
+                      clearLabel="Clear note tags"
                       disabled={saving || deleting}
                       id="note-tags-input"
                       onValueChange={setTagsInput}
@@ -1539,60 +1548,48 @@ export function NotesPage() {
                       Separate tags with commas.
                     </p>
                   </div>
+                  <GlassSelect
+                    className="w-full"
+                    tempo="quick"
+                    disabled={saving || deleting}
+                    label="Evidence"
+                    onValueChange={(value) =>
+                      setEpistemic(value && value !== "none" ? (value as NoteEpistemic) : "")
+                    }
+                    options={[
+                      { value: "none", label: "Not specified" },
+                      ...epistemicValues.map((value) => ({ value, label: epistemicLabels[value] })),
+                    ]}
+                    value={epistemic || "none"}
+                  />
+                  <GlassSelect
+                    className="w-full"
+                    tempo="quick"
+                    disabled={saving || deleting}
+                    label="Status"
+                    onValueChange={(value) => {
+                      if (value) setStatus(value as NoteStatus);
+                    }}
+                    options={statusValues.map((value) => ({ value, label: statusLabels[value] }))}
+                    value={status}
+                  />
+                  <p className="note-field__hint">
+                    Archived notes stay out of assistant searches and saved-note context.
+                  </p>
                   <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-epistemic-input">
-                      Evidence
-                    </label>
-                    <select
-                      id="note-epistemic-input"
-                      className="note-field__input"
-                      value={epistemic}
-                      onChange={(event) => setEpistemic(event.target.value as NoteEpistemic | "")}
-                      disabled={saving || deleting}
-                    >
-                      <option value="">Not specified</option>
-                      {epistemicValues.map((value) => (
-                        <option key={value} value={value}>
-                          {epistemicLabels[value]}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="note-field__hint">
-                      What kind of claim this note records: sourced fact, assumption, or opinion.
-                    </p>
-                  </div>
-                  <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-status-input">
-                      Status
-                    </label>
-                    <select
-                      id="note-status-input"
-                      className="note-field__input"
-                      value={status}
-                      onChange={(event) => setStatus(event.target.value as NoteStatus)}
-                      disabled={saving || deleting}
-                    >
-                      {statusValues.map((value) => (
-                        <option key={value} value={value}>
-                          {statusLabels[value]}
-                        </option>
-                      ))}
-                    </select>
-                    <p className="note-field__hint">
-                      Archived notes stay out of assistant searches and saved-note context.
-                    </p>
-                  </div>
-                  <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-review-date-input">
+                    <span className="note-field__label" id="note-review-date-label">
                       Review by
-                    </label>
-                    <input
-                      id="note-review-date-input"
-                      className="note-field__input"
-                      type="date"
-                      value={reviewDate}
-                      onChange={(event) => setReviewDate(event.target.value)}
+                    </span>
+                    <GlassDateReel
+                      aria-labelledby="note-review-date-label"
+                      className="note-review-reel"
                       disabled={saving || deleting}
+                      intro={false}
+                      mode="date"
+                      onValueChange={(value) =>
+                        setReviewDate(typeof value === "string" ? value : "")
+                      }
+                      value={reviewDate || null}
                     />
                     <p className="note-field__hint">
                       Optional. Leave empty to skip scheduling a review.
@@ -1614,13 +1611,18 @@ export function NotesPage() {
                     />
                   </div>
                   {body.trim().length > 0 ? (
-                    <details className="note-preview-disclosure">
-                      <summary>
-                        <span>Preview</span>
-                        <ChevronIcon className="note-preview-disclosure__chevron" />
-                      </summary>
-                      <NotePreview content={body} />
-                    </details>
+                    <GlassAccordion
+                      className="note-preview-disclosure"
+                      tempo="quick"
+                      variant="tiles"
+                    >
+                      <GlassAccordionItem value="preview">
+                        <GlassAccordionTrigger>Preview</GlassAccordionTrigger>
+                        <GlassAccordionContent>
+                          <NotePreview content={body} />
+                        </GlassAccordionContent>
+                      </GlassAccordionItem>
+                    </GlassAccordion>
                   ) : null}
                   <div className="note-editor__actions">
                     <button
@@ -1633,10 +1635,11 @@ export function NotesPage() {
                     {!creating && activeNote ? (
                       confirmDelete ? (
                         <InlineConfirm
-                          message="Delete this note?"
+                          message="Delete this note? This cannot be undone."
                           confirmLabel="Delete permanently"
+                          slideInstruction="Slide to delete permanently"
                           busy={deleting}
-                          onConfirm={() => void handleDelete()}
+                          onConfirm={() => handleDelete()}
                           onCancel={() => setConfirmDelete(false)}
                         />
                       ) : (

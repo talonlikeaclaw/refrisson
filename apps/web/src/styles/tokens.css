@@ -4,6 +4,10 @@
   --font-sans: "Work Sans Variable", "Work Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
+  /* Liquid Glass kit variables: the page surface the canvas glass refracts, and clear-glass tint. */
+  --glass-surface: #ece5d6;
+  --glass-tint: #fffdf8;
+
   /* Bottle Green frame and warm stone ground */
   --color-shell: #0f3a2c;
   --color-shell-deep: #08261d;
@@ -142,6 +146,8 @@
     --color-ground: #08120e;
     --color-ground-raised: #102019;
     --color-surface: #172c25;
+    --glass-surface: #08120e;
+    --glass-tint: #172c25;
     --color-ink: #f4faf7;
     --color-muted: #c0d5cc;
     --color-link: #8ee0cb;
@@ -239,6 +245,8 @@
   --color-ground: #08120e;
   --color-ground-raised: #102019;
   --color-surface: #172c25;
+  --glass-surface: #08120e;
+  --glass-tint: #172c25;
   --color-ink: #f4faf7;
   --color-muted: #c0d5cc;
   --color-link: #8ee0cb;
@@ -353,7 +361,9 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  :root[data-theme="dark"],
+  :root:not([data-theme="light"]) {
     --glass-highlight: transparent;
     --glass-rim-soft: transparent;
     --glass-edge: none;

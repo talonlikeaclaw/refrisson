@@ -83,7 +83,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 ### Browser rendering
 
 - Sanitize rendered Markdown. Do not render raw HTML from users or models.
-- Set a Content Security Policy. The bootstrap API sets `default-src 'self'` and limits scripts, styles, fonts, images, and workers to same-origin. `style-src` adds only the SHA-256 hashes of the two static style blocks injected by the vendored Liquid Glass components; it does not allow `'unsafe-inline'` or `'unsafe-eval'`.
+- Set a Content Security Policy. The bootstrap API sets `default-src 'self'` and limits scripts, styles, fonts, images, and workers to same-origin. `style-src` adds SHA-256 hashes only for the fixed inline style blocks injected by the vendored Liquid Glass components. `index.html` includes an empty `csp-nonce` meta so UI SDK writes its shared rules through `adoptedStyleSheets` instead of runtime `<style>` elements. The policy does not allow `'unsafe-inline'` or `'unsafe-eval'`.
 - Set `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a Permissions Policy.
 - Do not store secrets or tokens in `localStorage`.
 - Clear caches on logout.
@@ -110,10 +110,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 ## Bootstrap checks already in place
 
-- API security headers and CSP, including hashed style blocks for vendored Liquid Glass components.
+- API security headers and CSP, including hashed style blocks for vendored Liquid Glass components and the empty `csp-nonce` meta that makes UI SDK use `adoptedStyleSheets`.
 - Request bodies on `/api/*` are limited to 512 KiB with a streamed byte check and return `413` when exceeded. The two import endpoints (`/api/memories/import`, `/api/account/import`) allow 16MB so exported archives can be restored; their payloads are still schema-capped (entry counts and field lengths).
 - The web client disables Zod JIT compilation under the strict CSP. Zod does not call `Function` or `eval` in the browser.
-- Vendored Liquid Glass components inject two static `<style>` blocks. `style-src` permits only their SHA-256 hashes; recompute the hashes if the vendored files change. The strict CSP browser test checks for no style or script violations.
+- Vendored Liquid Glass components inject fixed `<style>` blocks for glass layers, action labels, popups, counters, and sweep transitions. `style-src` permits only their SHA-256 hashes; recompute the hashes if the vendored files change. UI SDK styles use `adoptedStyleSheets`. The strict CSP browser tests cover signed-out and signed-in pages and check for no style or script violations.
 - Production disables `/api/demo/chat` unless `ENABLE_DEMO=true`.
 - Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
 - `no-store` on `/api/*`.

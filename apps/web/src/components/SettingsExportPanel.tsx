@@ -59,17 +59,22 @@ export function SettingsExportPanel() {
         <a className="button button--quiet button--compact" href="/api/account/export" download>
           Full account export
         </a>
-        <label className="button button--quiet button--compact" aria-disabled={busy}>
+        <button
+          type="button"
+          className="button button--quiet button--compact"
+          disabled={busy}
+          onClick={() => fileInput.current?.click()}
+        >
           {busy ? "Importing…" : "Import memories file"}
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".json,.md,text/markdown,application/json"
-            hidden
-            disabled={busy}
-            onChange={(event) => void onFile(event.target.files?.[0])}
-          />
-        </label>
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,.md,text/markdown,application/json"
+          hidden
+          disabled={busy}
+          onChange={(event) => void onFile(event.target.files?.[0])}
+        />
       </div>
       {status ? (
         <p className="memory-saved" role="status">

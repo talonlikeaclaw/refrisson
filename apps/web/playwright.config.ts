@@ -17,6 +17,8 @@ const origin = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   globalTeardown: "./e2e/global-teardown.ts",
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

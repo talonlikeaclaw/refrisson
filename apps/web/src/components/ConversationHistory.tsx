@@ -10,10 +10,18 @@ import {
   MoreIcon,
   PinIcon,
   PlusIcon,
-  SearchIcon,
   TrashIcon,
 } from "./Icons";
+import { InlineConfirm } from "./InlineConfirm";
 import { LiquidTabs } from "./LiquidControls";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from "./liquid-glass/glass-dropdown-menu";
+import { GlassSearch } from "./liquid-glass/glass-search";
 
 interface ConversationHistoryProps {
   open: boolean;
@@ -65,7 +73,6 @@ export function ConversationHistory({
   onDelete,
 }: ConversationHistoryProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -82,7 +89,6 @@ export function ConversationHistory({
 
   useEffect(() => {
     if (!open) {
-      setExpandedId(null);
       setRenamingId(null);
       setConfirmDeleteId(null);
     }
@@ -144,17 +150,30 @@ export function ConversationHistory({
           </div>
         </div>
 
-        <label className="history-search">
-          <SearchIcon />
-          <span className="sr-only">Search conversations</span>
-          <input
-            type="search"
-            value={query}
-            maxLength={100}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Search conversations"
-          />
-        </label>
+        <GlassSearch
+          className="history-search-glass w-full"
+          empty="No conversations match this search."
+          label="Search conversations"
+          layers={[
+            {
+              value: "conversations",
+              label: "Conversations",
+              icon: <HistoryIcon />,
+              items: conversations.map((conversation) => ({
+                value: conversation.id,
+                label: conversation.title ?? "New chat",
+                description: conversation.pinnedAt ? "Pinned" : undefined,
+              })),
+            },
+          ]}
+          blur={8}
+          onAction={(item) => {
+            onSelect(item.value);
+            onClose();
+          }}
+          onQueryChange={onQueryChange}
+          placeholder="Search conversations"
+        />
 
         <LiquidTabs
           aria-label="Conversation filter"
@@ -163,7 +182,7 @@ export function ConversationHistory({
             { value: "active", label: "Active" },
             { value: "archived", label: "Archived" },
           ]}
-          size="md"
+          size="lg"
           value={archivedView ? "archived" : "active"}
         />
 
@@ -195,7 +214,6 @@ export function ConversationHistory({
           <ul className="history-list">
             {conversations.map((conversation) => {
               const title = conversation.title ?? "New chat";
-              const expanded = expandedId === conversation.id;
               const renaming = renamingId === conversation.id;
               return (
                 <li
@@ -218,109 +236,101 @@ export function ConversationHistory({
                         </time>
                       </span>
                     </button>
-                    <button
-                      type="button"
-                      className="icon-button icon-button--light history-more"
-                      aria-label={`Actions for ${title}`}
-                      aria-expanded={expanded}
-                      disabled={busy}
-                      onClick={() => {
-                        setExpandedId(expanded ? null : conversation.id);
-                        setConfirmDeleteId(null);
-                        if (renaming) setRenamingId(null);
-                      }}
-                    >
-                      <MoreIcon />
-                    </button>
-                  </div>
-
-                  {expanded ? (
-                    renaming ? (
-                      <form
-                        className="history-rename"
-                        onSubmit={(event) => void handleRenameSubmit(event, conversation.id)}
-                      >
-                        <label className="sr-only" htmlFor={`rename-${conversation.id}`}>
-                          Conversation title
-                        </label>
-                        <input
-                          id={`rename-${conversation.id}`}
-                          type="text"
-                          value={renameValue}
-                          maxLength={200}
-                          onChange={(event) => setRenameValue(event.target.value)}
-                        />
-                        <button
-                          type="submit"
-                          className="button button--primary button--compact"
-                          disabled={renameValue.trim().length === 0}
-                        >
-                          Save
-                        </button>
+                    <GlassDropdownMenu tempo="quick">
+                      <GlassDropdownMenuTrigger asChild>
                         <button
                           type="button"
-                          className="button button--quiet button--compact"
-                          onClick={() => setRenamingId(null)}
+                          className="icon-button icon-button--light history-more"
+                          aria-label={`Actions for ${title}`}
+                          disabled={busy}
                         >
-                          Cancel
+                          <MoreIcon />
                         </button>
-                      </form>
-                    ) : (
-                      <div className="history-actions">
-                        <button
-                          type="button"
-                          className="button button--quiet button--compact history-action"
-                          onClick={() => startRename(conversation)}
+                      </GlassDropdownMenuTrigger>
+                      <GlassDropdownMenuContent align="end">
+                        <GlassDropdownMenuItem
+                          onSelect={() => {
+                            startRename(conversation);
+                          }}
                         >
                           <EditIcon />
-                          <span>Rename</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--quiet button--compact history-action"
-                          onClick={() => onTogglePin(conversation)}
+                          Rename
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuItem
+                          onSelect={() => {
+                            setRenamingId(null);
+                            onTogglePin(conversation);
+                          }}
                         >
                           <PinIcon />
-                          <span>{conversation.pinnedAt ? "Unpin" : "Pin"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="button button--quiet button--compact history-action"
-                          onClick={() => onToggleArchive(conversation)}
+                          {conversation.pinnedAt ? "Unpin" : "Pin"}
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuItem
+                          onSelect={() => {
+                            setRenamingId(null);
+                            onToggleArchive(conversation);
+                          }}
                         >
                           <ArchiveIcon />
-                          <span>{conversation.archivedAt ? "Restore" : "Archive"}</span>
-                        </button>
-                        {confirmDeleteId === conversation.id ? (
-                          <div className="history-confirm">
-                            <span>Delete this chat?</span>
-                            <button
-                              type="button"
-                              className="button button--danger button--compact"
-                              onClick={() => onDelete(conversation.id)}
-                            >
-                              Delete
-                            </button>
-                            <button
-                              type="button"
-                              className="button button--quiet button--compact"
-                              onClick={() => setConfirmDeleteId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className="button button--danger button--compact history-action history-action--danger"
-                            onClick={() => setConfirmDeleteId(conversation.id)}
-                          >
-                            <TrashIcon />
-                            <span>Delete</span>
-                          </button>
-                        )}
-                      </div>
-                    )
+                          {conversation.archivedAt ? "Restore" : "Archive"}
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuSeparator />
+                        <GlassDropdownMenuItem
+                          destructive
+                          onSelect={() => {
+                            setRenamingId(null);
+                            setConfirmDeleteId(conversation.id);
+                          }}
+                        >
+                          <TrashIcon />
+                          Delete
+                        </GlassDropdownMenuItem>
+                      </GlassDropdownMenuContent>
+                    </GlassDropdownMenu>
+                  </div>
+
+                  {renaming ? (
+                    <form
+                      className="history-rename"
+                      onSubmit={(event) => void handleRenameSubmit(event, conversation.id)}
+                    >
+                      <label className="sr-only" htmlFor={`rename-${conversation.id}`}>
+                        Conversation title
+                      </label>
+                      <input
+                        id={`rename-${conversation.id}`}
+                        type="text"
+                        value={renameValue}
+                        maxLength={200}
+                        onChange={(event) => setRenameValue(event.target.value)}
+                      />
+                      <button
+                        type="submit"
+                        className="button button--primary button--compact"
+                        disabled={renameValue.trim().length === 0}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--quiet button--compact"
+                        onClick={() => setRenamingId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : null}
+                  {confirmDeleteId === conversation.id ? (
+                    <InlineConfirm
+                      message={`Delete “${title}”? This cannot be undone.`}
+                      confirmLabel="Delete"
+                      busy={busy}
+                      onConfirm={() => {
+                        onDelete(conversation.id);
+                        setConfirmDeleteId(null);
+                      }}
+                      onCancel={() => setConfirmDeleteId(null)}
+                    />
                   ) : null}
                 </li>
               );

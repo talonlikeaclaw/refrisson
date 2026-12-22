@@ -41,6 +41,7 @@ export function InstallHint() {
       aria-label="Install Refrisson"
       blur={12}
       className="install-hint"
+      material="tinted"
       role="complementary"
     >
       <div className="install-hint__head">

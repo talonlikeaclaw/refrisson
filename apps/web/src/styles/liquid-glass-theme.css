@@ -270,8 +270,11 @@
 /* Liquid Glass controls and solid fallbacks */
 
 .liquid-button {
-  min-height: 44px;
   border: 1px solid transparent;
+}
+
+.liquid-button--plain.liquid-button--size-lg {
+  min-height: 48px;
 }
 
 .liquid-button--primary {
@@ -286,10 +289,12 @@
 
 .liquid-button--icon-lg {
   width: 48px;
+  height: 48px;
 }
 
 .liquid-button--icon-md {
-  width: 44px;
+  width: 40px;
+  height: 40px;
 }
 
 .liquid-button__icon {
@@ -299,13 +304,15 @@
 }
 
 .liquid-button-group--surface {
-  border: 1px solid var(--glass-panel-border);
+  outline: 1px solid var(--glass-panel-border);
+  outline-offset: -1px;
   background-color: color-mix(in srgb, var(--color-ground-raised) 86%, transparent);
   color: var(--color-ink);
 }
 
 .liquid-button-group--shell {
-  border: 1px solid var(--glass-shell-border);
+  outline: 1px solid var(--glass-shell-border);
+  outline-offset: -1px;
   background-color: color-mix(in srgb, var(--color-shell) 86%, transparent);
   color: var(--color-shell-ink);
 }
@@ -316,13 +323,10 @@
 }
 
 .liquid-button-group--clear {
+  border: 0;
+  outline: 1px solid var(--glass-panel-border);
+  outline-offset: -1px;
   color: var(--color-ink);
-}
-
-.liquid-button-group button,
-.liquid-button-group [role="button"] {
-  min-width: 44px;
-  min-height: 44px;
 }
 
 .liquid-button-group--shell [role="button"]:focus-visible,
@@ -331,7 +335,8 @@
 }
 
 .liquid-tabs {
-  border: 1px solid var(--glass-panel-border);
+  outline: 1px solid var(--glass-panel-border);
+  outline-offset: -1px;
   background-color: color-mix(in srgb, var(--color-ground) 56%, transparent);
   box-shadow:
     inset 0 1px 0 var(--glass-rim-soft),
@@ -348,7 +353,6 @@
 }
 
 .liquid-tabs [role="radio"] {
-  min-height: 44px;
   color: var(--color-muted);
   transition: color 160ms ease;
 }
@@ -499,12 +503,49 @@
 }
 
 .liquid-input--solid {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   width: 100%;
 }
 
+.liquid-input__side {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--color-muted);
+}
+
+.liquid-input__clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.liquid-input__clear:hover {
+  background: var(--color-ground);
+  color: var(--color-ink);
+}
+
+.liquid-input__clear:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+
 .liquid-input--solid input {
+  flex: 1;
   width: 100%;
+  min-width: 0;
   min-height: 48px;
   padding: 0 16px;
   border: 1px solid var(--color-border-strong);
@@ -721,6 +762,11 @@
   outline-offset: 2px;
 }
 
+.liquid-input button:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+}
+
 .liquid-input:has(input:focus-visible) input::placeholder {
   color: var(--color-muted);
   opacity: 1;
@@ -798,16 +844,20 @@
   color: var(--source-note-ink);
 }
 
-@media (max-width: 359px) {
+@media (max-width: 599px) {
   .composer__tools .liquid-button-group {
     max-width: 100%;
+    min-width: 0;
   }
 
   .composer__tools .liquid-button-group button {
+    min-width: 0;
     gap: 6px;
     padding-inline: 10px;
   }
+}
 
+@media (max-width: 479px) {
   .composer-tool .search-toggle__state {
     display: none;
   }
@@ -820,16 +870,10 @@
   padding: 2px 2px 0;
 }
 
-.settings-switch [role="switch"] {
-  min-height: 44px;
-}
-
-.settings-switch [role="switch"] canvas {
-  translate: 0 8px;
-}
-
-.settings-switch .liquid-switch-solid {
-  min-height: 44px;
+.settings-switch [role="switch"]:focus-visible {
+  outline: 2px solid var(--color-link);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 42%, transparent);
 }
 
 .settings-switch label > span:first-child {
@@ -931,7 +975,7 @@
 }
 
 .message-actions {
-  gap: 6px;
+  gap: 8px;
   margin-top: 10px;
 }
 
@@ -1342,6 +1386,7 @@
 :root[data-transparency="solid"] .note-card,
 :root[data-transparency="solid"] .install-hint,
 :root[data-transparency="solid"] .history-dialog,
+:root[data-transparency="solid"] .history-dialog::backdrop,
 :root[data-transparency="solid"] .edit-message,
 :root[data-transparency="solid"] .memory-proposal,
 :root[data-transparency="solid"] .note-capture,
@@ -1355,11 +1400,24 @@
 :root[data-transparency="solid"] .button,
 :root[data-transparency="solid"] .icon-button,
 :root[data-transparency="solid"] .liquid-tabs,
+:root[data-transparency="solid"] .liquid-card,
+:root[data-transparency="solid"] .side-rail,
+:root[data-transparency="solid"] .latest-jump,
 :root[data-transparency="solid"] .user-bubble,
 :root[data-transparency="solid"] .privacy-badge,
 :root[data-transparency="solid"] .topbar,
 :root[data-transparency="solid"] .bottom-dock,
-:root[data-transparency="solid"] .dock-slider {
+:root[data-transparency="solid"] .dock-slider,
+:root[data-transparency="solid"] .auth-field > input,
+:root[data-transparency="solid"] .settings-field > input,
+:root[data-transparency="solid"] .settings-field > select,
+:root[data-transparency="solid"] .invite-link > input,
+:root[data-transparency="solid"] .note-field__input,
+:root[data-transparency="solid"] .note-field__textarea,
+:root[data-transparency="solid"] .memory-edit__input,
+:root[data-transparency="solid"] .edit-message__input,
+:root[data-transparency="solid"] .memory-proposal__input,
+:root[data-transparency="solid"] .history-rename input {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -1374,6 +1432,10 @@
   background: var(--color-shell-deep);
 }
 
+:root[data-transparency="solid"] .side-rail {
+  background: var(--color-shell);
+}
+
 :root[data-transparency="solid"] .button--quiet,
 :root[data-transparency="solid"] .icon-button,
 :root[data-transparency="solid"] .source-row,
@@ -1384,7 +1446,25 @@
 :root[data-transparency="solid"] .tool-steps,
 :root[data-transparency="solid"] .memory-history,
 :root[data-transparency="solid"] .note-preview,
-:root[data-transparency="solid"] .source-detail blockquote {
+:root[data-transparency="solid"] .source-detail blockquote,
+:root[data-transparency="solid"] .panel__icon,
+:root[data-transparency="solid"] .invite-result,
+:root[data-transparency="solid"] .settings-confirm,
+:root[data-transparency="solid"] .choice,
+:root[data-transparency="solid"] .auth-progress__dot,
+:root[data-transparency="solid"] .recovery-codes,
+:root[data-transparency="solid"] .empty-feature__icon,
+:root[data-transparency="solid"] .latest-jump,
+:root[data-transparency="solid"] .auth-field > input,
+:root[data-transparency="solid"] .settings-field > input,
+:root[data-transparency="solid"] .settings-field > select,
+:root[data-transparency="solid"] .invite-link > input,
+:root[data-transparency="solid"] .note-field__input,
+:root[data-transparency="solid"] .note-field__textarea,
+:root[data-transparency="solid"] .memory-edit__input,
+:root[data-transparency="solid"] .edit-message__input,
+:root[data-transparency="solid"] .memory-proposal__input,
+:root[data-transparency="solid"] .history-rename input {
   background: var(--color-surface);
 }
 
@@ -1395,11 +1475,18 @@
 :root[data-transparency="solid"] .auth-card,
 :root[data-transparency="solid"] .panel,
 :root[data-transparency="solid"] .memory-card,
+:root[data-transparency="solid"] .memory-review,
+:root[data-transparency="solid"] .note-inbox,
+:root[data-transparency="solid"] .note-contradictions,
 :root[data-transparency="solid"] .note-card,
 :root[data-transparency="solid"] .install-hint,
 :root[data-transparency="solid"] .memory-proposal,
 :root[data-transparency="solid"] .provenance-shelf,
-:root[data-transparency="solid"] .empty-feature {
+:root[data-transparency="solid"] .empty-feature,
+:root[data-transparency="solid"] .history-dialog,
+:root[data-transparency="solid"] .liquid-card,
+:root[data-transparency="solid"] .memory-search,
+:root[data-transparency="solid"] .history-search {
   background: var(--panel-background);
 }
 
@@ -1409,6 +1496,7 @@
   .note-card,
   .install-hint,
   .history-dialog,
+  .history-dialog::backdrop,
   .edit-message,
   .memory-proposal,
   .note-capture,
@@ -1422,11 +1510,24 @@
   .button,
   .icon-button,
   .liquid-tabs,
+  .liquid-card,
+  .side-rail,
+  .latest-jump,
   .user-bubble,
   .privacy-badge,
   .topbar,
   .bottom-dock,
-  .dock-slider {
+  .dock-slider,
+  .auth-field > input,
+  .settings-field > input,
+  .settings-field > select,
+  .invite-link > input,
+  .note-field__input,
+  .note-field__textarea,
+  .memory-edit__input,
+  .edit-message__input,
+  .memory-proposal__input,
+  .history-rename input {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -1441,6 +1542,10 @@
     background: var(--color-shell-deep);
   }
 
+  .side-rail {
+    background: var(--color-shell);
+  }
+
   .button--quiet,
   .icon-button,
   .source-row,
@@ -1451,12 +1556,48 @@
   .tool-steps,
   .memory-history,
   .note-preview,
-  .source-detail blockquote {
+  .source-detail blockquote,
+  .panel__icon,
+  .invite-result,
+  .settings-confirm,
+  .choice,
+  .auth-progress__dot,
+  .recovery-codes,
+  .empty-feature__icon,
+  .latest-jump,
+  .auth-field > input,
+  .settings-field > input,
+  .settings-field > select,
+  .invite-link > input,
+  .note-field__input,
+  .note-field__textarea,
+  .memory-edit__input,
+  .edit-message__input,
+  .memory-proposal__input,
+  .history-rename input {
     background: var(--color-surface);
   }
 
   .user-bubble {
     background: var(--user-bubble);
+  }
+
+  .auth-card,
+  .panel,
+  .memory-card,
+  .memory-review,
+  .note-inbox,
+  .note-contradictions,
+  .note-card,
+  .install-hint,
+  .memory-proposal,
+  .provenance-shelf,
+  .empty-feature,
+  .history-dialog,
+  .liquid-card,
+  .memory-search,
+  .history-search {
+    background: var(--panel-background);
   }
 }
 

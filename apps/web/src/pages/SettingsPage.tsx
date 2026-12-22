@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
 import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
+import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
@@ -15,8 +16,10 @@ import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
 import {
   readReducedTransparency,
+  readTextScale,
   readThemePreference,
   saveReducedTransparency,
+  saveTextScale,
   saveThemePreference,
   type ThemePreference,
 } from "../lib/preferences";
@@ -34,6 +37,7 @@ export function SettingsPage() {
   const refreshSignal = useAppRefreshSignal();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
   const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
+  const [textScale, setTextScale] = useState(readTextScale);
   const [version, setVersion] = useState<string | null>(null);
   const [versionReloadKey, setVersionReloadKey] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
@@ -124,7 +128,7 @@ export function SettingsPage() {
             <LiquidButton
               disabled={signingOut}
               onClick={() => void handleSignOut()}
-              size="md"
+              size="lg"
               variant="quiet"
             >
               {signingOut ? "Signing out…" : "Sign out"}
@@ -175,6 +179,22 @@ export function SettingsPage() {
                 setReducedTransparency(checked);
                 saveReducedTransparency(checked);
               }}
+            />
+          </div>
+          <div className="settings-slider-row">
+            <RangeSlider
+              color="#1d6a54"
+              label="Text size"
+              max={120}
+              min={90}
+              onChange={(value) => {
+                setTextScale(value);
+                saveTextScale(value);
+              }}
+              showValue
+              size="md"
+              step={5}
+              value={textScale}
             />
           </div>
           <p className="form-hint">

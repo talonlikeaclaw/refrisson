@@ -3,8 +3,10 @@ import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { CheckIcon, CopyIcon, KeyIcon } from "../components/Icons";
 import { LiquidButton } from "../components/LiquidControls";
+import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
 import { AuthApiError, generateRecoveryCodes } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
+import { passkeyErrorMessage } from "../lib/passkeyErrors";
 import { getSetupStatus } from "../lib/settingsApi";
 
 type Step = "intro" | "codes";
@@ -130,7 +132,7 @@ export function OnboardingPage() {
         setError(
           isInvalidInvite
             ? "This invite is invalid, expired, or already used. Ask the operator for a new invite link."
-            : (result.error.message ?? "Passkey setup failed. Try again."),
+            : passkeyErrorMessage(result.error, "Passkey setup failed. Try again."),
         );
         return;
       }
@@ -243,14 +245,14 @@ export function OnboardingPage() {
           >
             Copy all codes
           </LiquidButton>
-          <label className="auth-check">
-            <input
-              type="checkbox"
+          <div className="auth-check">
+            <Checkbox
               checked={saved}
-              onChange={(event) => setSaved(event.target.checked)}
+              color="#1d6a54"
+              label="I saved these codes in a safe place."
+              onChange={setSaved}
             />
-            <span>I saved these codes in a safe place.</span>
-          </label>
+          </div>
           <LiquidButton
             className="auth-submit"
             disabled={!saved}

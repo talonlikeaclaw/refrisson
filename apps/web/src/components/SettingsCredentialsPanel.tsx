@@ -13,6 +13,7 @@ import {
 import { AlertIcon, CheckIcon, KeyIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 import { LiquidInput } from "./LiquidControls";
+import { GlassSelect } from "./liquid-glass/glass-select";
 
 export function SettingsCredentialsPanel() {
   const refreshSignal = useAppRefreshSignal();
@@ -224,11 +225,27 @@ export function SettingsCredentialsPanel() {
 
       <form className="settings-form" onSubmit={handleSave}>
         <div className="settings-form__grid">
+          <GlassSelect
+            className="w-full"
+            disabled={saving}
+            tempo="quick"
+            label="Provider preset"
+            onValueChange={(value) => {
+              if (value) setProvider(value);
+            }}
+            options={[
+              { value: "opencode-go", label: "opencode-go" },
+              { value: "brave", label: "Brave Search" },
+            ]}
+            placeholder="Choose a provider"
+            value={provider === "opencode-go" || provider === "brave" ? provider : null}
+          />
           <div className="settings-field">
             <label htmlFor="credential-provider">Provider</label>
             <LiquidInput
               autoCapitalize="none"
               autoComplete="off"
+              clearLabel="Clear provider"
               disabled={saving}
               id="credential-provider"
               inputMode="text"
@@ -250,6 +267,7 @@ export function SettingsCredentialsPanel() {
             <LiquidInput
               autoCapitalize="none"
               autoComplete="off"
+              clearLabel="Clear API key"
               disabled={saving}
               id="credential-api-key"
               minLength={4}
@@ -269,7 +287,7 @@ export function SettingsCredentialsPanel() {
         </datalist>
         <p className="form-hint">
           Saving an existing provider replaces its key. Keys are encrypted and never shown again.
-          Brave search needs a key here; SearXNG search needs no credential.
+          Brave search needs a key here; SearXNG is configured on the server with SEARCH_BASE_URL.
         </p>
         <div className="panel__actions">
           <button type="submit" className="button button--primary" disabled={saving}>

@@ -1,7 +1,10 @@
 import type { ButtonHTMLAttributes, ComponentProps, KeyboardEvent, ReactNode } from "react";
 import { createContext, useContext, useRef, useState, useSyncExternalStore } from "react";
 import { Switch, type SwitchProps } from "@/components/liquid-glass/controls/Switch";
-import { GlassActionButton } from "@/components/liquid-glass/glass-action-button";
+import {
+  GlassActionButton,
+  type GlassActionSweep,
+} from "@/components/liquid-glass/glass-action-button";
 import { GlassButton } from "@/components/liquid-glass/glass-button";
 import {
   GlassButtonGroup,
@@ -97,7 +100,7 @@ export function LiquidButton({
         {...rest}
         type={type}
         onClick={onClick}
-        className={`button ${cssVariantClass} ${iconOnly ? "liquid-solid-icon-button" : ""} ${className} ${solid ? solidClassName : ""}`.trim()}
+        className={`button ${cssVariantClass} liquid-button--plain liquid-button--size-${size} ${iconOnly ? "liquid-solid-icon-button" : ""} ${className} ${solid ? solidClassName : ""}`.trim()}
       >
         {icon && iconPosition === "start" ? (
           <span className="liquid-button__icon">{icon}</span>
@@ -143,6 +146,7 @@ export interface LiquidActionButtonProps {
   solidClassName?: string;
   disabled?: boolean;
   type?: "button" | "submit" | "reset";
+  sweep?: boolean | GlassActionSweep;
 }
 
 function SolidActionButton({
@@ -157,6 +161,7 @@ function SolidActionButton({
   solidClassName = "",
   disabled = false,
   type = "button",
+  sweep,
 }: LiquidActionButtonProps) {
   const [state, setState] = useState<"idle" | "pending" | "success" | "failed">("idle");
 
@@ -165,6 +170,7 @@ function SolidActionButton({
     setState("pending");
     try {
       await Promise.resolve(onAction());
+      if (sweep && typeof sweep === "object" && sweep.change) await Promise.resolve(sweep.change());
       setState("success");
     } catch (error) {
       setState("failed");
@@ -562,14 +568,27 @@ export function LiquidInput({
 }: LiquidInputProps) {
   const solid = useSolidSurfaces();
   if (solid) {
+    const disabled = Boolean(rest.disabled);
     return (
-      <span className="liquid-input liquid-input--solid">
+      <span className={`liquid-input liquid-input--solid ${className}`.trim()}>
+        {start ? <span className="liquid-input__side">{start}</span> : null}
         <input
           {...rest}
           value={value}
           onChange={(event) => onValueChange(event.target.value)}
           className={`${inputClassName} ${solidClassName}`.trim()}
         />
+        {clearable && value && !disabled ? (
+          <button
+            type="button"
+            className="liquid-input__clear"
+            aria-label={clearLabel}
+            onClick={() => onValueChange("")}
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        ) : null}
+        {end ? <span className="liquid-input__side">{end}</span> : null}
       </span>
     );
   }
