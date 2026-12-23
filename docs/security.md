@@ -116,8 +116,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Redact secrets and session data from logs.
 - Run a secret scan in CI.
 - Pin lockfiles and review dependency updates.
-- Encrypt and test backups. A backup is not valid until a restore works.
-- Keep SQLite and vaults on local disk.
+- `BACKUP_KEY` must be base64 for 32 bytes. `pnpm backup` writes an AES-256-GCM encrypted archive with a random nonce and authenticated header. The archive contains a consistent SQLite snapshot, vaults, and a format manifest.
+- Backup archives use mode `0600` and temporary directories use `0700`. The commands never print the key, vault content, or database content.
+- `pnpm restore` verifies the key, authentication tag, manifest, top-level layout, symlinks, and SQLite integrity before it writes target data. It refuses an existing database or vault unless `--force` is set. Restored database and vault files use private permissions.
+- A backup is not valid until a restore works. Keep SQLite and vaults on local disk.
 
 ## Bootstrap checks already in place
 

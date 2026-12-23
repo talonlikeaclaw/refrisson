@@ -150,8 +150,53 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec app \
 
 ## Backups
 
-Backups are not implemented yet. Before production use, add a backup and restore drill in M5.
-Back up the full data volume, including `refrisson.sqlite` and `vaults/`. Test a restore on a clean host.
+Backups contain the full SQLite database and every account vault. The database snapshot uses the SQLite online backup API, so it includes committed WAL data. The archive is a gzip tar stream encrypted with AES-256-GCM. It contains `manifest.json`, `refrisson.sqlite`, and `vaults/`.
+
+Set `BACKUP_KEY` to base64 for 32 bytes. Generate one key and store it in a secret manager or password manager. Do not store the key next to the backups. A lost key makes the backup unrecoverable.
+
+```bash
+export BACKUP_KEY="$(openssl rand -base64 32)"
+```
+
+Run the backup from the repository root with the same `DATA_DIR`, `DATABASE_PATH`, and `VAULT_ROOT` as the app. The app can stay running during the backup.
+
+```bash
+DATA_DIR=./data pnpm backup -- ./refrisson-backup.rbk
+```
+
+The command creates the archive with mode `0600` and refuses to overwrite an existing file. Move the archive to encrypted storage. The backup is not valid until a restore works.
+
+To restore, stop the app first. The target database and vault paths must not exist, or you must pass `--force` to replace them. Restore validates the key, archive integrity, manifest, tree layout, symlinks, and SQLite integrity before it writes the target. On `--force`, it removes stale SQLite `-wal`, `-shm`, and `-journal` sidecars.
+
+```bash
+DATA_DIR=/srv/refrisson-data pnpm restore -- ./refrisson-backup.rbk
+```
+
+Run a clean-host restore drill after each backup change. Restore into a new empty data directory or volume, start the app, and check `GET /api/health`. Confirm account rows and vault files exist before you trust the backup.
+
+Container backups use the running app container and a temporary file inside `/data`:
+
+```bash
+export BACKUP_KEY="<base64-32-byte-key>"
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec \
+  -e BACKUP_KEY app node apps/api/dist/backup-cli.js /data/refrisson-backup.rbk
+docker cp "$(docker compose --env-file deploy/.env -f deploy/docker-compose.yml ps -q app):/data/refrisson-backup.rbk" \
+  ./refrisson-backup.rbk
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml exec \
+  app rm /data/refrisson-backup.rbk
+```
+
+For a container restore, stop the app and run the restore command with the archive mounted read-only. The archive must be readable by the container user.
+
+```bash
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml stop app
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml run --rm --no-deps \
+  -e BACKUP_KEY -v "$PWD/refrisson-backup.rbk:/backup.rbk:ro" app \
+  node apps/api/dist/restore-cli.js /backup.rbk
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml start app
+```
+
+Add `--force` to the restore command only when you intend to replace existing data.
 
 ## Updates
 

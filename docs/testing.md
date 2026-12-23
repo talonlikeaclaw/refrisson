@@ -16,6 +16,8 @@ Run commands from the repository root with Node 24:
 | `pnpm check`                  | Lint, typecheck, test, and build                                   |
 | `pnpm verify`                 | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`     |
 | `pnpm db:generate`            | Generate a Drizzle SQL migration from the API schema               |
+| `pnpm backup -- <archive>`    | Write an encrypted backup of the SQLite database and vaults        |
+| `pnpm restore -- <archive>`   | Restore an encrypted backup into the configured data paths         |
 | `node apps/api/dist/index.js` | Run built server on port 3000                                      |
 
 `pnpm e2e` builds shared contracts, the web app, and the API, then starts the built API server on an available port derived from the process ID (or `REFRISSON_E2E_PORT`) on `127.0.0.1`. The server uses a unique temporary `DATA_DIR` and serves the built web app directly, so browser tests exercise the same static path and Content Security Policy headers as production. Playwright does not reuse an existing server. Global teardown removes the temporary data directory. The run needs installed Playwright WebKit browsers. The signed-in chat UI tests mock API responses with Playwright route handlers because browser passkey automation is not available in WebKit. API integration tests cover the real conversation routes.
@@ -44,6 +46,7 @@ Run commands from the repository root with Node 24:
 ## Current tests
 
 - `apps/api/src/db/db.test.ts` — SQLite pragmas, migration idempotency, foreign keys, nullable space ownership, provider-key uniqueness, and private database permissions.
+- `apps/api/src/backup.test.ts` — live WAL database snapshot, encrypted archive and private permissions, restore into a fresh data directory, wrong-key and tamper rejection, truncation, manifest and top-level layout validation, symlink rejection, existing-target guard, `--force` replacement with stale sidecar cleanup.
 - `apps/api/src/app.test.ts` — health, configurable app name, oversized body rejection, demo gating, version, invalid input, SSE output, API 404, static assets, SPA fallback, and `no-store`.
 - `apps/api/src/setup.test.ts` — first-run setup status, setup invite rate limit, concurrent single-account registration, first-account passkey registration, setup closure, stale invite rejection, account invite isolation, token omission, and invite URL registration.
 - `apps/api/src/vault.test.ts` — account vault layout, private directory permissions, account ID validation, atomic writes, traversal, symlink rejection, one-account vault removal, and missing-vault tolerance.

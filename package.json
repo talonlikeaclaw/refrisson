@@ -22,7 +22,9 @@
     "verify": "pnpm install --frozen-lockfile && pnpm check && pnpm e2e",
     "eval": "pnpm build:shared && node evals/run.mjs",
     "container:build": "docker build -t refrisson:local .",
-    "db:generate": "pnpm --filter @refrisson/api db:generate"
+    "db:generate": "pnpm --filter @refrisson/api db:generate",
+    "backup": "pnpm --filter @refrisson/api exec tsx src/backup-cli.ts",
+    "restore": "pnpm --filter @refrisson/api exec tsx src/restore-cli.ts"
   },
   "pnpm": {
     "overrides": {

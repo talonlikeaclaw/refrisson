@@ -95,13 +95,14 @@ Do not list a command before it exists.
 | `pnpm db:generate`                                                | Generate a Drizzle SQL migration from the API schema                         |
 | `pnpm --filter @refrisson/api invite:create -- --email <address>` | Create an invite and print its onboarding URL                                |
 | `pnpm --filter @refrisson/api credential:rotate`                  | Re-encrypt stored provider credentials with the current master key version   |
+| `pnpm backup -- <archive>`                                        | Write an encrypted backup of the SQLite database and vaults                  |
+| `pnpm restore -- <archive> [--force]`                             | Restore an encrypted backup into the configured data paths                   |
 | `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests           |
 | `pnpm check`                                                      | Run lint, typecheck, test, and build                                         |
 | `pnpm verify`                                                     | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`               |
 | `pnpm container:build`                                            | Build the local Docker image                                                 |
 
-`seed`, `eval`, `backup`, and `restore` scripts do not exist yet.
-Add them to this table when they exist.
+`seed` does not exist yet. Add it to this table when it exists.
 
 ## 5. Default stack
 

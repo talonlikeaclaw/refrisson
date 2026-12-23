@@ -307,7 +307,9 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 
 One container serves the PWA and API. Docker Compose binds port `3000` to `127.0.0.1` by default. Put an HTTPS reverse proxy or private TLS terminator in front. Keep the deployment hostname stable because it becomes the passkey RP ID.
 
-SQLite must live on local disk, not a network file system. See [`deployment.md`](deployment.md).
+SQLite must live on local disk, not on a network file system.
+
+Operator backups use `pnpm backup -- <archive>` to write an AES-256-GCM encrypted archive of a consistent SQLite snapshot and the vaults. `pnpm restore -- <archive> [--force]` validates the archive and restores the database and vaults into the configured data paths. See [`deployment.md`](deployment.md).
 
 ## Related decisions
 

@@ -46,7 +46,7 @@ docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 
 Open **http://localhost:3000** and complete `/setup`. The first account completes instance setup. After setup, create invites and add a provider credential in Settings before you start a chat.
 
-The app stores all state in the `refrisson-data` volume at `/data`, including SQLite and account vaults. Back up that volume. The container binds to `127.0.0.1:3000` by default.
+The app stores all state in the `refrisson-data` volume at `/data`, including SQLite and account vaults. Use `pnpm backup -- <archive>` to write an encrypted backup and `pnpm restore -- <archive>` to restore it; see the backup runbook in [`docs/deployment.md`](docs/deployment.md). The container binds to `127.0.0.1:3000` by default.
 
 For a real deployment, set `APP_ORIGIN` to a stable HTTPS origin and place a reverse proxy or private TLS terminator in front of the container. Passkeys bind to that hostname and do not work with an IP address. [`deploy/.env.example`](deploy/.env.example) and [`docs/deployment.md`](docs/deployment.md) cover the remaining settings, HTTPS, invites, and credential key rotation.
 
@@ -201,7 +201,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 | Document                                       | What it covers                                                                         |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------- |
 | [`docs/architecture.md`](docs/architecture.md) | Stack, data model, routes, chat flow, memory, notes, and security boundaries           |
-| [`docs/deployment.md`](docs/deployment.md)     | Container, HTTPS, first account, invites, and credential rotation                      |
+| [`docs/deployment.md`](docs/deployment.md)     | Container, HTTPS, first account, invites, credential rotation, and backups             |
 | [`docs/security.md`](docs/security.md)         | Threat model, trust boundaries, authorization, SSRF, prompt injection, and credentials |
 | [`docs/testing.md`](docs/testing.md)           | Test commands, coverage, evals, and device checks                                      |
 | [`docs/plan.md`](docs/plan.md)                 | Execution plan, task order, gates, and status tracking                                 |
@@ -215,7 +215,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, and account deletion are landed. Notification delivery and remaining M4 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, and encrypted backup/restore scripts are landed. Notification delivery and remaining M4 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
 
 CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke tests, secret scanning, and a container build validation.
 
