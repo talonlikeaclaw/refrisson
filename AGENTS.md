@@ -37,7 +37,7 @@ Read `docs/plans/` for active task plans.
 
 ## 3. Documentation and communication style
 
-Use about **80% of ASD-STE100 (Simplified Technical English)** for all documentation and replies.
+Use the main principles of ASD-STE100 (Simplified Technical English) as a practical style target for documentation and replies, at about **80%**. This is not strict ASD-STE100 compliance.
 
 - Use short sentences. Keep procedural sentences under 20 words when possible.
 - Use active voice. Use the imperative mood for instructions.

@@ -1,7 +1,9 @@
 import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
 import {
+  formatDateTime,
   formatMemoryDate,
+  formatMessageTimestamp,
   formatModelLabel,
   memoryProposalText,
   sortConversations,
@@ -172,6 +174,17 @@ describe("chat helpers", () => {
     expect(message.citations).toHaveLength(1);
     expect(message.citations[0]?.kind).toBe("web");
     expect(message.feedback).toBeNull();
+    expect(message.updatedAt).toBe("2026-12-16T10:00:00.000Z");
+  });
+
+  it("formats message timestamps in the selected time zone", () => {
+    const value = "2026-12-16T10:00:00.000Z";
+    const utc = formatMessageTimestamp(value, "UTC");
+    const tokyo = formatMessageTimestamp(value, "Asia/Tokyo");
+    expect(utc).toContain("UTC");
+    expect(tokyo).not.toBe(utc);
+    expect(formatMessageTimestamp("not-a-date", "UTC")).toBe("not-a-date");
+    expect(formatDateTime(value)).not.toBe("");
   });
 
   it("sorts pinned conversations first and then by update time", () => {

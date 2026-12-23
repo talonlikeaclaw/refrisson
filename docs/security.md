@@ -74,6 +74,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Allow only the V1 tools: `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`.
 - Do not add shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging in V1.
 - Use the Refrisson assistant prompt instead of Pi's coding-agent prompt. It forbids raw tool-call syntax and unavailable tools, and tool allowlisting is still enforced in code.
+- Account context comes only from the session account's `users.name` and `user_settings.timezone`, queried by session user ID, and falls back to `UTC` when no settings row exists. It sits in a delimited `<account_context>` block labelled as server metadata. Profile names are JSON-quoted with angle brackets and line separators escaped. No email, credential, invite, session, or other account data enters the block. Sessions with a custom `systemPrompt` omit account context and sent-at labels.
 - Untrusted text cannot change tool permissions or system rules.
 - Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Search-enabled turns exclude all vault context files and expose only web tools; search-disabled turns expose only account memory and note tools. No turn combines private vault data with untrusted web content.
 - Sensitive memory writes need confirmation or go to the review queue.
@@ -85,6 +86,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `GET /api/settings` requires a session. `PATCH /api/settings` requires a session and a trusted `Origin`.
 - Profile name, time zone, and notification preferences are scoped to the session account ID. Response bodies contain no credentials, passkeys, recovery codes, sessions, or other accounts' data.
 - Validate trimmed names, IANA-style time zones, and boolean notification preferences. Reject empty updates, malformed JSON, and invalid values with `400`.
+- Assistant provider calls read the profile name and time zone for the session account only. Send, retry, and edit turns use server or stored message timestamps and never trust client-supplied timestamps.
 - `user_settings` has a `user_id` primary key with cascade delete. New accounts default to `UTC`, notifications disabled, and all notification categories enabled.
 - The privacy page describes current storage, provider calls, incognito behavior, and browser storage; do not promise unavailable controls.
 
@@ -145,6 +147,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Citation URLs are restricted to HTTP and HTTPS in shared schemas and the source renderer.
 - Memory mutations serialize per account before reading and writing canonical files.
 - Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn. Incognito history reads only current in-memory conversation messages and never queries stored messages.
+- Provider calls add the session account's profile name, validated time zone, current local date/time, UTC offset, and sent-at message labels in a delimited metadata block. Support sessions omit account context. Tests cover fixed-clock conversion, DST offsets, default UTC, profile-name escaping, incognito exclusion, and cross-account isolation.
 - Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
 - Memory proposal generation requires a session and trusted `Origin`, owns the conversation and assistant message, rejects incognito conversations, uses no tools or vault memory, normalizes and caps output at 500 characters, and returns sanitized `502` errors without writing memory. Saving still requires confirmation through `POST /api/memories`.
 - Active turns use an in-memory per-account conversation map. Stop and client disconnect abort the Pi session.

@@ -569,6 +569,7 @@ describe("notes API", () => {
     expect(modelRequest).toContain("Garden fence guide");
     expect(modelRequest).toContain("Apply two coats.");
     expect(modelRequest).toContain("https://public.test/garden");
+    expect(modelRequest).not.toContain("<account_context>");
 
     modelReply = "not json";
     const fallbackResponse = await ingestNote(fixture, owner, {

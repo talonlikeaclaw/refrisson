@@ -734,6 +734,31 @@
   border: 0;
 }
 
+.message-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+
+.message-footer--user {
+  justify-content: flex-end;
+}
+
+.message-footer .message-actions {
+  margin: 0;
+}
+
+.message-timestamp {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
 .message-actions--user {
   justify-content: flex-end;
 }

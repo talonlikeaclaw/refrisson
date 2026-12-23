@@ -10,6 +10,7 @@ import type {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  formatMessageTimestamp,
   memoryProposalText,
   noteDraftFromMessage,
   parseNoteTags,
@@ -134,6 +135,7 @@ function toolStatusLabel(status: UiToolStepStatus): string {
 
 interface AssistantTurnProps {
   message: UiMessage;
+  timeZone: string;
   streaming: boolean;
   errorText?: string | null;
   isLastAssistant: boolean;
@@ -355,6 +357,7 @@ function NoteProposalCard({
 
 export function AssistantTurn({
   message,
+  timeZone,
   streaming,
   errorText,
   isLastAssistant,
@@ -847,115 +850,132 @@ export function AssistantTurn({
         </p>
       ) : null}
 
-      {showActions ? (
-        <fieldset className="message-actions">
-          <legend className="sr-only">Message actions</legend>
-          {message.content.length > 0 ? (
-            <button
-              type="button"
-              className={`message-action${copyStatus === "copied" ? " is-confirmed" : ""}`}
-              onClick={() => void handleCopy()}
-              disabled={actionsDisabled}
-              aria-label={
-                copyStatus === "copied" ? "Copied" : copyStatus === "error" ? "Copy failed" : "Copy"
-              }
-              title="Copy reply"
+      {!streaming || showActions ? (
+        <div className="message-footer">
+          {!streaming ? (
+            <time
+              className="message-timestamp"
+              dateTime={message.updatedAt}
+              title={`Replied ${formatMessageTimestamp(message.updatedAt, timeZone)}`}
             >
-              {copyStatus === "copied" ? (
-                <CheckIcon />
-              ) : copyStatus === "error" ? (
-                <AlertIcon />
-              ) : (
-                <CopyIcon />
-              )}
-              <span className="message-action__label">
-                {copyStatus === "copied"
-                  ? "Copied"
-                  : copyStatus === "error"
-                    ? "Copy failed"
-                    : "Copy"}
-              </span>
-            </button>
+              {formatMessageTimestamp(message.updatedAt, timeZone)}
+            </time>
           ) : null}
-          {isLastAssistant ? (
-            <button
-              type="button"
-              className="message-action"
-              onClick={onRegenerate}
-              disabled={actionsDisabled}
-              aria-label={message.status === "error" ? "Try again" : "Regenerate"}
-              title={message.status === "error" ? "Try again" : "Regenerate"}
-            >
-              <RefreshIcon />
-              <span className="message-action__label">
-                {message.status === "error" ? "Try again" : "Regenerate"}
-              </span>
-            </button>
-          ) : null}
-          {showFeedbackAction ? (
-            <>
-              <button
-                type="button"
-                className={`message-action${message.feedback === "helpful" ? " is-active" : ""}`}
-                aria-label="Helpful"
-                aria-pressed={message.feedback === "helpful"}
-                onClick={() => void handleFeedback("helpful")}
-                disabled={actionsDisabled || feedbackBusy}
-                title="Helpful"
-              >
-                <ThumbUpIcon />
-                <span className="message-action__label">Helpful</span>
-              </button>
-              <button
-                type="button"
-                className={`message-action${message.feedback === "not_helpful" ? " is-active" : ""}`}
-                aria-label="Not helpful"
-                aria-pressed={message.feedback === "not_helpful"}
-                onClick={() => void handleFeedback("not_helpful")}
-                disabled={actionsDisabled || feedbackBusy}
-                title="Not helpful"
-              >
-                <ThumbDownIcon />
-                <span className="message-action__label">Not helpful</span>
-              </button>
-            </>
-          ) : null}
-          {showMemoryAction || showNoteAction ? (
-            <GlassDropdownMenu tempo="quick">
-              <GlassDropdownMenuTrigger asChild>
+          {showActions ? (
+            <fieldset className="message-actions">
+              <legend className="sr-only">Message actions</legend>
+              {message.content.length > 0 ? (
                 <button
-                  ref={moreActionsRef}
                   type="button"
-                  className="message-action message-action--more"
-                  aria-label="More actions"
-                  title="More actions"
+                  className={`message-action${copyStatus === "copied" ? " is-confirmed" : ""}`}
+                  onClick={() => void handleCopy()}
+                  disabled={actionsDisabled}
+                  aria-label={
+                    copyStatus === "copied"
+                      ? "Copied"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : "Copy"
+                  }
+                  title="Copy reply"
                 >
-                  <MoreIcon />
+                  {copyStatus === "copied" ? (
+                    <CheckIcon />
+                  ) : copyStatus === "error" ? (
+                    <AlertIcon />
+                  ) : (
+                    <CopyIcon />
+                  )}
+                  <span className="message-action__label">
+                    {copyStatus === "copied"
+                      ? "Copied"
+                      : copyStatus === "error"
+                        ? "Copy failed"
+                        : "Copy"}
+                  </span>
                 </button>
-              </GlassDropdownMenuTrigger>
-              <GlassDropdownMenuContent align="end">
-                {showMemoryAction ? (
-                  <GlassDropdownMenuItem
-                    disabled={actionsDisabled}
-                    onSelect={() => void openProposal()}
+              ) : null}
+              {isLastAssistant ? (
+                <button
+                  type="button"
+                  className="message-action"
+                  onClick={onRegenerate}
+                  disabled={actionsDisabled}
+                  aria-label={message.status === "error" ? "Try again" : "Regenerate"}
+                  title={message.status === "error" ? "Try again" : "Regenerate"}
+                >
+                  <RefreshIcon />
+                  <span className="message-action__label">
+                    {message.status === "error" ? "Try again" : "Regenerate"}
+                  </span>
+                </button>
+              ) : null}
+              {showFeedbackAction ? (
+                <>
+                  <button
+                    type="button"
+                    className={`message-action${message.feedback === "helpful" ? " is-active" : ""}`}
+                    aria-label="Helpful"
+                    aria-pressed={message.feedback === "helpful"}
+                    onClick={() => void handleFeedback("helpful")}
+                    disabled={actionsDisabled || feedbackBusy}
+                    title="Helpful"
                   >
-                    <MemoryIcon />
-                    Remember this
-                  </GlassDropdownMenuItem>
-                ) : null}
-                {showNoteAction ? (
-                  <GlassDropdownMenuItem
-                    disabled={actionsDisabled || noteDrafting}
-                    onSelect={() => void openNoteDraft()}
+                    <ThumbUpIcon />
+                    <span className="message-action__label">Helpful</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`message-action${message.feedback === "not_helpful" ? " is-active" : ""}`}
+                    aria-label="Not helpful"
+                    aria-pressed={message.feedback === "not_helpful"}
+                    onClick={() => void handleFeedback("not_helpful")}
+                    disabled={actionsDisabled || feedbackBusy}
+                    title="Not helpful"
                   >
-                    <NotesIcon />
-                    {noteDrafting ? "Drafting note…" : "Save to notes"}
-                  </GlassDropdownMenuItem>
-                ) : null}
-              </GlassDropdownMenuContent>
-            </GlassDropdownMenu>
+                    <ThumbDownIcon />
+                    <span className="message-action__label">Not helpful</span>
+                  </button>
+                </>
+              ) : null}
+              {showMemoryAction || showNoteAction ? (
+                <GlassDropdownMenu tempo="quick">
+                  <GlassDropdownMenuTrigger asChild>
+                    <button
+                      ref={moreActionsRef}
+                      type="button"
+                      className="message-action message-action--more"
+                      aria-label="More actions"
+                      title="More actions"
+                    >
+                      <MoreIcon />
+                    </button>
+                  </GlassDropdownMenuTrigger>
+                  <GlassDropdownMenuContent align="end">
+                    {showMemoryAction ? (
+                      <GlassDropdownMenuItem
+                        disabled={actionsDisabled}
+                        onSelect={() => void openProposal()}
+                      >
+                        <MemoryIcon />
+                        Remember this
+                      </GlassDropdownMenuItem>
+                    ) : null}
+                    {showNoteAction ? (
+                      <GlassDropdownMenuItem
+                        disabled={actionsDisabled || noteDrafting}
+                        onSelect={() => void openNoteDraft()}
+                      >
+                        <NotesIcon />
+                        {noteDrafting ? "Drafting note…" : "Save to notes"}
+                      </GlassDropdownMenuItem>
+                    ) : null}
+                  </GlassDropdownMenuContent>
+                </GlassDropdownMenu>
+              ) : null}
+            </fieldset>
           ) : null}
-        </fieldset>
+        </div>
       ) : null}
 
       {feedbackError ? (

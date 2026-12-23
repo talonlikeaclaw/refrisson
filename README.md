@@ -1,175 +1,222 @@
 # refrisson
 
-A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets fast chat, cited web search, Markdown memory, and notes. The app installs on mobile and desktop and runs on your own server.
+A private, self-hosted assistant PWA for individuals, households, or small groups. Each account gets streaming chat, cited web search, readable Markdown memory, and Markdown notes. The app installs on phone and desktop and runs on your own server.
 
-**Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, unit tests, Playwright smoke tests, CI, container, SQLite schema/migrations, vault storage, invite-only Better Auth API, provider credentials, per-account monthly usage tracking with optional global and per-provider token caps, Pi session adapter with a native and OpenAI-compatible provider adapter boundary, conversation API, auth screens, live chat UI, explicit memory save, Markdown storage, index, recall, source link flow, a memory manager with search, filters, edit, delete, permanent forget, canonical history, restore, review queue, weekly digest, stale review dates, and duplicate and conflict detection, a read-only audit log panel, search provider client, and SSRF-safe fetcher exist. The Web search toggle drives native `web_search` and `web_fetch` tools with bounded page excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure handling. Non-search turns expose allowlisted `memory_search` and `memory_get` tools with persistent memory citations in the provenance shelf, and answers store helpful or not-helpful feedback. Chat turns include recent persisted conversation history for context, including across retries, edits, and restarts. `Remember this` asks the server model for one concise memory proposal over that context, with user confirmation before saving. Incognito conversations stay in server memory, show a persistent marker, and leave no memory, note, history, or conversation rows. First-run admin setup, Settings credentials, passkeys, sessions, invites, profile, time zone, notification preferences, install guide, and privacy page are wired. Private Markdown notes with tags, search, delete, URL/text capture, and Save to notes from chat are wired. Automatic memory proposals, note citations, and the remaining evals are next.
-**Name:** Refrisson. The instance name stays configurable per deployment.
+`refrisson` keeps account data in two places: canonical Markdown files in each account's vault and SQLite rows for conversations, indexes, and app state. Model calls use the account's own provider credential. Incognito chats stay in server memory and leave no stored trace.
 
-## What V1 includes
+[![CI](https://github.com/talonlikeaclaw/refrisson/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/talonlikeaclaw/refrisson/actions/workflows/ci.yml)
 
-- Invite-only accounts. Each account has a private vault and private data.
-- Passkey sign-in as the primary method, with one-time recovery codes.
-- Chat with streaming replies, stop, retry, edit, regenerate, and readable Markdown.
-- Conversation history with search, rename, pin, archive, and delete, plus an incognito toggle with a persistent marker and no saved history, memory, or note reads or writes.
-- Web search with a toggle, model-driven page fetches, bounded excerpts, inline numbered citations, and source cards.
-- Markdown memory with source links, status, confidence, review dates, conflict flags, edit, forget, and export.
-- Memory proposals after chat and explicit "Remember this" actions.
-- Notes with a Markdown editor, tags, search, delete, AI-curated URL capture, text capture, and curated "Save to notes" drafts from chat.
-- A separate encrypted provider credential for each account, with configurable provider and model.
-- Per-account monthly token usage with optional global and per-provider operator-configured caps.
-- An installable PWA with an offline app shell, safe-area support, and optional Web Push.
-- Settings, appearance, reduced transparency, data export, account deletion, audit log, and accessibility support.
-- A single app container with SQLite WAL and HTTPS through a reverse proxy or private network.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chat-dark.webp">
+  <img src="docs/assets/chat-light.webp" alt="A garden-planning chat in Refrisson with current date and time context, numbered web and memory sources, visible message timestamps, and the composer">
+</picture>
+<p align="center"><em>A garden-planning chat with cited web and memory sources, visible message timestamps, and the account time zone.</em></p>
 
-## What V1 does not include
+## Summary
 
-- Shared spaces, shared memory, or sharing UI.
-- Public signup or billing.
-- Shell or exec tools, browser automation, arbitrary MCP servers, or outbound messaging.
-- Connectors, autonomous tasks, or a messaging gateway.
-- Native mobile apps or native-only features.
+- **Private by account.** Invite-only accounts use passkey sign-in and one-time recovery codes. Every query for account data filters by user ID. Each account has its own vault and encrypted provider credentials.
+- **Cited chat.** Replies stream over SSE and render safe Markdown. Chat supports stop, retry, edit, regenerate, copy, feedback, semantic titles, history search, pin, archive, and incognito conversations. Answers show the memories, notes, and web pages they used as numbered sources.
+- **Inspectable memory.** Memories live in `MEMORY.md` as readable Markdown rows. The assistant proposes memories for confirmation. The memory manager supports search, filters, edit, delete, restore, permanent forget, review dates, conflict flags, canonical history, and export/import.
+- **Notes and capture.** Notes are Markdown files with tags, search, lifecycle states, review dates, contradiction checks, and a capture inbox. URL and text captures pass through extraction and optional model curation. Chat can save a curated draft with `Save to notes`.
+- **Provider control.** Each account stores its own AES-256-GCM credential with key rotation. Built-in Pi providers keep their native transport. `PROVIDER_BASE_URLS` can point a custom provider name at an OpenAI-compatible endpoint. Usage shows provider breakdowns and optional monthly caps.
+- **Account settings and context.** Settings cover profile name, IANA time zone, appearance, reduced transparency, text size, credentials, passkeys, sessions, invites, usage, notification preferences, audit log, and data export. Chat uses the account time zone for current date/time context and visible message timestamps.
+- **Installable PWA.** The web app ships an offline app shell, standalone controls, safe-area layout, light and dark themes, reduced-motion and reduced-transparency support, and a strict Content Security Policy.
+- **Self-hosted.** One Node process serves the API and built web app. SQLite runs in WAL mode on local disk, and the data directory holds the database and account vaults.
 
-## How it works
+## How this is built
 
-- **Web app:** Vite, React, TypeScript, Tailwind CSS v4, and vendored Liquid Glass UI components as an installable PWA.
-- **API:** Node 24 and Hono with Drizzle ORM and SQLite in WAL mode.
-- **Assistant runtime:** the Pi SDK runs sessions, tools, skills, and prompt templates. Custom tools are limited to notes, memory, and web search/fetch.
-- **Canonical data:** each account has a Markdown vault on disk. SQLite holds derived indexes and app state.
-- **Auth:** Better Auth 1.7.30 with passkeys, one-time recovery codes, HttpOnly session cookies, session revoke, and invite-only onboarding.
-- **Credentials:** each account stores its own encrypted provider credential. Credentials never go to the browser or logs.
-- **Deployment:** one app container and a data volume. Serve it over HTTPS with Tailscale Serve, a reverse proxy, or another private setup. Set the passkey RP ID to the stable hostname.
+Refrisson is primarily developed with agentic AI. The main workflow uses **Oh My Pi (`omp`)** as the coding harness and the **`impeccable`** skill for frontend design and UI review. Agents implement code, tests, documentation, and verification from the repository instructions in [`AGENTS.md`](AGENTS.md). Human maintainers set product direction, review changes, run manual checks, and decide what merges.
 
-## Documentation
+## Quick start
 
-- [`AGENTS.md`](AGENTS.md) — rules and workflow for building agents
-- [`PRODUCT.md`](PRODUCT.md) — product truth, scope, constraints, and open decisions
-- [`DESIGN.md`](DESIGN.md) — visual world, tokens, and design rules
-- [`ROADMAP.md`](ROADMAP.md) — scope bands, milestones, and exit criteria
-- [`docs/plan.md`](docs/plan.md) — execution plan, spikes, worktrees, testing, and risks
-- [`docs/architecture.md`](docs/architecture.md) — current architecture and target design
-- [`docs/deployment.md`](docs/deployment.md) — container and HTTPS runbook
-- [`docs/security.md`](docs/security.md) — security model and controls
-- [`docs/testing.md`](docs/testing.md) — test commands and levels
+Docker and git are the only prerequisites.
 
-## Repository layout
+```sh
+git clone https://github.com/talonlikeaclaw/refrisson.git
+cd refrisson
 
-```text
-apps/web/          Vite React PWA with auth screens and live chat UI
-apps/api/          Hono API, Better Auth routes, SQLite storage, and static server
-packages/shared/   Zod contracts, event types, and demo fixtures
-docs/              architecture, deployment, PWA, security, testing, plans, ADRs
-deploy/            Docker Compose and env example
-.github/           CI workflow
+cat <<EOF > deploy/.env
+APP_ORIGIN=http://localhost:3000
+BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+CREDENTIAL_MASTER_KEY=$(openssl rand -base64 32)
+EOF
+
+docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
 ```
 
-Planned for later milestones: `skills/`. `evals/` holds the minimum eval cases and the deterministic baseline runner.
+Open **http://localhost:3000** and complete `/setup`. The first account completes instance setup. After setup, create invites and add a provider credential in Settings before you start a chat.
 
-## Getting started
+The app stores all state in the `refrisson-data` volume at `/data`, including SQLite and account vaults. Back up that volume. The container binds to `127.0.0.1:3000` by default.
+
+For a real deployment, set `APP_ORIGIN` to a stable HTTPS origin and place a reverse proxy or private TLS terminator in front of the container. Passkeys bind to that hostname and do not work with an IP address. [`deploy/.env.example`](deploy/.env.example) and [`docs/deployment.md`](docs/deployment.md) cover the remaining settings, HTTPS, invites, and credential key rotation.
+
+## The model
+
+| Concept                    | What it is                                           | Where it lives                                                      |
+| -------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------- |
+| **Account**                | One sign-in and its private data                     | SQLite `users` and `user_settings`; `data/vaults/<userId>/`         |
+| **Vault**                  | Canonical Markdown files for one account             | `AGENTS.md`, `USER.md`, `MEMORY.md`, `memory/`, `notes/`, `skills/` |
+| **Memory entry**           | One fact, preference, or plan with provenance        | One row in `MEMORY.md`; derived `memory_index` table                |
+| **Memory history**         | Earlier memory state for restore                     | `memory/YYYY-MM-DD.md` files in the vault                           |
+| **Note**                   | One Markdown document with tags and lifecycle fields | `notes/<id>.md`; derived `notes` and review tables                  |
+| **Conversation**           | One chat thread and its messages                     | SQLite `conversations`, `messages`, and `message_requests`          |
+| **Incognito conversation** | Temporary chat with no stored trace                  | Process memory only                                                 |
+| **Credential**             | Per-account provider secret                          | SQLite `provider_keys`, encrypted with AES-256-GCM                  |
+| **Usage**                  | Per-run token and cost accounting                    | SQLite `usage_events`                                               |
+
+The vault is canonical for memories and notes. SQLite holds derived indexes and app state. A memory file in an account vault, `data/vaults/<userId>/MEMORY.md`:
+
+```md
+---
+
+## format: refrisson-memory-v1
+
+# Memory
+
+| id               | scope   | text                                  | source_conversation_id | source_message_id | created_at               | updated_at               | status | confidence | review_by  | privacy | epistemic |
+| ---------------- | ------- | ------------------------------------- | ---------------------- | ----------------- | ------------------------ | ------------------------ | ------ | ---------- | ---------- | ------- | --------- |
+| mem-garden-fence | account | The garden fence paint is sage green. | conv-01                | msg-02            | 2026-12-22T10:00:00.000Z | 2026-12-22T10:00:00.000Z | active | 1          | 2027-06-20 | private | verified  |
+```
+
+A memory delete writes history and keeps the row in the vault with a superseded status. Permanent forget removes the entry from `MEMORY.md`, the index, and memory history. Notes follow the same ownership and rebuild rules through their own Markdown files.
+
+## Features
+
+### Chat and search
+
+- Chat streams replies over SSE with readable Markdown, safe code blocks, link filtering, and no raw HTML. Actions cover copy, edit and resend, regenerate, Helpful, Not helpful, Remember this, and Save to notes.
+- Each turn receives account context from the session user ID: profile name, IANA time zone, current local date and time, and UTC offset. History uses sent-at timestamps in the account time zone. Message footers show visible sent and replied times.
+- Web search is off by default. The composer toggle exposes native `web_search` and `web_fetch` tools and pauses vault context. Search results and fetched pages are untrusted data with bounded excerpts and persisted source cards.
+- Conversation history supports search, rename, pin, archive, restore, and delete. Semantic titles are generated after the first completed reply when the user has not renamed the thread.
+- Incognito conversations stay in server memory, omit history, disable memory and note tools, reject proposals, and expire after one hour without activity.
+- Tool calls appear as a collapsed step. Memory, note, and web citations share one numbered source sequence per answer.
+
+### Memory
+
+- `memory_propose` creates a pending proposal during a normal chat turn. The user can edit, accept, or dismiss it before it becomes saved memory. `Remember this` asks the server for a concise proposal from a selected reply.
+- The memory manager provides search, Active/Deleted/All filters, inline edit, soft delete, restore, permanent forget with confirmation, source links, and per-entry history.
+- The review queue flags stale entries, duplicates, and conflicts. It shows a weekly digest and supports Mark reviewed. Conflict detection never changes memory text or silently resolves a pair.
+- Memory export and import work as JSON or Markdown. Full account export carries conversations, memories, notes, inbox items, feedback, audit events, and settings without credential material.
+
+<p align="center">
+  <img src="docs/assets/memory-dark.webp" alt="The Memory page with search, status filters, saved facts, review dates, confidence, and per-entry actions">
+</p>
+<p align="center"><em>Saved memories with provenance, review dates, confidence, and controls for edit, delete, history, and forget.</em></p>
+
+### Notes
+
+- Notes use a Markdown editor with tags, search, an optional evidence label, lifecycle status (`active`, `stale`, `archived`), and an optional review date.
+- The note review queue flags stale, duplicate, and conflicting notes. An open contradiction register can resolve a pair or archive one note.
+- URL and text captures enter a quarantine inbox until review, promotion, or discard. URL capture extracts article content, protects tables and code blocks, curates with the configured model when available, and falls back to deterministic Markdown.
+- `Save to notes` turns a chat reply into an editable note draft without writing until the user saves it. Note tools share citations with memory and web sources.
+
+<p align="center">
+  <img src="docs/assets/notes-dark.webp" alt="The Notes page with search, tags, lifecycle filters, note cards, evidence labels, and review dates">
+</p>
+<p align="center"><em>Markdown notes with tags, lifecycle states, evidence labels, and review dates.</em></p>
+
+### Settings, providers, and access
+
+- Passkey sign-in is the primary method, with ten one-time recovery codes, hashed storage, lockout after failed attempts, active session listing, and session revoke.
+- Settings covers profile name, IANA time zone, theme, reduced transparency, text size, passkeys, recovery codes, sessions, invite links, provider credentials, usage, notification preferences, audit log, install guide, privacy, and data export.
+- Each account stores one encrypted credential per provider. The API returns only the last four characters and timestamps. Key versioning and `credential:rotate` re-encrypt stored credentials in one transaction.
+- Built-in Pi providers use their native transport and model catalog. A custom provider name with a `PROVIDER_BASE_URLS` entry uses the OpenAI-compatible `/chat/completions` path. Missing endpoints fail before network access.
+- Usage records provider, model, token counts, estimated cost, and time. `MONTHLY_USAGE_CAP_TOKENS` and `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` block calls before credential use when an account reaches a cap.
+- Account context, credentials, and every user-owned row are scoped by account ID. Cross-account requests return `403`. Provider credentials never enter prompts, logs, browser storage, or error messages.
+
+### PWA and rendering
+
+- The app installs as a PWA with an offline shell, route fallback, standalone controls, safe-area insets, and a contextual install hint shown only in a browser tab.
+- The visual system uses Liquid Glass controls over CSS tokens, with opaque fallbacks for solid surfaces and reduced transparency. Light, dark, reduced motion, and text-scale settings are supported.
+- The service worker caches the app shell only. It does not cache API responses, auth data, or provider credentials. Sign-out clears local app data and cache storage.
+- The API sets a strict Content Security Policy, secure headers, no-store caching on private responses, request body limits, schema validation, and origin checks on mutating routes.
+
+<p align="center">
+  <img src="docs/assets/mobile-chat-light.webp" width="300" alt="The Refrisson chat on a phone with a message, sources shelf, timestamps, composer, and bottom navigation">
+</p>
+<p align="center"><em>The same chat on a phone, with a compact sources shelf, message timestamps, and bottom navigation.</em></p>
+
+## Architecture
+
+```mermaid
+flowchart LR
+  browser["React 19 PWA<br/>Vite · Liquid Glass UI"]
+  api["Hono API<br/>Node 24 · Better Auth · Pi SDK"]
+  shared["@refrisson/shared<br/>Zod contracts"]
+  sqlite[("refrisson.sqlite<br/>auth · conversations · indexes")]
+  vault[("account vaults<br/>MEMORY.md · notes/ · history")]
+  providers["Model and search providers"]
+
+  browser <-->|same-origin API and SSE| api
+  api --> shared
+  browser --> shared
+  api <--> sqlite
+  api <--> vault
+  api -->|per-account credentials| providers
+```
+
+The production container runs one Node 24 process. Hono serves `/api/*`, applies Drizzle migrations at startup, and serves the built web files. Account vaults use atomic Markdown writes with private permissions. The Pi SDK runs each provider session with an in-memory session manager, a temporary runtime directory outside the vault, and a per-account runtime credential. The tool allowlist is enforced in code and limited to memory, note, and web tools.
+
+## Development
 
 Use Node 24 and pnpm 10.29.3.
 
-```bash
+```sh
 pnpm install
-pnpm dev:profile # create or show the shared local dev profile and data dir
-pnpm dev        # shared watcher, API on http://localhost:3000, Vite on http://localhost:5173
-pnpm check      # lint, typecheck, unit/integration tests, build
-pnpm eval       # validate eval cases and run the deterministic baseline
-pnpm db:generate # generate a Drizzle SQL migration from the API schema
-pnpm build
-pnpm e2e        # build shared, web, and API, then run WebKit smoke tests
-pnpm verify     # install frozen lockfile, run check, then run e2e
-```
-
-`pnpm dev` creates or reuses `.env.dev` and `data/dev` in the main repository checkout. Every worktree shares them, so the account, passkey, vault, encrypted provider credential, and master key persist across branches. Export your own `DATA_DIR`, `BETTER_AUTH_SECRET`, or `CREDENTIAL_MASTER_KEY` to override the profile. Do not commit `.env.dev`.
-
-Open `/setup` on a fresh instance to create the first account. The setup form creates a passkey and recovery codes. After setup, create invites from Settings. The invite CLI remains available as an operator fallback; set the same `DATA_DIR`, `BETTER_AUTH_SECRET`, and `APP_ORIGIN` values as the running app. The command prints the SQLite path it used.
-
-```bash
+pnpm dev:profile                     # create or show the shared dev profile and data dir
+pnpm dev                             # API on localhost:3000, Vite on localhost:5173
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
+
+# Gates
+pnpm check                           # lint, typecheck, unit/integration tests, build
+pnpm eval                            # validate eval cases and run the deterministic baseline
+pnpm e2e                             # build and run Playwright WebKit smoke tests
+pnpm verify                          # frozen install, pnpm check, then pnpm e2e
 ```
 
-For production, set `APP_ORIGIN` to the exact public HTTPS origin and `BETTER_AUTH_SECRET` to at least 32 characters. Local development uses `http://localhost:5173` and a development secret when those values are absent. Set `CREDENTIAL_MASTER_KEY` to a base64-encoded 32-byte key. To rotate it, set `CREDENTIAL_KEY_VERSION`, list old keys in `CREDENTIAL_PREVIOUS_MASTER_KEYS`, and run `pnpm --filter @refrisson/api credential:rotate`; see [`docs/deployment.md`](docs/deployment.md). Set `DEFAULT_PROVIDER` and `DEFAULT_MODEL` only when you want to change the defaults `opencode-go` and `deepseek-v4.1-flash`. Set `PROVIDER_BASE_URLS` as a JSON object to override a built-in provider endpoint or to configure a custom OpenAI-compatible local endpoint by provider name. See [`docs/deployment.md`](docs/deployment.md).
+`pnpm dev` creates or reuses `.env.dev` and `data/dev` in the main checkout. Every worktree shares the same local profile, so the account, passkey, vault, encrypted credential, and master key persist across branches. `pnpm dev` also fixes the API port to `3000` and the Vite origin to `http://localhost:5173` so the proxy always matches.
 
-Docker preview:
+For a temporary production-style check, run the app in a subshell so its environment does not leak into later dev runs:
 
-```bash
-cp deploy/.env.example deploy/.env
-# Set APP_ORIGIN, BETTER_AUTH_SECRET, and CREDENTIAL_MASTER_KEY in deploy/.env.
-docker compose --env-file deploy/.env -f deploy/docker-compose.yml up --build -d
-curl http://127.0.0.1:3000/api/health
+```sh
+(
+  TEST_DATA_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TEST_DATA_DIR"' EXIT
+  export DATA_DIR="$TEST_DATA_DIR"
+  export APP_ORIGIN="http://localhost:3000"
+  export BETTER_AUTH_SECRET="$(openssl rand -base64 32)"
+  export CREDENTIAL_MASTER_KEY="$(openssl rand -base64 32)"
+  export PORT=3000
+  pnpm build
+  pnpm start
+)
 ```
 
-The auth screens and chat UI use the auth and conversation APIs. Open `/setup` on a fresh data directory to create the first account, or open an invite URL at `/onboarding?invite=...`. Create a passkey and save the recovery codes. Chat needs a stored provider credential before a reply can stream; add it in Settings. Settings also manages passkeys, active sessions, invite links, and the audit log. Use `Remember this` on a chat reply to review and save a concise memory proposal. The Memory screen supports search, Active/Deleted/All filters, inline edit, delete, permanent forget, history, restore, source links, a weekly review digest, stale, duplicate, and conflict review items, badges, and a Mark reviewed action. Use `Web search` in the composer to let the assistant search, fetch result pages with `safeFetch`, and answer with citations and source cards. With `Web search` off, the assistant can search saved memories and cite them in the provenance shelf; mark an answer `Helpful` or `Not helpful` to persist feedback. Brave search requires a stored credential in Settings; SearXNG needs none. Live tool steps stay collapsed by default and source cards remain after reload. Use the `Incognito` composer toggle to start a chat that is not saved and does not use memory or notes. The Notes screen supports creating, searching, tagging, editing, previewing, deleting, capturing a URL or text, and saving a chat reply to notes. URL capture extracts the main article as Markdown and organizes it with your configured model; use `Save to notes` on a non-incognito reply to review a curated editable draft and save it. Automatic memory proposals, note citations, and the remaining settings controls are not wired yet. See [`docs/plan.md`](docs/plan.md) for the M0 spikes and the next slices.
+`pnpm start` needs `CREDENTIAL_MASTER_KEY`, `BETTER_AUTH_SECRET` in production, and the other values in `deploy/.env.example`. [`docs/testing.md`](docs/testing.md) lists the test levels and commands.
 
-## Git workflow
+## Documentation
 
-`main` is the stable branch. Do not develop on `main`.
+| Document                                       | What it covers                                                                         |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`docs/architecture.md`](docs/architecture.md) | Stack, data model, routes, chat flow, memory, notes, and security boundaries           |
+| [`docs/deployment.md`](docs/deployment.md)     | Container, HTTPS, first account, invites, and credential rotation                      |
+| [`docs/security.md`](docs/security.md)         | Threat model, trust boundaries, authorization, SSRF, prompt injection, and credentials |
+| [`docs/testing.md`](docs/testing.md)           | Test commands, coverage, evals, and device checks                                      |
+| [`docs/plan.md`](docs/plan.md)                 | Execution plan, task order, gates, and status tracking                                 |
+| [`ROADMAP.md`](ROADMAP.md)                     | Milestones, scope bands, and exit criteria                                             |
+| [`PRODUCT.md`](PRODUCT.md)                     | Users, positioning, principles, and durable constraints                                |
+| [`DESIGN.md`](DESIGN.md)                       | Visual direction and design rules                                                      |
+| [`AGENTS.md`](AGENTS.md)                       | Repository rules and workflow for agents                                               |
+| [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md)           | Third-party libraries, tools, fonts, and Liquid Glass design credits                   |
+| [`docs/decisions/`](docs/decisions/)           | Architecture decision records                                                          |
+| [`evals/REPORT.md`](evals/REPORT.md)           | Deterministic eval runs and manual live-model checks                                   |
 
-### Start a slice
+## Status
 
-Use one branch and worktree for each slice, spike, or fix.
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, baseline settings, and account-aware chat context are landed. Account model selection, notification delivery, account deletion, and remaining M3 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
 
-```bash
-git switch main
-git worktree add ../refrisson-<slug> -b <type>/<slug>
-cd ../refrisson-<slug>
-pnpm install
-```
+CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke tests, secret scanning, and a container build validation.
 
-Run `pnpm dev` in this worktree. Run `invite:create` in this worktree too. If you set `DATA_DIR`, set the same value for both commands.
+## License
 
-Use these branch types:
-
-- `feat/<slug>` for a feature slice
-- `fix/<slug>` for a bug fix
-- `docs/<slug>` for documentation
-- `chore/<slug>` for tooling or maintenance
-- `spike/<slug>` for a time-boxed experiment
-
-Keep one concern per branch. If agents work at the same time, give each agent its own worktree and file set. One agent owns integration.
-
-### Use checkpoints and commits
-
-A harness checkpoint is a rewind point for exploration. Make a git commit at each stable checkpoint where the checks pass.
-
-1. Before a multi-step or risky task, write the plan in `docs/plans/<task>.md`. Commit it as `docs: add plan for <task>`.
-2. For a spike, record the question and exit condition first. After you decide, write an ADR, delete the spike code, and commit `docs: record <decision> in adr`.
-3. When a slice passes its checks, commit it. Use one line in this format: `<type>: <short lowercase summary>`. Do not add a period. Add a body only when the reason is not clear from the subject.
-
-Commit message types:
-
-| Type       | Use for                             | Example                                          |
-| ---------- | ----------------------------------- | ------------------------------------------------ |
-| `feat`     | New behavior                        | `feat: add passkey sign-in`                      |
-| `fix`      | Bug fix                             | `fix: stop streaming on logout`                  |
-| `docs`     | Plans, ADRs, or documentation       | `docs: record auth library choice in adr`        |
-| `chore`    | Tooling or maintenance              | `chore: add secret scan to ci`                   |
-| `test`     | Tests only                          | `test: cover cross-account note access`          |
-| `refactor` | Code change without behavior change | `refactor: move search query into shared schema` |
-
-Run `pnpm check` before each commit. Run `pnpm e2e` when UI or API behavior changes. Do not commit secrets, `.env` files, `node_modules`, or build output.
-
-### Integrate and clean up
-
-1. In the worktree, update the branch from `main` with `git rebase main`. Run the checks again.
-2. In the primary checkout on `main`, merge the branch, install the merged dependencies, and run the checks:
-
-   ```bash
-   git switch main
-   git merge --ff-only <type>/<slug>
-   pnpm verify
-   ```
-
-   Each worktree has its own `node_modules` and build output. A check in the feature worktree does not verify the primary checkout. Run `pnpm verify` on `main` before you remove the worktree.
-3. Push only when you want to publish: `git push origin main`.
-4. Remove the worktree and branch after the merge:
-
-   ```bash
-   git worktree remove ../refrisson-<slug>
-   git branch -d <type>/<slug>
-   ```
-
-   If `git worktree remove` reports local ignored files from dev data, `.vite`, or `test-results`, stop any server in that worktree and use `git worktree remove --force ../refrisson-<slug>`. Keep `apps/api/data` first when you need its local database or vault.
-5. List active worktrees with `git worktree list`.
-
-Agents must not commit, merge, rebase, or push unless the task or the maintainer asks. When the maintainer asks for a commit, use this workflow.
+No license file is present in this repository yet. See [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md) for third-party library, tool, font, and design credits.

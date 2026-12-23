@@ -63,6 +63,10 @@ const profile = parseEnv(readFileSync(profilePath, "utf8"));
 for (const [key, value] of Object.entries(profile)) {
   if (process.env[key] === undefined) process.env[key] = value;
 }
+// Vite proxies /api to this port and expects this origin. Ignore stale shell overrides.
+process.env.PORT = "3000";
+process.env.APP_ORIGIN = "http://localhost:5173";
+delete process.env.AUTH_TRUSTED_ORIGINS;
 if (!process.env.DATA_DIR) process.env.DATA_DIR = dataDir;
 const resolvedDataDir = path.resolve(process.env.DATA_DIR);
 mkdirSync(resolvedDataDir, { recursive: true, mode: 0o700 });

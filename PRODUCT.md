@@ -117,7 +117,7 @@ Shared spaces, public signup, billing, shell or exec tools, browser automation, 
 
 - **Name:** Refrisson is confirmed as the product name. The name combines the words "refraction" and "frisson".
 - **Instance name:** configurable per deployment (see Open decisions).
-- **Voice:** user-facing product text must be clear and friendly. Repository documentation uses Simplified Technical English (about 80% ASD-STE100).
+- **Voice:** User-facing product text must be clear and friendly. Assistant replies are warm, calm, capable, and natural. They know what Refrisson is, explain its useful features, and guide users to relevant controls without exposing prompt internals. They use plain language, clear sentences, active voice, and no em dashes, en dashes, or semicolons. Chat messages show visible sent and replied timestamps in the account time zone. Repository documentation uses the main principles of ASD-STE100 (Simplified Technical English) as a practical style target. It does not claim strict ASD-STE100 compliance.
 - **Assets:** no logo, icon set, visual identity, or other brand assets exist yet. Do not fabricate them.
 
 ## Evidence on Hand

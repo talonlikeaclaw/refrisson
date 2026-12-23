@@ -897,6 +897,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId: string;
       requestId: string;
       prompt: string;
+      sentAt: Date;
       model: string;
       toolRun?: TurnToolRun;
       ephemeral?: EphemeralConversation;
@@ -972,7 +973,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
             }
           }
           try {
-            await input.session.run(prompt, queueWrite);
+            await input.session.run(prompt, queueWrite, input.sentAt);
           } catch {
             if (!sawError) {
               sawError = true;
@@ -1535,6 +1536,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId,
       requestId,
       prompt: content,
+      sentAt: timestamp,
       toolRun,
       model,
       ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,
@@ -1854,6 +1856,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId: messageId,
       requestId,
       prompt: precedingUser.content,
+      sentAt: precedingUser.createdAt,
       toolRun,
       model,
       ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,
@@ -2098,6 +2101,7 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
       assistantMessageId,
       requestId,
       prompt: content,
+      sentAt: timestamp,
       toolRun,
       model,
       ephemeral: owned.kind === "ephemeral" ? owned.record : undefined,

@@ -184,6 +184,10 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Plan my day" })).toBeVisible();
     await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
     await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+    const timestamps = page.locator(".message-timestamp");
+    await expect(timestamps).toHaveCount(2);
+    await expect(timestamps.first()).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
+    await expect(timestamps.first()).not.toBeEmpty();
 
     await page.getByRole("button", { name: "Copy code" }).click();
     await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();

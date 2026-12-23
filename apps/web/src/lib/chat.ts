@@ -32,6 +32,7 @@ export interface UiMessage {
   tools: UiToolStep[];
   proposals: MemoryProposal[];
   noteProposals: NoteProposal[];
+  updatedAt: string;
 }
 
 export function toUiMessage(message: ConversationMessage): UiMessage {
@@ -48,6 +49,7 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     tools: [],
     proposals: [],
     noteProposals: [],
+    updatedAt: message.updatedAt,
   };
 }
 
@@ -199,4 +201,21 @@ export function formatDateTime(value: string | Date): string {
     hour: "numeric",
     minute: "2-digit",
   }).format(date);
+}
+
+export function formatMessageTimestamp(value: string | Date, timeZone?: string): string {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return typeof value === "string" ? value : "";
+  const options: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  };
+  if (timeZone) {
+    options.timeZone = timeZone;
+    options.timeZoneName = "short";
+  }
+  return new Intl.DateTimeFormat(undefined, options).format(date);
 }

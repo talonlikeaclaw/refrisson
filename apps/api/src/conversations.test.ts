@@ -503,9 +503,9 @@ describe("conversation API", () => {
     expect(sent.status).toBe(200);
     await sent.text();
     expect(mock.requests).toHaveLength(2);
-    expect(JSON.stringify(mock.requests[1]?.body)).toContain(
-      "You write one concise conversation title",
-    );
+    const titleBody = JSON.stringify(mock.requests[1]?.body);
+    expect(titleBody).toContain("You write one concise conversation title");
+    expect(titleBody).not.toContain("<account_context>");
     expect(mock.requests[1]?.body?.tools ?? []).toEqual([]);
 
     const titled = await requestAs(
@@ -908,6 +908,11 @@ describe("conversation API", () => {
     const incognitoRequest = mock.requests.at(-1);
     expect(incognitoRequest?.body?.tools ?? []).toEqual([]);
     const incognitoBody = JSON.stringify(incognitoRequest?.body);
+    expect(incognitoBody).toContain("<account_context>");
+    expect(incognitoBody).toContain("profile_name_json");
+    expect(incognitoBody).toContain("current_local_date");
+    expect(incognitoBody).toContain("current_local_time");
+    expect(incognitoBody).toContain("current_utc_offset");
     expect(incognitoBody).not.toContain("The garden fence paint is sage green.");
     expect(incognitoBody).not.toContain("Garden plan");
     expect(incognitoBody).not.toContain("Saved account memories matched");
@@ -990,6 +995,77 @@ describe("conversation API", () => {
     expect(JSON.stringify(messages.at(-3))).toContain("The garden fence is sage green.");
     expect(JSON.stringify(messages.at(-2))).toContain("Noted the fence.");
     expect(JSON.stringify(messages.at(-1))).toContain("What colour is the fence?");
+  });
+
+  it("timestamps stored conversation messages in the account time zone", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Stored reply."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const settings = await requestAs(fixture.harness.app, fixture.owner, "/api/settings", {
+      method: "PATCH",
+      body: { name: "Sam", timezone: "Europe/Amsterdam" },
+    });
+    expect(settings.status).toBe(200);
+
+    fixture.harness.clock.now = new Date("2026-03-28T12:00:00.000Z");
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Time zone context",
+    });
+    const first = await sendMessage(fixture, fixture.owner, conversation.id, "First turn.");
+    expect(first.status).toBe(200);
+    await first.text();
+
+    fixture.harness.clock.now = new Date("2026-03-29T12:00:00.000Z");
+    const second = await sendMessage(fixture, fixture.owner, conversation.id, "Second turn.");
+    expect(second.status).toBe(200);
+    await second.text();
+
+    expect(mock.requests).toHaveLength(2);
+    const requestBody = mock.requests[1]?.body;
+    const requestMessages = requestBody?.messages ?? [];
+    const system = requestMessages.find((message) => message.role === "system");
+    const systemText = JSON.stringify(system);
+    expect(systemText).toContain("<account_context>");
+    expect(systemText).toContain("Sam");
+    expect(systemText).toContain("Europe/Amsterdam");
+    expect(systemText).toContain("current_local_date");
+    expect(systemText).toContain("2026-03-29");
+    expect(systemText).toContain("current_local_time");
+    expect(systemText).toContain("14:00:00");
+    expect(systemText).toContain("current_utc_offset");
+    expect(systemText).toContain("UTC+02:00");
+
+    expect(requestMessages.slice(-3).map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+    ]);
+    const serialized = requestMessages.slice(-3).map((message) => JSON.stringify(message));
+    expect(serialized[0]).toContain("[Sent at 2026-03-28 13:00:00 UTC+01:00 (Europe/Amsterdam)]");
+    expect(serialized[0]).toContain("First turn.");
+    expect(serialized[1]).toContain("[Sent at 2026-03-28 13:00:00 UTC+01:00 (Europe/Amsterdam)]");
+    expect(serialized[1]).toContain("Stored reply.");
+    expect(serialized[2]).toContain("[Sent at 2026-03-29 14:00:00 UTC+02:00 (Europe/Amsterdam)]");
+    expect(serialized[2]).toContain("Second turn.");
+
+    const rows = fixture.harness.db.db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, conversation.id))
+      .all()
+      .sort((left, right) => left.sequence - right.sequence);
+    expect(rows.map((row) => row.content)).toEqual([
+      "First turn.",
+      "Stored reply.",
+      "Second turn.",
+      "Stored reply.",
+    ]);
+    expect(JSON.stringify(rows.map((row) => row.content))).not.toContain("[Sent at");
+    expect(rows[0]?.createdAt).toEqual(new Date("2026-03-28T12:00:00.000Z"));
+    expect(rows[1]?.createdAt).toEqual(new Date("2026-03-28T12:00:00.000Z"));
+    expect(rows[2]?.createdAt).toEqual(new Date("2026-03-29T12:00:00.000Z"));
+    expect(rows[3]?.createdAt).toEqual(new Date("2026-03-29T12:00:00.000Z"));
   });
 
   it("rebuilds prior context for retry and edit boundaries", async () => {
@@ -1089,6 +1165,7 @@ describe("conversation API", () => {
     expect(proposalBody).toContain("The garden fence is sage green.");
     expect(proposalBody).toContain("Sage green it is");
     expect(proposalBody).not.toContain("You are Refrisson, a private personal assistant.");
+    expect(proposalBody).not.toContain("<account_context>");
 
     const otherProposal = await proposeMemory(
       fixture,

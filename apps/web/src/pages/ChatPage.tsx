@@ -35,7 +35,13 @@ import {
 } from "../components/LiquidControls";
 import { SunlitCarafe } from "../components/SunlitCarafe";
 import { useAppRefreshSignal } from "../lib/appRefresh";
-import { formatModelLabel, sortConversations, toUiMessage, type UiMessage } from "../lib/chat";
+import {
+  formatMessageTimestamp,
+  formatModelLabel,
+  sortConversations,
+  toUiMessage,
+  type UiMessage,
+} from "../lib/chat";
 import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
   ApiError,
@@ -69,7 +75,7 @@ import {
 } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
 import { readComposerCollapsed, saveComposerCollapsed } from "../lib/preferences";
-import { listProviderCredentials } from "../lib/settingsApi";
+import { getSettings, listProviderCredentials } from "../lib/settingsApi";
 
 interface PendingSend {
   conversationId: string;
@@ -149,6 +155,9 @@ export function ChatPage() {
   const [error, setError] = useState<ChatError | null>(null);
   const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
   const [providerReloadKey, setProviderReloadKey] = useState(0);
+  const [timeZone, setTimeZone] = useState<string>(
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+  );
   const [pendingSend, setPendingSend] = useState<PendingSend | null>(null);
   const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -370,6 +379,15 @@ export function ChatPage() {
     listProviderCredentials(controller.signal)
       .then((response) => {
         if (!controller.signal.aborted) setProviderConfigured(response.credentials.length > 0);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+        }
+      });
+    getSettings(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setTimeZone(response.settings.timezone);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
@@ -736,7 +754,11 @@ export function ChatPage() {
           setMessages((current) =>
             current.map((message) =>
               message.id === assistantId
-                ? { ...message, status: message.status === "error" ? "error" : "complete" }
+                ? {
+                    ...message,
+                    status: message.status === "error" ? "error" : "complete",
+                    updatedAt: new Date().toISOString(),
+                  }
                 : message,
             ),
           );
@@ -848,6 +870,7 @@ export function ChatPage() {
 
     const sequenceBase = messages.reduce((max, message) => Math.max(max, message.sequence), 0);
     const stamp = crypto.randomUUID();
+    const sentAt = new Date().toISOString();
     const userId = `local-user-${stamp}`;
     const assistantId = `local-assistant-${stamp}`;
     setMessages((current) => [
@@ -865,6 +888,7 @@ export function ChatPage() {
         tools: [],
         proposals: [],
         noteProposals: [],
+        updatedAt: sentAt,
       },
       {
         id: assistantId,
@@ -879,6 +903,7 @@ export function ChatPage() {
         tools: [],
         proposals: [],
         noteProposals: [],
+        updatedAt: sentAt,
       },
     ]);
 
@@ -949,6 +974,7 @@ export function ChatPage() {
               citations: [],
               feedback: null,
               tools: [],
+              updatedAt: new Date().toISOString(),
             }
           : item,
       ),
@@ -980,8 +1006,9 @@ export function ChatPage() {
     setEditDraft("");
     setError(null);
     const stamp = crypto.randomUUID();
+    const editedAt = new Date().toISOString();
     const assistantId = `local-assistant-${stamp}`;
-    const nextUser: UiMessage = { ...message, content: text };
+    const nextUser: UiMessage = { ...message, content: text, updatedAt: editedAt };
     const placeholder: UiMessage = {
       id: assistantId,
       conversationId: selectedId,
@@ -995,6 +1022,7 @@ export function ChatPage() {
       tools: [],
       proposals: [],
       noteProposals: [],
+      updatedAt: editedAt,
     };
     setMessages([...messages.slice(0, index), nextUser, placeholder]);
     await runTurn({
@@ -1484,20 +1512,29 @@ export function ChatPage() {
                           <p>{message.content}</p>
                         </div>
                       </div>
-                      {status !== "streaming" ? (
-                        <div className="message-actions message-actions--user">
-                          <button
-                            type="button"
-                            className="message-action"
-                            onClick={() => startEditing(message)}
-                            aria-label="Edit"
-                            title="Edit message"
-                          >
-                            <EditIcon />
-                            <span className="message-action__label">Edit</span>
-                          </button>
-                        </div>
-                      ) : null}
+                      <div className="message-footer message-footer--user">
+                        <time
+                          className="message-timestamp"
+                          dateTime={message.updatedAt}
+                          title={`Sent ${formatMessageTimestamp(message.updatedAt, timeZone)}`}
+                        >
+                          {formatMessageTimestamp(message.updatedAt, timeZone)}
+                        </time>
+                        {status !== "streaming" ? (
+                          <div className="message-actions message-actions--user">
+                            <button
+                              type="button"
+                              className="message-action"
+                              onClick={() => startEditing(message)}
+                              aria-label="Edit"
+                              title="Edit message"
+                            >
+                              <EditIcon />
+                              <span className="message-action__label">Edit</span>
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </>
                   )}
                 </div>
@@ -1509,6 +1546,7 @@ export function ChatPage() {
                 >
                   <AssistantTurn
                     message={message}
+                    timeZone={timeZone}
                     streaming={status === "streaming" && streamingId === message.id}
                     errorText={messageErrors[message.id] ?? null}
                     isLastAssistant={message.id === lastAssistantId}
