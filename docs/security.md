@@ -141,6 +141,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Incognito conversations use per-app process memory with no SQLite rows. Creation, reads, message pages, sends, retries, edits, feedback, stop, and deletion are account-scoped and return `403` for another account. Legacy database rows with `incognito = true` return `403 INCOGNITO_UNAVAILABLE` and stay out of lists.
 - First-account setup serializes account creation under a mutex, deletes other unused invites after the first account, and limits setup invite creation to 10 requests per minute.
 - Recovery-code attempts and consumption use one SQLite transaction. Session creation writes an `auth.signin` audit event; invalid, locked, and unknown accounts return the same error shape.
+- Better Auth origin checks remain enabled in every environment (`advanced.disableOriginCheck: false`). Test runs cannot skip `Origin` validation on session mutations such as `/revoke-sessions`.
 - Startup finalizes orphan `streaming` messages and requests as errors. Graceful shutdown aborts turns and waits before closing SQLite.
 - Vault and data directories use private permissions. Database files and sidecars use mode `0600`; vault files use atomic `0600` writes.
 - Provider base URLs are explicit configuration. No provider credential test endpoint is hardcoded.
@@ -339,9 +340,19 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Web tool tests cover SearXNG without a credential, numbered citation reuse, allowed HTTPS fetch, rejection of arbitrary and HTTP URLs, bounded excerpts, citation quote updates, search and fetch error mapping, abort, call limits, Brave credential handling, prompt-injection text, and tool allowlist names.
 - Conversation web tool tests cover disabled turns with no tools, model-driven `web_search` and `web_fetch`, tool event streaming, fetched excerpts in model context, citation and quote persistence, idempotent replay, retry and edit citation replacement, search provider failures as tool results, missing Brave credentials before message storage, rejected credentials, cross-account access, and deletion cascade.
 
+## Current security suite
+
+- `apps/api/src/security.test.ts` asserts strict CSP and browser hardening headers, and `Cache-Control: no-store` on private API responses.
+- Every mutating app route rejects missing and untrusted `Origin` headers with `403`, including exact-origin suffix and scheme mismatches. Recovery-code and Better Auth session mutation endpoints enforce origin checks as well.
+- Setup invite creation, recovery-code verification, and passkey verification apply their configured rate limits and return `429` after the limit.
+- Cross-account tests cover notes, memories, conversations, provider credentials, account and memory exports, audit rows, and account lists. Rejected requests leave owner data intact.
+- Encoded path traversal note IDs return `404` or `403` without touching outside files. Symlinked note files fail with `NOTE_FILE_INVALID` and expose no outside content.
+- `web_fetch` blocks a private URL returned by search before any network request. Hostile search and page text stays in a labelled untrusted block, and search-enabled tools expose only `web_search` and `web_fetch`.
+- Provider secrets, search secrets, and invalid backup keys do not appear in API responses, account exports, database rows, raw SQLite bytes, audit rows, logs, or key validation errors.
+- `apps/web/src/lib/markdownSecurity.test.ts` server-renders `MarkdownAnswer` and proves raw HTML, event handlers, `javascript:` links, and `data:` links cannot render as active content, while safe HTTPS links remain with `noreferrer noopener`.
+
 ## Tests still required
 
-- XSS and Markdown sanitizer tests.
 - Cross-account authorization tests for each new user-owned route as routes land.
-- Prompt-injection eval runs with recorded results.
-- Backup restore drill.
+- Prompt-injection page fixtures that confirm untrusted content cannot call tools or change rules (T5.3).
+- Full Playwright WebKit matrix (T5.4), final eval run summaries (T5.5), and real-device checklist (T5.6).
