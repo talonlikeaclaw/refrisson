@@ -69,7 +69,7 @@ Run from the worktree root after the final edit:
 - `pnpm check` — lint, typecheck, all package tests, and build passed.
 - `pnpm eval` — 11 test files, 123 tests, 15 cases covered, 0 pending.
 - `pnpm e2e` — 27 WebKit smoke tests passed.
-- Rendered surface reviewed in Playwright WebKit dark mobile (empty-chat tool guide, collapsed/expanded sources, compact actions row and More actions disclosure, stable composer status) and mobile Notes editor bottom (Preview above in-flow Save/Delete actions). Desktop notes/chat surfaces covered by WebKit tests.
+- Rendered surface reviewed in Playwright WebKit dark mobile (empty-chat tool guide, collapsed/expanded sources, compact actions row and More actions disclosure, stable composer height) and mobile Notes editor bottom (Preview above in-flow Save/Delete actions). Desktop notes/chat surfaces covered by WebKit tests.
 
 ```bash
 pnpm check
@@ -84,7 +84,7 @@ pnpm e2e
 3. Save a note titled `Garden plan` with body `Plant tomatoes and basil in the raised bed in spring.` and a note titled `Bins` with body `Bins go out on Tuesday.`. With `Web search` off, ask `What should I plant in the spring?` Expected: the saved-context match is supplied automatically, the reply uses it, and the Sources shelf shows a `Note` card for Garden plan. If the model calls note tools, the tool steps show `Search notes` / `Read note`.
 4. Ask a question unrelated to notes. Expected: no note citation is invented and no unrelated saved source appears.
 5. Return to `/notes`, edit `Garden plan`, set Evidence to `Opinion`, save, and reload. Expected: the card shows `Opinion`, the editor keeps `Evidence` selected as `Opinion`, and `notes/<id>.md` frontmatter contains `epistemic: opinion`.
-6. Turn `Web search` on. Expected: the composer status changes to `Web search pauses saved context.` without moving the composer height; a web question shows web tools and web sources only, with no note or memory citations. Turn `Incognito` on as well; expected: the composer status changes to `Incognito + web search: context off.` without a height jump, and the three-row tool guide keeps the same height while its copy switches to incognito behavior.
+6. Turn `Web search` on. Expected: the composer height stays stable; a web question shows web tools and web sources only, with no note or memory citations. Turn `Incognito` on as well; expected: the composer height stays stable, and the three-row tool guide keeps the same height while its copy switches to incognito behavior.
 7. On a phone width, open a reply with three note sources. Expected: sources start as a single `Sources 3` row with Show; tap Show to see compact rows. Message actions are one row of icons; tap the More actions icon to reveal Remember this and Save to notes.
 8. Open a note in the mobile Notes editor and scroll to the bottom. Expected: Preview sits above a regular in-flow Save note / Delete note row with no sticky floating panel over the page.
 9. Return to a new chat. Expected: the empty state shows the Web search, Incognito, and Notes & memory guide instead of the three suggested prompts.

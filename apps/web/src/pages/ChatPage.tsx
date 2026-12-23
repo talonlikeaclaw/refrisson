@@ -3,9 +3,13 @@ import type {
   MemoryEntry,
   MemoryProposal,
   MessageFeedback,
+  ModelProvider,
+  ModelSelection,
   Note,
   NoteDraftResponse,
   NoteProposal,
+  NoteSummary,
+  ThinkingLevel,
 } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -33,18 +37,45 @@ import {
   LiquidButtonGroupItem,
   LiquidCard,
 } from "../components/LiquidControls";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuGroup,
+  GlassMenuItem,
+  GlassMenuLabel,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuTrigger,
+} from "../components/liquid-glass/glass-menu";
+import {
+  GlassPopover,
+  GlassPopoverClose,
+  GlassPopoverContent,
+  GlassPopoverDescription,
+  GlassPopoverTitle,
+  GlassPopoverTrigger,
+} from "../components/liquid-glass/glass-popover";
 import { SunlitCarafe } from "../components/SunlitCarafe";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import {
+  contextUsagePercent,
   formatMessageTimestamp,
   formatModelLabel,
+  formatModelOptionMeta,
+  formatPercent,
+  formatThinkingLevel,
+  formatTokenCount,
+  modelSelectionKey,
   sortConversations,
+  thinkingLevelLabels,
+  thinkingLevelValues,
   toUiMessage,
   type UiMessage,
 } from "../lib/chat";
 import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
   ApiError,
+  compactConversation,
   createConversation,
   createIdempotencyKey,
   deleteConversation,
@@ -71,11 +102,16 @@ import {
   createNote,
   dismissNoteProposal,
   draftNote,
+  listNotes,
   listPendingNoteProposals,
 } from "../lib/notesApi";
 import { useOnlineStatus } from "../lib/online";
-import { readComposerCollapsed, saveComposerCollapsed } from "../lib/preferences";
-import { getSettings, listProviderCredentials } from "../lib/settingsApi";
+import {
+  readComposerCollapsed,
+  readFavoriteModels,
+  saveComposerCollapsed,
+} from "../lib/preferences";
+import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
 
 interface PendingSend {
   conversationId: string;
@@ -122,6 +158,53 @@ function isCredentialError(error: ChatError | null): boolean {
   return error?.code === "CREDENTIAL_REQUIRED" || error?.code === "CREDENTIAL_UNREADABLE";
 }
 
+function parseModelSelectionKey(value: string): ModelSelection | null {
+  const slash = value.indexOf("/");
+  if (slash <= 0 || slash === value.length - 1) return null;
+  return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
+}
+
+function modelLabelForSelection(selection: ModelSelection | null): string | null {
+  return selection ? modelSelectionKey(selection) : null;
+}
+
+function withSelectedModel(
+  providers: readonly ModelProvider[],
+  selection: ModelSelection | null,
+): ModelProvider[] {
+  const entries = providers.map((provider) => ({
+    ...provider,
+    models: [...provider.models],
+  }));
+  if (!selection) return entries;
+  const existing = entries.find((provider) => provider.provider === selection.provider);
+  if (!existing) {
+    entries.push({
+      provider: selection.provider,
+      name: selection.provider,
+      credentialConfigured: true,
+      models: [
+        {
+          id: selection.model,
+          name: selection.model,
+          contextWindow: null,
+          maxOutputTokens: null,
+          cost: null,
+        },
+      ],
+    });
+  } else if (!existing.models.some((model) => model.id === selection.model)) {
+    existing.models.push({
+      id: selection.model,
+      name: selection.model,
+      contextWindow: null,
+      maxOutputTokens: null,
+      cost: null,
+    });
+  }
+  return entries;
+}
+
 function scrollThreadToBottom(thread: HTMLDivElement, lastScrollTop: { current: number }): void {
   const target = scrollTopForBottom({
     scrollTop: thread.scrollTop,
@@ -164,6 +247,19 @@ export function ChatPage() {
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
+  const [defaultModel, setDefaultModel] = useState<ModelSelection | null>(null);
+  const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<ThinkingLevel | null>(null);
+  const [modelCatalog, setModelCatalog] = useState<ModelProvider[]>([]);
+  const [favoriteModelKeys] = useState(readFavoriteModels);
+  const [expandedProviders, setExpandedProviders] = useState<Set<string> | null>(null);
+  const [newChatModel, setNewChatModel] = useState<ModelSelection | null>(null);
+  const [newChatThinkingLevel, setNewChatThinkingLevel] = useState<ThinkingLevel | null>(null);
+  const [modelSaving, setModelSaving] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [thinkingSaving, setThinkingSaving] = useState(false);
+  const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [contextStatus, setContextStatus] = useState<string | null>(null);
 
   const [historyOpen, setHistoryOpen] = useState(false);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -200,6 +296,73 @@ export function ChatPage() {
   const latestModel =
     [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
       ?.model ?? null;
+  const conversationModel: ModelSelection | null =
+    activeConversation?.provider && activeConversation.model
+      ? { provider: activeConversation.provider, model: activeConversation.model }
+      : null;
+  const selectedModel = activeConversation ? conversationModel : newChatModel;
+  const effectiveModel = selectedModel ?? defaultModel;
+  const selectedThinkingLevel = activeConversation
+    ? activeConversation.thinkingLevel
+    : newChatThinkingLevel;
+  const effectiveThinkingLevel = selectedThinkingLevel ?? defaultThinkingLevel;
+  const currentThinkingValue = selectedThinkingLevel ?? "default";
+  const effectiveThinkingLabel = formatThinkingLevel(effectiveThinkingLevel);
+  const effectiveModelLabel = effectiveModel
+    ? formatModelLabel(modelLabelForSelection(effectiveModel))
+    : formatModelLabel(latestModel);
+  const currentModelValue = selectedModel ? modelSelectionKey(selectedModel) : "default";
+  const modelMenuProviders = withSelectedModel(modelCatalog, selectedModel);
+  const modelMenuOptions = modelMenuProviders.flatMap((provider) =>
+    provider.models.map((model) => ({ provider, model })),
+  );
+  const modelMenuOptionsByKey = new Map(
+    modelMenuOptions.map((entry) => [
+      modelSelectionKey({ provider: entry.provider.provider, model: entry.model.id }),
+      entry,
+    ]),
+  );
+  const favoriteModelOptions = favoriteModelKeys
+    .map((key) => modelMenuOptionsByKey.get(key))
+    .filter((entry): entry is (typeof modelMenuOptions)[number] => entry !== undefined);
+  const defaultExpandedProviders = new Set<string>();
+  if (effectiveModel) defaultExpandedProviders.add(effectiveModel.provider);
+  else if (modelMenuProviders.length === 1)
+    defaultExpandedProviders.add(modelMenuProviders[0].provider);
+  const effectiveModelMeta = effectiveModel
+    ? (modelMenuOptions.find(
+        (entry) =>
+          entry.provider.provider === effectiveModel.provider &&
+          entry.model.id === effectiveModel.model,
+      )?.model ?? null)
+    : null;
+  const defaultModelMeta = defaultModel
+    ? (modelMenuOptions.find(
+        (entry) =>
+          entry.provider.provider === defaultModel.provider &&
+          entry.model.id === defaultModel.model,
+      )?.model ?? null)
+    : null;
+  const chatContextTokens = activeConversation ? activeConversation.contextTokens : 0;
+  const chatContextWindow =
+    activeConversation?.contextWindow ?? effectiveModelMeta?.contextWindow ?? null;
+  const chatContextPercent = contextUsagePercent(chatContextTokens, chatContextWindow);
+  const chatCompacted =
+    activeConversation?.compacted === true && activeConversation.contextTokens === null;
+  const contextChipLabel = chatCompacted
+    ? "Compacted"
+    : chatContextPercent !== null
+      ? `${formatPercent(chatContextPercent)} ctx`
+      : "ctx";
+  const contextUsageDescription = chatCompacted
+    ? "Earlier messages were compacted into a summary. Usage updates after the next reply."
+    : chatContextWindow && chatContextTokens !== null
+      ? `${formatTokenCount(chatContextTokens)} of ${formatTokenCount(chatContextWindow)} estimated context tokens used${
+          chatContextPercent !== null ? ` (${formatPercent(chatContextPercent)})` : ""
+        }.`
+      : chatContextWindow
+        ? `Context window ${formatTokenCount(chatContextWindow)} tokens. Usage appears after the first reply.`
+        : "Context metadata is not available for this custom endpoint.";
   const lastAssistantId =
     [...visibleMessages].reverse().find((message) => message.role === "assistant")?.id ?? null;
   const hasMessages = visibleMessages.length > 0;
@@ -327,6 +490,7 @@ export function ChatPage() {
     setMessages([]);
     setMessageCursor(null);
     setActiveConversation(null);
+    setContextStatus(null);
 
     if (!selectedId) {
       setLoadingMessages(false);
@@ -387,7 +551,22 @@ export function ChatPage() {
       });
     getSettings(controller.signal)
       .then((response) => {
-        if (!controller.signal.aborted) setTimeZone(response.settings.timezone);
+        if (controller.signal.aborted) return;
+        setTimeZone(response.settings.timezone);
+        setDefaultModel({
+          provider: response.settings.defaultProvider,
+          model: response.settings.defaultModel,
+        });
+        setDefaultThinkingLevel(response.settings.thinkingLevel);
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+        }
+      });
+    getModelCatalog(controller.signal)
+      .then((response) => {
+        if (!controller.signal.aborted) setModelCatalog(response.providers);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
@@ -497,11 +676,11 @@ export function ChatPage() {
     signal?: AbortSignal,
   ): Promise<UiMessage[]> {
     try {
-      const [{ proposals }, { proposals: noteProposals }] = await Promise.all([
+      const [{ proposals }, { proposals: noteProposals }, { notes }] = await Promise.all([
         listPendingMemoryProposals(signal),
         listPendingNoteProposals(signal),
+        listNotes("", null, null, signal),
       ]);
-      if (proposals.length === 0 && noteProposals.length === 0) return list;
       const bySource = new Map<string, MemoryProposal[]>();
       for (const proposal of proposals) {
         if (!proposal.sourceMessageId) continue;
@@ -516,10 +695,18 @@ export function ChatPage() {
         group.push(proposal);
         noteBySource.set(proposal.sourceMessageId, group);
       }
+      const savedNoteBySource = new Map<string, NoteSummary>();
+      for (const note of notes) {
+        if (note.sourceMessageId) savedNoteBySource.set(note.sourceMessageId, note);
+      }
+      if (proposals.length === 0 && noteProposals.length === 0 && savedNoteBySource.size === 0) {
+        return list;
+      }
       return list.map((message) => {
         const found = bySource.get(message.id);
         const foundNotes = noteBySource.get(message.id);
-        if (!found && !foundNotes) return message;
+        const savedNote = savedNoteBySource.get(message.id);
+        if (!found && !foundNotes && !savedNote) return message;
         return {
           ...message,
           proposals: found
@@ -531,6 +718,7 @@ export function ChatPage() {
                 ...foundNotes,
               ]
             : message.noteProposals,
+          savedNote: savedNote ?? message.savedNote ?? null,
         };
       });
     } catch {
@@ -540,15 +728,20 @@ export function ChatPage() {
 
   async function reloadMessages(conversationId: string) {
     try {
-      const [page, conversation] = await Promise.all([
+      const [page, conversation, notePage] = await Promise.all([
         listMessages(conversationId, { limit: 100 }),
         getConversation(conversationId).catch(() => null),
+        listNotes().catch(() => null),
       ]);
       if (
         selectedIdRef.current !== conversationId &&
         streamConversationRef.current !== conversationId
       ) {
         return;
+      }
+      const noteBySource = new Map<string, NoteSummary>();
+      for (const note of notePage?.notes ?? []) {
+        if (note.sourceMessageId) noteBySource.set(note.sourceMessageId, note);
       }
       setMessages((current) => {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
@@ -557,6 +750,7 @@ export function ChatPage() {
         const noteProposals = new Map(
           current.map((message) => [message.id, message.noteProposals]),
         );
+        const savedNotes = new Map(current.map((message) => [message.id, message.savedNote]));
         return page.messages.map(toUiMessage).map((message) => {
           const live = citations.get(message.id);
           const liveTools = tools.get(message.id);
@@ -572,6 +766,7 @@ export function ChatPage() {
               liveNoteProposals && liveNoteProposals.length > 0
                 ? liveNoteProposals
                 : message.noteProposals,
+            savedNote: noteBySource.get(message.id) ?? savedNotes.get(message.id) ?? null,
           };
         });
       });
@@ -600,6 +795,7 @@ export function ChatPage() {
     resetThreadFollow();
     setStreamingId(assistantId);
     setError(null);
+    setContextStatus(null);
     setMessageErrors((current) => {
       const next = { ...current };
       delete next[request.assistantId];
@@ -844,12 +1040,20 @@ export function ChatPage() {
 
     let conversationId = existingConversationId ?? selectedId;
     if (!conversationId) {
+      const pendingModel = newChatModel;
+      const pendingThinking = newChatThinkingLevel;
       try {
-        const created = await createConversation({ incognito: incognitoMode });
+        const created = await createConversation({
+          incognito: incognitoMode,
+          ...(pendingModel ? { provider: pendingModel.provider, model: pendingModel.model } : {}),
+          ...(pendingThinking ? { thinkingLevel: pendingThinking } : {}),
+        });
         conversationId = created.id;
         streamConversationRef.current = conversationId;
         selectedIdRef.current = conversationId;
         setActiveConversation(created);
+        if (pendingModel) setNewChatModel(null);
+        if (pendingThinking) setNewChatThinkingLevel(null);
         if (created.incognito) {
           setEphemeralConversationId(created.id);
         } else {
@@ -1086,9 +1290,108 @@ export function ChatPage() {
     setMessageCursor(null);
     setActiveConversation(null);
     setEphemeralConversationId(null);
+    setNewChatModel(null);
+    setNewChatThinkingLevel(null);
     resetThreadFollow();
     setSearchParams({});
     setIncognitoMode(true);
+  }
+
+  async function handleThinkingChange(value: string) {
+    if (status === "streaming" || thinkingSaving) return;
+    const next =
+      value === "default"
+        ? null
+        : thinkingLevelValues.includes(value as ThinkingLevel)
+          ? (value as ThinkingLevel)
+          : undefined;
+    if (next === undefined) return;
+    setError(null);
+    setThinkingMenuOpen(false);
+    if (!selectedId) {
+      setNewChatThinkingLevel(next);
+      return;
+    }
+    setThinkingSaving(true);
+    try {
+      const updated = await updateConversation(selectedId, { thinkingLevel: next });
+      setActiveConversation(updated);
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) => (conversation.id === updated.id ? updated : conversation)),
+        ),
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setError(
+        chatErrorFromCause(cause, "Could not change the thinking level for this conversation."),
+      );
+    } finally {
+      setThinkingSaving(false);
+    }
+  }
+
+  async function handleModelChange(value: string) {
+    if (status === "streaming" || modelSaving) return;
+    const next = value === "default" ? null : parseModelSelectionKey(value);
+    if (value !== "default" && !next) return;
+    setError(null);
+    setModelMenuOpen(false);
+    if (!selectedId) {
+      setNewChatModel(next);
+      return;
+    }
+    setModelSaving(true);
+    try {
+      const updated = await updateConversation(selectedId, {
+        provider: next?.provider ?? null,
+        model: next?.model ?? null,
+      });
+      setActiveConversation(updated);
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) => (conversation.id === updated.id ? updated : conversation)),
+        ),
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setError(chatErrorFromCause(cause, "Could not change the model for this conversation."));
+    } finally {
+      setModelSaving(false);
+    }
+  }
+
+  async function handleCompactContext() {
+    if (!selectedId || compacting || status === "streaming") return;
+    setCompacting(true);
+    setError(null);
+    setContextStatus(null);
+    try {
+      const result = await compactConversation(selectedId);
+      setActiveConversation(result.conversation);
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) =>
+            conversation.id === result.conversation.id ? result.conversation : conversation,
+          ),
+        ),
+      );
+      setContextStatus(result.message);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setError(chatErrorFromCause(cause, "Could not compact this conversation."));
+    } finally {
+      setCompacting(false);
+    }
   }
 
   function handleSelectConversation(id: string) {
@@ -1100,6 +1403,8 @@ export function ChatPage() {
     setEditingId(null);
     setIncognitoMode(false);
     setEphemeralConversationId(null);
+    setNewChatModel(null);
+    setNewChatThinkingLevel(null);
     resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({ conversation: id });
@@ -1118,6 +1423,8 @@ export function ChatPage() {
     setActiveConversation(null);
     setIncognitoMode(false);
     setEphemeralConversationId(null);
+    setNewChatModel(null);
+    setNewChatThinkingLevel(null);
     resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({});
@@ -1184,6 +1491,8 @@ export function ChatPage() {
         setMessages([]);
         setMessageCursor(null);
         setActiveConversation(null);
+        setNewChatModel(null);
+        setNewChatThinkingLevel(null);
         setSearchParams({});
       }
       setHistoryRefreshKey((current) => current + 1);
@@ -1282,7 +1591,7 @@ export function ChatPage() {
     message: UiMessage,
     proposal: NoteProposal,
     input: { title: string; body: string; tags: string[] },
-  ): Promise<Note> {
+  ): Promise<Note | null> {
     try {
       const { note } = await acceptNoteProposal(proposal.id, input);
       removeNoteProposal(message.id, proposal.id);
@@ -1322,11 +1631,11 @@ export function ChatPage() {
   }
 
   async function handleSaveNote(
-    _message: UiMessage,
+    message: UiMessage,
     input: { title: string; body: string; tags: string[] },
   ): Promise<Note> {
     try {
-      return await createNote({ ...input, epistemic: null });
+      return await createNote({ ...input, epistemic: null, sourceMessageId: message.id });
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -1360,14 +1669,6 @@ export function ChatPage() {
 
   const composerDisabled =
     status === "streaming" || !online || selectionLoading || selectionUnavailable;
-  const composerNote = searchEnabled
-    ? incognitoActive
-      ? "Incognito + web search: context off."
-      : "Web search pauses saved context."
-    : incognitoActive
-      ? "Incognito skips memory and notes."
-      : "Notes and memory when relevant.";
-
   return (
     <section className={`chat-page${emptyChat ? " chat-page--empty" : ""}`} aria-label="Chat">
       <div className="chat-toolbar">
@@ -1741,15 +2042,235 @@ export function ChatPage() {
               </LiquidButtonGroup>
             </div>
             <div className="composer__meta">
-              <p className="composer__note" role="status">
-                {composerNote}
-              </p>
-              <span
-                className="model-chip"
-                title={latestModel ? `Model: ${formatModelLabel(latestModel)}` : "Default model"}
-              >
-                {formatModelLabel(latestModel)}
-              </span>
+              <div className="composer__meta-row">
+                <GlassMenu open={modelMenuOpen} tempo="quick" onOpenChange={setModelMenuOpen}>
+                  <GlassMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="model-chip model-chip--button"
+                      aria-label={`Change chat model, current model ${effectiveModelLabel}`}
+                      title={
+                        effectiveModel
+                          ? `Model: ${effectiveModel.provider}/${effectiveModel.model}`
+                          : "Default model"
+                      }
+                      disabled={status === "streaming" || modelSaving || selectionLoading}
+                    >
+                      <span>{effectiveModelLabel}</span>
+                      <ChevronIcon />
+                    </button>
+                  </GlassMenuTrigger>
+                  <GlassMenuContent align="end" side="top" className="model-menu">
+                    <div className="model-menu__scroll">
+                      <GlassMenuRadioGroup
+                        value={currentModelValue}
+                        onValueChange={(value) => void handleModelChange(value)}
+                      >
+                        {favoriteModelOptions.length > 0 ? (
+                          <GlassMenuGroup className="model-menu__group">
+                            <GlassMenuLabel>Favorites</GlassMenuLabel>
+                            {favoriteModelOptions.map(({ provider, model }) => (
+                              <GlassMenuRadioItem
+                                key={`favorite-${provider.provider}/${model.id}`}
+                                value={modelSelectionKey({
+                                  provider: provider.provider,
+                                  model: model.id,
+                                })}
+                                className="model-option"
+                              >
+                                <span className="model-option__text">
+                                  <span className="model-option__name">{model.name}</span>
+                                  <span className="model-option__meta">
+                                    {provider.name} · {formatModelOptionMeta(model)}
+                                  </span>
+                                </span>
+                              </GlassMenuRadioItem>
+                            ))}
+                          </GlassMenuGroup>
+                        ) : null}
+                        <GlassMenuGroup className="model-menu__group">
+                          <GlassMenuLabel>Account</GlassMenuLabel>
+                          <GlassMenuRadioItem value="default" className="model-option">
+                            <span className="model-option__text">
+                              <span className="model-option__name">Account default</span>
+                              <span className="model-option__meta">
+                                {defaultModel
+                                  ? `Uses ${defaultModel.provider}/${defaultModel.model}`
+                                  : "Uses the account default model"}
+                                {defaultModelMeta
+                                  ? ` · ${formatModelOptionMeta(defaultModelMeta)}`
+                                  : ""}
+                              </span>
+                            </span>
+                          </GlassMenuRadioItem>
+                        </GlassMenuGroup>
+                        {modelMenuProviders.map((provider) => {
+                          const expanded = (expandedProviders ?? defaultExpandedProviders).has(
+                            provider.provider,
+                          );
+                          return (
+                            <GlassMenuGroup key={provider.provider} className="model-menu__group">
+                              <GlassMenuItem
+                                aria-expanded={expanded}
+                                className={`model-menu__toggle${expanded ? " is-expanded" : ""}`}
+                                closeOnSelect={false}
+                                onSelect={(event) => {
+                                  event.preventDefault();
+                                  setExpandedProviders((current) => {
+                                    const next = new Set(current ?? defaultExpandedProviders);
+                                    if (next.has(provider.provider)) {
+                                      next.delete(provider.provider);
+                                    } else {
+                                      next.add(provider.provider);
+                                    }
+                                    return next;
+                                  });
+                                }}
+                              >
+                                <span className="model-option__text">
+                                  <span className="model-option__name">{provider.name}</span>
+                                  <span className="model-option__meta">
+                                    {provider.models.length}{" "}
+                                    {provider.models.length === 1 ? "model" : "models"}
+                                    {provider.credentialConfigured ? "" : " · credential needed"}
+                                  </span>
+                                </span>
+                                <ChevronIcon className="model-menu__chevron" />
+                              </GlassMenuItem>
+                              {expanded
+                                ? provider.models.map((model) => (
+                                    <GlassMenuRadioItem
+                                      key={`${provider.provider}/${model.id}`}
+                                      value={modelSelectionKey({
+                                        provider: provider.provider,
+                                        model: model.id,
+                                      })}
+                                      className="model-option"
+                                    >
+                                      <span className="model-option__text">
+                                        <span className="model-option__name">{model.name}</span>
+                                        <span className="model-option__meta">
+                                          {formatModelOptionMeta(model)}
+                                        </span>
+                                      </span>
+                                    </GlassMenuRadioItem>
+                                  ))
+                                : null}
+                            </GlassMenuGroup>
+                          );
+                        })}
+                      </GlassMenuRadioGroup>
+                    </div>
+                  </GlassMenuContent>
+                </GlassMenu>
+                <GlassMenu open={thinkingMenuOpen} tempo="quick" onOpenChange={setThinkingMenuOpen}>
+                  <GlassMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="thinking-chip"
+                      aria-label={`Change thinking level, current level ${effectiveThinkingLabel}`}
+                      title={
+                        effectiveThinkingLevel
+                          ? `Thinking level: ${thinkingLevelLabels[effectiveThinkingLevel]}`
+                          : "Thinking level: Auto (account default)"
+                      }
+                      disabled={status === "streaming" || thinkingSaving || selectionLoading}
+                    >
+                      <span>{effectiveThinkingLabel}</span>
+                      <ChevronIcon />
+                    </button>
+                  </GlassMenuTrigger>
+                  <GlassMenuContent align="end" side="top" className="thinking-menu">
+                    <GlassMenuRadioGroup
+                      value={currentThinkingValue}
+                      onValueChange={(value) => void handleThinkingChange(value)}
+                    >
+                      <GlassMenuGroup className="model-menu__group">
+                        <GlassMenuLabel>Thinking level</GlassMenuLabel>
+                        <GlassMenuRadioItem value="default" className="model-option">
+                          <span className="model-option__text">
+                            <span className="model-option__name">Account default</span>
+                            <span className="model-option__meta">
+                              Uses {formatThinkingLevel(defaultThinkingLevel)}
+                            </span>
+                          </span>
+                        </GlassMenuRadioItem>
+                        {thinkingLevelValues.map((level) => (
+                          <GlassMenuRadioItem key={level} value={level} className="model-option">
+                            <span className="model-option__text">
+                              <span className="model-option__name">
+                                {thinkingLevelLabels[level]}
+                              </span>
+                            </span>
+                          </GlassMenuRadioItem>
+                        ))}
+                      </GlassMenuGroup>
+                    </GlassMenuRadioGroup>
+                  </GlassMenuContent>
+                </GlassMenu>
+                <GlassPopover tempo="quick">
+                  <GlassPopoverTrigger
+                    className="context-chip"
+                    aria-label={`Chat context usage, ${contextChipLabel}`}
+                  >
+                    <span className="context-chip__meter" aria-hidden="true">
+                      <span
+                        className="context-chip__fill"
+                        style={{ width: `${chatContextPercent ?? 0}%` }}
+                      />
+                    </span>
+                    <span>{contextChipLabel}</span>
+                  </GlassPopoverTrigger>
+                  <GlassPopoverContent
+                    className="context-popover"
+                    over="edge"
+                    side="top"
+                    align="end"
+                  >
+                    <GlassPopoverTitle>Chat context</GlassPopoverTitle>
+                    <GlassPopoverDescription>{contextUsageDescription}</GlassPopoverDescription>
+                    <div className="context-details">
+                      <span className="context-details__model">
+                        {effectiveModel
+                          ? `${effectiveModel.provider}/${effectiveModel.model}`
+                          : "Account default"}
+                      </span>
+                      <span className="context-details__meta">
+                        {effectiveModelMeta
+                          ? formatModelOptionMeta(effectiveModelMeta)
+                          : "Pricing unavailable"}
+                      </span>
+                    </div>
+                    {activeConversation?.compacted ? (
+                      <p className="context-details__note">
+                        This chat includes a compacted summary of older turns.
+                      </p>
+                    ) : null}
+                    <p className="form-hint">
+                      Older turns compact automatically as the chat grows. Manual compaction keeps
+                      the latest messages and stores a summary.
+                    </p>
+                    <div className="context-popover__actions">
+                      <GlassPopoverClose>Close</GlassPopoverClose>
+                      <LiquidButton
+                        disabled={
+                          !selectedId || messages.length < 8 || compacting || status === "streaming"
+                        }
+                        onClick={() => void handleCompactContext()}
+                        size="md"
+                        variant="primary"
+                      >
+                        {compacting ? "Compacting…" : "Compact context"}
+                      </LiquidButton>
+                    </div>
+                    {contextStatus ? (
+                      <p className="form-hint" role="status">
+                        {contextStatus}
+                      </p>
+                    ) : null}
+                  </GlassPopoverContent>
+                </GlassPopover>
+              </div>
             </div>
           </div>
         </form>

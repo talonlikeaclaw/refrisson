@@ -81,11 +81,75 @@ export const timeZoneSchema = z
     }
   }, "Time zone is not recognized");
 
+export const providerNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "Provider must be a lowercase name");
+
+export const modelNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/, "Model must be a model ID");
+
+export const modelSelectionSchema = z.object({
+  provider: providerNameSchema,
+  model: modelNameSchema,
+});
+export type ModelSelection = z.infer<typeof modelSelectionSchema>;
+
+export const thinkingLevelSchema = z.enum([
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>;
+
+export const modelCostSchema = z.object({
+  input: z.number().nonnegative(),
+  output: z.number().nonnegative(),
+  cacheRead: z.number().nonnegative(),
+  cacheWrite: z.number().nonnegative(),
+});
+export type ModelCost = z.infer<typeof modelCostSchema>;
+
+export const modelOptionSchema = z.object({
+  id: modelNameSchema,
+  name: z.string().trim().min(1).max(200),
+  contextWindow: z.number().int().positive().nullable().default(null),
+  maxOutputTokens: z.number().int().positive().nullable().default(null),
+  cost: modelCostSchema.nullable().default(null),
+});
+export type ModelOption = z.infer<typeof modelOptionSchema>;
+
+export const modelProviderSchema = z.object({
+  provider: providerNameSchema,
+  name: z.string().trim().min(1).max(120),
+  credentialConfigured: z.boolean(),
+  models: z.array(modelOptionSchema).min(1),
+});
+export type ModelProvider = z.infer<typeof modelProviderSchema>;
+
+export const modelCatalogResponseSchema = z.object({
+  providers: z.array(modelProviderSchema),
+});
+export type ModelCatalogResponse = z.infer<typeof modelCatalogResponseSchema>;
+
 export const accountSettingsSchema = z.object({
   name: accountNameSchema,
   email: accountEmailSchema,
   timezone: timeZoneSchema,
   notifications: notificationPreferencesSchema,
+  defaultProvider: providerNameSchema,
+  defaultModel: modelNameSchema,
+  thinkingLevel: thinkingLevelSchema.nullable().default(null),
 });
 export type AccountSettings = z.infer<typeof accountSettingsSchema>;
 
@@ -105,12 +169,23 @@ export const accountSettingsUpdateInputSchema = z
     name: accountNameSchema.optional(),
     timezone: timeZoneSchema.optional(),
     notifications: notificationPreferencesUpdateSchema.optional(),
+    defaultProvider: providerNameSchema.optional(),
+    defaultModel: modelNameSchema.optional(),
+    thinkingLevel: thinkingLevelSchema.nullable().optional(),
   })
   .refine(
     (value) =>
-      value.name !== undefined || value.timezone !== undefined || value.notifications !== undefined,
+      value.name !== undefined ||
+      value.timezone !== undefined ||
+      value.notifications !== undefined ||
+      value.defaultProvider !== undefined ||
+      value.defaultModel !== undefined ||
+      value.thinkingLevel !== undefined,
     { message: "At least one setting is required" },
-  );
+  )
+  .refine((value) => (value.defaultProvider === undefined) === (value.defaultModel === undefined), {
+    message: "Provider and model must be provided together",
+  });
 export type AccountSettingsUpdateInput = z.infer<typeof accountSettingsUpdateInputSchema>;
 
 export const inviteCreateInputSchema = z.object({
@@ -141,13 +216,6 @@ export const inviteCreatedResponseSchema = z.object({
   url: z.url(),
 });
 export type InviteCreatedResponse = z.infer<typeof inviteCreatedResponseSchema>;
-
-const providerNameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(64)
-  .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, "Provider must be a lowercase name");
 
 export const providerCredentialInputSchema = z.object({
   provider: providerNameSchema,
@@ -581,6 +649,7 @@ export const noteSchema = z.object({
   body: noteBodySchema,
   tags: noteTagsSchema,
   sourceUrl: noteSourceUrlSchema.nullable().default(null),
+  sourceMessageId: memoryRefSchema.nullable().default(null),
   epistemic: noteEpistemicSchema.nullable().default(null),
   status: noteStatusSchema.default("active"),
   reviewBy: z.iso.datetime().nullable().default(null),
@@ -594,6 +663,7 @@ export const noteSummarySchema = z.object({
   title: noteTitleSchema,
   tags: noteTagsSchema,
   excerpt: z.string().max(200),
+  sourceMessageId: memoryRefSchema.nullable().default(null),
   epistemic: noteEpistemicSchema.nullable().default(null),
   status: noteStatusSchema.default("active"),
   reviewBy: z.iso.datetime().nullable().default(null),
@@ -606,6 +676,7 @@ export const noteCreateInputSchema = z.object({
   title: noteTitleSchema,
   body: noteBodySchema.optional().default(""),
   tags: noteTagsSchema.optional().default([]),
+  sourceMessageId: memoryRefSchema.nullable().optional().default(null),
   epistemic: noteEpistemicSchema.nullable().default(null),
   status: noteStatusSchema.optional().default("active"),
   reviewBy: z.iso.datetime().nullable().optional().default(null),
@@ -715,6 +786,7 @@ export function noteSummaryFrom(note: Note): NoteSummary {
     title: note.title,
     tags: note.tags,
     excerpt: noteExcerpt(note.body),
+    sourceMessageId: note.sourceMessageId,
     epistemic: note.epistemic,
     status: note.status,
     reviewBy: note.reviewBy,
@@ -909,6 +981,9 @@ export const accountExportConversationSchema = z.object({
   title: z.string().trim().min(1).max(500),
   pinnedAt: z.iso.datetime().nullable(),
   archivedAt: z.iso.datetime().nullable(),
+  provider: providerNameSchema.nullable().optional(),
+  model: modelNameSchema.nullable().optional(),
+  thinkingLevel: thinkingLevelSchema.nullable().optional(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
   messages: z.array(accountExportMessageSchema),
@@ -1008,9 +1083,15 @@ export const citationSchema = z.object({
 });
 export type Citation = z.infer<typeof citationSchema>;
 
+export const proposalActionSchema = z.enum(["create", "update", "delete"]);
+export type ProposalAction = z.infer<typeof proposalActionSchema>;
+
 export const memoryProposalSchema = z.object({
   id: z.string().min(1),
+  action: proposalActionSchema.default("create"),
   text: z.string().min(1),
+  previousText: z.string().optional(),
+  targetMemoryId: z.string().min(1).optional(),
   reason: z.string().optional(),
   sourceMessageId: z.string().optional(),
 });
@@ -1066,6 +1147,9 @@ const noteProposalBodySchema = noteBodySchema
 
 export const noteProposalSchema = z.object({
   id: z.string().min(1),
+  action: proposalActionSchema.default("create"),
+  targetNoteId: z.string().min(1).optional(),
+  targetTitle: z.string().min(1).optional(),
   title: noteTitleSchema,
   body: noteProposalBodySchema,
   tags: noteTagsSchema,
@@ -1102,7 +1186,7 @@ export type NoteProposalDismissResponse = z.infer<typeof noteProposalDismissResp
 
 export const noteProposalAcceptResponseSchema = z.object({
   proposal: storedNoteProposalSchema,
-  note: noteSchema,
+  note: noteSchema.nullable(),
 });
 export type NoteProposalAcceptResponse = z.infer<typeof noteProposalAcceptResponseSchema>;
 
@@ -1146,6 +1230,12 @@ export const conversationSchema = z.object({
   incognito: z.boolean(),
   pinnedAt: z.iso.datetime().nullable(),
   archivedAt: z.iso.datetime().nullable(),
+  provider: providerNameSchema.nullable(),
+  model: modelNameSchema.nullable(),
+  thinkingLevel: thinkingLevelSchema.nullable().default(null),
+  contextTokens: z.number().int().min(0).nullable().default(null),
+  contextWindow: z.number().int().positive().nullable().default(null),
+  compacted: z.boolean().default(false),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -1157,10 +1247,22 @@ export const conversationListResponseSchema = z.object({
 });
 export type ConversationListResponse = z.infer<typeof conversationListResponseSchema>;
 
-export const conversationCreateInputSchema = z.object({
-  title: conversationTitleSchema.nullable().optional(),
-  incognito: z.boolean().default(false),
-});
+function hasValidModelPair(value: { provider?: string | null; model?: string | null }): boolean {
+  const hasProvider = value.provider !== undefined;
+  const hasModel = value.model !== undefined;
+  if (hasProvider !== hasModel) return false;
+  return !hasProvider || (value.provider === null) === (value.model === null);
+}
+
+export const conversationCreateInputSchema = z
+  .object({
+    title: conversationTitleSchema.nullable().optional(),
+    incognito: z.boolean().default(false),
+    provider: providerNameSchema.nullable().optional(),
+    model: modelNameSchema.nullable().optional(),
+    thinkingLevel: thinkingLevelSchema.nullable().optional(),
+  })
+  .refine(hasValidModelPair, { message: "Provider and model must be provided together" });
 export type ConversationCreateInput = z.infer<typeof conversationCreateInputSchema>;
 
 export const conversationUpdateInputSchema = z
@@ -1168,13 +1270,29 @@ export const conversationUpdateInputSchema = z
     title: conversationTitleSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     archived: z.boolean().optional(),
+    provider: providerNameSchema.nullable().optional(),
+    model: modelNameSchema.nullable().optional(),
+    thinkingLevel: thinkingLevelSchema.nullable().optional(),
   })
   .refine(
     (value) =>
-      value.title !== undefined || value.pinned !== undefined || value.archived !== undefined,
+      value.title !== undefined ||
+      value.pinned !== undefined ||
+      value.archived !== undefined ||
+      value.provider !== undefined ||
+      value.model !== undefined ||
+      value.thinkingLevel !== undefined,
     { message: "At least one field is required" },
-  );
+  )
+  .refine(hasValidModelPair, { message: "Provider and model must be provided together" });
 export type ConversationUpdateInput = z.infer<typeof conversationUpdateInputSchema>;
+
+export const conversationCompactResponseSchema = z.object({
+  conversation: conversationSchema,
+  compacted: z.boolean(),
+  message: z.string().min(1),
+});
+export type ConversationCompactResponse = z.infer<typeof conversationCompactResponseSchema>;
 
 export const conversationListQuerySchema = z.object({
   cursor: z.string().trim().max(512).optional(),
@@ -1309,6 +1427,7 @@ export const webSource: Citation = {
 
 const defaultProposal: MemoryProposal = {
   id: "demo-proposal-fence-saturday",
+  action: "create",
   text: "Plan to paint the garden fence on Saturday morning.",
   reason: "From today's plan",
   sourceMessageId: "demo-message-assistant",

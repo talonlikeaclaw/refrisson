@@ -15,7 +15,6 @@ import {
   NotesIcon,
   RefreshIcon,
   SettingsIcon,
-  ShareIcon,
   SidebarIcon,
 } from "./Icons";
 import { LiquidButtonGroup, LiquidButtonGroupItem } from "./LiquidControls";
@@ -61,7 +60,6 @@ export function AppShell() {
     title: "New chat",
     incognito: false,
   });
-  const [shareStatus, setShareStatus] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
   const firstRouteRef = useRef(true);
@@ -113,25 +111,6 @@ export function AppShell() {
       saveSidebarCollapsed(next);
       return next;
     });
-  }
-
-  async function handleShare() {
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: "Refrisson", url: window.location.href });
-        return;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      setShareStatus("Link copied");
-    } catch {
-      setShareStatus("Could not copy the link");
-    }
   }
 
   function handleBack() {
@@ -211,11 +190,6 @@ export function AppShell() {
                   {location.pathname === "/" && chatMeta.incognito ? "Incognito" : "Private"}
                 </span>
               </span>
-              {shareStatus ? (
-                <span className="share-status" role="status" aria-live="polite">
-                  {shareStatus}
-                </span>
-              ) : null}
               {standalone ? (
                 <div className="standalone-controls">
                   <LiquidButtonGroup aria-label="App controls" size="lg" tone="shell">
@@ -224,9 +198,6 @@ export function AppShell() {
                     </LiquidButtonGroupItem>
                     <LiquidButtonGroupItem reveal="Refresh" onClick={requestAppRefresh}>
                       <RefreshIcon />
-                    </LiquidButtonGroupItem>
-                    <LiquidButtonGroupItem reveal="Share" onClick={() => void handleShare()}>
-                      <ShareIcon />
                     </LiquidButtonGroupItem>
                   </LiquidButtonGroup>
                 </div>

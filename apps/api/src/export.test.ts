@@ -64,7 +64,7 @@ async function seedConversation(
 ): Promise<string> {
   const response = await requestAs(app(fixture), account, "/api/conversations", {
     method: "POST",
-    body: { title },
+    body: { title, provider: "opencode-go", model: "deepseek-v4-pro" },
   });
   expect(response.status).toBe(201);
   const conversation = (await response.json()) as { id: string };
@@ -250,6 +250,10 @@ describe("memory and account export/import", () => {
     expect(archive.noteInbox.map((item) => item.title)).toEqual(["Raw capture"]);
     expect(archive.conversations).toHaveLength(1);
     expect(archive.conversations[0]?.title).toBe("Fence paint");
+    expect(archive.conversations[0]).toMatchObject({
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+    });
     expect(archive.conversations[0]?.messages).toHaveLength(2);
     expect(archive.conversations[0]?.messages[1]?.feedback).toBe("helpful");
 
@@ -280,6 +284,17 @@ describe("memory and account export/import", () => {
       await (await requestAs(app(fixture), fixture.other, "/api/note-inbox")).json(),
     );
     expect(restoredInbox.items.map((item) => item.title)).toEqual(["Raw capture"]);
+
+    const restoredConversations = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.userId, fixture.other.id))
+      .all();
+    expect(restoredConversations).toHaveLength(1);
+    expect(restoredConversations[0]).toMatchObject({
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+    });
 
     const restoredMessages = fixture.harness.db.db
       .select()

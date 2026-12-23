@@ -169,7 +169,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         continue;
       }
       seen.add(key);
-      added.push(noteSchema.parse({ ...note, id: randomUUID() }));
+      added.push(noteSchema.parse({ ...note, id: randomUUID(), sourceMessageId: null }));
     }
     for (const note of added) {
       await writeNoteFile(options.vaultRoot, userId, note);
@@ -236,6 +236,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           spaceId: null,
           title: conversation.title,
           incognito: false,
+          provider: conversation.provider ?? null,
+          model: conversation.model ?? null,
+          thinkingLevel: conversation.thinkingLevel ?? null,
           pinnedAt: conversation.pinnedAt ? new Date(conversation.pinnedAt) : null,
           archivedAt: conversation.archivedAt ? new Date(conversation.archivedAt) : null,
           createdAt,
@@ -292,6 +295,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         title,
         pinnedAt: row.pinnedAt ? toIso(row.pinnedAt) : null,
         archivedAt: row.archivedAt ? toIso(row.archivedAt) : null,
+        provider: row.provider,
+        model: row.model,
+        thinkingLevel: row.thinkingLevel,
         createdAt: toIso(row.createdAt),
         updatedAt: toIso(row.updatedAt),
         messages: messageRows.map((message) => ({

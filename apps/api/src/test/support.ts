@@ -10,6 +10,7 @@ import { type AppAuth, createAuth } from "../auth.js";
 import type { AuthConfig, CredentialConfig, SearchConfig, UsageConfig } from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
+import type { ProviderCatalog } from "../provider-catalog.js";
 import type { PageFetcher } from "../web-tools.js";
 
 export const TEST_ORIGIN = "https://refrisson.test";
@@ -89,6 +90,7 @@ export async function createHarness(
     usageConfig?: Partial<UsageConfig>;
     searchConfig?: Partial<SearchConfig>;
     fetchPage?: PageFetcher;
+    providerCatalog?: ProviderCatalog;
     clock?: { now: Date };
   } = {},
 ): Promise<Harness> {
@@ -113,6 +115,8 @@ export async function createHarness(
     },
     settings: {
       db: db.db,
+      credentialConfig,
+      catalog: options.providerCatalog,
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
@@ -122,10 +126,16 @@ export async function createHarness(
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
+    models: {
+      db: db.db,
+      config: credentialConfig,
+      catalog: options.providerCatalog,
+    },
     conversations: {
       db: db.db,
       credentialConfig,
       usageConfig,
+      catalog: options.providerCatalog,
       searchConfig: testSearchConfig(options.searchConfig),
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
@@ -142,6 +152,7 @@ export async function createHarness(
       db: db.db,
       credentialConfig,
       usageConfig,
+      catalog: options.providerCatalog,
       vaultRoot,
       trustedOrigins: config.trustedOrigins,
       fetchPage: options.fetchPage,
@@ -449,6 +460,7 @@ export async function createTwoAccountFixture(
     usageConfig?: Partial<UsageConfig>;
     searchConfig?: Partial<SearchConfig>;
     fetchPage?: PageFetcher;
+    providerCatalog?: ProviderCatalog;
   } = {},
 ): Promise<TwoAccountFixture> {
   const harness = await createHarness({
@@ -456,6 +468,7 @@ export async function createTwoAccountFixture(
     usageConfig: options.usageConfig,
     searchConfig: options.searchConfig,
     fetchPage: options.fetchPage,
+    providerCatalog: options.providerCatalog,
   });
   const owner = await registerTestAccount(harness, { email: "owner@example.test", name: "Owner" });
   const other = await registerTestAccount(harness, { email: "other@example.test", name: "Other" });

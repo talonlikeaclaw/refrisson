@@ -13,6 +13,7 @@ import {
 } from "./config.js";
 import { recoverInterruptedTurns } from "./conversations.js";
 import { openAppDatabase } from "./db/index.js";
+import { HttpProviderCatalog } from "./provider-catalog.js";
 import { createTurnRegistry } from "./turns.js";
 import { ensureVaultRoot } from "./vault.js";
 
@@ -33,6 +34,7 @@ const database = openAppDatabase({ databasePath: data.databasePath });
 recoverInterruptedTurns(database.db);
 await ensureVaultRoot(data.vaultRoot);
 const turns = createTurnRegistry();
+const providerCatalog = new HttpProviderCatalog();
 const auth = createAuth({
   db: database.db,
   config: authConfig,
@@ -52,6 +54,8 @@ const app = createApp({
   },
   settings: {
     db: database.db,
+    credentialConfig,
+    catalog: providerCatalog,
     trustedOrigins: authConfig.trustedOrigins,
   },
   credentials: {
@@ -59,10 +63,16 @@ const app = createApp({
     config: credentialConfig,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  models: {
+    db: database.db,
+    config: credentialConfig,
+    catalog: providerCatalog,
+  },
   conversations: {
     db: database.db,
     credentialConfig,
     usageConfig,
+    catalog: providerCatalog,
     searchConfig,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
@@ -77,6 +87,7 @@ const app = createApp({
     db: database.db,
     credentialConfig,
     usageConfig,
+    catalog: providerCatalog,
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },

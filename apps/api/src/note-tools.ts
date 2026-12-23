@@ -7,6 +7,7 @@ import {
   type Note,
   type NoteProposal,
   noteProposalSchema,
+  proposalActionSchema,
 } from "@refrisson/shared";
 import { Type } from "typebox";
 import type { AppDatabase } from "./db/index.js";
@@ -22,7 +23,7 @@ export const NOTE_SEARCH_DEFAULT_LIMIT = 3;
 export const NOTE_SEARCH_MAX_LIMIT = 5;
 export const NOTE_SEARCH_MAX_CALLS = 4;
 export const NOTE_READ_MAX_CALLS = 6;
-export const NOTE_WRITE_MAX_CALLS = 1;
+export const NOTE_WRITE_MAX_CALLS = 3;
 export const NOTE_CONTEXT_MAX_MATCHES = 3;
 export const NOTE_CONTEXT_INDEX_MAX_NOTES = 20;
 const NOTE_WRITE_MAX_TAGS = 5;
@@ -315,12 +316,18 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
   const writeTool = options.proposalStore
     ? defineTool({
         name: NOTE_WRITE_TOOL_NAME,
-        label: "Propose note",
+        label: "Propose note change",
         description:
-          "Propose a new note for the user to review, with a title, Markdown body, and optional tags. The proposal is not saved as a note until the user confirms it. Never claim anything is saved as a note.",
+          "Propose creating, updating, or deleting a note for user review. Use action create with title and body, action update with noteId and only the fields to change, or action delete with noteId. A proposal is not applied until the user confirms it. Never claim anything is saved, updated, or deleted.",
         parameters: Type.Object({
-          title: Type.String({ minLength: 1, maxLength: 200 }),
-          body: Type.String({ minLength: 1, maxLength: NOTE_PROPOSAL_BODY_MAX_CHARS }),
+          action: Type.Optional(
+            Type.Union([Type.Literal("create"), Type.Literal("update"), Type.Literal("delete")]),
+          ),
+          noteId: Type.Optional(Type.String({ minLength: 1, maxLength: NOTE_ID_MAX_LENGTH })),
+          title: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+          body: Type.Optional(
+            Type.String({ minLength: 1, maxLength: NOTE_PROPOSAL_BODY_MAX_CHARS }),
+          ),
           tags: Type.Optional(
             Type.Array(Type.String({ minLength: 1, maxLength: 32 }), {
               maxItems: NOTE_WRITE_MAX_TAGS,
@@ -336,11 +343,47 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
           if ((params.tags?.length ?? 0) > NOTE_WRITE_MAX_TAGS) {
             return toolResult("Note proposal is invalid", true);
           }
+          const actionParsed = proposalActionSchema.safeParse(params.action ?? "create");
+          if (!actionParsed.success) return toolResult("Note proposal is invalid", true);
+          const action = actionParsed.data;
+          let targetNoteId: string | undefined;
+          let targetTitle: string | undefined;
+          let title = params.title;
+          let body = params.body;
+          let tags = params.tags;
+          if (action !== "create") {
+            const noteId = (params.noteId ?? "").trim();
+            if (noteId.length === 0 || noteId.length > NOTE_ID_MAX_LENGTH) {
+              return toolResult("Note ID is invalid", true);
+            }
+            let current: Note | undefined;
+            try {
+              const notes = await readNotes(options.vaultRoot, options.userId);
+              current = notes.find((note) => note.id === noteId);
+            } catch {
+              return toolResult("Notes are unavailable", true);
+            }
+            if (!current) return toolResult("Note not found", true);
+            targetNoteId = current.id;
+            targetTitle = current.title;
+            if (action === "delete") {
+              title = current.title;
+              body = current.body.trim().length > 0 ? current.body : "Empty note.";
+              tags = current.tags;
+            } else {
+              title = params.title ?? current.title;
+              body = params.body ?? current.body;
+              tags = params.tags ?? current.tags;
+            }
+          }
           const parsed = noteProposalSchema.safeParse({
             id: randomUUID(),
-            title: params.title,
-            body: params.body,
-            tags: params.tags ?? [],
+            action,
+            ...(targetNoteId ? { targetNoteId } : {}),
+            ...(targetTitle ? { targetTitle } : {}),
+            title: title ?? "",
+            body: body ?? "",
+            tags: tags ?? [],
             ...(params.reason ? { reason: params.reason } : {}),
             ...(proposalSourceMessageId ? { sourceMessageId: proposalSourceMessageId } : {}),
           });
@@ -360,6 +403,9 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
                 userId: options.userId,
                 conversationId: store.conversationId,
                 sourceMessageId: proposalSourceMessageId,
+                action: proposal.action,
+                targetNoteId: proposal.targetNoteId ?? null,
+                targetTitle: proposal.targetTitle ?? null,
                 title: proposal.title,
                 body: proposal.body,
                 tagsJson: JSON.stringify(proposal.tags),
@@ -386,7 +432,7 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
           }
           proposalEmitter?.(proposal);
           return toolResult(
-            "Note proposal recorded for user review. It is not saved as a note yet. Do not claim the note is saved; continue the reply normally.",
+            `Note proposal (${action}) recorded for user review. It is not saved as a note yet. Do not claim the note is saved, updated, or deleted; continue the reply normally.`,
           );
         },
       })

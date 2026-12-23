@@ -84,10 +84,10 @@ Provider failure must show a clear error. Never fabricate a citation.
 ### Account settings
 
 - `GET /api/settings` requires a session. `PATCH /api/settings` requires a session and a trusted `Origin`.
-- Profile name, time zone, and notification preferences are scoped to the session account ID. Response bodies contain no credentials, passkeys, recovery codes, sessions, or other accounts' data.
-- Validate trimmed names, IANA-style time zones, and boolean notification preferences. Reject empty updates, malformed JSON, and invalid values with `400`.
-- Assistant provider calls read the profile name and time zone for the session account only. Send, retry, and edit turns use server or stored message timestamps and never trust client-supplied timestamps.
-- `user_settings` has a `user_id` primary key with cascade delete. New accounts default to `UTC`, notifications disabled, and all notification categories enabled.
+- Profile name, time zone, notification preferences, and default provider/model are scoped to the session account ID. Response bodies contain no credentials, passkeys, recovery codes, sessions, or other accounts' data.
+- Validate trimmed names, IANA-style time zones, boolean notification preferences, and provider/model pairs. Reject empty updates, malformed JSON, one-sided model pairs, and invalid values with `400`, and reject unavailable or unknown model selections with `MODEL_NOT_FOUND` or `INVALID_CONFIGURATION`.
+- Assistant provider calls read the profile name, time zone, and default model for the session account only. Conversation overrides are account-owned rows with `user_id` checks; cross-account model updates return `403`. Send, retry, and edit turns use server or stored message timestamps and never trust client-supplied timestamps.
+- `user_settings` has a `user_id` primary key with cascade delete. New accounts default to `UTC`, notifications disabled, all notification categories enabled, and instance default provider/model until saved. The model catalog endpoint filters provider names by the session account and never reads another account's credentials. Catalog metadata comes from Pi bundled model details and, for OpenCode Go and OpenCode Zen when reachable, the provider's public `/models` response with a short-lived cache and bundled fallback; custom endpoints return null metadata. Settings groups panels into General, Access, Providers, and Data sections; deep-link hashes select the matching section before scrolling.
 - The privacy page describes current storage, provider calls, incognito behavior, and browser storage; do not promise unavailable controls.
 
 ### Browser rendering
@@ -146,7 +146,9 @@ Provider failure must show a clear error. Never fabricate a citation.
 - The SSRF blocklist includes the NAT64 local-use prefix `64:ff9b:1::/48`.
 - Citation URLs are restricted to HTTP and HTTPS in shared schemas and the source renderer.
 - Memory mutations serialize per account before reading and writing canonical files.
-- Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn. Incognito history reads only current in-memory conversation messages and never queries stored messages.
+- Provider history loading filters by both account ID and conversation ID. It includes only non-empty, non-streaming messages from that conversation after the conversation's `summary_through_sequence`, capped at the newest 40 messages and 60,000 characters. Retry and edit history stop before the replaced turn. Incognito history reads only current in-memory conversation messages and never queries stored messages.
+- `POST /api/conversations/:id/compact` requires a session, trusted `Origin`, conversation ownership, and no active turn. It summarizes only an account-owned uncompacted prefix, writes a bounded summary and boundary sequence to the conversation, and never stores credential material. Later default chat sessions include the summary in a delimited `<conversation_summary>` block marked as conversation history, not instructions, and omit summarized messages. Automatic compaction uses the same owned path before a send, retry, or edit when uncompacted history passes 30 messages or 48,000 characters; an auto-compaction failure does not block the turn. Incognito compaction stays in server memory with the rest of the incognito record.
+- Assistant run usage updates the conversation's `context_tokens` and `context_window` from Pi context usage; these metadata values contain no prompt or reply text.
 - Provider calls add the session account's profile name, validated time zone, current local date/time, UTC offset, and sent-at message labels in a delimited metadata block. Support sessions omit account context. Tests cover fixed-clock conversion, DST offsets, default UTC, profile-name escaping, incognito exclusion, and cross-account isolation.
 - Message sends, retries, and edits require an `Idempotency-Key` header and store request snapshots in `message_requests`.
 - Memory proposal generation requires a session and trusted `Origin`, owns the conversation and assistant message, rejects incognito conversations, uses no tools or vault memory, normalizes and caps output at 500 characters, and returns sanitized `502` errors without writing memory. Saving still requires confirmation through `POST /api/memories`.
@@ -207,10 +209,11 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 ## Current settings tests
 
-- `GET/PATCH /api/settings` require a session; mutating requests require a trusted origin. Invalid JSON, empty updates, blank names, invalid time zones, and non-boolean notification values return `400`.
-- New accounts return default settings; partial updates preserve unchanged fields; profile name changes appear in later session reads.
-- Two accounts keep isolated settings, and deleting a user cascades its settings row.
-- WebKit smoke coverage edits profile name and time zone, toggles notification preferences, reloads saved values, checks the install guide and privacy route, and checks phone and desktop overflow.
+- `GET/PATCH /api/settings` require a session; mutating requests require a trusted origin. Invalid JSON, empty updates, blank names, invalid time zones, non-boolean notification values, and one-sided model pairs return `400`.
+- New accounts return instance default settings; partial updates preserve unchanged fields; profile name changes appear in later session reads.
+- Default model updates validate provider/model availability, reject unavailable or unknown selections, preserve the pair across partial updates, and isolate accounts.
+- `GET /api/models` requires a session, returns the instance default provider, includes only the caller's credential providers, omits search credentials, lists configured custom endpoints with null metadata, and returns context window, max output, and input/output prices from live OpenCode Go/Zen catalogs with bundled Pi fallback. Model validation accepts live-only models from the same catalog and keeps rejecting unknown models when no live catalog is available.
+- WebKit smoke coverage switches Settings sections, checks General, Access, Providers, and Data content, edits profile name, time zone, and default model, verifies selected model pricing/context details, toggles notification preferences, reloads saved values, switches one chat conversation's model without changing the default, verifies the grouped scrollable model picker and metadata, checks model override reload persistence, checks chat context usage and manual compaction, checks the install guide and privacy route, and checks phone and desktop overflow.
 
 ## Current account deletion tests
 
@@ -252,7 +255,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 - `MONTHLY_USAGE_CAP_TOKENS` defaults to no cap, accepts a positive integer, and rejects zero, negative, decimal, non-numeric, and unsafe values. `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` parses per-provider positive integer caps and rejects invalid JSON, invalid provider names, and non-positive or non-integer values.
 - `GET /api/usage` requires a session, sums only the caller's current UTC month, clamps remaining tokens at zero, reports global and per-provider cap status, includes configured providers with zero usage, and excludes another account's rows.
-- A provider run with reported usage stores one row with provider, model, token counts, cost, and time.
+- A provider run with reported usage stores one row with provider, model, token counts, cost, and time and returns context usage to its conversation.
 - A capped account fails with `USAGE_CAP_REACHED` before provider network access and before changing credential last-used time. Per-provider caps block only that provider, while the global cap blocks all providers. Another account still runs.
 - A capped conversation send returns `400`, stores no messages or request rows, and sends no provider request.
 
@@ -271,6 +274,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 
 - Conversation create, read, search, archive, pin, pagination, and delete.
 - Message sends stream SSE deltas, persist user and assistant messages, store the model, and auto-title the conversation.
+- Completed replies persist conversation `context_tokens` and `context_window`. Manual compaction requires session, trusted origin, ownership, and no active turn; it stores a summary and boundary, returns compacted conversation metadata, and later turns include the summary and omit summarized messages. Automatic compaction triggers before a send when uncompacted history reaches the threshold, and a compaction failure does not block the turn. Compaction rejects another account with `403` and an untrusted origin with `403`.
 - Provider requests receive seeded prior user and assistant history in order; retry and edit exclude replaced or later turns while keeping earlier context. History remains scoped to the same account and conversation.
 - Memory proposal generation uses the owned assistant turn and history, rejects cross-account/user/missing-session/untrusted-origin requests, strips quotes and caps text, and redacts provider secrets in `502` errors.
 - Message list pagination returns pages in ascending sequence order.

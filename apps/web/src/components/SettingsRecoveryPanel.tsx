@@ -42,12 +42,12 @@ export function SettingsRecoveryPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="recovery-title">
+    <section className="panel" id="recovery" aria-labelledby="recovery-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <KeyIcon />
         </span>
-        <h2 id="recovery-title">Recovery codes</h2>
+        <h3 id="recovery-title">Recovery codes</h3>
       </div>
       <p>
         Recovery codes sign you in if you lose your passkey. Each code works once. Generating new

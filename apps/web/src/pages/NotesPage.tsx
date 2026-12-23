@@ -11,8 +11,6 @@ import type {
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import {
   AlertIcon,
   CheckIcon,
@@ -24,12 +22,6 @@ import {
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidButton, LiquidInput, LiquidTabs } from "../components/LiquidControls";
-import {
-  GlassAccordion,
-  GlassAccordionContent,
-  GlassAccordionItem,
-  GlassAccordionTrigger,
-} from "../components/liquid-glass/glass-accordion";
 import { GlassCounter } from "../components/liquid-glass/glass-counter";
 import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
 import {
@@ -42,10 +34,10 @@ import {
 } from "../components/liquid-glass/glass-menu";
 import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
+import { NotePreview } from "../components/NotePreview";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatMemoryDate, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
-import { safeMarkdownUrl } from "../lib/markdown";
 import {
   createNote,
   deleteNote,
@@ -117,35 +109,6 @@ const reviewKindLabels = {
   duplicate: "Duplicate",
   conflict: "Conflict",
 } as const;
-
-function NotePreview({ content }: { content: string }) {
-  return (
-    <div className="assistant-answer note-preview">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        urlTransform={safeMarkdownUrl}
-        skipHtml
-        components={{
-          a: ({ href, children }) =>
-            href ? (
-              <a href={href} target="_blank" rel="noreferrer noopener">
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
-          table: ({ children }) => (
-            <div className="table-scroll">
-              <table>{children}</table>
-            </div>
-          ),
-        }}
-      >
-        {content}
-      </ReactMarkdown>
-    </div>
-  );
-}
 
 function listTitle(query: string, tag: string | null, status: NoteStatus | null): string {
   if (query.trim()) return "Search results";
@@ -799,7 +762,7 @@ export function NotesPage() {
                       type="button"
                       className="notes-tag-filter"
                       aria-pressed={tagFilter === tag}
-                      onClick={() => selectTag(tag)}
+                      onClick={() => selectTag(tagFilter === tag ? null : tag)}
                     >
                       {tag}
                     </button>
@@ -1382,6 +1345,12 @@ export function NotesPage() {
                     ]}
                     value={inboxEpistemic || "none"}
                   />
+                  {inboxBody.trim().length > 0 ? (
+                    <div className="note-field">
+                      <span className="note-field__label">Preview</span>
+                      <NotePreview content={inboxBody} />
+                    </div>
+                  ) : null}
                   <div className="note-field">
                     <label className="note-field__label" htmlFor="note-inbox-body-input">
                       Note body
@@ -1397,20 +1366,6 @@ export function NotesPage() {
                       disabled={inboxSaving}
                     />
                   </div>
-                  {inboxBody.trim().length > 0 ? (
-                    <GlassAccordion
-                      className="note-preview-disclosure"
-                      tempo="quick"
-                      variant="tiles"
-                    >
-                      <GlassAccordionItem value="preview">
-                        <GlassAccordionTrigger>Preview</GlassAccordionTrigger>
-                        <GlassAccordionContent>
-                          <NotePreview content={inboxBody} />
-                        </GlassAccordionContent>
-                      </GlassAccordionItem>
-                    </GlassAccordion>
-                  ) : null}
                   {inboxError ? (
                     <p className="note-feedback note-feedback--error" role="alert">
                       <AlertIcon />
@@ -1595,6 +1550,12 @@ export function NotesPage() {
                       Optional. Leave empty to skip scheduling a review.
                     </p>
                   </div>
+                  {body.trim().length > 0 ? (
+                    <div className="note-field">
+                      <span className="note-field__label">Preview</span>
+                      <NotePreview content={body} />
+                    </div>
+                  ) : null}
                   <div className="note-field">
                     <label className="note-field__label" htmlFor="note-body-input">
                       Note body
@@ -1610,20 +1571,6 @@ export function NotesPage() {
                       disabled={saving || deleting}
                     />
                   </div>
-                  {body.trim().length > 0 ? (
-                    <GlassAccordion
-                      className="note-preview-disclosure"
-                      tempo="quick"
-                      variant="tiles"
-                    >
-                      <GlassAccordionItem value="preview">
-                        <GlassAccordionTrigger>Preview</GlassAccordionTrigger>
-                        <GlassAccordionContent>
-                          <NotePreview content={body} />
-                        </GlassAccordionContent>
-                      </GlassAccordionItem>
-                    </GlassAccordion>
-                  ) : null}
                   <div className="note-editor__actions">
                     <button
                       type="submit"

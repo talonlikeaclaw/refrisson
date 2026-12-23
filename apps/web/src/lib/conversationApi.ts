@@ -2,11 +2,13 @@ import {
   apiErrorResponseSchema,
   type ChatStreamEvent,
   type Conversation,
+  type ConversationCompactResponse,
   type ConversationCreateInput,
   type ConversationListResponse,
   type ConversationMessageListResponse,
   type ConversationUpdateInput,
   chatStreamEventSchema,
+  conversationCompactResponseSchema,
   conversationListResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
@@ -122,6 +124,13 @@ export async function deleteConversation(id: string): Promise<void> {
     method: "DELETE",
   });
   deleteConversationResponseSchema.parse(json);
+}
+
+export async function compactConversation(id: string): Promise<ConversationCompactResponse> {
+  const json = await fetchJson(`/api/conversations/${encodeURIComponent(id)}/compact`, {
+    method: "POST",
+  });
+  return conversationCompactResponseSchema.parse(json);
 }
 
 export async function setMessageFeedback(

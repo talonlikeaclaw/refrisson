@@ -16,6 +16,7 @@ import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
+import { SettingsModelPanel } from "../components/SettingsModelPanel";
 import { SettingsNotificationsPanel } from "../components/SettingsNotificationsPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsProfilePanel } from "../components/SettingsProfilePanel";
@@ -42,6 +43,70 @@ const themeChoices: { value: ThemePreference; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
+type SettingsSection = "general" | "access" | "providers" | "data";
+
+const settingsSections: readonly {
+  value: SettingsSection;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "general",
+    label: "General",
+    description: "Profile, appearance, notifications, install guide, privacy, and version.",
+  },
+  {
+    value: "access",
+    label: "Access",
+    description: "Passkeys, recovery codes, sessions, invites, and sign-out.",
+  },
+  {
+    value: "providers",
+    label: "Providers",
+    description: "Default model, model catalog favorites, provider credentials, and monthly usage.",
+  },
+  {
+    value: "data",
+    label: "Data",
+    description: "Audit log, export and import, and permanent account deletion.",
+  },
+];
+
+const sectionByPanelId: Record<string, SettingsSection> = {
+  profile: "general",
+  appearance: "general",
+  notifications: "general",
+  "install-guide": "general",
+  privacy: "general",
+  about: "general",
+  "default-model": "providers",
+  "model-catalog": "providers",
+  "provider-credentials": "providers",
+  usage: "providers",
+  account: "access",
+  passkeys: "access",
+  recovery: "access",
+  sessions: "access",
+  invites: "access",
+  "audit-log": "data",
+  "data-export": "data",
+  "delete-account": "data",
+  general: "general",
+  access: "access",
+  providers: "providers",
+  data: "data",
+};
+
+function settingsSectionForHash(hash: string): SettingsSection | null {
+  if (!hash) return null;
+  try {
+    const id = decodeURIComponent(hash.replace(/^#/, ""));
+    return sectionByPanelId[id] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function SettingsPage() {
   const { data: session, refetch } = authClient.useSession();
   const location = useLocation();
@@ -53,6 +118,11 @@ export function SettingsPage() {
   const [versionReloadKey, setVersionReloadKey] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [section, setSection] = useState<SettingsSection>(
+    () => settingsSectionForHash(location.hash) ?? "general",
+  );
+  const activeSection =
+    settingsSections.find((entry) => entry.value === section) ?? settingsSections[0];
   const standalone = isStandaloneDisplay();
   const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
   const initial = (session?.user.name?.trim() || session?.user.email || "Refrisson")
@@ -60,13 +130,27 @@ export function SettingsPage() {
     .toUpperCase();
 
   useEffect(() => {
+    const nextSection = settingsSectionForHash(location.hash);
+    if (nextSection) setSection(nextSection);
+  }, [location.hash]);
+
+  useEffect(() => {
     if (!location.hash) return undefined;
-    const id = decodeURIComponent(location.hash.slice(1));
+    let id = "";
+    try {
+      id = decodeURIComponent(location.hash.slice(1));
+    } catch {
+      return undefined;
+    }
     const frame = window.requestAnimationFrame(() => {
-      document.getElementById(id)?.scrollIntoView({ block: "start" });
+      const target =
+        document.getElementById(id) ??
+        document.getElementById(`${id}-title`) ??
+        (id === section ? document.getElementById(`settings-${section}`) : null);
+      target?.scrollIntoView({ block: "start" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [location.hash]);
+  }, [location.hash, section]);
 
   useEffect(() => {
     if (refreshSignal === 0) return;
@@ -113,195 +197,232 @@ export function SettingsPage() {
   return (
     <div className="page-scroll">
       <div className="page-column">
-        <p className="page-intro">
-          Manage your profile, sign-in methods, provider credentials, invites, and install options.
-        </p>
+        <div className="settings-nav">
+          <p className="page-intro">
+            Manage your profile, sign-in methods, provider credentials, invites, data, and install
+            options.
+          </p>
+          <LiquidTabs
+            aria-label="Settings sections"
+            className="settings-section-tabs"
+            onValueChange={(value) => setSection(value as SettingsSection)}
+            options={settingsSections.map((entry) => ({
+              value: entry.value,
+              label: entry.label,
+            }))}
+            size="lg"
+            value={section}
+          />
+        </div>
 
-        <SettingsProfilePanel
-          onSaved={() => {
-            void refetch();
-          }}
-        />
-
-        <section className="panel" aria-labelledby="account-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <AccountIcon />
-            </span>
-            <h2 id="account-title">Account</h2>
+        <section
+          className="settings-section"
+          id={`settings-${section}`}
+          aria-labelledby={`settings-${section}-title`}
+        >
+          <div className="settings-section__head">
+            <h2 id={`settings-${section}-title`}>{activeSection?.label}</h2>
+            <p>{activeSection?.description}</p>
           </div>
-          {session ? (
-            <div className="account-identity">
-              <span className="profile-avatar" aria-hidden="true">
-                {initial}
-              </span>
-              <span className="account-identity__text">
-                <strong>{session.user.name}</strong>
-                <span>{session.user.email}</span>
-              </span>
+
+          {section === "general" ? (
+            <div className="settings-section__panels">
+              <SettingsProfilePanel
+                onSaved={() => {
+                  void refetch();
+                }}
+              />
+
+              <section className="panel" id="appearance" aria-labelledby="appearance-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <ContrastIcon />
+                  </span>
+                  <h3 id="appearance-title">Appearance</h3>
+                </div>
+                <fieldset className="settings-group">
+                  <legend className="sr-only">Theme</legend>
+                  <LiquidTabs
+                    aria-label="Theme"
+                    className="max-w-full self-start"
+                    onValueChange={(value) => {
+                      setTheme(value);
+                      saveThemePreference(value);
+                    }}
+                    options={themeChoices}
+                    size="lg"
+                    value={theme}
+                  />
+                </fieldset>
+                <div className="settings-switch-row">
+                  <LiquidSwitch
+                    checked={reducedTransparency}
+                    className="settings-switch"
+                    color="#1d6a54"
+                    label="Use solid surfaces"
+                    onChange={(checked) => {
+                      setReducedTransparency(checked);
+                      saveReducedTransparency(checked);
+                    }}
+                  />
+                </div>
+                <div className="settings-slider-row">
+                  <RangeSlider
+                    color="#1d6a54"
+                    label="Text size"
+                    max={120}
+                    min={90}
+                    onChange={(value) => {
+                      setTextScale(value);
+                      saveTextScale(value);
+                    }}
+                    showValue
+                    size="md"
+                    step={5}
+                    value={textScale}
+                  />
+                </div>
+                <p className="form-hint">
+                  Solid surfaces remove glass depth and shadows. Refrisson also follows reduced
+                  motion and reduced transparency settings from your device.
+                </p>
+              </section>
+
+              <SettingsNotificationsPanel />
+
+              <section className="panel" id="install-guide" aria-labelledby="install-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <InstallIcon />
+                  </span>
+                  <h3 id="install-title">Install guide</h3>
+                </div>
+                {standalone ? (
+                  <p>
+                    Refrisson is open as an installed app. Install steps below still help on another
+                    device.
+                  </p>
+                ) : (
+                  <p>
+                    Install Refrisson from a browser tab over HTTPS. The install hint stays hidden
+                    inside the installed app.
+                  </p>
+                )}
+                <ol className="install-steps">
+                  {ios ? (
+                    <>
+                      <li>Open Refrisson in a browser tab over HTTPS.</li>
+                      <li>Tap Share, then Add to Home Screen.</li>
+                      <li>Keep Open as Web App on, then tap Add.</li>
+                    </>
+                  ) : (
+                    <>
+                      <li>Open Refrisson in a browser tab over HTTPS.</li>
+                      <li>
+                        On Android, open the browser menu and choose Install app or Add to Home
+                        screen.
+                      </li>
+                      <li>On desktop, choose Install from the address bar or browser menu.</li>
+                    </>
+                  )}
+                </ol>
+                <p className="form-hint">
+                  Installed apps open full screen, keep the offline app shell, and remember the
+                  standalone controls.
+                </p>
+              </section>
+
+              <section className="panel" id="privacy" aria-labelledby="privacy-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <LockIcon />
+                  </span>
+                  <h3 id="privacy-title">Privacy</h3>
+                </div>
+                <p>
+                  Refrisson keeps account data on this instance and sends model or search requests
+                  only to the providers you configure.
+                </p>
+                <div className="panel__actions">
+                  <Link className="button button--quiet button--compact" to="/settings/privacy">
+                    Read privacy details
+                  </Link>
+                </div>
+              </section>
+
+              <section className="panel" id="about" aria-labelledby="about-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <InfoIcon />
+                  </span>
+                  <h3 id="about-title">About</h3>
+                </div>
+                <p>Refrisson {version ? `v${version}` : "app"}</p>
+              </section>
             </div>
           ) : null}
-          <p>Sign out ends this session in this browser and clears local app data.</p>
-          <div className="panel__actions">
-            <LiquidButton
-              disabled={signingOut}
-              onClick={() => void handleSignOut()}
-              size="lg"
-              variant="quiet"
-            >
-              {signingOut ? "Signing out…" : "Sign out"}
-            </LiquidButton>
-          </div>
-          {signOutError ? (
-            <p className="form-error" role="alert">
-              <AlertIcon />
-              <span>{signOutError}</span>
-            </p>
+
+          {section === "access" ? (
+            <div className="settings-section__panels">
+              <SettingsPasskeysPanel />
+              <SettingsRecoveryPanel />
+              <SettingsSessionsPanel />
+              <SettingsInvitesPanel />
+
+              <section className="panel" id="account" aria-labelledby="account-title">
+                <div className="panel__head">
+                  <span className="panel__icon" aria-hidden="true">
+                    <AccountIcon />
+                  </span>
+                  <h3 id="account-title">Account</h3>
+                </div>
+                {session ? (
+                  <div className="account-identity">
+                    <span className="profile-avatar" aria-hidden="true">
+                      {initial}
+                    </span>
+                    <span className="account-identity__text">
+                      <strong>{session.user.name}</strong>
+                      <span>{session.user.email}</span>
+                    </span>
+                  </div>
+                ) : null}
+                <p>Sign out ends this session in this browser and clears local app data.</p>
+                <div className="panel__actions">
+                  <LiquidButton
+                    disabled={signingOut}
+                    onClick={() => void handleSignOut()}
+                    size="lg"
+                    variant="quiet"
+                  >
+                    {signingOut ? "Signing out…" : "Sign out"}
+                  </LiquidButton>
+                </div>
+                {signOutError ? (
+                  <p className="form-error" role="alert">
+                    <AlertIcon />
+                    <span>{signOutError}</span>
+                  </p>
+                ) : null}
+              </section>
+            </div>
           ) : null}
-        </section>
 
-        <SettingsPasskeysPanel />
+          {section === "providers" ? (
+            <div className="settings-section__panels">
+              <SettingsModelPanel />
+              <SettingsCredentialsPanel />
+              <SettingsUsagePanel />
+            </div>
+          ) : null}
 
-        <SettingsRecoveryPanel />
-
-        <SettingsSessionsPanel />
-
-        <section className="panel" aria-labelledby="appearance-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <ContrastIcon />
-            </span>
-            <h2 id="appearance-title">Appearance</h2>
-          </div>
-          <fieldset className="settings-group">
-            <legend className="sr-only">Theme</legend>
-            <LiquidTabs
-              aria-label="Theme"
-              className="max-w-full self-start"
-              onValueChange={(value) => {
-                setTheme(value);
-                saveThemePreference(value);
-              }}
-              options={themeChoices}
-              size="lg"
-              value={theme}
-            />
-          </fieldset>
-          <div className="settings-switch-row">
-            <LiquidSwitch
-              checked={reducedTransparency}
-              className="settings-switch"
-              color="#1d6a54"
-              label="Use solid surfaces"
-              onChange={(checked) => {
-                setReducedTransparency(checked);
-                saveReducedTransparency(checked);
-              }}
-            />
-          </div>
-          <div className="settings-slider-row">
-            <RangeSlider
-              color="#1d6a54"
-              label="Text size"
-              max={120}
-              min={90}
-              onChange={(value) => {
-                setTextScale(value);
-                saveTextScale(value);
-              }}
-              showValue
-              size="md"
-              step={5}
-              value={textScale}
-            />
-          </div>
-          <p className="form-hint">
-            Solid surfaces remove glass depth and shadows. Refrisson also follows reduced motion and
-            reduced transparency settings from your device.
-          </p>
-        </section>
-
-        <SettingsNotificationsPanel />
-
-        <section className="panel" aria-labelledby="install-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <InstallIcon />
-            </span>
-            <h2 id="install-title">Install guide</h2>
-          </div>
-          {standalone ? (
-            <p>
-              Refrisson is open as an installed app. Install steps below still help on another
-              device.
-            </p>
-          ) : (
-            <p>
-              Install Refrisson from a browser tab over HTTPS. The install hint stays hidden inside
-              the installed app.
-            </p>
-          )}
-          <ol className="install-steps">
-            {ios ? (
-              <>
-                <li>Open Refrisson in a browser tab over HTTPS.</li>
-                <li>Tap Share, then Add to Home Screen.</li>
-                <li>Keep Open as Web App on, then tap Add.</li>
-              </>
-            ) : (
-              <>
-                <li>Open Refrisson in a browser tab over HTTPS.</li>
-                <li>
-                  On Android, open the browser menu and choose Install app or Add to Home screen.
-                </li>
-                <li>On desktop, choose Install from the address bar or browser menu.</li>
-              </>
-            )}
-          </ol>
-          <p className="form-hint">
-            Installed apps open full screen, keep the offline app shell, and remember the standalone
-            controls.
-          </p>
-        </section>
-
-        <section className="panel" aria-labelledby="privacy-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <LockIcon />
-            </span>
-            <h2 id="privacy-title">Privacy</h2>
-          </div>
-          <p>
-            Refrisson keeps account data on this instance and sends model or search requests only to
-            the providers you configure.
-          </p>
-          <div className="panel__actions">
-            <Link className="button button--quiet button--compact" to="/settings/privacy">
-              Read privacy details
-            </Link>
-          </div>
-        </section>
-
-        <SettingsCredentialsPanel />
-
-        <SettingsUsagePanel />
-
-        <SettingsInvitesPanel />
-
-        <SettingsAuditPanel />
-
-        <SettingsExportPanel />
-
-        <SettingsDeleteAccountPanel />
-
-        <section className="panel" aria-labelledby="about-title">
-          <div className="panel__head">
-            <span className="panel__icon" aria-hidden="true">
-              <InfoIcon />
-            </span>
-            <h2 id="about-title">About</h2>
-          </div>
-          <p>Refrisson {version ? `v${version}` : "app"}</p>
+          {section === "data" ? (
+            <div className="settings-section__panels">
+              <SettingsAuditPanel />
+              <SettingsExportPanel />
+              <SettingsDeleteAccountPanel />
+            </div>
+          ) : null}
         </section>
       </div>
     </div>

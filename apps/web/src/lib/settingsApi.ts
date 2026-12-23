@@ -14,6 +14,8 @@ import {
   inviteCreatedResponseSchema,
   inviteCreateInputSchema,
   inviteListResponseSchema,
+  type ModelCatalogResponse,
+  modelCatalogResponseSchema,
   type ProviderCredentialInput,
   type ProviderCredentialListResponse,
   type ProviderCredentialMetadata,
@@ -114,6 +116,11 @@ export async function saveSettings(
 export async function getUsageSummary(signal?: AbortSignal): Promise<UsageSummaryResponse> {
   const json = await requestJson("/api/usage", { signal });
   return usageSummaryResponseSchema.parse(json);
+}
+
+export async function getModelCatalog(signal?: AbortSignal): Promise<ModelCatalogResponse> {
+  const json = await requestJson("/api/models", { signal });
+  return modelCatalogResponseSchema.parse(json);
 }
 
 export async function saveProviderCredential(

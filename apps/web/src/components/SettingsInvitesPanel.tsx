@@ -102,12 +102,12 @@ export function SettingsInvitesPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="invites-title">
+    <section className="panel" id="invites" aria-labelledby="invites-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <CopyIcon />
         </span>
-        <h2 id="invites-title">Invites</h2>
+        <h3 id="invites-title">Invites</h3>
       </div>
       <p>
         Invite another person to create their own account and passkey. Each link works once and
@@ -200,7 +200,7 @@ export function SettingsInvitesPanel() {
       ) : null}
 
       <div className="settings-subsection">
-        <h3>Recent invites</h3>
+        <h4>Recent invites</h4>
         {loading ? (
           <div className="settings-loading" role="status" aria-label="Loading invites">
             <span className="skeleton skeleton--short" />

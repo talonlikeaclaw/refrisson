@@ -104,12 +104,12 @@ export function SettingsPasskeysPanel() {
   const onlyOne = passkeys.length <= 1;
 
   return (
-    <section className="panel" aria-labelledby="passkeys-title">
+    <section className="panel" id="passkeys" aria-labelledby="passkeys-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <KeyIcon />
         </span>
-        <h2 id="passkeys-title">Passkeys</h2>
+        <h3 id="passkeys-title">Passkeys</h3>
       </div>
       <p>Passkeys sign you in on this and other devices. Keep at least one saved.</p>
 

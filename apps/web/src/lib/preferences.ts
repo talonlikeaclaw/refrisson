@@ -5,6 +5,7 @@ const TRANSPARENCY_KEY = "refrisson.transparency";
 const SIDEBAR_KEY = "refrisson.sidebar";
 const COMPOSER_KEY = "refrisson.composer";
 const TEXT_SCALE_KEY = "refrisson.textScale";
+const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
 function readStorage(key: string): string | null {
@@ -108,4 +109,24 @@ export function readComposerCollapsed(): boolean {
 
 export function saveComposerCollapsed(collapsed: boolean): void {
   writeStorage(COMPOSER_KEY, collapsed ? "collapsed" : "expanded");
+}
+
+export function readFavoriteModels(): string[] {
+  const stored = readStorage(FAVORITE_MODELS_KEY);
+  if (!stored) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
+    const keys = parsed.filter(
+      (value): value is string => typeof value === "string" && value.includes("/"),
+    );
+    return [...new Set(keys)];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavoriteModels(keys: readonly string[]): void {
+  const unique = [...new Set(keys.filter((value) => value.includes("/")))];
+  writeStorage(FAVORITE_MODELS_KEY, JSON.stringify(unique));
 }

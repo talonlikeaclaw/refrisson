@@ -10,10 +10,63 @@ import {
   saveProviderCredential,
   testProviderCredential,
 } from "../lib/settingsApi";
-import { AlertIcon, CheckIcon, KeyIcon } from "./Icons";
+import { AlertIcon, CheckIcon, ChevronIcon, KeyIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 import { LiquidInput } from "./LiquidControls";
-import { GlassSelect } from "./liquid-glass/glass-select";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuGroup,
+  GlassMenuItem,
+  GlassMenuLabel,
+  GlassMenuTrigger,
+} from "./liquid-glass/glass-menu";
+
+const providerPresetGroups: readonly {
+  label: string;
+  options: readonly { provider: string; label: string }[];
+}[] = [
+  {
+    label: "OpenCode",
+    options: [
+      { provider: "opencode-go", label: "OpenCode Go" },
+      { provider: "opencode", label: "OpenCode Zen" },
+    ],
+  },
+  {
+    label: "Model providers",
+    options: [
+      { provider: "anthropic", label: "Anthropic" },
+      { provider: "openai", label: "OpenAI" },
+      { provider: "google", label: "Google Gemini" },
+      { provider: "xai", label: "xAI" },
+      { provider: "deepseek", label: "DeepSeek" },
+      { provider: "mistral", label: "Mistral" },
+      { provider: "groq", label: "Groq" },
+      { provider: "cerebras", label: "Cerebras" },
+      { provider: "together", label: "Together" },
+      { provider: "fireworks", label: "Fireworks" },
+      { provider: "moonshotai", label: "Moonshot AI" },
+      { provider: "minimax", label: "MiniMax" },
+      { provider: "zai", label: "Z.AI" },
+      { provider: "nvidia", label: "NVIDIA" },
+      { provider: "huggingface", label: "Hugging Face" },
+    ],
+  },
+  {
+    label: "Gateways",
+    options: [
+      { provider: "openrouter", label: "OpenRouter" },
+      { provider: "vercel-ai-gateway", label: "Vercel AI Gateway" },
+    ],
+  },
+  {
+    label: "Search",
+    options: [{ provider: "brave", label: "Brave Search" }],
+  },
+];
+
+const providerPresetOptions = providerPresetGroups.flatMap((group) => group.options);
 
 export function SettingsCredentialsPanel() {
   const refreshSignal = useAppRefreshSignal();
@@ -128,7 +181,7 @@ export function SettingsCredentialsPanel() {
         <span className="panel__icon" aria-hidden="true">
           <KeyIcon />
         </span>
-        <h2 id="provider-title">Provider credentials</h2>
+        <h3 id="provider-title">Provider credentials</h3>
       </div>
       <p>
         Each account stores its own encrypted provider credential. Only the last four characters are
@@ -225,21 +278,38 @@ export function SettingsCredentialsPanel() {
 
       <form className="settings-form" onSubmit={handleSave}>
         <div className="settings-form__grid">
-          <GlassSelect
-            className="w-full"
-            disabled={saving}
-            tempo="quick"
-            label="Provider preset"
-            onValueChange={(value) => {
-              if (value) setProvider(value);
-            }}
-            options={[
-              { value: "opencode-go", label: "opencode-go" },
-              { value: "brave", label: "Brave Search" },
-            ]}
-            placeholder="Choose a provider"
-            value={provider === "opencode-go" || provider === "brave" ? provider : null}
-          />
+          <div className="settings-field">
+            <span id="provider-preset-label">Provider preset</span>
+            <GlassMenu tempo="quick">
+              <GlassMenuTrigger
+                aria-labelledby="provider-preset-label"
+                className="provider-preset-trigger"
+                disabled={saving}
+              >
+                <span>
+                  {providerPresetOptions.find((option) => option.provider === provider)?.label ??
+                    "Choose a provider"}
+                </span>
+                <ChevronIcon />
+              </GlassMenuTrigger>
+              <GlassMenuContent align="start" side="bottom" className="provider-preset-menu">
+                {providerPresetGroups.map((group) => (
+                  <GlassMenuGroup key={group.label}>
+                    <GlassMenuLabel>{group.label}</GlassMenuLabel>
+                    {group.options.map((option) => (
+                      <GlassMenuItem
+                        key={option.provider}
+                        onSelect={() => setProvider(option.provider)}
+                      >
+                        <span>{option.label}</span>
+                        <span className="provider-preset-option__id">{option.provider}</span>
+                      </GlassMenuItem>
+                    ))}
+                  </GlassMenuGroup>
+                ))}
+              </GlassMenuContent>
+            </GlassMenu>
+          </div>
           <div className="settings-field">
             <label htmlFor="credential-provider">Provider</label>
             <LiquidInput
@@ -282,8 +352,9 @@ export function SettingsCredentialsPanel() {
           </div>
         </div>
         <datalist id="provider-options">
-          <option value="opencode-go" />
-          <option value="brave" />
+          {providerPresetOptions.map((option) => (
+            <option key={option.provider} value={option.provider} />
+          ))}
         </datalist>
         <p className="form-hint">
           Saving an existing provider replaces its key. Keys are encrypted and never shown again.

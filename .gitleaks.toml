@@ -8,4 +8,5 @@ description = "Known fake test secrets used before auth and web-tools fixture fi
 regexes = [
   '''test-secret-123456789012345678901234567890''',
   '''brave-secret-1234''',
+  '''owner-secret-1234''',
 ]

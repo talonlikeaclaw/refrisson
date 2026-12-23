@@ -666,6 +666,80 @@ describe("memory API", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("applies memory update and delete proposals only after acceptance", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const source = await createSourceMessage(fixture, owner);
+    const createdResponse = await postMemory(fixture, owner, {
+      text: "The fence paint is sage green.",
+    });
+    const memory = memoryEntrySchema.parse(await createdResponse.json());
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const updateProposalId = randomUUID();
+    const deleteProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values([
+        {
+          id: updateProposalId,
+          userId: owner.id,
+          conversationId: source.conversationId,
+          sourceMessageId: null,
+          action: "update",
+          targetMemoryId: memory.id,
+          previousText: memory.text,
+          text: "The fence paint is forest green.",
+          reason: "User corrected the colour",
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: deleteProposalId,
+          userId: owner.id,
+          conversationId: source.conversationId,
+          sourceMessageId: null,
+          action: "delete",
+          targetMemoryId: memory.id,
+          previousText: null,
+          text: memory.text,
+          reason: null,
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ])
+      .run();
+
+    const updateResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${updateProposalId}/accept`,
+      { method: "POST", body: { text: "The fence paint is forest green." } },
+    );
+    expect(updateResponse.status).toBe(200);
+    const updated = memoryProposalAcceptResponseSchema.parse(await updateResponse.json());
+    expect(updated.memory).toMatchObject({
+      id: memory.id,
+      text: "The fence paint is forest green.",
+      status: "active",
+    });
+
+    const deleteResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${deleteProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(deleteResponse.status).toBe(200);
+    const deleted = memoryProposalAcceptResponseSchema.parse(await deleteResponse.json());
+    expect(deleted.memory).toMatchObject({ id: memory.id, status: "superseded" });
+    const afterDelete = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memories?status=active")).json(),
+    );
+    expect(afterDelete.memories).toHaveLength(0);
+  });
+
   it("rebuilds the derived index, removes stale rows, and nulls missing sources", async () => {
     const fixture = await createTwoAccountFixture();
     const owner = fixture.owner;

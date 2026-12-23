@@ -47,6 +47,45 @@ function timestampLabel(value: string | Date | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : formatDateTime(date);
 }
 
+interface SessionGroup {
+  key: string;
+  label: string;
+  ipAddress: string | null;
+  sessions: SessionItem[];
+  updatedAt: string | Date | undefined;
+}
+
+function groupSessions(sessions: readonly SessionItem[]): SessionGroup[] {
+  const groups = new Map<string, SessionGroup>();
+  for (const session of sessions) {
+    const label = deviceLabel(session.userAgent);
+    const ipAddress = session.ipAddress ?? null;
+    const key = `${label}|${ipAddress ?? ""}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.sessions.push(session);
+      if (
+        new Date(session.updatedAt ?? session.createdAt ?? 0).getTime() >
+        new Date(existing.updatedAt ?? 0).getTime()
+      ) {
+        existing.updatedAt = session.updatedAt ?? session.createdAt;
+      }
+      continue;
+    }
+    groups.set(key, {
+      key,
+      label,
+      ipAddress,
+      sessions: [session],
+      updatedAt: session.updatedAt ?? session.createdAt,
+    });
+  }
+  return [...groups.values()].sort(
+    (left, right) =>
+      new Date(right.updatedAt ?? 0).getTime() - new Date(left.updatedAt ?? 0).getTime(),
+  );
+}
+
 export function SettingsSessionsPanel() {
   const { data: current } = authClient.useSession();
   const refreshSignal = useAppRefreshSignal();
@@ -95,20 +134,25 @@ export function SettingsSessionsPanel() {
     };
   }, [reloadKey, refreshSignal]);
 
-  async function handleRevoke(session: SessionItem) {
-    setRevokingId(session.id);
+  async function handleRevokeGroup(group: SessionGroup) {
+    const targets = group.sessions.filter((session) => !isCurrent(session));
+    if (targets.length === 0) return;
+    setRevokingId(group.key);
     setError(null);
     setStatus(null);
     try {
-      const result = await authClient.revokeSession({ token: session.token });
-      if (result.error) {
-        if (redirectIfUnauthorized(result.error)) return;
-        setError(result.error.message ?? "Session could not be revoked.");
-        return;
+      for (const session of targets) {
+        const result = await authClient.revokeSession({ token: session.token });
+        if (result.error) {
+          if (redirectIfUnauthorized(result.error)) return;
+          setError(result.error.message ?? "Session could not be revoked.");
+          return;
+        }
       }
       setConfirmRevokeId(null);
-      setSessions((currentSessions) => currentSessions.filter((item) => item.id !== session.id));
-      setStatus("Session revoked.");
+      const revokedIds = new Set(targets.map((session) => session.id));
+      setSessions((currentSessions) => currentSessions.filter((item) => !revokedIds.has(item.id)));
+      setStatus(targets.length === 1 ? "Session revoked." : "Sessions revoked.");
     } catch {
       setError("Session could not be revoked. Try again.");
     } finally {
@@ -141,15 +185,16 @@ export function SettingsSessionsPanel() {
   const currentToken = (current?.session as { token?: string } | undefined)?.token;
   const isCurrent = (session: SessionItem) =>
     session.id === currentId || (currentToken !== undefined && session.token === currentToken);
+  const groups = groupSessions(sessions);
   const otherCount = sessions.filter((session) => !isCurrent(session)).length;
 
   return (
-    <section className="panel" aria-labelledby="sessions-title">
+    <section className="panel" id="sessions" aria-labelledby="sessions-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <LockIcon />
         </span>
-        <h2 id="sessions-title">Sessions</h2>
+        <h3 id="sessions-title">Sessions</h3>
       </div>
       <p>These browsers and devices can use your account. Revoke anything you do not recognize.</p>
 
@@ -176,34 +221,42 @@ export function SettingsSessionsPanel() {
         <p className="settings-empty">No active sessions found.</p>
       ) : (
         <ul className="settings-list">
-          {sessions.map((session) => {
-            const currentSession = isCurrent(session);
-            const lastSeen = timestampLabel(session.updatedAt ?? session.createdAt);
+          {groups.map((group) => {
+            const currentSession = group.sessions.some((session) => isCurrent(session));
+            const otherSessions = group.sessions.filter((session) => !isCurrent(session));
+            const lastSeen = timestampLabel(group.updatedAt);
+            const revokeLabel = currentSession
+              ? `Revoke ${otherSessions.length} other ${otherSessions.length === 1 ? "session" : "sessions"}`
+              : otherSessions.length > 1
+                ? `Revoke ${otherSessions.length} sessions`
+                : "Revoke";
             return (
-              <li key={session.id} className="settings-item">
+              <li key={group.key} className="settings-item">
                 <div className="settings-item__head">
-                  <span className="settings-item__title">{deviceLabel(session.userAgent)}</span>
+                  <span className="settings-item__title">{group.label}</span>
                   {currentSession ? <span className="settings-badge">This device</span> : null}
                 </div>
                 <p className="settings-item__meta">
                   {lastSeen ? (
                     <span>
-                      Last active{" "}
-                      <time dateTime={String(session.updatedAt ?? session.createdAt)}>
-                        {lastSeen}
-                      </time>
+                      Last active <time dateTime={String(group.updatedAt)}>{lastSeen}</time>
                     </span>
                   ) : null}
-                  {session.ipAddress ? <span>{session.ipAddress}</span> : null}
+                  {group.ipAddress ? <span>{group.ipAddress}</span> : null}
+                  {group.sessions.length > 1 ? <span>{group.sessions.length} sessions</span> : null}
                 </p>
-                {!currentSession ? (
+                {otherSessions.length > 0 ? (
                   <div className="settings-item__actions">
-                    {confirmRevokeId === session.id ? (
+                    {confirmRevokeId === group.key ? (
                       <InlineConfirm
-                        message="Revoke this session?"
-                        confirmLabel="Revoke"
-                        busy={revokingId === session.id}
-                        onConfirm={() => void handleRevoke(session)}
+                        message={
+                          currentSession
+                            ? `Revoke ${otherSessions.length} other ${otherSessions.length === 1 ? "session" : "sessions"} for ${group.label}?`
+                            : `Revoke ${otherSessions.length} ${otherSessions.length === 1 ? "session" : "sessions"} for ${group.label}?`
+                        }
+                        confirmLabel={otherSessions.length === 1 ? "Revoke" : "Revoke sessions"}
+                        busy={revokingId === group.key}
+                        onConfirm={() => void handleRevokeGroup(group)}
                         onCancel={() => setConfirmRevokeId(null)}
                       />
                     ) : (
@@ -213,10 +266,10 @@ export function SettingsSessionsPanel() {
                         onClick={() => {
                           setError(null);
                           setStatus(null);
-                          setConfirmRevokeId(session.id);
+                          setConfirmRevokeId(group.key);
                         }}
                       >
-                        Revoke
+                        {revokeLabel}
                       </button>
                     )}
                   </div>

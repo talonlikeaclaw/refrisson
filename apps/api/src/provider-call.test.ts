@@ -7,7 +7,8 @@ import { Type } from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
 import { credentialAad, encryptCredential } from "./credential-crypto.js";
 import { providerKeys } from "./db/schema.js";
-import { createAssistantSession } from "./provider-call.js";
+import { clampThinkingLevel, createAssistantSession } from "./provider-call.js";
+import type { ProviderCatalog } from "./provider-catalog.js";
 import {
   closeMockProviders,
   type MockHandler,
@@ -48,7 +49,7 @@ async function storeCredential(
 async function updateAccountSettings(
   fixture: TwoAccountFixture,
   account: TestAccount,
-  body: { name?: string; timezone?: string },
+  body: { name?: string; timezone?: string; defaultProvider?: string; defaultModel?: string },
 ): Promise<void> {
   const response = await apiRequest(fixture.harness.app, "/api/settings", {
     account,
@@ -94,6 +95,37 @@ afterEach(async () => {
 });
 
 describe("provider call path", () => {
+  it("clamps thinking levels to the model's supported levels", () => {
+    const museEmber = {
+      reasoning: true,
+      thinkingLevelMap: {
+        off: null,
+        minimal: "minimal",
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      },
+    };
+    expect(clampThinkingLevel(museEmber, undefined)).toBe("minimal");
+    expect(clampThinkingLevel(museEmber, "off")).toBe("minimal");
+    expect(clampThinkingLevel(museEmber, "high")).toBe("high");
+
+    const deepseek = {
+      reasoning: true,
+      thinkingLevelMap: {
+        minimal: null,
+        low: null,
+        medium: null,
+        high: "high",
+        max: "max",
+      },
+    };
+    expect(clampThinkingLevel(deepseek, "medium")).toBe("high");
+    expect(clampThinkingLevel({ reasoning: false }, "high")).toBe("off");
+  });
+
   it("streams text deltas with the account credential and no secret leaks", async () => {
     const { fixture, mock } = await createFixture((request, response) => {
       expect(request.authorization).toBe(`Bearer ${ownerSecret}`);
@@ -128,6 +160,53 @@ describe("provider call path", () => {
     expect(credentialRows.find((row) => row.provider === provider)?.lastUsedAt).toBeInstanceOf(
       Date,
     );
+    await session.dispose();
+  });
+
+  it("streams a model discovered from the live provider catalog", async () => {
+    const mock = await startMockProvider((request, response) => {
+      expect(request.url).toBe("/chat/completions");
+      expect(request.body?.model).toBe("live-only-model");
+      streamText(response, ["Live model reply."]);
+    });
+    const catalog: ProviderCatalog = {
+      async listModels(providerName) {
+        if (providerName !== provider) return null;
+        return [
+          {
+            id: "live-only-model",
+            name: "Live Only Model",
+            api: "openai-completions",
+            baseUrl: mock.baseUrl,
+            contextWindow: 256_000,
+            maxOutputTokens: 16_384,
+            cost: { input: 0.2, output: 0.8, cacheRead: 0, cacheWrite: 0 },
+            reasoning: false,
+            input: ["text"],
+          },
+        ];
+      },
+    };
+    const fixture = await createTwoAccountFixture({
+      credentialConfig: { providerBaseUrls: { [provider]: mock.baseUrl } },
+      providerCatalog: catalog,
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner);
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      model: "live-only-model",
+      catalog,
+    });
+    const events: ChatStreamEvent[] = [];
+    await session.run("Use the live model", (event) => events.push(event));
+    expect(eventText(events)).toBe("Live model reply.");
+    expect(session.model).toBe("live-only-model");
+    expect(mock.requests).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain(ownerSecret);
     await session.dispose();
   });
 
@@ -214,6 +293,35 @@ describe("provider call path", () => {
     expect(credentialRows.find((row) => row.provider === localProvider)?.lastUsedAt).toBeInstanceOf(
       Date,
     );
+    await session.dispose();
+  });
+
+  it("uses the account default model for assistant sessions", async () => {
+    const alternateModel = "deepseek-v4-pro";
+    const { fixture, mock } = await createFixture((request, response) => {
+      expect(request.body?.model).toBe(alternateModel);
+      streamText(response, ["Account model reply."], alternateModel);
+    });
+    await storeCredential(fixture, ownerSecret, fixture.owner);
+    await updateAccountSettings(fixture, fixture.owner, {
+      defaultProvider: provider,
+      defaultModel: alternateModel,
+    });
+
+    const session = await createAssistantSession({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const events: ChatStreamEvent[] = [];
+    await session.run("Use the account default", (event) => events.push(event));
+
+    expect(session.provider).toBe(provider);
+    expect(session.model).toBe(alternateModel);
+    expect(eventText(events)).toBe("Account model reply.");
+    expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]?.body?.model).toBe(alternateModel);
     await session.dispose();
   });
 

@@ -77,6 +77,9 @@ export interface MockToolEvent {
 
 export interface MockMemoryProposal {
   id: string;
+  action?: "create" | "update" | "delete";
+  targetMemoryId?: string;
+  previousText?: string;
   text: string;
   reason?: string;
   sourceMessageId?: string;
@@ -86,6 +89,9 @@ export interface MockMemoryProposal {
 
 export interface MockNoteProposal {
   id: string;
+  action?: "create" | "update" | "delete";
+  targetNoteId?: string;
+  targetTitle?: string;
   title: string;
   body: string;
   tags: string[];
@@ -112,9 +118,23 @@ export interface MockApiState {
   auditEvents: MockAuditEvent[];
   usage: UsageSummary;
   memoryProposal: string;
-  memoryToolProposal: { text: string; reason?: string } | null;
+  memoryToolProposal: {
+    action?: "create" | "update" | "delete";
+    targetMemoryId?: string;
+    previousText?: string;
+    text: string;
+    reason?: string;
+  } | null;
   pendingProposals: MockMemoryProposal[];
-  noteToolProposal: { title: string; body: string; tags?: string[]; reason?: string } | null;
+  noteToolProposal: {
+    action?: "create" | "update" | "delete";
+    targetNoteId?: string;
+    targetTitle?: string;
+    title: string;
+    body: string;
+    tags?: string[];
+    reason?: string;
+  } | null;
   pendingNoteProposals: MockNoteProposal[];
   replyText: string;
   editReplyText: string;
@@ -144,6 +164,9 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
         memoryReview: true,
         weeklyDigest: true,
       },
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4.1-flash",
+      thinkingLevel: null,
     },
     credentials: [],
     passkeys: [
@@ -262,6 +285,127 @@ function tick(state: MockApiState): string {
   return mockNow(state).toISOString();
 }
 
+function mockModelCatalog(state: MockApiState) {
+  const configured = new Set(state.credentials.map((credential) => credential.provider));
+  return {
+    providers: [
+      {
+        provider: "opencode-go",
+        name: "OpenCode Go",
+        credentialConfigured: configured.has("opencode-go"),
+        models: [
+          {
+            id: "deepseek-v4.1-flash",
+            name: "DeepSeek V4.1 Flash",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 384_000,
+            cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
+          },
+          {
+            id: "deepseek-v4-pro",
+            name: "DeepSeek V4 Pro",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 384_000,
+            cost: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
+          },
+          {
+            id: "glm-5.3-flash",
+            name: "GLM-5.3 Flash",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+            cost: { input: 0.05, output: 0.4, cacheRead: 0.01, cacheWrite: 0 },
+          },
+          {
+            id: "glm-5",
+            name: "GLM-5",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 128_000,
+            cost: { input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0 },
+          },
+          {
+            id: "gemini-3-pro",
+            name: "Gemini 3 Pro",
+            contextWindow: 1_000_000,
+            maxOutputTokens: 65_536,
+            cost: { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },
+          },
+          {
+            id: "qwen3.7-plus",
+            name: "Qwen 3.7 Plus",
+            contextWindow: 512_000,
+            maxOutputTokens: 64_000,
+            cost: { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0 },
+          },
+          {
+            id: "kimi-k2.5",
+            name: "Kimi K2.5",
+            contextWindow: 256_000,
+            maxOutputTokens: 64_000,
+            cost: { input: 0.6, output: 2.5, cacheRead: 0.08, cacheWrite: 0 },
+          },
+          {
+            id: "minimax-m2.5",
+            name: "MiniMax M2.5",
+            contextWindow: 512_000,
+            maxOutputTokens: 64_000,
+            cost: { input: 0.3, output: 1.2, cacheRead: 0.03, cacheWrite: 0 },
+          },
+        ],
+      },
+      {
+        provider: "opencode",
+        name: "OpenCode Zen",
+        credentialConfigured: configured.has("opencode"),
+        models: [
+          {
+            id: "claude-haiku-4-5",
+            name: "Claude Haiku 4.5",
+            contextWindow: 200_000,
+            maxOutputTokens: 64_000,
+            cost: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function conversationModel(state: MockApiState, conversation: MockConversation): string {
+  if (conversation.provider && conversation.model) {
+    return `${conversation.provider}/${conversation.model}`;
+  }
+  return `${state.settings.defaultProvider}/${state.settings.defaultModel}`;
+}
+
+function contextWindowFor(state: MockApiState, conversation: MockConversation): number {
+  const providerName = conversation.provider ?? state.settings.defaultProvider;
+  const modelId = conversation.model ?? state.settings.defaultModel;
+  const provider = mockModelCatalog(state).providers.find(
+    (entry) => entry.provider === providerName,
+  );
+  return provider?.models.find((model) => model.id === modelId)?.contextWindow ?? 200_000;
+}
+
+function refreshMockContext(state: MockApiState, conversation: MockConversation): void {
+  const contextWindow = contextWindowFor(state, conversation);
+  conversation.contextWindow = contextWindow;
+  const messages = state.messages[conversation.id] ?? [];
+  if (conversation.compacted) {
+    const kept = messages.slice(-6);
+    const keptTokens = kept.reduce(
+      (total, message) => total + Math.ceil(message.content.length / 4),
+      0,
+    );
+    conversation.contextTokens = Math.min(contextWindow, 800 + keptTokens);
+    return;
+  }
+  const totalTokens = messages.reduce(
+    (total, message) => total + Math.ceil(message.content.length / 4),
+    0,
+  );
+  conversation.contextTokens = Math.min(contextWindow, totalTokens);
+}
+
 export function addMockConversation(
   state: MockApiState,
   title: string | null,
@@ -272,6 +416,12 @@ export function addMockConversation(
     id: `conversation-${state.conversations.length + 1}`,
     title,
     incognito: false,
+    provider: null,
+    model: null,
+    thinkingLevel: null,
+    contextTokens: null,
+    contextWindow: null,
+    compacted: false,
     pinnedAt: null,
     archivedAt: null,
     createdAt: timestamp,
@@ -368,6 +518,7 @@ function mockNoteSummary(note: MockNote) {
     title: note.title,
     tags: note.tags,
     excerpt: noteExcerpt(note.body),
+    sourceMessageId: note.sourceMessageId ?? null,
     epistemic: note.epistemic,
     status: note.status,
     reviewBy: note.reviewBy,
@@ -710,7 +861,25 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           name?: unknown;
           timezone?: unknown;
           notifications?: Partial<AccountSettings["notifications"]>;
+          defaultProvider?: unknown;
+          defaultModel?: unknown;
+          thinkingLevel?: unknown;
         };
+        if (body.thinkingLevel !== undefined) {
+          const valid =
+            body.thinkingLevel === null ||
+            ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(
+              body.thinkingLevel as string,
+            );
+          if (!valid) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            thinkingLevel: body.thinkingLevel as AccountSettings["thinkingLevel"],
+          };
+        }
         if (body.name !== undefined) {
           const name = typeof body.name === "string" ? body.name.trim() : "";
           if (!name) {
@@ -741,6 +910,35 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
             notifications: { ...state.settings.notifications, ...next },
           };
         }
+        if ((body.defaultProvider === undefined) !== (body.defaultModel === undefined)) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        if (body.defaultProvider !== undefined && body.defaultModel !== undefined) {
+          if (typeof body.defaultProvider !== "string" || typeof body.defaultModel !== "string") {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          const provider = mockModelCatalog(state).providers.find(
+            (entry) => entry.provider === body.defaultProvider,
+          );
+          if (!provider?.models.some((model) => model.id === body.defaultModel)) {
+            await json(
+              route,
+              {
+                error: `Model ${body.defaultProvider}/${body.defaultModel} is not available`,
+                code: "MODEL_NOT_FOUND",
+              },
+              400,
+            );
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            defaultProvider: body.defaultProvider,
+            defaultModel: body.defaultModel,
+          };
+        }
         await json(route, { settings: state.settings });
         return;
       }
@@ -752,6 +950,15 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       await json(route, { usage: state.usage });
+      return;
+    }
+
+    if (path === "/api/models" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, mockModelCatalog(state));
       return;
     }
 
@@ -880,6 +1087,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           body: parsed.data.body,
           tags: parsed.data.tags,
           sourceUrl: null,
+          sourceMessageId: parsed.data.sourceMessageId,
           epistemic: parsed.data.epistemic,
           status: parsed.data.status,
           reviewBy: parsed.data.reviewBy,
@@ -1024,6 +1232,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         body: (body.body ?? item.body).replace(/\r\n?/g, "\n"),
         tags: body.tags ?? item.tags,
         sourceUrl: item.sourceUrl,
+        sourceMessageId: null,
         epistemic: body.epistemic === undefined ? item.epistemic : body.epistemic,
         status: "active",
         reviewBy: null,
@@ -1413,12 +1622,21 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const body = (request.postDataJSON() ?? {}) as {
           title?: string | null;
           incognito?: boolean;
+          provider?: string | null;
+          model?: string | null;
+          thinkingLevel?: Conversation["thinkingLevel"];
         };
         const timestamp = tick(state);
         const conversation: MockConversation = {
           id: `conversation-${state.conversations.length + 1}`,
           title: body.title ?? null,
           incognito: body.incognito ?? false,
+          provider: body.provider ?? null,
+          model: body.model ?? null,
+          thinkingLevel: body.thinkingLevel ?? null,
+          contextTokens: null,
+          contextWindow: null,
+          compacted: false,
           pinnedAt: null,
           archivedAt: null,
           createdAt: timestamp,
@@ -1429,6 +1647,35 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, conversation, 201);
         return;
       }
+    }
+
+    const compactMatch = /^\/api\/conversations\/([^/]+)\/compact$/.exec(path);
+    if (compactMatch && method === "POST") {
+      const id = decodeURIComponent(compactMatch[1] ?? "");
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation) {
+        await json(route, { error: "Conversation not found" }, 404);
+        return;
+      }
+      const messages = state.messages[id] ?? [];
+      if (messages.length < 8) {
+        await json(route, {
+          conversation,
+          compacted: false,
+          message: "Keep at least 8 messages before compacting this conversation.",
+        });
+        return;
+      }
+      conversation.compacted = true;
+      conversation.contextWindow = contextWindowFor(state, conversation);
+      conversation.contextTokens = null;
+      conversation.updatedAt = tick(state);
+      await json(route, {
+        conversation,
+        compacted: true,
+        message: "Context compacted. Older messages were replaced by a summary.",
+      });
+      return;
     }
 
     const conversationMatch = /^\/api\/conversations\/([^/]+)$/.exec(path);
@@ -1448,9 +1695,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           title?: string | null;
           pinned?: boolean;
           archived?: boolean;
+          provider?: string | null;
+          model?: string | null;
+          thinkingLevel?: Conversation["thinkingLevel"];
         };
         const timestamp = tick(state);
         if (body.title !== undefined) conversation.title = body.title;
+        if (body.provider !== undefined && body.model !== undefined) {
+          conversation.provider = body.provider;
+          conversation.model = body.model;
+        }
+        if (body.thinkingLevel !== undefined) conversation.thinkingLevel = body.thinkingLevel;
         if (body.pinned !== undefined) conversation.pinnedAt = body.pinned ? timestamp : null;
         if (body.archived !== undefined) conversation.archivedAt = body.archived ? timestamp : null;
         conversation.updatedAt = timestamp;
@@ -1533,13 +1788,14 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           createdAt: tick(state),
           updatedAt: tick(state),
         };
+        const replyModel = conversationModel(state, conversation);
         const assistantMessage: MockMessage = {
           id: assistantId,
           conversationId: id,
           role: "assistant",
           content: "",
           status: "streaming",
-          model: "opencode-go/deepseek-v4.1-flash",
+          model: replyModel,
           sequence: sequence + 1,
           citations: activeCitations,
           feedback: null,
@@ -1565,10 +1821,18 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         }
         assistantMessage.updatedAt = tick(state);
         conversation.updatedAt = tick(state);
+        refreshMockContext(state, conversation);
         const toolProposal =
           state.memoryToolProposal && !conversation.incognito && !search && !stopped
             ? {
                 id: `proposal-${state.pendingProposals.length + 1}`,
+                action: state.memoryToolProposal.action ?? ("create" as const),
+                ...(state.memoryToolProposal.targetMemoryId
+                  ? { targetMemoryId: state.memoryToolProposal.targetMemoryId }
+                  : {}),
+                ...(state.memoryToolProposal.previousText
+                  ? { previousText: state.memoryToolProposal.previousText }
+                  : {}),
                 text: state.memoryToolProposal.text,
                 ...(state.memoryToolProposal.reason
                   ? { reason: state.memoryToolProposal.reason }
@@ -1583,6 +1847,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           state.noteToolProposal && !conversation.incognito && !search && !stopped
             ? {
                 id: `note-proposal-${state.pendingNoteProposals.length + 1}`,
+                action: state.noteToolProposal.action ?? ("create" as const),
+                ...(state.noteToolProposal.targetNoteId
+                  ? { targetNoteId: state.noteToolProposal.targetNoteId }
+                  : {}),
+                ...(state.noteToolProposal.targetTitle
+                  ? { targetTitle: state.noteToolProposal.targetTitle }
+                  : {}),
                 title: state.noteToolProposal.title,
                 body: state.noteToolProposal.body,
                 tags: state.noteToolProposal.tags ?? [],
@@ -1605,6 +1876,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
                     type: "memory.proposed",
                     proposal: {
                       id: toolProposal.id,
+                      action: toolProposal.action,
+                      ...(toolProposal.targetMemoryId
+                        ? { targetMemoryId: toolProposal.targetMemoryId }
+                        : {}),
+                      ...(toolProposal.previousText
+                        ? { previousText: toolProposal.previousText }
+                        : {}),
                       text: toolProposal.text,
                       ...(toolProposal.reason ? { reason: toolProposal.reason } : {}),
                       sourceMessageId: toolProposal.sourceMessageId,
@@ -1618,6 +1896,13 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
                     type: "note.proposed",
                     proposal: {
                       id: noteToolProposal.id,
+                      action: noteToolProposal.action,
+                      ...(noteToolProposal.targetNoteId
+                        ? { targetNoteId: noteToolProposal.targetNoteId }
+                        : {}),
+                      ...(noteToolProposal.targetTitle
+                        ? { targetTitle: noteToolProposal.targetTitle }
+                        : {}),
                       title: noteToolProposal.title,
                       body: noteToolProposal.body,
                       tags: noteToolProposal.tags,
@@ -1632,7 +1917,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           {
             "x-user-message-id": userId,
             "x-assistant-message-id": assistantId,
-            "x-model": "opencode-go/deepseek-v4.1-flash",
+            "x-model": replyModel,
           },
         );
         return;
@@ -1677,32 +1962,51 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       } catch {
         body = {};
       }
+      const proposalKind = proposal.action ?? "create";
       const text = (body.text ?? proposal.text).replace(/\s+/g, " ").trim();
       const sourceMessageId = proposal.sourceMessageId ?? null;
-      let memory = state.memories.find(
-        (item) => item.text === text && item.sourceMessageId === sourceMessageId,
-      );
-      if (!memory) {
-        const createdAt = tick(state);
-        memory = {
-          id: `memory-${state.memories.length + 1}`,
-          scope: "private",
-          text,
-          sourceConversationId: null,
-          sourceMessageId,
-          status: "active",
-          confidence: 1,
-          reviewBy: new Date(Date.parse(createdAt) + 180 * 24 * 60 * 60 * 1000).toISOString(),
-          privacy: "private",
-          epistemic: null,
-          filePath: "MEMORY.md",
-          createdAt,
-          updatedAt: createdAt,
-        };
-        state.memories.push(memory);
+      let memory: MockMemory | undefined;
+      if (proposalKind === "create") {
+        memory = state.memories.find(
+          (item) => item.text === text && item.sourceMessageId === sourceMessageId,
+        );
+        if (!memory) {
+          const createdAt = tick(state);
+          memory = {
+            id: `memory-${state.memories.length + 1}`,
+            scope: "private",
+            text,
+            sourceConversationId: null,
+            sourceMessageId,
+            status: "active",
+            confidence: 1,
+            reviewBy: new Date(Date.parse(createdAt) + 180 * 24 * 60 * 60 * 1000).toISOString(),
+            privacy: "private",
+            epistemic: null,
+            filePath: "MEMORY.md",
+            createdAt,
+            updatedAt: createdAt,
+          };
+          state.memories.push(memory);
+        }
+      } else {
+        memory = state.memories.find((item) => item.id === proposal.targetMemoryId);
+        if (!memory) {
+          await json(route, { error: "Memory not found" }, 404);
+          return;
+        }
+        if (proposalKind === "delete") {
+          pushMemoryHistory(state, memory, "deleted");
+          memory.status = "superseded";
+          memory.updatedAt = tick(state);
+        } else {
+          pushMemoryHistory(state, memory, "edited");
+          memory.text = text;
+          memory.updatedAt = tick(state);
+        }
       }
       proposal.status = "accepted";
-      proposal.text = memory.text;
+      if (proposalKind !== "delete") proposal.text = memory.text;
       pushAuditEvent(state, "memory.proposal_accepted", "memory_proposal", id);
       await json(route, { proposal, memory });
       return;
@@ -1747,23 +2051,53 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         body = {};
       }
       const createdAt = tick(state);
-      const note: MockNote = {
-        id: `note-${state.notes.length + 1}`,
-        title: (body.title ?? proposal.title).replace(/\s+/g, " ").trim(),
-        body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
-        tags: body.tags ?? proposal.tags,
-        sourceUrl: null,
-        epistemic: null,
-        status: "active",
-        reviewBy: null,
-        createdAt,
-        updatedAt: createdAt,
-      };
-      state.notes.push(note);
+      const proposalKind = proposal.action ?? "create";
+      let note: MockNote | null = null;
+      if (proposalKind === "create") {
+        note = {
+          id: `note-${state.notes.length + 1}`,
+          title: (body.title ?? proposal.title).replace(/\s+/g, " ").trim(),
+          body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
+          tags: body.tags ?? proposal.tags,
+          sourceUrl: null,
+          sourceMessageId: proposal.sourceMessageId ?? null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt,
+          updatedAt: createdAt,
+        };
+        state.notes.push(note);
+      } else {
+        const noteIndex = state.notes.findIndex((item) => item.id === proposal.targetNoteId);
+        if (noteIndex < 0) {
+          await json(route, { error: "Note not found" }, 404);
+          return;
+        }
+        if (proposalKind === "delete") {
+          state.notes.splice(noteIndex, 1);
+        } else {
+          const current = state.notes[noteIndex];
+          if (!current) {
+            await json(route, { error: "Note not found" }, 404);
+            return;
+          }
+          note = {
+            ...current,
+            title: (body.title ?? proposal.title).replace(/\s+/g, " ").trim(),
+            body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
+            tags: body.tags ?? proposal.tags,
+            updatedAt: createdAt,
+          };
+          state.notes[noteIndex] = note;
+        }
+      }
       proposal.status = "accepted";
-      proposal.title = note.title;
-      proposal.body = note.body;
-      proposal.tags = note.tags;
+      if (note) {
+        proposal.title = note.title;
+        proposal.body = note.body;
+        proposal.tags = note.tags;
+      }
       pushAuditEvent(state, "note.proposal_accepted", "note_proposal", id);
       await json(route, { proposal, note });
       return;
@@ -1841,12 +2175,15 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           : state.memoryCitations;
       const includeToolEvents =
         search || (!conversation.incognito && state.memoryCitations.length > 0);
+      const replyModel = conversationModel(state, conversation);
       target.content = reply;
       target.status = "complete";
+      target.model = replyModel;
       target.citations = activeCitations;
       target.feedback = null;
       target.updatedAt = tick(state);
       conversation.updatedAt = tick(state);
+      refreshMockContext(state, conversation);
       const preceding = [...(state.messages[id] ?? [])]
         .filter((message) => message.sequence < target.sequence && message.role === "user")
         .sort((left, right) => right.sequence - left.sequence)[0];
@@ -1860,7 +2197,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         {
           "x-user-message-id": preceding?.id ?? "",
           "x-assistant-message-id": target.id,
-          "x-model": "opencode-go/deepseek-v4.1-flash",
+          "x-model": replyModel,
         },
       );
       return;
@@ -1914,13 +2251,14 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       target.updatedAt = timestamp;
       const kept = existing.filter((message) => message.sequence <= target.sequence);
       const assistantId = nextMessageId(state, "assistant");
+      const replyModel = conversationModel(state, conversation);
       const assistantMessage: MockMessage = {
         id: assistantId,
         conversationId: id,
         role: "assistant",
         content: state.editReplyText,
         status: "complete",
-        model: "opencode-go/deepseek-v4.1-flash",
+        model: replyModel,
         sequence: target.sequence + 1,
         citations: activeCitations,
         feedback: null,
@@ -1930,6 +2268,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       state.messages[id] = [...kept, assistantMessage];
       if (target.sequence === 1) conversation.title = content.slice(0, 80);
       conversation.updatedAt = timestamp;
+      refreshMockContext(state, conversation);
       await sse(
         route,
         [
@@ -1940,7 +2279,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         {
           "x-user-message-id": target.id,
           "x-assistant-message-id": assistantId,
-          "x-model": "opencode-go/deepseek-v4.1-flash",
+          "x-model": replyModel,
         },
       );
       return;

@@ -6,6 +6,7 @@ import type {
   Note,
   NoteDraftResponse,
   NoteProposal,
+  ProposalAction,
 } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -44,6 +45,7 @@ import {
   GlassDropdownMenuTrigger,
 } from "./liquid-glass/glass-dropdown-menu";
 import { MarkdownAnswer } from "./MarkdownAnswer";
+import { NotePreview } from "./NotePreview";
 
 interface RibbonPath {
   id: string;
@@ -154,7 +156,7 @@ interface AssistantTurnProps {
     message: UiMessage,
     proposal: NoteProposal,
     input: { title: string; body: string; tags: string[] },
-  ) => Promise<Note>;
+  ) => Promise<Note | null>;
   onDismissNoteProposal?: (message: UiMessage, proposal: NoteProposal) => Promise<void>;
   onDraftNote?: (message: UiMessage) => Promise<NoteDraftResponse>;
   onSaveNote?: (
@@ -200,19 +202,33 @@ function AutoProposalCard({
     }
   }
 
+  const isDelete = proposal.action === "delete";
+  const isUpdate = proposal.action === "update";
+  const actionLabel = isDelete
+    ? "Delete this memory?"
+    : isUpdate
+      ? "Update this memory?"
+      : "Save this as a memory?";
   return (
     <div className="memory-proposal memory-proposal--auto">
-      <p className="memory-proposal__label">Save this as a memory?</p>
+      <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      <textarea
-        className="memory-proposal__input"
-        aria-label="Proposed memory text"
-        value={text}
-        rows={2}
-        maxLength={500}
-        onChange={(event) => setText(event.target.value)}
-        disabled={busy !== null}
-      />
+      {isUpdate && proposal.previousText ? (
+        <p className="memory-proposal__reason">Current: {proposal.previousText}</p>
+      ) : null}
+      {isDelete ? (
+        <p className="memory-proposal__reason">{proposal.text}</p>
+      ) : (
+        <textarea
+          className="memory-proposal__input"
+          aria-label="Proposed memory text"
+          value={text}
+          rows={2}
+          maxLength={500}
+          onChange={(event) => setText(event.target.value)}
+          disabled={busy !== null}
+        />
+      )}
       {error ? (
         <p className="memory-proposal__error" role="alert">
           <AlertIcon />
@@ -230,11 +246,19 @@ function AutoProposalCard({
         </button>
         <button
           type="button"
-          className="button button--primary button--compact"
+          className={`button ${isDelete ? "button--danger" : "button--primary"} button--compact`}
           onClick={() => void save()}
-          disabled={busy !== null || text.trim().length === 0}
+          disabled={busy !== null || (!isDelete && text.trim().length === 0)}
         >
-          {busy === "save" ? "Saving…" : "Save memory"}
+          {busy === "save"
+            ? isDelete
+              ? "Deleting…"
+              : "Saving…"
+            : isDelete
+              ? "Delete memory"
+              : isUpdate
+                ? "Update memory"
+                : "Save memory"}
         </button>
       </div>
     </div>
@@ -280,53 +304,81 @@ function NoteProposalCard({
     }
   }
 
+  const isDelete = proposal.action === "delete";
+  const isUpdate = proposal.action === "update";
+  const actionLabel = isDelete
+    ? "Delete this note?"
+    : isUpdate
+      ? "Update this note?"
+      : "Save this as a note?";
   return (
     <div className="memory-proposal memory-proposal--auto note-capture">
-      <p className="memory-proposal__label">Save this as a note?</p>
+      <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      <div className="note-field">
-        <label className="memory-proposal__label" htmlFor={`note-proposal-title-${proposal.id}`}>
-          Note title
-        </label>
-        <input
-          id={`note-proposal-title-${proposal.id}`}
-          className="note-field__input"
-          aria-label="Proposed note title"
-          value={title}
-          onChange={(event) => setTitle(event.target.value)}
-          maxLength={200}
-          disabled={busy !== null}
-        />
-      </div>
-      <div className="note-field">
-        <label className="memory-proposal__label" htmlFor={`note-proposal-tags-${proposal.id}`}>
-          Tags
-        </label>
-        <input
-          id={`note-proposal-tags-${proposal.id}`}
-          className="note-field__input"
-          aria-label="Proposed note tags"
-          value={tags}
-          onChange={(event) => setTags(event.target.value)}
-          placeholder="garden, home"
-          disabled={busy !== null}
-        />
-      </div>
-      <div className="note-field">
-        <label className="memory-proposal__label" htmlFor={`note-proposal-body-${proposal.id}`}>
-          Note body
-        </label>
-        <textarea
-          id={`note-proposal-body-${proposal.id}`}
-          className="note-field__textarea note-capture__textarea"
-          aria-label="Proposed note body"
-          value={body}
-          onChange={(event) => setBody(event.target.value)}
-          maxLength={20_000}
-          rows={6}
-          disabled={busy !== null}
-        />
-      </div>
+      {isUpdate && proposal.targetTitle ? (
+        <p className="memory-proposal__reason">Current title: {proposal.targetTitle}</p>
+      ) : null}
+      {isDelete ? (
+        <>
+          <p className="memory-proposal__reason">{proposal.title}</p>
+          {proposal.body.trim().length > 0 ? <NotePreview content={proposal.body} /> : null}
+        </>
+      ) : (
+        <>
+          <div className="note-field">
+            <label
+              className="memory-proposal__label"
+              htmlFor={`note-proposal-title-${proposal.id}`}
+            >
+              Note title
+            </label>
+            <input
+              id={`note-proposal-title-${proposal.id}`}
+              className="note-field__input"
+              aria-label="Proposed note title"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={200}
+              disabled={busy !== null}
+            />
+          </div>
+          <div className="note-field">
+            <label className="memory-proposal__label" htmlFor={`note-proposal-tags-${proposal.id}`}>
+              Tags
+            </label>
+            <input
+              id={`note-proposal-tags-${proposal.id}`}
+              className="note-field__input"
+              aria-label="Proposed note tags"
+              value={tags}
+              onChange={(event) => setTags(event.target.value)}
+              placeholder="garden, home"
+              disabled={busy !== null}
+            />
+          </div>
+          {body.trim().length > 0 ? (
+            <div className="note-field">
+              <span className="memory-proposal__label">Preview</span>
+              <NotePreview content={body} />
+            </div>
+          ) : null}
+          <div className="note-field">
+            <label className="memory-proposal__label" htmlFor={`note-proposal-body-${proposal.id}`}>
+              Note body
+            </label>
+            <textarea
+              id={`note-proposal-body-${proposal.id}`}
+              className="note-field__textarea note-capture__textarea"
+              aria-label="Proposed note body"
+              value={body}
+              onChange={(event) => setBody(event.target.value)}
+              maxLength={20_000}
+              rows={6}
+              disabled={busy !== null}
+            />
+          </div>
+        </>
+      )}
       {error ? (
         <p className="memory-proposal__error" role="alert">
           <AlertIcon />
@@ -344,11 +396,21 @@ function NoteProposalCard({
         </button>
         <button
           type="button"
-          className="button button--primary button--compact"
+          className={`button ${isDelete ? "button--danger" : "button--primary"} button--compact`}
           onClick={() => void save()}
-          disabled={busy !== null || title.trim().length === 0 || body.trim().length === 0}
+          disabled={
+            busy !== null || (!isDelete && (title.trim().length === 0 || body.trim().length === 0))
+          }
         >
-          {busy === "save" ? "Saving…" : "Save note"}
+          {busy === "save"
+            ? isDelete
+              ? "Deleting…"
+              : "Saving…"
+            : isDelete
+              ? "Delete note"
+              : isUpdate
+                ? "Update note"
+                : "Save note"}
         </button>
       </div>
     </div>
@@ -399,6 +461,7 @@ export function AssistantTurn({
   const [savingMemory, setSavingMemory] = useState(false);
   const [memoryError, setMemoryError] = useState<string | null>(null);
   const [savedMemory, setSavedMemory] = useState<MemoryEntry | null>(null);
+  const [savedMemoryAction, setSavedMemoryAction] = useState<ProposalAction>("create");
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteTitle, setNoteTitle] = useState("");
   const [noteTags, setNoteTags] = useState("");
@@ -406,7 +469,24 @@ export function AssistantTurn({
   const [noteDrafting, setNoteDrafting] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
-  const [savedNote, setSavedNote] = useState<Note | null>(null);
+  const [savedNote, setSavedNote] = useState<{
+    id: string;
+    title: string;
+    action: "saved" | "updated" | "deleted";
+  } | null>(() =>
+    message.savedNote
+      ? { id: message.savedNote.id, title: message.savedNote.title, action: "saved" }
+      : null,
+  );
+
+  useEffect(() => {
+    if (!message.savedNote) return;
+    setSavedNote({
+      id: message.savedNote.id,
+      title: message.savedNote.title,
+      action: "saved",
+    });
+  }, [message.savedNote]);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
@@ -608,7 +688,7 @@ export function AssistantTurn({
     setNoteError(null);
     try {
       const saved = await onSaveNote(message, { title, body: noteBody, tags });
-      setSavedNote(saved);
+      setSavedNote({ id: saved.id, title: saved.title, action: "saved" });
       setNoteOpen(false);
     } catch (cause) {
       setNoteError(cause instanceof Error ? cause.message : "Could not save this note.");
@@ -910,35 +990,35 @@ export function AssistantTurn({
                   </span>
                 </button>
               ) : null}
-              {showFeedbackAction ? (
-                <>
-                  <button
-                    type="button"
-                    className={`message-action${message.feedback === "helpful" ? " is-active" : ""}`}
-                    aria-label="Helpful"
-                    aria-pressed={message.feedback === "helpful"}
-                    onClick={() => void handleFeedback("helpful")}
-                    disabled={actionsDisabled || feedbackBusy}
-                    title="Helpful"
-                  >
-                    <ThumbUpIcon />
-                    <span className="message-action__label">Helpful</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`message-action${message.feedback === "not_helpful" ? " is-active" : ""}`}
-                    aria-label="Not helpful"
-                    aria-pressed={message.feedback === "not_helpful"}
-                    onClick={() => void handleFeedback("not_helpful")}
-                    disabled={actionsDisabled || feedbackBusy}
-                    title="Not helpful"
-                  >
-                    <ThumbDownIcon />
-                    <span className="message-action__label">Not helpful</span>
-                  </button>
-                </>
+              {showMemoryAction ? (
+                <button
+                  type="button"
+                  className="message-action"
+                  onClick={() => void openProposal()}
+                  disabled={actionsDisabled}
+                  aria-label="Remember this"
+                  title="Remember this"
+                >
+                  <MemoryIcon />
+                  <span className="message-action__label">Remember this</span>
+                </button>
               ) : null}
-              {showMemoryAction || showNoteAction ? (
+              {showNoteAction ? (
+                <button
+                  type="button"
+                  className="message-action"
+                  onClick={() => void openNoteDraft()}
+                  disabled={actionsDisabled || noteDrafting}
+                  aria-label="Save to notes"
+                  title="Save to notes"
+                >
+                  <NotesIcon />
+                  <span className="message-action__label">
+                    {noteDrafting ? "Drafting note…" : "Save to notes"}
+                  </span>
+                </button>
+              ) : null}
+              {showFeedbackAction ? (
                 <GlassDropdownMenu tempo="quick">
                   <GlassDropdownMenuTrigger asChild>
                     <button
@@ -952,24 +1032,22 @@ export function AssistantTurn({
                     </button>
                   </GlassDropdownMenuTrigger>
                   <GlassDropdownMenuContent align="end">
-                    {showMemoryAction ? (
-                      <GlassDropdownMenuItem
-                        disabled={actionsDisabled}
-                        onSelect={() => void openProposal()}
-                      >
-                        <MemoryIcon />
-                        Remember this
-                      </GlassDropdownMenuItem>
-                    ) : null}
-                    {showNoteAction ? (
-                      <GlassDropdownMenuItem
-                        disabled={actionsDisabled || noteDrafting}
-                        onSelect={() => void openNoteDraft()}
-                      >
-                        <NotesIcon />
-                        {noteDrafting ? "Drafting note…" : "Save to notes"}
-                      </GlassDropdownMenuItem>
-                    ) : null}
+                    <GlassDropdownMenuItem
+                      className={message.feedback === "helpful" ? "is-active" : undefined}
+                      disabled={actionsDisabled || feedbackBusy}
+                      onSelect={() => void handleFeedback("helpful")}
+                    >
+                      <ThumbUpIcon />
+                      Helpful
+                    </GlassDropdownMenuItem>
+                    <GlassDropdownMenuItem
+                      className={message.feedback === "not_helpful" ? "is-active" : undefined}
+                      disabled={actionsDisabled || feedbackBusy}
+                      onSelect={() => void handleFeedback("not_helpful")}
+                    >
+                      <ThumbDownIcon />
+                      Not helpful
+                    </GlassDropdownMenuItem>
                   </GlassDropdownMenuContent>
                 </GlassDropdownMenu>
               ) : null}
@@ -1034,7 +1112,9 @@ export function AssistantTurn({
           proposal={proposal}
           onAccept={async (text) => {
             if (!onAcceptProposal) return;
-            setSavedMemory(await onAcceptProposal(message, proposal, text));
+            const memory = await onAcceptProposal(message, proposal, text);
+            setSavedMemory(memory);
+            setSavedMemoryAction(proposal.action);
           }}
           onDismiss={async () => {
             await onDismissProposal?.(message, proposal);
@@ -1048,7 +1128,20 @@ export function AssistantTurn({
           proposal={proposal}
           onAccept={async (input) => {
             if (!onAcceptNoteProposal) return;
-            setSavedNote(await onAcceptNoteProposal(message, proposal, input));
+            const note = await onAcceptNoteProposal(message, proposal, input);
+            if (note) {
+              setSavedNote({
+                id: note.id,
+                title: note.title,
+                action: proposal.action === "update" ? "updated" : "saved",
+              });
+            } else {
+              setSavedNote({
+                id: proposal.targetNoteId ?? proposal.id,
+                title: proposal.targetTitle ?? proposal.title,
+                action: "deleted",
+              });
+            }
           }}
           onDismiss={async () => {
             await onDismissNoteProposal?.(message, proposal);
@@ -1059,7 +1152,13 @@ export function AssistantTurn({
       {savedMemory ? (
         <p className="memory-saved" role="status">
           <MemoryIcon />
-          <span>Saved to memory.</span>
+          <span>
+            {savedMemoryAction === "delete"
+              ? "Memory deleted."
+              : savedMemoryAction === "update"
+                ? "Memory updated."
+                : "Saved to memory."}
+          </span>
           <Link to="/memory">Open memory</Link>
         </p>
       ) : null}
@@ -1094,6 +1193,12 @@ export function AssistantTurn({
               disabled={noteSaving}
             />
           </div>
+          {noteBody.trim().length > 0 ? (
+            <div className="note-field">
+              <span className="memory-proposal__label">Preview</span>
+              <NotePreview content={noteBody} />
+            </div>
+          ) : null}
           <div className="note-field">
             <label className="memory-proposal__label" htmlFor={`note-body-${message.id}`}>
               Note body
@@ -1138,7 +1243,13 @@ export function AssistantTurn({
       {savedNote ? (
         <p className="memory-saved note-saved" role="status">
           <NotesIcon />
-          <span>Saved to notes.</span>
+          <span>
+            {savedNote.action === "deleted"
+              ? "Deleted note."
+              : savedNote.action === "updated"
+                ? "Updated note."
+                : "Saved to notes."}
+          </span>
           <Link to="/notes">Open notes</Link>
         </p>
       ) : null}

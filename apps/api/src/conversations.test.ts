@@ -4,6 +4,7 @@ import {
   type Conversation,
   type ConversationMessageListResponse,
   chatStreamEventSchema,
+  conversationCompactResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
   memoryEntrySchema,
@@ -607,6 +608,20 @@ describe("conversation API", () => {
       incognito: true,
     });
     expect(incognito.incognito).toBe(true);
+    const overridden = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${incognito.id}`,
+      {
+        method: "PATCH",
+        body: { provider, model: "deepseek-v4-pro" },
+      },
+    );
+    expect(overridden.status).toBe(200);
+    expect(conversationSchema.parse(await overridden.json())).toMatchObject({
+      provider,
+      model: "deepseek-v4-pro",
+    });
 
     const listed = await requestAs(fixture.harness.app, fixture.owner, "/api/conversations");
     const listedBody = (await listed.json()) as { conversations: Conversation[] };
@@ -629,6 +644,7 @@ describe("conversation API", () => {
     expect(assistantId).toBeTruthy();
     expect(eventText(parseSseEvents(await sent.text()))).toBe("Private answer");
     expect(mock.requests).toHaveLength(1);
+    expect(mock.requests[0]?.body?.model).toBe("deepseek-v4-pro");
     expect(mock.requests[0]?.body?.tools ?? []).toEqual([]);
 
     const replay = await sendMessage(
@@ -779,6 +795,11 @@ describe("conversation API", () => {
     const otherRequests: Array<[string, string, unknown?]> = [
       [`/api/conversations/${incognito.id}`, "GET"],
       [`/api/conversations/${incognito.id}`, "PATCH", { title: "Stolen" }],
+      [
+        `/api/conversations/${incognito.id}`,
+        "PATCH",
+        { provider: "opencode-go", model: "deepseek-v4-pro" },
+      ],
       [`/api/conversations/${incognito.id}`, "DELETE"],
       [`/api/conversations/${incognito.id}/messages`, "GET"],
       [`/api/conversations/${incognito.id}/messages`, "POST", { content: "Stolen" }],
@@ -1066,6 +1087,505 @@ describe("conversation API", () => {
     expect(rows[1]?.createdAt).toEqual(new Date("2026-03-28T12:00:00.000Z"));
     expect(rows[2]?.createdAt).toEqual(new Date("2026-03-29T12:00:00.000Z"));
     expect(rows[3]?.createdAt).toEqual(new Date("2026-03-29T12:00:00.000Z"));
+  });
+
+  it("applies account defaults and per-conversation model overrides without changing the default", async () => {
+    const { fixture, mock } = await createFixture((request, response) => {
+      streamText(response, [`Reply from ${request.body?.model ?? "unknown"}.`]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const settings = await requestAs(fixture.harness.app, fixture.owner, "/api/settings", {
+      method: "PATCH",
+      body: { defaultProvider: provider, defaultModel: "deepseek-v4-pro" },
+    });
+    expect(settings.status).toBe(200);
+
+    const defaultConversation = await createConversation(fixture, fixture.owner, {
+      title: "Default model chat",
+    });
+    expect(defaultConversation).toMatchObject({ provider: null, model: null });
+    const defaultSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      defaultConversation.id,
+      "Use the account default.",
+    );
+    expect(defaultSend.status).toBe(200);
+    expect(defaultSend.headers.get("x-model")).toBe(`${provider}/deepseek-v4-pro`);
+    await defaultSend.text();
+    expect(mock.requests[0]?.body?.model).toBe("deepseek-v4-pro");
+    const defaultMessages = await listMessages(fixture, fixture.owner, defaultConversation.id);
+    expect(defaultMessages.messages[1]?.model).toBe(`${provider}/deepseek-v4-pro`);
+
+    const overrideConversation = await createConversation(fixture, fixture.owner, {
+      title: "Override model chat",
+      provider,
+      model: "deepseek-v4.1-flash",
+    });
+    expect(overrideConversation).toMatchObject({
+      provider,
+      model: "deepseek-v4.1-flash",
+    });
+    const overrideSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      overrideConversation.id,
+      "Use the conversation override.",
+    );
+    expect(overrideSend.status).toBe(200);
+    expect(overrideSend.headers.get("x-model")).toBe(`${provider}/deepseek-v4.1-flash`);
+    await overrideSend.text();
+    expect(mock.requests[1]?.body?.model).toBe("deepseek-v4.1-flash");
+    const overrideMessages = await listMessages(fixture, fixture.owner, overrideConversation.id);
+    expect(overrideMessages.messages[1]?.model).toBe(`${provider}/deepseek-v4.1-flash`);
+
+    const patched = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${defaultConversation.id}`,
+      {
+        method: "PATCH",
+        body: { provider, model: "deepseek-v4.1-flash" },
+      },
+    );
+    expect(patched.status).toBe(200);
+    expect(conversationSchema.parse(await patched.json())).toMatchObject({
+      provider,
+      model: "deepseek-v4.1-flash",
+    });
+    const overriddenSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      defaultConversation.id,
+      "Use the patched override.",
+    );
+    expect(overriddenSend.status).toBe(200);
+    expect(overriddenSend.headers.get("x-model")).toBe(`${provider}/deepseek-v4.1-flash`);
+    await overriddenSend.text();
+    expect(mock.requests[2]?.body?.model).toBe("deepseek-v4.1-flash");
+
+    const reset = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${defaultConversation.id}`,
+      {
+        method: "PATCH",
+        body: { provider: null, model: null },
+      },
+    );
+    expect(reset.status).toBe(200);
+    expect(conversationSchema.parse(await reset.json())).toMatchObject({
+      provider: null,
+      model: null,
+    });
+    const resetSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      defaultConversation.id,
+      "Return to the account default.",
+    );
+    expect(resetSend.status).toBe(200);
+    expect(resetSend.headers.get("x-model")).toBe(`${provider}/deepseek-v4-pro`);
+    await resetSend.text();
+    expect(mock.requests[3]?.body?.model).toBe("deepseek-v4-pro");
+
+    const invalid = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overrideConversation.id}`,
+      {
+        method: "PATCH",
+        body: { provider, model: "missing-model" },
+      },
+    );
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({ code: "MODEL_NOT_FOUND" });
+    const unchanged = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overrideConversation.id}`,
+    );
+    expect(conversationSchema.parse(await unchanged.json())).toMatchObject({
+      provider,
+      model: "deepseek-v4.1-flash",
+    });
+
+    const crossAccount = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/conversations/${overrideConversation.id}`,
+      {
+        method: "PATCH",
+        body: { provider, model: "deepseek-v4-pro" },
+      },
+    );
+    expect(crossAccount.status).toBe(403);
+
+    const settingsAfter = await requestAs(fixture.harness.app, fixture.owner, "/api/settings");
+    expect(settingsAfter.status).toBe(200);
+    expect(await settingsAfter.json()).toMatchObject({
+      settings: { defaultProvider: provider, defaultModel: "deepseek-v4-pro" },
+    });
+  });
+
+  it("applies and persists per-conversation thinking level overrides", async () => {
+    const { fixture } = await createFixture((request, response) => {
+      streamText(response, [`Reply from ${request.body?.model ?? "unknown"}.`]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Thinking override chat",
+      provider,
+      model: "deepseek-v4-pro",
+      thinkingLevel: "high",
+    });
+    expect(conversation).toMatchObject({ thinkingLevel: "high" });
+
+    const updated = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      {
+        method: "PATCH",
+        body: { thinkingLevel: "max" },
+      },
+    );
+    expect(updated.status).toBe(200);
+    expect(conversationSchema.parse(await updated.json())).toMatchObject({
+      thinkingLevel: "max",
+    });
+
+    const reset = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      {
+        method: "PATCH",
+        body: { thinkingLevel: null },
+      },
+    );
+    expect(reset.status).toBe(200);
+    expect(conversationSchema.parse(await reset.json())).toMatchObject({
+      thinkingLevel: null,
+    });
+
+    const invalid = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      {
+        method: "PATCH",
+        body: { thinkingLevel: "extreme" },
+      },
+    );
+    expect(invalid.status).toBe(400);
+
+    const incognitoResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      {
+        method: "POST",
+        body: { incognito: true, provider, model: "deepseek-v4-pro", thinkingLevel: "medium" },
+      },
+    );
+    expect(incognitoResponse.status).toBe(201);
+    expect(conversationSchema.parse(await incognitoResponse.json())).toMatchObject({
+      incognito: true,
+      thinkingLevel: "medium",
+    });
+  });
+
+  it("rejects unavailable and unconfigured conversation models before storing messages", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["unexpected"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const stale = await createConversation(fixture, fixture.owner, { title: "Stale model" });
+    fixture.harness.db.db
+      .update(conversations)
+      .set({ provider, model: "missing-model" })
+      .where(eq(conversations.id, stale.id))
+      .run();
+    const unavailable = await sendMessage(
+      fixture,
+      fixture.owner,
+      stale.id,
+      "Use a missing model.",
+      "unavailable-model-key-0001",
+    );
+    expect(unavailable.status).toBe(400);
+    expect(await unavailable.json()).toMatchObject({ code: "MODEL_NOT_FOUND" });
+    expect((await listMessages(fixture, fixture.owner, stale.id)).messages).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(messageRequests)
+        .where(eq(messageRequests.conversationId, stale.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(mock.requests).toHaveLength(0);
+
+    const unconfigured = await createConversation(fixture, fixture.owner, {
+      title: "Missing credential",
+      provider: "opencode",
+      model: "claude-haiku-4-5",
+    });
+    const missingCredential = await sendMessage(
+      fixture,
+      fixture.owner,
+      unconfigured.id,
+      "Use an unconfigured provider.",
+      "unconfigured-model-key-0001",
+    );
+    expect(missingCredential.status).toBe(400);
+    expect(await missingCredential.json()).toMatchObject({ code: "CREDENTIAL_REQUIRED" });
+    expect((await listMessages(fixture, fixture.owner, unconfigured.id)).messages).toHaveLength(0);
+    expect(mock.requests).toHaveLength(0);
+  });
+
+  it("records per-conversation context usage from completed replies", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      streamText(response, ["Context reply."], undefined, {
+        promptTokens: 1200,
+        completionTokens: 300,
+        totalTokens: 1500,
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Context usage",
+    });
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "How much context is used?",
+    );
+    expect(sent.status).toBe(200);
+    await sent.text();
+
+    const response = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(response.status).toBe(200);
+    const updated = conversationSchema.parse(await response.json());
+    expect(updated).toMatchObject({
+      contextTokens: 1500,
+      contextWindow: 1_000_000,
+      compacted: false,
+    });
+  });
+
+  it("compacts a conversation into a persisted summary for later turns", async () => {
+    const { fixture, mock } = await createFixture((request, response) => {
+      const requestText = JSON.stringify(request.body?.messages ?? []);
+      if (requestText.includes("<messages_to_summarize>")) {
+        streamText(response, ["The earlier turns covered compost and tomatoes."]);
+        return;
+      }
+      streamText(response, ["Garden reply."], undefined, {
+        promptTokens: 300,
+        completionTokens: 50,
+        totalTokens: 350,
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Compaction test",
+    });
+    for (const content of ["First secret topic", "Second turn", "Third turn", "Fourth turn"]) {
+      const sent = await sendMessage(fixture, fixture.owner, conversation.id, content);
+      expect(sent.status).toBe(200);
+      await sent.text();
+    }
+    expect(mock.requests).toHaveLength(4);
+
+    const unauthorized = await apiRequest(
+      fixture.harness.app,
+      `/api/conversations/${conversation.id}/compact`,
+      { method: "POST" },
+    );
+    expect(unauthorized.status).toBe(401);
+    const crossAccount = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/conversations/${conversation.id}/compact`,
+      { method: "POST" },
+    );
+    expect(crossAccount.status).toBe(403);
+    const untrustedOrigin = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/compact`,
+      { method: "POST", origin: "https://untrusted.example" },
+    );
+    expect(untrustedOrigin.status).toBe(403);
+
+    const compactedResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/compact`,
+      { method: "POST" },
+    );
+    expect(compactedResponse.status).toBe(200);
+    const compacted = conversationCompactResponseSchema.parse(await compactedResponse.json());
+    expect(compacted).toMatchObject({
+      compacted: true,
+      conversation: {
+        id: conversation.id,
+        compacted: true,
+        contextTokens: null,
+        contextWindow: 1_000_000,
+      },
+    });
+    const row = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, conversation.id))
+      .get();
+    expect(row?.summary).toContain("compost and tomatoes");
+    expect(row?.summaryThroughSequence).toBe(2);
+    expect(mock.requests).toHaveLength(5);
+
+    const next = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Fifth turn after compaction",
+    );
+    expect(next.status).toBe(200);
+    await next.text();
+    expect(mock.requests).toHaveLength(6);
+    const nextRequestText = JSON.stringify(mock.requests[5]?.body?.messages ?? []);
+    expect(nextRequestText).toContain("<conversation_summary>");
+    expect(nextRequestText).toContain("The earlier turns covered compost and tomatoes.");
+    expect(nextRequestText).not.toContain("First secret topic");
+
+    const after = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+    );
+    expect(after.status).toBe(200);
+    const updated = conversationSchema.parse(await after.json());
+    expect(updated.compacted).toBe(true);
+    expect(updated.contextTokens).toBe(350);
+    expect(updated.contextWindow).toBe(1_000_000);
+  });
+
+  it("automatically compacts long uncompacted history before a new turn", async () => {
+    const { fixture, mock } = await createFixture((request, response) => {
+      const requestText = JSON.stringify(request.body?.messages ?? []);
+      if (requestText.includes("<messages_to_summarize>")) {
+        streamText(response, ["Auto summary of older messages."]);
+        return;
+      }
+      streamText(response, ["Auto reply."], undefined, {
+        promptTokens: 200,
+        completionTokens: 20,
+        totalTokens: 220,
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Auto compaction",
+    });
+    const timestamp = new Date("2026-12-16T10:00:00.000Z");
+    const rows = Array.from({ length: 30 }, (_, index) => ({
+      id: `auto-message-${index + 1}`,
+      conversationId: conversation.id,
+      userId: fixture.owner.id,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `Older message ${index + 1}`,
+      status: "complete",
+      model: index % 2 === 0 ? null : `${provider}/${model}`,
+      sequence: index + 1,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
+    fixture.harness.db.db.insert(messages).values(rows).run();
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "New turn after auto compaction",
+    );
+    expect(sent.status).toBe(200);
+    await sent.text();
+    expect(mock.requests).toHaveLength(2);
+    const compactionText = JSON.stringify(mock.requests[0]?.body?.messages ?? []);
+    expect(compactionText).toContain("<messages_to_summarize>");
+    const chatText = JSON.stringify(mock.requests[1]?.body?.messages ?? []);
+    expect(chatText).toContain("<conversation_summary>");
+    expect(chatText).toContain("Auto summary of older messages.");
+    expect(chatText).not.toContain("Older message 1\n");
+    const row = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, conversation.id))
+      .get();
+    expect(row?.summary).toBe("Auto summary of older messages.");
+    expect(row?.summaryThroughSequence).toBe(24);
+  });
+
+  it("does not block a turn when automatic compaction fails", async () => {
+    let requests = 0;
+    const { fixture } = await createFixture((_request, response) => {
+      requests += 1;
+      if (requests === 1) {
+        response.writeHead(500, { "content-type": "application/json" });
+        response.end(JSON.stringify({ error: { message: "Compaction unavailable" } }));
+        return;
+      }
+      streamText(response, ["Reply after compaction failure."], undefined, {
+        promptTokens: 200,
+        completionTokens: 20,
+        totalTokens: 220,
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Compaction failure",
+    });
+    const timestamp = new Date("2026-12-16T10:00:00.000Z");
+    fixture.harness.db.db
+      .insert(messages)
+      .values(
+        Array.from({ length: 30 }, (_, index) => ({
+          id: `failure-message-${index + 1}`,
+          conversationId: conversation.id,
+          userId: fixture.owner.id,
+          role: index % 2 === 0 ? "user" : "assistant",
+          content: `History message ${index + 1}`,
+          status: "complete",
+          model: index % 2 === 0 ? null : `${provider}/${model}`,
+          sequence: index + 1,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        })),
+      )
+      .run();
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Turn after failed compaction",
+    );
+    expect(sent.status).toBe(200);
+    expect(await sent.text()).toContain("Reply after compaction failure.");
+    expect(requests).toBe(2);
+    const row = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, conversation.id))
+      .get();
+    expect(row?.summary).toBeNull();
+    expect(row?.contextTokens).toBe(220);
   });
 
   it("rebuilds prior context for retry and edit boundaries", async () => {
@@ -2915,6 +3435,11 @@ describe("conversation API", () => {
     const otherRequests: Array<[string, string, unknown?]> = [
       [`/api/conversations/${conversation.id}`, "GET"],
       [`/api/conversations/${conversation.id}`, "PATCH", { title: "Stolen" }],
+      [
+        `/api/conversations/${conversation.id}`,
+        "PATCH",
+        { provider: "opencode-go", model: "deepseek-v4-pro" },
+      ],
       [`/api/conversations/${conversation.id}`, "DELETE"],
       [`/api/conversations/${conversation.id}/messages`, "GET"],
       [`/api/conversations/${conversation.id}/messages`, "POST", { content: "Stolen" }],

@@ -141,6 +141,7 @@ describe("note tools", () => {
       body: "Upgrade notes from the archived page.",
       tags: [],
       sourceUrl: "https://example.com/symfony/upgrade",
+      sourceMessageId: null,
       epistemic: "verified",
       status: "active",
       reviewBy: null,
@@ -436,6 +437,83 @@ describe("note tools", () => {
     });
     expect(exhausted.isError).toBe(true);
     expect(resultText(exhausted)).toContain("call limit reached");
+  });
+
+  it("proposes updates and deletes for existing notes without changing them", async () => {
+    const fixture = await createTwoAccountFixture();
+    const note = await postNote(fixture, fixture.owner, {
+      title: "Garden plan",
+      body: "Paint the fence.",
+      tags: ["garden"],
+    });
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: {} },
+    );
+    expect(conversationResponse.status).toBe(201);
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
+    });
+    const emitted: NoteProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
+
+    const updateResult = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: note.id,
+      body: "Paint the fence sage green.",
+      reason: "User added the paint colour",
+    });
+    expect(updateResult.isError).toBe(false);
+    expect(resultText(updateResult)).toContain("not saved as a note");
+    expect(emitted[0]).toMatchObject({
+      action: "update",
+      targetNoteId: note.id,
+      targetTitle: "Garden plan",
+      title: "Garden plan",
+      body: "Paint the fence sage green.",
+      tags: ["garden"],
+    });
+
+    const deleteResult = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "delete",
+      noteId: note.id,
+      reason: "User asked to delete it",
+    });
+    expect(deleteResult.isError).toBe(false);
+    expect(emitted[1]).toMatchObject({
+      action: "delete",
+      targetNoteId: note.id,
+      targetTitle: "Garden plan",
+      title: "Garden plan",
+      body: "Paint the fence.",
+      tags: ["garden"],
+    });
+
+    const missing = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "delete",
+      noteId: "missing-note",
+    });
+    expect(missing.isError).toBe(true);
+    expect(resultText(missing)).toBe("Note not found");
+
+    const notes = noteListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/notes")).json(),
+    );
+    expect(notes.notes).toEqual([
+      expect.objectContaining({ id: note.id, title: "Garden plan", excerpt: "Paint the fence." }),
+    ]);
+    const rows = fixture.harness.db.db
+      .select()
+      .from(noteProposals)
+      .where(eq(noteProposals.userId, fixture.owner.id))
+      .all();
+    expect(rows.map((row) => row.action)).toEqual(["update", "delete"]);
+    expect(rows[0]).toMatchObject({ targetNoteId: note.id, targetTitle: "Garden plan" });
   });
 
   it("does not offer note_write without a proposal store", async () => {

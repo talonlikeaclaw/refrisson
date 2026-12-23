@@ -20,6 +20,7 @@ import {
   buildNoteReviewResponse,
   chatStreamEventSchema,
   citationSchema,
+  conversationCompactResponseSchema,
   conversationListQuerySchema,
   conversationMessageSchema,
   conversationSchema,
@@ -56,6 +57,9 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
+  modelCatalogResponseSchema,
+  modelNameSchema,
+  modelSelectionSchema,
   NOTE_BODY_MAX_CHARS,
   NOTE_REVIEW_DAYS,
   noteContradictionListResponseSchema,
@@ -124,12 +128,44 @@ describe("shared contracts", () => {
       incognito: false,
       pinnedAt: null,
       archivedAt: null,
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
       createdAt: "2026-12-16T10:00:00.000Z",
       updatedAt: "2026-12-16T10:00:00.000Z",
     });
     expect(conversation.title).toBe("Kitchen");
+    expect(conversation.provider).toBe("opencode-go");
+    expect(conversation.contextTokens).toBeNull();
+    expect(conversation.contextWindow).toBeNull();
+    expect(conversation.compacted).toBe(false);
+    expect(
+      conversationCompactResponseSchema.parse({
+        conversation: {
+          ...conversation,
+          compacted: true,
+          contextTokens: null,
+          contextWindow: 1_000_000,
+        },
+        compacted: true,
+        message: "Context compacted.",
+      }).conversation.compacted,
+    ).toBe(true);
     expect(() => conversationUpdateInputSchema.parse({})).toThrow();
     expect(conversationUpdateInputSchema.parse({ pinned: true })).toEqual({ pinned: true });
+    expect(
+      conversationUpdateInputSchema.parse({
+        provider: "opencode-go",
+        model: "deepseek-v4-pro",
+      }),
+    ).toMatchObject({ provider: "opencode-go", model: "deepseek-v4-pro" });
+    expect(conversationUpdateInputSchema.parse({ provider: null, model: null })).toMatchObject({
+      provider: null,
+      model: null,
+    });
+    expect(() => conversationUpdateInputSchema.parse({ provider: "opencode-go" })).toThrow();
+    expect(() =>
+      conversationUpdateInputSchema.parse({ provider: "opencode-go", model: null }),
+    ).toThrow();
     expect(conversationListQuerySchema.parse({ archived: "true" }).archived).toBe(true);
     expect(conversationListQuerySchema.parse({}).archived).toBe(false);
     expect(messageSendInputSchema.parse({ content: "  Hello  " })).toMatchObject({
@@ -298,7 +334,7 @@ describe("shared contracts", () => {
     ).toBe("invite-token");
   });
 
-  it("validates account settings contracts", () => {
+  it("validates account settings and model contracts", () => {
     expect(
       accountSettingsResponseSchema.parse({
         settings: {
@@ -306,6 +342,9 @@ describe("shared contracts", () => {
           email: "Person@Example.test",
           timezone: " Europe/Amsterdam ",
           notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+          defaultProvider: "opencode-go",
+          defaultModel: "deepseek-v4-pro",
+          thinkingLevel: "medium",
         },
       }).settings,
     ).toEqual({
@@ -313,13 +352,76 @@ describe("shared contracts", () => {
       email: "person@example.test",
       timezone: "Europe/Amsterdam",
       notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4-pro",
+      thinkingLevel: "medium",
     });
     expect(accountSettingsUpdateInputSchema.parse({ name: "Sam" })).toEqual({ name: "Sam" });
     expect(
       accountSettingsUpdateInputSchema.parse({ notifications: { weeklyDigest: false } }),
     ).toEqual({ notifications: { weeklyDigest: false } });
+    expect(
+      accountSettingsUpdateInputSchema.parse({
+        defaultProvider: "opencode-go",
+        defaultModel: "deepseek-v4-pro",
+      }),
+    ).toEqual({ defaultProvider: "opencode-go", defaultModel: "deepseek-v4-pro" });
+    expect(accountSettingsUpdateInputSchema.parse({ thinkingLevel: null })).toEqual({
+      thinkingLevel: null,
+    });
+    expect(accountSettingsUpdateInputSchema.parse({ thinkingLevel: "medium" })).toEqual({
+      thinkingLevel: "medium",
+    });
+    expect(() => accountSettingsUpdateInputSchema.parse({ thinkingLevel: "extreme" })).toThrow();
+    expect(
+      accountSettingsResponseSchema.parse({
+        settings: {
+          name: "Sam",
+          email: "person@example.test",
+          timezone: "UTC",
+          notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+          defaultProvider: "opencode-go",
+          defaultModel: "deepseek-v4-pro",
+        },
+      }).settings.thinkingLevel,
+    ).toBeNull();
     expect(() => accountSettingsUpdateInputSchema.parse({})).toThrow();
     expect(() => accountSettingsUpdateInputSchema.parse({ notifications: {} })).toThrow();
+    expect(() =>
+      accountSettingsUpdateInputSchema.parse({ defaultProvider: "opencode-go" }),
+    ).toThrow();
+    expect(
+      modelSelectionSchema.parse({ provider: "opencode-go", model: "deepseek-v4-pro" }),
+    ).toEqual({
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+    });
+    expect(() => modelNameSchema.parse("-bad")).toThrow();
+    expect(
+      modelCatalogResponseSchema.parse({
+        providers: [
+          {
+            provider: "opencode-go",
+            name: "OpenCode Go",
+            credentialConfigured: true,
+            models: [
+              {
+                id: "deepseek-v4-pro",
+                name: "DeepSeek V4 Pro",
+                contextWindow: 1_000_000,
+                maxOutputTokens: 384_000,
+                cost: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
+              },
+            ],
+          },
+        ],
+      }).providers[0]?.models[0],
+    ).toMatchObject({
+      id: "deepseek-v4-pro",
+      contextWindow: 1_000_000,
+      maxOutputTokens: 384_000,
+      cost: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
+    });
     expect(() => timeZoneSchema.parse("Mars/Olympus")).toThrow();
     expect(() => timeZoneSchema.parse("+02:00")).toThrow();
     expect(timeZoneSchema.parse("America/New_York")).toBe("America/New_York");
@@ -509,6 +611,7 @@ describe("shared contracts", () => {
       title: "Garden plan",
       body: "",
       tags: ["garden", "home"],
+      sourceMessageId: null,
       epistemic: null,
       status: "active",
       reviewBy: null,
@@ -534,6 +637,7 @@ describe("shared contracts", () => {
     });
     expect(note.body).toContain("## Tasks");
     expect(note.sourceUrl).toBeNull();
+    expect(note.sourceMessageId).toBeNull();
     expect(note.epistemic).toBeNull();
     expect(noteEpistemicSchema.parse("verified")).toBe("verified");
     expect(noteEpistemicSchema.parse("assumption")).toBe("assumption");

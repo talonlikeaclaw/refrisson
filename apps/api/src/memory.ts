@@ -22,6 +22,7 @@ import {
   memoryStatusSchema,
   memoryTextSchema,
   memoryUpdateInputSchema,
+  proposalActionSchema,
 } from "@refrisson/shared";
 import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -624,7 +625,10 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
   function toStoredProposal(row: ProposalRow) {
     return {
       id: row.id,
+      action: proposalActionSchema.parse(row.action),
       text: row.text,
+      ...(row.previousText ? { previousText: row.previousText } : {}),
+      ...(row.targetMemoryId ? { targetMemoryId: row.targetMemoryId } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
       ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
       status: memoryProposalStatusSchema.parse(row.status),
@@ -848,14 +852,84 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       }
 
       try {
-        const { entry } = await persistMemory(userId, parsed.data.text ?? row.text, {
-          sourceConversationId: row.conversationId,
-          sourceMessageId: row.sourceMessageId,
-        });
+        const action = proposalActionSchema.parse(row.action);
+        let entry: MemoryEntry;
+        if (action === "create") {
+          entry = (
+            await persistMemory(userId, parsed.data.text ?? row.text, {
+              sourceConversationId: row.conversationId,
+              sourceMessageId: row.sourceMessageId,
+            })
+          ).entry;
+        } else {
+          if (!row.targetMemoryId) {
+            return c.json({ error: "Memory not found" }, 404);
+          }
+          const entries = await readMemories(options.vaultRoot, userId);
+          const current = entries.find((item) => item.id === row.targetMemoryId);
+          if (!current) return c.json({ error: "Memory not found" }, 404);
+          const at = now().toISOString();
+          if (action === "delete") {
+            if (current.status === "superseded") {
+              entry = current;
+            } else {
+              entry = memoryEntrySchema.parse({
+                ...current,
+                status: "superseded",
+                updatedAt: at,
+              });
+              await appendMemoryHistory(options.vaultRoot, userId, {
+                action: "deleted",
+                at,
+                snapshot: current,
+              });
+              const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
+              await writeVaultFile(
+                options.vaultRoot,
+                userId,
+                MEMORY_FILE_PATH,
+                serializeMemoryFile(nextEntries),
+              );
+              syncMemoryIndex(options.db, userId, nextEntries);
+              writeAuditEvent(userId, "memory.deleted", current.id);
+            }
+          } else {
+            if (current.status !== "active") {
+              return c.json(
+                { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
+                409,
+              );
+            }
+            const text = parsed.data.text ?? row.text;
+            if (text === current.text) {
+              entry = current;
+            } else {
+              entry = memoryEntrySchema.parse({ ...current, text, updatedAt: at });
+              await appendMemoryHistory(options.vaultRoot, userId, {
+                action: "edited",
+                at,
+                snapshot: current,
+              });
+              const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
+              await writeVaultFile(
+                options.vaultRoot,
+                userId,
+                MEMORY_FILE_PATH,
+                serializeMemoryFile(nextEntries),
+              );
+              syncMemoryIndex(options.db, userId, nextEntries);
+              writeAuditEvent(userId, "memory.edited", current.id);
+            }
+          }
+        }
         const timestamp = now();
         options.db
           .update(memoryProposals)
-          .set({ status: "accepted", text: entry.text, updatedAt: timestamp })
+          .set({
+            status: "accepted",
+            text: action === "delete" ? row.text : entry.text,
+            updatedAt: timestamp,
+          })
           .where(eq(memoryProposals.id, row.id))
           .run();
         writeAuditEvent(userId, "memory.proposal_accepted", row.id, "memory_proposal");

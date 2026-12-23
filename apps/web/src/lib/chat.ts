@@ -6,8 +6,36 @@ import type {
   MemoryProposal,
   MessageFeedback,
   MessageStatus,
+  ModelCost,
+  ModelOption,
   NoteProposal,
+  NoteSummary,
+  ThinkingLevel,
 } from "@refrisson/shared";
+
+export const thinkingLevelValues: readonly ThinkingLevel[] = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
+
+export const thinkingLevelLabels: Record<ThinkingLevel, string> = {
+  off: "Off",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
+
+export function formatThinkingLevel(level: ThinkingLevel | null): string {
+  return level ? thinkingLevelLabels[level] : "Auto";
+}
 
 export type UiToolStepStatus = "running" | "done" | "error";
 
@@ -32,6 +60,7 @@ export interface UiMessage {
   tools: UiToolStep[];
   proposals: MemoryProposal[];
   noteProposals: NoteProposal[];
+  savedNote?: NoteSummary | null;
   updatedAt: string;
 }
 
@@ -49,8 +78,13 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     tools: [],
     proposals: [],
     noteProposals: [],
+    savedNote: null,
     updatedAt: message.updatedAt,
   };
+}
+
+export function modelSelectionKey(selection: { provider: string; model: string }): string {
+  return `${selection.provider}/${selection.model}`;
 }
 
 export function formatModelLabel(model: string | null): string {
@@ -59,6 +93,50 @@ export function formatModelLabel(model: string | null): string {
   if (!trimmed) return "Auto";
   const parts = trimmed.split("/");
   return parts[parts.length - 1] || trimmed;
+}
+
+export function formatTokenCount(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  const compact = (amount: number) => amount.toFixed(1).replace(/\.0$/, "");
+  if (value >= 1_000_000) return `${compact(value / 1_000_000)}M`;
+  if (value >= 1000) return `${compact(value / 1000)}K`;
+  return `${Math.round(value)}`;
+}
+
+export function formatModelRate(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  const fixed = value >= 1 ? value.toFixed(2) : value >= 0.01 ? value.toFixed(3) : value.toFixed(4);
+  return fixed.replace(/\.?0+$/, "");
+}
+
+export function formatModelCost(cost: ModelCost | null | undefined): string | null {
+  if (!cost) return null;
+  return `$${formatModelRate(cost.input)} in / $${formatModelRate(cost.output)} out per 1M tokens`;
+}
+
+export function formatModelOptionMeta(
+  model: Pick<ModelOption, "contextWindow" | "cost" | "maxOutputTokens">,
+): string {
+  const parts: string[] = [];
+  if (model.contextWindow) parts.push(`${formatTokenCount(model.contextWindow)} context`);
+  if (model.cost) {
+    parts.push(
+      `$${formatModelRate(model.cost.input)} in / $${formatModelRate(model.cost.output)} out /1M`,
+    );
+  }
+  return parts.length > 0 ? parts.join(" · ") : "Context and pricing unavailable";
+}
+
+export function contextUsagePercent(
+  tokens: number | null | undefined,
+  contextWindow: number | null | undefined,
+): number | null {
+  if (tokens == null || contextWindow == null || contextWindow <= 0) return null;
+  return Math.max(0, Math.min(100, (tokens / contextWindow) * 100));
+}
+
+export function formatPercent(value: number): string {
+  return value >= 10 || value === 0 ? `${Math.round(value)}%` : `${value.toFixed(1)}%`;
 }
 
 export function sortConversations(conversations: Conversation[]): Conversation[] {

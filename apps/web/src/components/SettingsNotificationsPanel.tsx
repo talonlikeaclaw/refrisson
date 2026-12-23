@@ -62,12 +62,12 @@ export function SettingsNotificationsPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="notifications-title">
+    <section className="panel" id="notifications" aria-labelledby="notifications-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <BellIcon />
         </span>
-        <h2 id="notifications-title">Notifications</h2>
+        <h3 id="notifications-title">Notifications</h3>
       </div>
       <p>
         Choose which account alerts you want. These preferences apply when notifications are enabled

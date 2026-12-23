@@ -25,12 +25,12 @@ export function SettingsDeleteAccountPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="delete-account-title">
+    <section className="panel" id="delete-account" aria-labelledby="delete-account-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <TrashIcon />
         </span>
-        <h2 id="delete-account-title">Delete account</h2>
+        <h3 id="delete-account-title">Delete account</h3>
       </div>
       <p>
         Download a full account export first. Deleting your account removes its conversations,

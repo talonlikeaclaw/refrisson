@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CredentialConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { type AssistantSession, createAssistantSession } from "./provider-call.js";
+import type { ProviderCatalog } from "./provider-catalog.js";
 
 const NOTE_TITLE_MAX_CHARS = 200;
 const NOTE_CURATION_INPUT_MAX_CHARS = 24_000;
@@ -37,6 +38,7 @@ export interface NoteCurationContext {
   db: AppDatabase;
   credentialConfig: CredentialConfig;
   usageConfig?: UsageConfig;
+  catalog?: ProviderCatalog;
   vaultRoot: string;
   userId: string;
   signal?: AbortSignal;
@@ -147,6 +149,7 @@ async function runCurationModel(input: {
       db: context.db,
       credentialConfig: context.credentialConfig,
       usageConfig: context.usageConfig,
+      catalog: context.catalog,
       vaultRoot: context.vaultRoot,
       userId: context.userId,
       history: [],

@@ -4,6 +4,7 @@ import {
   type Citation,
   chatStreamEventSchema,
   citationSchema,
+  conversationCompactResponseSchema,
   conversationCreateInputSchema,
   conversationListQuerySchema,
   conversationListResponseSchema,
@@ -25,6 +26,7 @@ import {
   messageSendInputSchema,
   type NoteProposal,
   stopConversationResponseSchema,
+  thinkingLevelSchema,
 } from "@refrisson/shared";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -35,10 +37,20 @@ import type { CredentialConfig, SearchConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import { createCitationIndexAllocator, createMemoryTools } from "./memory-tools.js";
+import {
+  resolveAccountModelSelection,
+  resolveAccountThinkingLevel,
+  resolveConversationModelSelection,
+  resolveConversationThinkingLevel,
+} from "./model-defaults.js";
+import { validateModelSelection } from "./models.js";
 import { createNoteTools } from "./note-tools.js";
 import {
   type AssistantHistoryMessage,
+  type AssistantRunUsage,
   type AssistantSession,
+  CONVERSATION_COMPACTION_PROMPT,
+  CONVERSATION_COMPACTION_SYSTEM_PROMPT,
   createAssistantSession,
   MEMORY_PROPOSAL_PROMPT,
   MEMORY_PROPOSAL_SYSTEM_PROMPT,
@@ -46,6 +58,7 @@ import {
   TITLE_PROMPT,
   TITLE_SYSTEM_PROMPT,
 } from "./provider-call.js";
+import type { ProviderCatalog } from "./provider-catalog.js";
 import { SearchError } from "./search.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
@@ -97,6 +110,13 @@ interface EphemeralConversation {
   id: string;
   userId: string;
   title: string | null;
+  provider: string | null;
+  model: string | null;
+  thinkingLevel: string | null;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  summary: string | null;
+  summaryThroughSequence: number | null;
   pinnedAt: Date | null;
   archivedAt: Date | null;
   createdAt: Date;
@@ -112,6 +132,11 @@ const HISTORY_MAX_MESSAGES = 40;
 const HISTORY_MAX_CHARS = 60_000;
 const MEMORY_PROPOSAL_MAX_CHARS = 500;
 const INCOGNITO_IDLE_MS = 60 * 60 * 1000;
+const COMPACTION_KEEP_MESSAGES = 6;
+const COMPACTION_MAX_INPUT_CHARS = 120_000;
+const COMPACTION_MAX_SUMMARY_CHARS = 8_000;
+const AUTO_COMPACT_MESSAGE_THRESHOLD = 30;
+const AUTO_COMPACT_CHAR_THRESHOLD = 48_000;
 
 const conversationIdSchema = z.uuid();
 const messageIdSchema = z.uuid();
@@ -125,6 +150,7 @@ export interface ConversationRoutesOptions {
   db: AppDatabase;
   credentialConfig: CredentialConfig;
   usageConfig?: UsageConfig;
+  catalog?: ProviderCatalog;
   searchConfig: SearchConfig;
   vaultRoot: string;
   trustedOrigins: string[];
@@ -158,11 +184,23 @@ export function recoverInterruptedTurns(
   return interrupted;
 }
 
+function storedConversationThinkingLevel(value: string | null | undefined) {
+  if (!value) return null;
+  const parsed = thinkingLevelSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 function conversationFromRow(row: ConversationRow) {
   return conversationSchema.parse({
     id: row.id,
     title: row.title,
     incognito: row.incognito,
+    provider: row.provider,
+    model: row.model,
+    thinkingLevel: storedConversationThinkingLevel(row.thinkingLevel),
+    contextTokens: row.contextTokens,
+    contextWindow: row.contextWindow,
+    compacted: row.summary !== null && row.summaryThroughSequence !== null,
     pinnedAt: row.pinnedAt?.toISOString() ?? null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
@@ -175,6 +213,12 @@ function conversationFromEphemeral(record: EphemeralConversation) {
     id: record.id,
     title: record.title,
     incognito: true,
+    provider: record.provider,
+    model: record.model,
+    thinkingLevel: storedConversationThinkingLevel(record.thinkingLevel),
+    contextTokens: record.contextTokens,
+    contextWindow: record.contextWindow,
+    compacted: record.summary !== null && record.summaryThroughSequence !== null,
     pinnedAt: record.pinnedAt?.toISOString() ?? null,
     archivedAt: record.archivedAt?.toISOString() ?? null,
     createdAt: record.createdAt.toISOString(),
@@ -263,10 +307,14 @@ function loadConversationHistory(
   userId: string,
   conversationId: string,
   beforeSequence?: number,
+  afterSequence?: number,
 ): AssistantHistoryMessage[] {
   const filters = [eq(messages.conversationId, conversationId), eq(messages.userId, userId)];
   if (beforeSequence !== undefined) {
     filters.push(lt(messages.sequence, beforeSequence));
+  }
+  if (afterSequence !== undefined) {
+    filters.push(gt(messages.sequence, afterSequence));
   }
   const rows = db
     .select({
@@ -285,12 +333,49 @@ function loadConversationHistory(
 function loadEphemeralHistory(
   record: EphemeralConversation,
   beforeSequence?: number,
+  afterSequence?: number,
 ): AssistantHistoryMessage[] {
-  const rows =
-    beforeSequence === undefined
-      ? record.messages
-      : record.messages.filter((message) => message.sequence < beforeSequence);
+  const rows = record.messages.filter(
+    (message) =>
+      (beforeSequence === undefined || message.sequence < beforeSequence) &&
+      (afterSequence === undefined || message.sequence > afterSequence),
+  );
   return buildConversationHistory(rows);
+}
+
+function loadConversationModelContext(
+  db: AppDatabase,
+  userId: string,
+  conversationId: string,
+  beforeSequence?: number,
+): { history: AssistantHistoryMessage[]; summary: string | null } {
+  const row = db
+    .select({
+      summary: conversations.summary,
+      summaryThroughSequence: conversations.summaryThroughSequence,
+    })
+    .from(conversations)
+    .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+    .get();
+  const throughSequence = row?.summaryThroughSequence ?? undefined;
+  return {
+    history: loadConversationHistory(db, userId, conversationId, beforeSequence, throughSequence),
+    summary: row?.summary ?? null,
+  };
+}
+
+function loadEphemeralModelContext(
+  record: EphemeralConversation,
+  beforeSequence?: number,
+): { history: AssistantHistoryMessage[]; summary: string | null } {
+  return {
+    history: loadEphemeralHistory(
+      record,
+      beforeSequence,
+      record.summaryThroughSequence ?? undefined,
+    ),
+    summary: record.summary,
+  };
 }
 
 function loadCitationsForMessages(
@@ -705,6 +790,217 @@ export function registerConversationRoutes(
     await session.dispose().catch(() => undefined);
   }
 
+  interface CompactionMessage {
+    sequence: number;
+    role: string;
+    content: string;
+    status: string;
+  }
+
+  function loadUncompactedMessages(
+    owned: OwnedConversation,
+    userId: string,
+    beforeSequence?: number,
+  ): CompactionMessage[] {
+    const throughSequence =
+      owned.kind === "ephemeral"
+        ? owned.record.summaryThroughSequence
+        : owned.row.summaryThroughSequence;
+    if (owned.kind === "ephemeral") {
+      return owned.record.messages
+        .filter(
+          (message) =>
+            message.sequence > (throughSequence ?? 0) &&
+            (beforeSequence === undefined || message.sequence < beforeSequence),
+        )
+        .sort((left, right) => left.sequence - right.sequence)
+        .map((message) => ({
+          sequence: message.sequence,
+          role: message.role,
+          content: message.content,
+          status: message.status,
+        }));
+    }
+    const filters = [
+      eq(messages.conversationId, owned.row.id),
+      eq(messages.userId, userId),
+      gt(messages.sequence, throughSequence ?? 0),
+    ];
+    if (beforeSequence !== undefined) filters.push(lt(messages.sequence, beforeSequence));
+    return options.db
+      .select({
+        sequence: messages.sequence,
+        role: messages.role,
+        content: messages.content,
+        status: messages.status,
+      })
+      .from(messages)
+      .where(and(...filters))
+      .orderBy(asc(messages.sequence))
+      .all();
+  }
+
+  function eligibleCompactionMessages(rows: readonly CompactionMessage[]): CompactionMessage[] {
+    return rows.filter(
+      (row) =>
+        (row.role === "user" || row.role === "assistant") &&
+        row.status !== "streaming" &&
+        row.content.trim().length > 0,
+    );
+  }
+
+  function shouldAutoCompact(rows: readonly CompactionMessage[]): boolean {
+    const eligible = eligibleCompactionMessages(rows);
+    if (eligible.length <= COMPACTION_KEEP_MESSAGES + 1) return false;
+    const characters = eligible.reduce((total, row) => total + row.content.trim().length, 0);
+    return (
+      eligible.length >= AUTO_COMPACT_MESSAGE_THRESHOLD || characters >= AUTO_COMPACT_CHAR_THRESHOLD
+    );
+  }
+
+  function normalizeCompactionSummary(value: string): string {
+    return value.replace(/\r\n/g, "\n").trim().slice(0, COMPACTION_MAX_SUMMARY_CHARS).trim();
+  }
+
+  async function compactConversation(
+    owned: OwnedConversation,
+    userId: string,
+    input: { beforeSequence?: number } = {},
+  ): Promise<{ compacted: boolean; message: string; throughSequence?: number }> {
+    const rows = loadUncompactedMessages(owned, userId, input.beforeSequence);
+    const eligible = eligibleCompactionMessages(rows);
+    const minimumMessages = COMPACTION_KEEP_MESSAGES + 2;
+    if (eligible.length < minimumMessages) {
+      return {
+        compacted: false,
+        message: `Keep at least ${minimumMessages} messages before compacting this conversation.`,
+      };
+    }
+    const candidates = eligible.slice(0, -COMPACTION_KEEP_MESSAGES);
+    const selected: CompactionMessage[] = [];
+    let characters = 0;
+    for (const row of candidates) {
+      const length = row.content.trim().length + 10;
+      if (selected.length >= 2 && characters + length > COMPACTION_MAX_INPUT_CHARS) break;
+      selected.push(row);
+      characters += length;
+    }
+    if (selected.length === 0) {
+      return { compacted: false, message: "There is not enough older context to compact yet." };
+    }
+    const throughSequence = selected[selected.length - 1]?.sequence;
+    if (throughSequence === undefined) {
+      return { compacted: false, message: "There is not enough older context to compact yet." };
+    }
+    const previousSummary = owned.kind === "ephemeral" ? owned.record.summary : owned.row.summary;
+    const transcript = selected
+      .map((row) => `${row.role === "user" ? "User" : "Assistant"}: ${row.content.trim()}`)
+      .join("\n\n");
+    const promptParts: string[] = [];
+    if (previousSummary?.trim()) {
+      promptParts.push(`<previous_summary>\n${previousSummary.trim()}\n</previous_summary>`);
+    }
+    promptParts.push(`<messages_to_summarize>\n${transcript}\n</messages_to_summarize>`);
+    promptParts.push(CONVERSATION_COMPACTION_PROMPT);
+    const prompt = promptParts.join("\n\n");
+
+    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
+    const turnModel = resolveConversationModelSelection(
+      owned.kind === "ephemeral" ? owned.record : owned.row,
+      accountModel,
+    );
+    const turnThinkingLevel = resolveConversationThinkingLevel(
+      owned.kind === "ephemeral" ? owned.record : owned.row,
+      resolveAccountThinkingLevel(options.db, userId),
+    );
+    const session = await createAssistantSession({
+      db: options.db,
+      credentialConfig: options.credentialConfig,
+      usageConfig: options.usageConfig,
+      catalog: options.catalog,
+      vaultRoot: options.vaultRoot,
+      userId,
+      provider: turnModel.provider,
+      model: turnModel.model,
+      systemPrompt: CONVERSATION_COMPACTION_SYSTEM_PROMPT,
+      includeVaultMemory: false,
+      thinkingLevel: turnThinkingLevel,
+      now,
+    });
+    let output = "";
+    let failure: string | null = null;
+    let runUsage: AssistantRunUsage | null = null;
+    try {
+      runUsage = await session.run(prompt, (event) => {
+        if (event.type === "message.delta") output += event.delta;
+        else if (event.type === "error" && failure === null) failure = event.message;
+      });
+    } catch {
+      failure = "Compaction failed";
+    } finally {
+      await disposeSession(session);
+    }
+    if (failure !== null) throw new Error(failure);
+    const summary = normalizeCompactionSummary(output);
+    if (!summary) {
+      return { compacted: false, message: "The model returned an empty summary." };
+    }
+    const timestamp = now();
+    const contextWindow =
+      runUsage?.contextWindow ??
+      (owned.kind === "ephemeral" ? owned.record.contextWindow : owned.row.contextWindow);
+    if (owned.kind === "ephemeral") {
+      const record = owned.record;
+      record.summary = summary;
+      record.summaryThroughSequence = throughSequence;
+      record.contextTokens = null;
+      record.contextWindow = contextWindow;
+      record.updatedAt = timestamp;
+    } else {
+      options.db
+        .update(conversations)
+        .set({
+          summary,
+          summaryThroughSequence: throughSequence,
+          contextTokens: null,
+          contextWindow,
+          updatedAt: timestamp,
+        })
+        .where(and(eq(conversations.id, owned.row.id), eq(conversations.userId, userId)))
+        .run();
+    }
+    return {
+      compacted: true,
+      message: "Context compacted. Older messages were replaced by a summary.",
+      throughSequence,
+    };
+  }
+
+  async function maybeAutoCompactConversation(
+    owned: OwnedConversation,
+    userId: string,
+    beforeSequence?: number,
+  ): Promise<void> {
+    const rows = loadUncompactedMessages(owned, userId, beforeSequence);
+    if (!shouldAutoCompact(rows)) return;
+    try {
+      await compactConversation(owned, userId, { beforeSequence });
+    } catch {
+      // Automatic compaction is best-effort; the normal turn still runs.
+    }
+  }
+
+  function currentConversation(owned: OwnedConversation, userId: string) {
+    if (owned.kind === "ephemeral") return conversationFromEphemeral(owned.record);
+    const row = options.db
+      .select()
+      .from(conversations)
+      .where(and(eq(conversations.id, owned.row.id), eq(conversations.userId, userId)))
+      .get();
+    if (!row) throw new Error("Conversation not found");
+    return conversationFromRow(row);
+  }
+
   // ponytail: detection-based manual-rename guard (title still equals the derived
   // first-message title); add a title_source column if heuristics ever misfire.
   async function maybeGenerateConversationTitle(input: {
@@ -767,6 +1063,7 @@ export function registerConversationRoutes(
           db: options.db,
           credentialConfig: options.credentialConfig,
           usageConfig: options.usageConfig,
+          catalog: options.catalog,
           vaultRoot: options.vaultRoot,
           userId: input.userId,
           history,
@@ -814,6 +1111,7 @@ export function registerConversationRoutes(
     content: string,
     errorMessage: string | null,
     citations: Citation[],
+    runUsage: AssistantRunUsage | null = null,
   ): void {
     const timestamp = now();
     options.db.transaction((tx) => {
@@ -856,8 +1154,17 @@ export function registerConversationRoutes(
           )
           .run();
       }
+      const conversationUpdates: Partial<typeof conversations.$inferInsert> = {
+        updatedAt: timestamp,
+      };
+      if (runUsage?.contextTokens !== null && runUsage?.contextTokens !== undefined) {
+        conversationUpdates.contextTokens = runUsage.contextTokens;
+      }
+      if (runUsage?.contextWindow !== null && runUsage?.contextWindow !== undefined) {
+        conversationUpdates.contextWindow = runUsage.contextWindow;
+      }
       tx.update(conversations)
-        .set({ updatedAt: timestamp })
+        .set(conversationUpdates)
         .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
         .run();
     });
@@ -871,6 +1178,7 @@ export function registerConversationRoutes(
     content: string,
     errorMessage: string | null,
     citations: Citation[],
+    runUsage: AssistantRunUsage | null = null,
   ): void {
     const timestamp = now();
     const assistant = record.messages.find((message) => message.id === assistantMessageId);
@@ -886,6 +1194,12 @@ export function registerConversationRoutes(
       request.responseContent = content;
       request.errorMessage = errorMessage;
       request.updatedAt = timestamp;
+    }
+    if (runUsage?.contextTokens !== null && runUsage?.contextTokens !== undefined) {
+      record.contextTokens = runUsage.contextTokens;
+    }
+    if (runUsage?.contextWindow !== null && runUsage?.contextWindow !== undefined) {
+      record.contextWindow = runUsage.contextWindow;
     }
     record.updatedAt = timestamp;
   }
@@ -955,6 +1269,7 @@ export function registerConversationRoutes(
         });
 
         let status: MessageStatus = "error";
+        let runUsage: AssistantRunUsage | null = null;
         input.toolRun?.setCitationEmitter((citation) => {
           queueWrite({ type: "citation", citation });
         });
@@ -976,7 +1291,7 @@ export function registerConversationRoutes(
             }
           }
           try {
-            await input.session.run(prompt, queueWrite, input.sentAt);
+            runUsage = await input.session.run(prompt, queueWrite, input.sentAt);
           } catch {
             if (!sawError) {
               sawError = true;
@@ -998,6 +1313,7 @@ export function registerConversationRoutes(
                 content,
                 errorMessage,
                 citations,
+                runUsage,
               );
             } else {
               persistTurn(
@@ -1009,6 +1325,7 @@ export function registerConversationRoutes(
                 content,
                 errorMessage,
                 citations,
+                runUsage,
               );
             }
           } catch {
@@ -1106,6 +1423,18 @@ export function registerConversationRoutes(
       );
     }
 
+    if (parsed.data.provider && parsed.data.model) {
+      try {
+        await validateModelSelection(
+          options.credentialConfig,
+          { provider: parsed.data.provider, model: parsed.data.model },
+          options.catalog,
+        );
+      } catch (error) {
+        return sessionErrorResponse(c, error);
+      }
+    }
+
     const timestamp = now();
     if (parsed.data.incognito) {
       sweepEphemeralConversations();
@@ -1113,6 +1442,13 @@ export function registerConversationRoutes(
         id: randomUUID(),
         userId,
         title: parsed.data.title ?? null,
+        provider: parsed.data.provider ?? null,
+        model: parsed.data.model ?? null,
+        thinkingLevel: parsed.data.thinkingLevel ?? null,
+        contextTokens: null,
+        contextWindow: null,
+        summary: null,
+        summaryThroughSequence: null,
         pinnedAt: null,
         archivedAt: null,
         createdAt: timestamp,
@@ -1130,6 +1466,9 @@ export function registerConversationRoutes(
         userId,
         title: parsed.data.title ?? null,
         incognito: false,
+        provider: parsed.data.provider ?? null,
+        model: parsed.data.model ?? null,
+        thinkingLevel: parsed.data.thinkingLevel ?? null,
         pinnedAt: null,
         archivedAt: null,
         createdAt: timestamp,
@@ -1178,10 +1517,29 @@ export function registerConversationRoutes(
       );
     }
 
+    if (parsed.data.provider && parsed.data.model) {
+      try {
+        await validateModelSelection(
+          options.credentialConfig,
+          { provider: parsed.data.provider, model: parsed.data.model },
+          options.catalog,
+        );
+      } catch (error) {
+        return sessionErrorResponse(c, error);
+      }
+    }
+
     const timestamp = now();
     if (owned.kind === "ephemeral") {
       const record = owned.record;
       if (parsed.data.title !== undefined) record.title = parsed.data.title;
+      if (parsed.data.provider !== undefined && parsed.data.model !== undefined) {
+        record.provider = parsed.data.provider;
+        record.model = parsed.data.model;
+      }
+      if (parsed.data.thinkingLevel !== undefined) {
+        record.thinkingLevel = parsed.data.thinkingLevel;
+      }
       if (parsed.data.pinned !== undefined) {
         record.pinnedAt = parsed.data.pinned ? timestamp : null;
       }
@@ -1195,6 +1553,13 @@ export function registerConversationRoutes(
       updatedAt: timestamp,
     };
     if (parsed.data.title !== undefined) updates.title = parsed.data.title;
+    if (parsed.data.provider !== undefined && parsed.data.model !== undefined) {
+      updates.provider = parsed.data.provider;
+      updates.model = parsed.data.model;
+    }
+    if (parsed.data.thinkingLevel !== undefined) {
+      updates.thinkingLevel = parsed.data.thinkingLevel;
+    }
     if (parsed.data.pinned !== undefined) {
       updates.pinnedAt = parsed.data.pinned ? timestamp : null;
     }
@@ -1344,6 +1709,7 @@ export function registerConversationRoutes(
 
     if (turns.has(userId, conversationId)) return activeConflict(c);
 
+    await maybeAutoCompactConversation(owned, userId);
     let toolRun: TurnToolRun | undefined;
     try {
       toolRun = createTurnTools(userId, conversationId, search, ephemeral);
@@ -1351,21 +1717,34 @@ export function registerConversationRoutes(
       return turnSetupErrorResponse(c, error);
     }
 
-    const history =
+    const modelContext =
       owned.kind === "ephemeral"
-        ? loadEphemeralHistory(owned.record)
-        : loadConversationHistory(options.db, userId, conversationId);
+        ? loadEphemeralModelContext(owned.record)
+        : loadConversationModelContext(options.db, userId, conversationId);
+    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
+    const turnModel = resolveConversationModelSelection(
+      owned.kind === "ephemeral" ? owned.record : owned.row,
+      accountModel,
+    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
         usageConfig: options.usageConfig,
+        catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        history,
+        provider: turnModel.provider,
+        model: turnModel.model,
+        history: modelContext.history,
+        conversationSummary: modelContext.summary,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        thinkingLevel: resolveConversationThinkingLevel(
+          owned.kind === "ephemeral" ? owned.record : owned.row,
+          resolveAccountThinkingLevel(options.db, userId),
+        ),
         now,
       });
     } catch (error) {
@@ -1593,6 +1972,7 @@ export function registerConversationRoutes(
         db: options.db,
         credentialConfig: options.credentialConfig,
         usageConfig: options.usageConfig,
+        catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
         history,
@@ -1734,10 +2114,11 @@ export function registerConversationRoutes(
     }
     const precedingUser = previousUser;
 
-    const history =
+    await maybeAutoCompactConversation(owned, userId, precedingUser.sequence);
+    const modelContext =
       owned.kind === "ephemeral"
-        ? loadEphemeralHistory(owned.record, precedingUser.sequence)
-        : loadConversationHistory(options.db, userId, conversationId, precedingUser.sequence);
+        ? loadEphemeralModelContext(owned.record, precedingUser.sequence)
+        : loadConversationModelContext(options.db, userId, conversationId, precedingUser.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
       toolRun = createTurnTools(userId, conversationId, search, ephemeral);
@@ -1745,17 +2126,30 @@ export function registerConversationRoutes(
       return turnSetupErrorResponse(c, error);
     }
 
+    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
+    const turnModel = resolveConversationModelSelection(
+      owned.kind === "ephemeral" ? owned.record : owned.row,
+      accountModel,
+    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
         usageConfig: options.usageConfig,
+        catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        history,
+        provider: turnModel.provider,
+        model: turnModel.model,
+        history: modelContext.history,
+        conversationSummary: modelContext.summary,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        thinkingLevel: resolveConversationThinkingLevel(
+          owned.kind === "ephemeral" ? owned.record : owned.row,
+          resolveAccountThinkingLevel(options.db, userId),
+        ),
         now,
       });
     } catch (error) {
@@ -1928,10 +2322,11 @@ export function registerConversationRoutes(
     }
     const matchedTarget = target;
 
-    const history =
+    await maybeAutoCompactConversation(owned, userId, matchedTarget.sequence);
+    const modelContext =
       owned.kind === "ephemeral"
-        ? loadEphemeralHistory(owned.record, matchedTarget.sequence)
-        : loadConversationHistory(options.db, userId, conversationId, matchedTarget.sequence);
+        ? loadEphemeralModelContext(owned.record, matchedTarget.sequence)
+        : loadConversationModelContext(options.db, userId, conversationId, matchedTarget.sequence);
     let toolRun: TurnToolRun | undefined;
     try {
       toolRun = createTurnTools(userId, conversationId, search, ephemeral);
@@ -1939,17 +2334,30 @@ export function registerConversationRoutes(
       return turnSetupErrorResponse(c, error);
     }
 
+    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
+    const turnModel = resolveConversationModelSelection(
+      owned.kind === "ephemeral" ? owned.record : owned.row,
+      accountModel,
+    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
         db: options.db,
         credentialConfig: options.credentialConfig,
         usageConfig: options.usageConfig,
+        catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        history,
+        provider: turnModel.provider,
+        model: turnModel.model,
+        history: modelContext.history,
+        conversationSummary: modelContext.summary,
         includeVaultMemory: !search && !ephemeral,
         tools: toolRun?.tools,
+        thinkingLevel: resolveConversationThinkingLevel(
+          owned.kind === "ephemeral" ? owned.record : owned.row,
+          resolveAccountThinkingLevel(options.db, userId),
+        ),
         now,
       });
     } catch (error) {
@@ -2179,6 +2587,32 @@ export function registerConversationRoutes(
       }),
       200,
     );
+  });
+
+  app.post("/api/conversations/:id/compact", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const parsedId = conversationIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
+    const owned = findOwnedConversation(c, userId, parsedId.data);
+    if ("error" in owned) return owned.error;
+    if (turns.has(userId, parsedId.data)) return activeConflict(c);
+    try {
+      const result = await compactConversation(owned, userId);
+      return c.json(
+        conversationCompactResponseSchema.parse({
+          conversation: currentConversation(owned, userId),
+          compacted: result.compacted,
+          message: result.message,
+        }),
+        200,
+      );
+    } catch (error) {
+      if (error instanceof ProviderCallError) return sessionErrorResponse(c, error);
+      return c.json({ error: "Could not compact this conversation." }, 502);
+    }
   });
 
   app.post("/api/conversations/:id/stop", async (c) => {

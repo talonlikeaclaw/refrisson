@@ -52,7 +52,7 @@ export function SettingsUsagePanel() {
         <span className="panel__icon" aria-hidden="true">
           <HistoryIcon />
         </span>
-        <h2 id="usage-title">Usage</h2>
+        <h3 id="usage-title">Usage</h3>
       </div>
       <p>
         Model token usage for the current UTC month. The operator can set an optional global monthly
@@ -118,7 +118,7 @@ export function SettingsUsagePanel() {
             </li>
           </ul>
           <div className="settings-subsection">
-            <h3>By provider</h3>
+            <h4>By provider</h4>
             {usage.providers.length === 0 ? (
               <p className="settings-empty">
                 No provider usage or provider caps recorded this month.

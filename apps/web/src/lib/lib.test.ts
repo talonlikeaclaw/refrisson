@@ -1,11 +1,16 @@
 import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
 import {
+  contextUsagePercent,
   formatDateTime,
   formatMemoryDate,
   formatMessageTimestamp,
   formatModelLabel,
+  formatModelOptionMeta,
+  formatPercent,
+  formatTokenCount,
   memoryProposalText,
+  modelSelectionKey,
   sortConversations,
   toUiMessage,
 } from "./chat";
@@ -149,6 +154,24 @@ describe("chat helpers", () => {
   it("formats model labels and converts messages", () => {
     expect(formatModelLabel(null)).toBe("Auto");
     expect(formatModelLabel("opencode-go/deepseek-v4.1-flash")).toBe("deepseek-v4.1-flash");
+    expect(modelSelectionKey({ provider: "opencode-go", model: "deepseek-v4.1-flash" })).toBe(
+      "opencode-go/deepseek-v4.1-flash",
+    );
+    expect(formatTokenCount(1_000_000)).toBe("1M");
+    expect(formatTokenCount(200_000)).toBe("200K");
+    expect(
+      formatModelOptionMeta({
+        contextWindow: 1_000_000,
+        maxOutputTokens: 384_000,
+        cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
+      }),
+    ).toBe("1M context · $0.15 in / $0.6 out /1M");
+    expect(formatModelOptionMeta({ contextWindow: null, maxOutputTokens: null, cost: null })).toBe(
+      "Context and pricing unavailable",
+    );
+    expect(contextUsagePercent(125_000, 1_000_000)).toBe(12.5);
+    expect(contextUsagePercent(null, 1_000_000)).toBeNull();
+    expect(formatPercent(12.5)).toBe("13%");
     const message = toUiMessage({
       id: "message-1",
       conversationId: "conversation-1",
@@ -194,6 +217,12 @@ describe("chat helpers", () => {
       incognito: false,
       pinnedAt: null,
       archivedAt: null,
+      provider: null,
+      model: null,
+      thinkingLevel: null,
+      contextTokens: null,
+      contextWindow: null,
+      compacted: false,
       createdAt: "2026-12-16T10:00:00.000Z",
       updatedAt: "2026-12-16T10:00:00.000Z",
     };

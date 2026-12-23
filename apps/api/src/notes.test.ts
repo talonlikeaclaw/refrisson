@@ -21,7 +21,7 @@ import {
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { noteProposals, notes as notesTable } from "./db/schema.js";
+import { conversations, messages, noteProposals, notes as notesTable } from "./db/schema.js";
 import { NoteFileError, parseNoteFile, rebuildNoteIndex, serializeNoteFile } from "./notes.js";
 import { SafeFetchError } from "./safe-fetch.js";
 import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
@@ -318,6 +318,7 @@ describe("notes API", () => {
         title: "Garden plan",
         tags: ["garden", "home"],
         excerpt: "Tasks Paint the fence",
+        sourceMessageId: null,
         epistemic: "verified",
         status: "active",
         reviewBy: null,
@@ -326,6 +327,85 @@ describe("notes API", () => {
       },
     ]);
     expect(listed.notes[0]).not.toHaveProperty("body");
+  });
+
+  it("links a note to an owned conversation message and rejects foreign or incognito sources", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { owner, other } = fixture;
+    const now = new Date("2026-12-18T12:00:00.000Z");
+    const conversationId = randomUUID();
+    const messageId = randomUUID();
+    const incognitoId = randomUUID();
+    const incognitoMessageId = randomUUID();
+    fixture.harness.db.db
+      .insert(conversations)
+      .values([
+        {
+          id: conversationId,
+          userId: owner.id,
+          incognito: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: incognitoId,
+          userId: owner.id,
+          incognito: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+    fixture.harness.db.db
+      .insert(messages)
+      .values([
+        {
+          id: messageId,
+          conversationId,
+          userId: owner.id,
+          role: "assistant",
+          content: "Use sage green paint.",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: incognitoMessageId,
+          conversationId: incognitoId,
+          userId: owner.id,
+          role: "assistant",
+          content: "Private reply.",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+
+    const response = await createNote(fixture, owner, {
+      title: "Paint choice",
+      body: "Use sage green paint.",
+      sourceMessageId: messageId,
+    });
+    expect(response.status).toBe(201);
+    const note = noteSchema.parse(await response.json());
+    expect(note.sourceMessageId).toBe(messageId);
+    expect(await readFile(notePath(fixture, owner, note.id), "utf8")).toContain(
+      `source_message_id: ${messageId}`,
+    );
+    const listed = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
+    expect(listed.notes[0]?.sourceMessageId).toBe(messageId);
+
+    const foreign = await createNote(fixture, other, {
+      title: "Foreign source",
+      body: "Should not link.",
+      sourceMessageId: messageId,
+    });
+    expect(foreign.status).toBe(400);
+    const incognito = await createNote(fixture, owner, {
+      title: "Incognito source",
+      body: "Should not link.",
+      sourceMessageId: incognitoMessageId,
+    });
+    expect(incognito.status).toBe(400);
   });
 
   it("lists summaries, searches title body and tags, filters by tag, and sorts by update time", async () => {
@@ -1647,6 +1727,7 @@ describe("notes API", () => {
       body: "Edited: clear the cache, then deploy.",
       tags: ["deploy"],
     });
+    if (!accepted.note) throw new Error("Expected an accepted note");
     const notesAfterAccept = noteListResponseSchema.parse(
       await (await listNotes(fixture, owner)).json(),
     );
@@ -1692,5 +1773,94 @@ describe("notes API", () => {
       },
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("applies note update and delete proposals only after acceptance", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const createdResponse = await createNote(fixture, owner, {
+      title: "Garden plan",
+      body: "Paint the fence.",
+      tags: ["garden"],
+    });
+    expect(createdResponse.status).toBe(201);
+    const note = noteSchema.parse(await createdResponse.json());
+    const conversationResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: {},
+    });
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const updateProposalId = randomUUID();
+    const deleteProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values([
+        {
+          id: updateProposalId,
+          userId: owner.id,
+          conversationId: conversation.id,
+          sourceMessageId: null,
+          action: "update",
+          targetNoteId: note.id,
+          targetTitle: note.title,
+          title: note.title,
+          body: "Paint the fence sage green.",
+          tagsJson: JSON.stringify(["garden"]),
+          reason: "User added the colour",
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: deleteProposalId,
+          userId: owner.id,
+          conversationId: conversation.id,
+          sourceMessageId: null,
+          action: "delete",
+          targetNoteId: note.id,
+          targetTitle: note.title,
+          title: note.title,
+          body: "Paint the fence sage green.",
+          tagsJson: JSON.stringify(["garden"]),
+          reason: null,
+          status: "pending",
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ])
+      .run();
+
+    const updateResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${updateProposalId}/accept`,
+      { method: "POST", body: { body: "Paint the fence forest green." } },
+    );
+    expect(updateResponse.status).toBe(200);
+    const updated = noteProposalAcceptResponseSchema.parse(await updateResponse.json());
+    expect(updated.note).toMatchObject({
+      id: note.id,
+      title: "Garden plan",
+      body: "Paint the fence forest green.",
+      tags: ["garden"],
+    });
+    const readUpdated = await readNoteRequest(fixture, owner, note.id);
+    expect(readUpdated.status).toBe(200);
+    expect(noteSchema.parse(await readUpdated.json()).body).toBe("Paint the fence forest green.");
+
+    const deleteResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${deleteProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(deleteResponse.status).toBe(200);
+    const deleted = noteProposalAcceptResponseSchema.parse(await deleteResponse.json());
+    expect(deleted.note).toBeNull();
+    const afterDelete = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner)).json(),
+    );
+    expect(afterDelete.notes).toHaveLength(0);
   });
 });

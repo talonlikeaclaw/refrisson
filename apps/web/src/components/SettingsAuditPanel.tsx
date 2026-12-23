@@ -37,7 +37,7 @@ export function SettingsAuditPanel() {
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
-    listAuditEvents(25, controller.signal)
+    listAuditEvents(50, controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;
         setEvents(response.events);
@@ -54,12 +54,12 @@ export function SettingsAuditPanel() {
   }, [reloadKey, refreshSignal]);
 
   return (
-    <section className="panel" aria-labelledby="audit-log-title">
+    <section className="panel" id="audit-log" aria-labelledby="audit-log-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <HistoryIcon />
         </span>
-        <h2 id="audit-log-title">Audit log</h2>
+        <h3 id="audit-log-title">Audit log</h3>
         <button
           type="button"
           className="icon-button audit-log-toggle"
@@ -72,7 +72,7 @@ export function SettingsAuditPanel() {
         </button>
       </div>
       {open ? (
-        <div id="audit-log-body">
+        <div id="audit-log-body" className="audit-log__body">
           <p>Recent account activity. The log does not store memory text or credential secrets.</p>
 
           {loading ? (
@@ -97,7 +97,7 @@ export function SettingsAuditPanel() {
           ) : events.length === 0 ? (
             <p className="settings-empty">No account activity recorded yet.</p>
           ) : (
-            <ul className="settings-list">
+            <ul className="settings-list audit-log__scroll" aria-label="Account activity events">
               {events.map((event) => {
                 const provider = event.metadata.provider;
                 return (
@@ -121,7 +121,10 @@ export function SettingsAuditPanel() {
             </ul>
           )}
 
-          <div className="panel__actions">
+          <div className="audit-log__footer">
+            <span className="settings-item__meta">
+              {events.length > 0 ? `Latest ${events.length} events` : "No events"}
+            </span>
             <button
               type="button"
               className="button button--quiet button--compact"

@@ -10,6 +10,13 @@ function notifications(page: Page) {
   return page.getByRole("region", { name: "Notifications" });
 }
 
+async function showSettingsSection(page: Page, label: string): Promise<void> {
+  await page.locator(".settings-section-tabs").getByText(label, { exact: true }).click();
+  await expect(
+    page.locator(".settings-section__head").getByRole("heading", { name: label, exact: true }),
+  ).toBeVisible();
+}
+
 async function chooseOption(page: Page, label: string, option: string): Promise<void> {
   await page.getByRole("combobox", { name: label, exact: true }).click();
   await page.getByRole("option", { name: option, exact: true }).click();
@@ -116,6 +123,7 @@ test.describe("chat UI", () => {
           body: "Paint the fence.",
           tags: ["garden"],
           sourceUrl: null,
+          sourceMessageId: null,
           epistemic: null,
           status: "active",
           reviewBy: null,
@@ -135,8 +143,11 @@ test.describe("chat UI", () => {
 
     await page.goto("/settings");
     await expect(page.getByRole("heading", { name: "Appearance" })).toBeVisible();
-    await page.getByRole("combobox", { name: "Provider preset" }).click();
-    await page.getByRole("option", { name: "opencode-go", exact: true }).click();
+    await showSettingsSection(page, "Providers");
+    await page.getByRole("button", { name: "Provider preset" }).click();
+    await expect(page.getByText("Model providers", { exact: true })).toBeVisible();
+    await page.getByRole("menuitem", { name: /OpenCode Go/ }).click();
+    await showSettingsSection(page, "Access");
     await page.getByRole("button", { name: "Generate recovery codes" }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
@@ -206,6 +217,42 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Regenerate" }).click();
     await expect(page.getByText("Regenerated reply")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("Edited reply")).toHaveCount(0);
+  });
+
+  test("keeps settings tabs and slider value inside the mobile viewport at max text size", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      window.localStorage.setItem("refrisson.textScale", "120");
+    });
+    await installMockApi(page, createMockApiState());
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const tabs = document.querySelector(".settings-section-tabs");
+      const value = document.querySelector(".settings-slider-row .t-reel");
+      const panel = document.querySelector('section[aria-labelledby="appearance-title"]');
+      if (!tabs || !value || !panel) return null;
+      const valueRect = value.getBoundingClientRect();
+      const panelRect = panel.getBoundingClientRect();
+      return {
+        documentWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        tabsScrollWidth: tabs.scrollWidth,
+        tabsClientWidth: tabs.clientWidth,
+        valueRight: valueRect.right,
+        valueTop: valueRect.top,
+        valueBottom: valueRect.bottom,
+        valueWidth: valueRect.width,
+        panelRight: panelRect.right,
+      };
+    });
+    expect(layout).not.toBeNull();
+    expect(layout?.documentWidth).toBeLessThanOrEqual(layout?.innerWidth ?? 0);
+    expect(layout?.tabsScrollWidth).toBeLessThanOrEqual((layout?.tabsClientWidth ?? 0) + 1);
+    expect(layout?.valueWidth ?? 0).toBeGreaterThan(0);
+    expect(layout?.valueRight ?? 0).toBeLessThan((layout?.panelRight ?? 0) - 8);
   });
 
   test("opens a long conversation at the bottom and keeps manual jump controls", async ({
@@ -336,10 +383,13 @@ test.describe("chat UI", () => {
     );
 
     await expect(page.getByRole("button", { name: "More actions" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save to notes" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remember this" })).toBeVisible();
     await page.getByRole("button", { name: "More actions" }).click();
-    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Remember this" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Helpful", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Not helpful" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Remember this" })).toHaveCount(0);
   });
 
   test("keeps composer height stable and explains tools on the empty chat", async ({ page }) => {
@@ -354,6 +404,12 @@ test.describe("chat UI", () => {
     await expect(page.locator(".composer__extra")).toBeHidden();
     await page.getByRole("button", { name: "Show chat tools" }).click();
     await expect(page.locator(".composer__extra")).toBeVisible();
+    const extraAboveInput = await page.evaluate(() => {
+      const extra = document.querySelector(".composer__extra")?.getBoundingClientRect();
+      const row = document.querySelector(".composer__row")?.getBoundingClientRect();
+      return Boolean(extra && row && extra.bottom <= row.top + 1);
+    });
+    expect(extraAboveInput).toBe(true);
     const guide = page.getByRole("list", { name: "How chat tools behave" });
     await expect(guide).toContainText("Web search");
     await expect(guide).toContainText("Incognito");
@@ -370,7 +426,6 @@ test.describe("chat UI", () => {
     const initialGuideHeight = await guideHeight();
     const search = page.getByRole("button", { name: "Web search" });
     await search.click();
-    await expect(page.locator(".composer__note")).toHaveText("Web search pauses saved context.");
     expect(Math.abs((await composerHeight()) - initialHeight)).toBeLessThanOrEqual(1);
     expect(Math.abs((await guideHeight()) - initialGuideHeight)).toBeLessThanOrEqual(1);
 
@@ -379,11 +434,63 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Start an incognito chat" })).toBeVisible();
     await expect(page.getByText("On; memory, notes, history off.")).toBeVisible();
     await expect(page.getByText("Off for this chat.")).toBeVisible();
-    await expect(page.locator(".composer__note")).toHaveText(
-      "Incognito + web search: context off.",
-    );
     expect(Math.abs((await composerHeight()) - initialHeight)).toBeLessThanOrEqual(1);
     expect(Math.abs((await guideHeight()) - initialGuideHeight)).toBeLessThanOrEqual(1);
+  });
+
+  test("keeps the composer input anchored when its tools open or a message wraps", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "credential-composer",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const metrics = () =>
+      page.evaluate(() => {
+        const box = (selector: string) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect ? { top: rect.top, bottom: rect.bottom } : null;
+        };
+        return {
+          composer: box(".composer"),
+          extra: box(".composer__extra"),
+          row: box(".composer__row"),
+          scrollY: window.scrollY,
+          documentHeight: document.documentElement.scrollHeight,
+          innerHeight: window.innerHeight,
+        };
+      });
+    const collapsed = await metrics();
+    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await expect(page.locator(".composer__extra")).toBeVisible();
+    const expanded = await metrics();
+    expect(expanded.composer?.bottom).toBeCloseTo(collapsed.composer?.bottom ?? 0, 1);
+    expect(expanded.extra?.bottom).toBeLessThanOrEqual((expanded.row?.top ?? 0) + 1);
+    expect(expanded.scrollY).toBe(0);
+    expect(expanded.documentHeight).toBe(expanded.innerHeight);
+
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Line one\nLine two\nLine three\nLine four\nLine five");
+    const wrapped = await metrics();
+    expect(wrapped.composer?.bottom).toBeCloseTo(collapsed.composer?.bottom ?? 0, 1);
+    expect(wrapped.row?.bottom).toBeCloseTo(expanded.row?.bottom ?? 0, 1);
+    expect(wrapped.row?.top ?? 0).toBeLessThan(expanded.row?.top ?? 0);
+    expect(wrapped.scrollY).toBe(0);
+    expect(wrapped.documentHeight).toBe(wrapped.innerHeight);
   });
 
   test("centers the mobile empty chat and uses app ground behind the safe area", async ({
@@ -437,6 +544,139 @@ test.describe("chat UI", () => {
     expect(geometry.threadMask).toBe("none");
     expect(geometry.htmlBackground).toBe(geometry.frameBackground);
     expect(geometry.bodyBackground).toBe(geometry.frameBackground);
+
+    await page.getByRole("button", { name: "Show chat tools" }).click();
+    const selectors = await page.evaluate(() => {
+      const row = document.querySelector(".composer__meta-row")?.getBoundingClientRect();
+      const model = document
+        .querySelector(".composer__meta-row > .model-chip--button")
+        ?.getBoundingClientRect();
+      const thinking = document.querySelector(".thinking-chip")?.getBoundingClientRect();
+      const context = document.querySelector(".context-chip")?.getBoundingClientRect();
+      const tools = document
+        .querySelector(".composer__tools .liquid-button-group")
+        ?.getBoundingClientRect();
+      if (!row || !model || !thinking || !context || !tools) {
+        throw new Error("Missing composer selector geometry");
+      }
+      return {
+        rowWidth: row.width,
+        modelWidth: model.width,
+        modelBottom: model.bottom,
+        thinkingTop: thinking.top,
+        thinkingRight: thinking.right,
+        thinkingBottom: thinking.bottom,
+        thinkingWidth: thinking.width,
+        contextTop: context.top,
+        contextLeft: context.left,
+        contextBottom: context.bottom,
+        toolsTop: tools.top,
+      };
+    });
+
+    expect(selectors.modelWidth).toBeGreaterThanOrEqual(selectors.rowWidth - 1);
+    expect(selectors.thinkingTop).toBeGreaterThanOrEqual(selectors.modelBottom);
+    expect(Math.abs(selectors.thinkingTop - selectors.contextTop)).toBeLessThanOrEqual(1);
+    expect(selectors.contextLeft).toBeGreaterThan(selectors.thinkingRight);
+    expect(selectors.thinkingWidth).toBeGreaterThan(60);
+    expect(selectors.toolsTop).toBeGreaterThanOrEqual(
+      Math.max(selectors.thinkingBottom, selectors.contextBottom),
+    );
+  });
+
+  test("keeps composer order and bounds at desktop and max text size", async ({ page }) => {
+    await page.setViewportSize({ width: 1188, height: 800 });
+    await installMockApi(
+      page,
+      createMockApiState({
+        credentials: [
+          {
+            id: "credential-composer-scale",
+            provider: "opencode-go",
+            lastFour: "1234",
+            algorithm: "aes-256-gcm",
+            keyVersion: 1,
+            createdAt: "2026-12-16T10:00:00.000Z",
+            lastUsedAt: null,
+          },
+        ],
+      }),
+    );
+    await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
+
+    const measure = () =>
+      page.evaluate(() => {
+        const composer = document.querySelector(".composer")?.getBoundingClientRect();
+        const tools = document
+          .querySelector(".composer__tools .liquid-button-group")
+          ?.getBoundingClientRect();
+        const model = document
+          .querySelector(".composer__meta-row > .model-chip--button")
+          ?.getBoundingClientRect();
+        const thinking = document.querySelector(".thinking-chip")?.getBoundingClientRect();
+        const context = document.querySelector(".context-chip")?.getBoundingClientRect();
+        if (!composer || !tools || !model || !thinking || !context) {
+          throw new Error("Missing composer controls");
+        }
+        return {
+          composerRight: composer.right,
+          tools: { top: tools.top, bottom: tools.bottom, left: tools.left, right: tools.right },
+          model: { top: model.top, bottom: model.bottom, left: model.left, right: model.right },
+          thinking: {
+            top: thinking.top,
+            bottom: thinking.bottom,
+            left: thinking.left,
+            right: thinking.right,
+          },
+          context: {
+            top: context.top,
+            bottom: context.bottom,
+            left: context.left,
+            right: context.right,
+          },
+          documentWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        };
+      });
+
+    const center = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
+    const desktop = await measure();
+    expect(Math.abs(center(desktop.tools) - center(desktop.model))).toBeLessThanOrEqual(2);
+    expect(Math.abs(center(desktop.model) - center(desktop.thinking))).toBeLessThanOrEqual(2);
+    expect(Math.abs(center(desktop.thinking) - center(desktop.context))).toBeLessThanOrEqual(2);
+    expect(desktop.tools.right).toBeLessThanOrEqual(desktop.model.left);
+    expect(desktop.model.right).toBeLessThanOrEqual(desktop.thinking.left);
+    expect(desktop.thinking.right).toBeLessThanOrEqual(desktop.context.left);
+    expect(desktop.context.right).toBeLessThanOrEqual(desktop.composerRight);
+    expect(desktop.documentWidth).toBeLessThanOrEqual(desktop.innerWidth);
+
+    await page.evaluate(() => {
+      window.localStorage.setItem("refrisson.textScale", "120");
+    });
+    await page.reload();
+    await expect(page.locator(".composer")).toBeVisible();
+    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    if (await showTools.isVisible()) await showTools.click();
+    await expect(page.locator(".composer__extra")).toBeVisible();
+
+    const scaledDesktop = await measure();
+    expect(scaledDesktop.model.right).toBeLessThanOrEqual(scaledDesktop.composerRight);
+    expect(scaledDesktop.thinking.right).toBeLessThanOrEqual(scaledDesktop.composerRight);
+    expect(scaledDesktop.context.right).toBeLessThanOrEqual(scaledDesktop.composerRight);
+    expect(scaledDesktop.tools.right).toBeLessThanOrEqual(scaledDesktop.composerRight);
+    expect(scaledDesktop.documentWidth).toBeLessThanOrEqual(scaledDesktop.innerWidth);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mobile = await measure();
+    expect(mobile.model.bottom).toBeLessThanOrEqual(mobile.tools.top);
+    expect(mobile.thinking.bottom).toBeLessThanOrEqual(mobile.tools.top);
+    expect(mobile.context.bottom).toBeLessThanOrEqual(mobile.tools.top);
+    expect(mobile.model.right).toBeLessThanOrEqual(mobile.composerRight);
+    expect(mobile.thinking.right).toBeLessThanOrEqual(mobile.context.left);
+    expect(mobile.context.right).toBeLessThanOrEqual(mobile.composerRight);
+    expect(mobile.tools.right).toBeLessThanOrEqual(mobile.composerRight);
+    expect(mobile.documentWidth).toBeLessThanOrEqual(mobile.innerWidth);
   });
 
   test("shows missing-provider guidance above the composer and links to setup", async ({
@@ -572,6 +812,7 @@ test.describe("chat UI", () => {
       updatedAt: base,
     });
 
+    await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(page.getByText("Second answer")).toBeVisible();
     await expect(page.locator(".page-title")).toHaveText("Second title");
@@ -596,8 +837,7 @@ test.describe("chat UI", () => {
       timeout: 10_000,
     });
 
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Remember this" }).click();
+    await page.getByRole("button", { name: "Remember this" }).click();
     const proposal = page.getByRole("textbox", { name: "Memory proposal" });
     await expect(proposal).toHaveValue("The garden fence is sage green.");
     await expect(page.getByRole("button", { name: "Save memory" })).toBeInViewport();
@@ -713,6 +953,135 @@ test.describe("chat UI", () => {
     await page.goto("/notes");
     await expect(page.getByText("Staging deploy").first()).toBeVisible();
     await expect(page.getByText("deploy", { exact: true }).first()).toBeVisible();
+  });
+
+  test("proposes memory updates and deletes and applies them after confirmation", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      memories: [
+        {
+          id: "memory-fence",
+          scope: "private",
+          text: "The fence paint is sage green.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2027-06-15T12:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-17T12:00:00.000Z",
+          updatedAt: "2026-12-17T12:00:00.000Z",
+        },
+      ],
+      replyText: "I have a memory change for your review.",
+      memoryToolProposal: {
+        action: "update",
+        targetMemoryId: "memory-fence",
+        previousText: "The fence paint is sage green.",
+        text: "The fence paint is forest green.",
+        reason: "User corrected the colour",
+      },
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("The fence paint is forest green, please update that memory.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("I have a memory change for your review.")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("Update this memory?")).toBeVisible();
+    await expect(page.getByText("Current: The fence paint is sage green.")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Proposed memory text" })).toHaveValue(
+      "The fence paint is forest green.",
+    );
+    await page.getByRole("button", { name: "Update memory" }).click();
+    await expect(page.getByText("Memory updated.")).toBeVisible();
+    await expect.poll(() => state.memories[0]?.text).toBe("The fence paint is forest green.");
+
+    state.memoryToolProposal = {
+      action: "delete",
+      targetMemoryId: "memory-fence",
+      text: "The fence paint is forest green.",
+      reason: "User asked to remove the outdated memory",
+    };
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Delete that memory.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Delete this memory?")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Delete memory" }).click();
+    await expect(page.getByText("Memory deleted.")).toBeVisible();
+    await expect.poll(() => state.memories[0]?.status).toBe("superseded");
+  });
+
+  test("proposes note updates and deletes and applies them after confirmation", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-fence",
+          title: "Garden plan",
+          body: "Paint the fence.",
+          tags: ["garden"],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+      replyText: "I have a note change for your review.",
+      noteToolProposal: {
+        action: "update",
+        targetNoteId: "note-fence",
+        targetTitle: "Garden plan",
+        title: "Garden plan",
+        body: "Paint the fence sage green.",
+        tags: ["garden", "home"],
+        reason: "User added the paint colour",
+      },
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Update the garden plan with sage green paint.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("I have a note change for your review.")).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.getByText("Update this note?")).toBeVisible();
+    await expect(page.getByText("Current title: Garden plan")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
+      "Paint the fence sage green.",
+    );
+    await page.getByRole("button", { name: "Update note" }).click();
+    await expect(page.getByText("Updated note.")).toBeVisible();
+    await expect.poll(() => state.notes[0]?.body).toBe("Paint the fence sage green.");
+
+    state.noteToolProposal = {
+      action: "delete",
+      targetNoteId: "note-fence",
+      targetTitle: "Garden plan",
+      title: "Garden plan",
+      body: "Paint the fence sage green.",
+      tags: ["garden", "home"],
+      reason: "User asked to delete the note",
+    };
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Delete that note.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Delete this note?")).toBeVisible({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Delete note" }).click();
+    await expect(page.getByText("Deleted note.")).toBeVisible();
+    await expect.poll(() => state.notes.length).toBe(0);
   });
 
   test("searches, edits, deletes, and restores memories with history", async ({ page }) => {
@@ -1083,23 +1452,30 @@ test.describe("chat UI", () => {
       "Memory tools",
     );
 
-    const helpful = page.getByRole("button", { name: "Helpful", exact: true });
-    const notHelpful = page.getByRole("button", { name: "Not helpful", exact: true });
-    await expect(helpful).toHaveAttribute("aria-pressed", "false");
-    await expect(notHelpful).toHaveAttribute("aria-pressed", "false");
-    await helpful.click();
-    await expect(helpful).toHaveAttribute("aria-pressed", "true");
+    const openMore = async () => {
+      await page.getByRole("button", { name: "More actions" }).click();
+    };
+    const helpfulItem = () => page.getByRole("menuitem", { name: "Helpful", exact: true });
+    const notHelpfulItem = () => page.getByRole("menuitem", { name: "Not helpful" });
+
+    await openMore();
+    await expect(helpfulItem()).not.toHaveClass(/is-active/);
+    await expect(notHelpfulItem()).not.toHaveClass(/is-active/);
+    await helpfulItem().click();
 
     await page.reload();
-    await expect(helpful).toHaveAttribute("aria-pressed", "true");
-    await notHelpful.click();
-    await expect(notHelpful).toHaveAttribute("aria-pressed", "true");
+    await openMore();
+    await expect(helpfulItem()).toHaveClass(/is-active/);
+    await notHelpfulItem().click();
 
     await page.reload();
-    await expect(notHelpful).toHaveAttribute("aria-pressed", "true");
-    await notHelpful.click();
+    await openMore();
+    await expect(notHelpfulItem()).toHaveClass(/is-active/);
+    await notHelpfulItem().click();
+
     await page.reload();
-    await expect(notHelpful).toHaveAttribute("aria-pressed", "false");
+    await openMore();
+    await expect(notHelpfulItem()).not.toHaveClass(/is-active/);
   });
 
   test("toggles web search and keeps source cards after reload", async ({ page }) => {
@@ -1122,10 +1498,8 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Show chat tools" }).click();
     const toggle = page.getByRole("button", { name: "Web search" });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await expect(page.locator(".composer__note")).toHaveText("Notes and memory when relevant.");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".composer__note")).toHaveText("Web search pauses saved context.");
     await page
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("Will it rain on Saturday?");
@@ -1391,11 +1765,17 @@ test.describe("chat UI", () => {
     await expect
       .poll(() => state.notes.find((note) => note.title === "Garden plan")?.epistemic)
       .toBe("opinion");
-    await page.getByRole("button", { name: "Preview" }).click();
     await expect(
       page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
     ).toBeVisible();
     await expect(page.locator(".note-preview strong")).toHaveText("sage green");
+    const previewBeforeBody = await page.evaluate(() => {
+      const preview = document.querySelector(".note-editor-pane .note-preview");
+      const body = document.querySelector("#note-body-input");
+      if (!preview || !body) return false;
+      return Boolean(preview.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(previewBeforeBody).toBe(true);
     await page.getByRole("button", { name: "Close editor" }).click();
     const gardenCard = page.locator(".note-card").filter({ hasText: "Garden plan" });
     await expect(gardenCard).toBeVisible();
@@ -1428,6 +1808,13 @@ test.describe("chat UI", () => {
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
     await page.getByRole("menuitemradio", { name: "All tags", exact: true }).click();
     await page.keyboard.press("Escape");
+    await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
+    const homePill = page.locator(".notes-tag-filter").filter({ hasText: /^home$/ });
+    await homePill.click();
+    await expect(homePill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
+    await homePill.click();
+    await expect(homePill).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
 
     await page.locator(".note-card").filter({ hasText: "Garden plan" }).click();
@@ -1468,23 +1855,28 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByText(/Use sage green paint/i)).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Save to notes" }).click();
+    await page.getByRole("button", { name: "Save to notes" }).click();
     await expect(page.getByRole("textbox", { name: "Note title" })).toHaveValue("Paint plan");
     await expect(page.getByRole("textbox", { name: "Note body" })).toHaveValue(
       "## Paint plan\n\nUse sage green paint on the fence.",
     );
     await page.getByRole("textbox", { name: "Note title" }).fill("Fence paint");
     await page.getByRole("textbox", { name: "Tags" }).fill("garden");
+    await expect(
+      page.locator(".note-saved, .note-capture").getByRole("heading", { name: "Paint plan" }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(page.getByText("Saved to notes.")).toBeVisible();
     await expect
       .poll(() => state.notes.map((note) => ({ title: note.title, tags: note.tags })))
       .toEqual([{ title: "Fence paint", tags: ["garden"] }]);
 
+    const chatUrl = page.url();
     await page.getByRole("link", { name: "Open notes" }).click();
     await expect(page).toHaveURL(/\/notes$/);
     await expect(page.locator(".note-card").filter({ hasText: "Fence paint" })).toBeVisible();
+    await page.goto(chatUrl);
+    await expect(page.getByText("Saved to notes.")).toBeVisible();
   });
 
   test("quarantines captures in the inbox until promoted or discarded", async ({ page }) => {
@@ -1532,7 +1924,6 @@ test.describe("chat UI", () => {
         "```",
       ].join("\n"),
     );
-    await page.getByRole("button", { name: "Preview" }).click();
     await expect(page.locator(".note-preview table")).toContainText("UD-Q4_K_M");
     await expect(page.locator(".note-preview pre")).toContainText(
       "--model unsloth/Qwen4-35B-A3B-GGUF/",
@@ -1550,6 +1941,12 @@ test.describe("chat UI", () => {
       previewOverflow.previewClientWidth + 1,
     );
     expect(previewOverflow.preScrollWidth).toBeGreaterThan(previewOverflow.preClientWidth);
+    const previewWidthRatio = await page.locator(".note-preview").evaluate((preview) => {
+      const form = preview.closest(".note-editor__form");
+      if (!form) return 0;
+      return preview.getBoundingClientRect().width / form.getBoundingClientRect().width;
+    });
+    expect(previewWidthRatio).toBeGreaterThan(0.9);
     await page.getByRole("button", { name: "Promote to note" }).click();
     await expect(notifications(page).getByText("Capture promoted to note.")).toBeVisible();
     await expect.poll(() => state.noteInbox).toHaveLength(0);
@@ -1589,6 +1986,7 @@ test.describe("chat UI", () => {
           body: "Use sage green paint.",
           tags: ["garden"],
           sourceUrl: null,
+          sourceMessageId: null,
           epistemic: null,
           status: "active",
           reviewBy: null,
@@ -1601,6 +1999,7 @@ test.describe("chat UI", () => {
           body: "Use blue paint.",
           tags: ["garden"],
           sourceUrl: null,
+          sourceMessageId: null,
           epistemic: null,
           status: "active",
           reviewBy: null,
@@ -1700,13 +2099,18 @@ test.describe("chat UI", () => {
     await expect(badge).toContainText("Incognito");
     await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
     await expect(page.locator(".tool-steps")).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: "Remember this" })).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: "Save to notes" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Remember this" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save to notes" })).toHaveCount(0);
     await expect(page.locator(".source-row--memory")).toHaveCount(0);
 
     await page.getByRole("button", { name: "History" }).click();
     const dialog = page.getByRole("dialog", { name: "Conversation history" });
     await expect(dialog).toBeVisible();
+    expect(
+      await dialog
+        .locator(".history-panel")
+        .evaluate((panel) => getComputedStyle(panel, "::before").content),
+    ).toBe("none");
     await expect(dialog.getByText("No conversations yet. Start a new chat.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close history" }).click();
 
@@ -1732,20 +2136,33 @@ test.describe("chat UI", () => {
       createdAt: "2026-12-16T09:10:00.000Z",
       updatedAt: "2026-12-16T09:10:00.000Z",
     });
-    state.sessions.push({
-      id: "session-2",
-      userId: "user-1",
-      token: "other-session",
-      expiresAt: "2027-01-01T00:00:00.000Z",
-      createdAt: "2026-12-16T09:20:00.000Z",
-      updatedAt: "2026-12-16T09:20:00.000Z",
-      ipAddress: "127.0.0.1",
-      userAgent:
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
-    });
+    state.sessions.push(
+      {
+        id: "session-2",
+        userId: "user-1",
+        token: "other-session",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        createdAt: "2026-12-16T09:20:00.000Z",
+        updatedAt: "2026-12-16T09:20:00.000Z",
+        ipAddress: "127.0.0.1",
+        userAgent:
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
+      },
+      {
+        id: "session-3",
+        userId: "user-1",
+        token: "same-device-session",
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        createdAt: "2026-12-16T09:30:00.000Z",
+        updatedAt: "2026-12-16T09:30:00.000Z",
+        ipAddress: "127.0.0.1",
+        userAgent: "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+      },
+    );
     await installMockApi(page, state);
 
     await page.goto("/settings");
+    await showSettingsSection(page, "Access");
     await expect(page.getByRole("heading", { name: "Passkeys" })).toBeVisible();
 
     const passkeysPanel = page.locator('section[aria-labelledby="passkeys-title"]');
@@ -1767,6 +2184,7 @@ test.describe("chat UI", () => {
     await expect(recoveryPanel.getByText("AAAA-BBBB-CCCC")).toBeVisible();
     await expect(recoveryPanel.getByText("Save these codes in a safe place.")).toBeVisible();
 
+    await showSettingsSection(page, "Providers");
     const providerPanel = page.locator('section[aria-labelledby="provider-title"]');
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();
     await expect(page.locator('[data-slot="toast-region"][popover]')).toHaveCount(0);
@@ -1806,6 +2224,7 @@ test.describe("chat UI", () => {
     );
     await expect(providerItems.filter({ hasText: "opencode-zen" })).toContainText("200 remaining");
 
+    await showSettingsSection(page, "Access");
     const invitesPanel = page.locator('section[aria-labelledby="invites-title"]');
     await invitesPanel.getByLabel("Name (optional)").fill("Friend");
     await invitesPanel.getByLabel("Email", { exact: true }).fill("friend@example.test");
@@ -1817,7 +2236,11 @@ test.describe("chat UI", () => {
 
     const sessionsPanel = page.locator('section[aria-labelledby="sessions-title"]');
     await expect(sessionsPanel.getByText("This device")).toBeVisible();
-    await expect(sessionsPanel.getByText("Firefox on Linux")).toBeVisible();
+    await expect(sessionsPanel.getByText("Firefox on Linux")).toHaveCount(1);
+    await expect(sessionsPanel.getByText("2 sessions", { exact: true })).toBeVisible();
+    await expect(
+      sessionsPanel.getByRole("button", { name: "Revoke 1 other session" }),
+    ).toBeVisible();
     await expect(sessionsPanel.getByText("Safari on iOS")).toBeVisible();
     const otherSession = sessionsPanel
       .locator(".settings-item")
@@ -1826,9 +2249,37 @@ test.describe("chat UI", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
     await expect(sessionsPanel.getByText("Safari on iOS")).toHaveCount(0);
 
+    const baseAuditTime = Date.parse("2026-12-16T09:00:00.000Z");
+    for (let index = 0; index < 35; index += 1) {
+      state.auditEvents.push({
+        id: `audit-extra-${index}`,
+        action: "credential.added",
+        targetType: "provider_credential",
+        targetId: `credential-${index}`,
+        metadata: { provider: "opencode-go" },
+        createdAt: new Date(baseAuditTime + index * 1000).toISOString(),
+      });
+    }
+    await showSettingsSection(page, "Data");
     const auditPanel = page.locator('section[aria-labelledby="audit-log-title"]');
     await auditPanel.getByRole("button", { name: "Expand audit log" }).click();
     await expect(auditPanel.getByText("Signed in")).toBeVisible();
+    const auditLayout = await auditPanel.evaluate((panel) => {
+      const scroll = panel.querySelector(".audit-log__scroll");
+      const footer = panel.querySelector(".audit-log__footer");
+      if (!scroll || !footer) return null;
+      const scrollRect = scroll.getBoundingClientRect();
+      const footerRect = footer.getBoundingClientRect();
+      return {
+        overflowY: getComputedStyle(scroll).overflowY,
+        clientHeight: scroll.clientHeight,
+        scrollHeight: scroll.scrollHeight,
+        footerGap: footerRect.top - scrollRect.bottom,
+      };
+    });
+    expect(auditLayout?.overflowY).toBe("auto");
+    expect(auditLayout?.scrollHeight ?? 0).toBeGreaterThan(auditLayout?.clientHeight ?? 0);
+    expect(auditLayout?.footerGap ?? 0).toBeGreaterThanOrEqual(10);
     await auditPanel.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(auditPanel.getByText("Signed in")).toBeVisible();
 
@@ -1856,9 +2307,11 @@ test.describe("chat UI", () => {
     await chooseOption(page, "Time zone", "Europe/Amsterdam");
     await profilePanel.getByRole("button", { name: "Save profile" }).click();
     await expect(profilePanel.getByText("Profile saved.")).toBeVisible();
-    await expect(page.locator(".account-identity").getByText("Sam")).toBeVisible();
     expect(state.settings.name).toBe("Sam");
     expect(state.settings.timezone).toBe("Europe/Amsterdam");
+    await showSettingsSection(page, "Access");
+    await expect(page.locator(".account-identity").getByText("Sam")).toBeVisible();
+    await showSettingsSection(page, "General");
 
     await page.reload();
     await expect(profilePanel.getByLabel("Display name")).toHaveValue("Sam");
@@ -1918,11 +2371,252 @@ test.describe("chat UI", () => {
     ).toBe(true);
   });
 
+  test("sets a default model in settings and swaps it for one chat conversation", async ({
+    page,
+  }) => {
+    const state = createMockApiState();
+    state.credentials = [
+      {
+        id: "00000000-0000-4000-8000-000000000401",
+        provider: "opencode",
+        lastFour: "1234",
+        algorithm: "aes-256-gcm",
+        keyVersion: 1,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        lastUsedAt: null,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000402",
+        provider: "opencode-go",
+        lastFour: "5678",
+        algorithm: "aes-256-gcm",
+        keyVersion: 1,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        lastUsedAt: null,
+      },
+    ];
+    await installMockApi(page, state);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    const modelPanel = page.locator('section[aria-labelledby="default-model-title"]');
+    await expect(modelPanel.getByRole("heading", { name: "Default model" })).toBeVisible();
+    await expect(modelPanel.getByRole("combobox", { name: "Default provider" })).toContainText(
+      "OpenCode Go",
+    );
+    await chooseOption(page, "Default provider", "OpenCode Zen (opencode)");
+    await chooseOption(page, "Default model", "Claude Haiku 4.5");
+    await chooseOption(page, "Thinking level", "High");
+    await modelPanel.getByRole("button", { name: "Save default model" }).click();
+    await expect(modelPanel.getByText("Default model saved.")).toBeVisible();
+    expect(state.settings.defaultProvider).toBe("opencode");
+    expect(state.settings.defaultModel).toBe("claude-haiku-4-5");
+    expect(state.settings.thinkingLevel).toBe("high");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+
+    await page.reload();
+    await showSettingsSection(page, "Providers");
+    await expect(modelPanel.getByRole("combobox", { name: "Default provider" })).toContainText(
+      "OpenCode Zen",
+    );
+    await expect(modelPanel.getByRole("combobox", { name: "Default model" })).toContainText(
+      "Claude Haiku 4.5",
+    );
+    await expect(modelPanel.locator(".model-details")).toContainText("200K tokens");
+    await expect(modelPanel.locator(".model-details")).toContainText("$1");
+    await expect(modelPanel.locator(".model-details")).toContainText("$5");
+
+    const catalogPanel = page.locator('section[aria-labelledby="model-catalog-title"]');
+    await expect(catalogPanel.getByRole("heading", { name: "Model catalog" })).toBeVisible();
+    await catalogPanel.getByLabel("Filter models").fill("deepseek");
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(2);
+    await catalogPanel
+      .getByRole("button", { name: "Add DeepSeek V4.1 Flash to favorites" })
+      .click();
+    await expect(
+      catalogPanel.getByRole("button", { name: "Remove DeepSeek V4.1 Flash from favorites" }),
+    ).toBeVisible();
+    await catalogPanel.getByLabel("Filter models").fill("no-such-model");
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(0);
+    await catalogPanel.getByLabel("Filter models").fill("");
+    await chooseOption(page, "Sort by", "Lowest input price");
+    await expect(catalogPanel.locator(".model-catalog-row__name").first()).toHaveText(
+      "GLM-5.3 Flash",
+    );
+    await chooseOption(page, "Catalog provider", "OpenCode Zen (opencode)");
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(1);
+
+    await page.goto("/");
+    await expect(page.locator(".model-chip")).toHaveText("claude-haiku-4-5");
+    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    if (await showTools.isVisible()) await showTools.click();
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText("High");
+    await page.getByRole("button", { name: /Change chat model/ }).click();
+    await expect(page.getByRole("menuitemradio", { name: /^Account default/ })).toBeVisible();
+    await expect(page.getByRole("menuitemradio", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(1);
+    const providerToggle = page.getByRole("menuitem", { name: /OpenCode Go/ });
+    await expect(providerToggle).toHaveAttribute("aria-expanded", "false");
+    await providerToggle.click();
+    await expect(providerToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("menuitemradio", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(2);
+    const menuScroll = page.locator(".model-menu__scroll");
+    const menuBox = await menuScroll.boundingBox();
+    if (!menuBox) throw new Error("Missing model menu scroll box");
+    expect(
+      await menuScroll.evaluate((element) => element.scrollHeight > element.clientHeight),
+    ).toBe(true);
+    await page.mouse.move(menuBox.x + menuBox.width / 2, menuBox.y + menuBox.height / 2);
+    await page.mouse.wheel(0, 260);
+    await expect.poll(() => menuScroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    await menuScroll.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(
+      page
+        .locator(".model-menu")
+        .getByText(/1M context · \$0\.15 in \/ \$0\.6 out \/1M/)
+        .first(),
+    ).toBeVisible();
+    const overrideOption = page
+      .getByRole("menuitemradio", {
+        name: /DeepSeek V4\.1 Flash/,
+      })
+      .first();
+    await overrideOption.scrollIntoViewIfNeeded();
+    await overrideOption.click();
+    await expect(overrideOption).toBeHidden();
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
+    await page.getByRole("button", { name: /Change thinking level/ }).click();
+    await page.getByRole("menuitemradio", { name: "Extra high", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText(
+      "Extra high",
+    );
+
+    await page
+      .getByRole("textbox", { name: "Message", exact: true })
+      .fill("Use the override model");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Here is a plan.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
+    await expect(page.getByRole("button", { name: /Chat context usage/ })).toBeVisible();
+
+    const conversation = state.conversations[0];
+    expect(conversation).toMatchObject({
+      provider: "opencode-go",
+      model: "deepseek-v4.1-flash",
+      thinkingLevel: "xhigh",
+    });
+    const assistant = conversation
+      ? state.messages[conversation.id]?.find((message) => message.role === "assistant")
+      : undefined;
+    expect(assistant?.model).toBe("opencode-go/deepseek-v4.1-flash");
+
+    await page.reload();
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText(
+      "Extra high",
+    );
+    await page.getByRole("button", { name: /Change thinking level/ }).click();
+    await page.getByRole("menuitemradio", { name: "Low", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText("Low");
+    expect(conversation?.thinkingLevel).toBe("low");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    await expect(modelPanel.getByRole("combobox", { name: "Default model" })).toContainText(
+      "Claude Haiku 4.5",
+    );
+    expect(state.settings.defaultProvider).toBe("opencode");
+    expect(state.settings.defaultModel).toBe("claude-haiku-4-5");
+
+    await page.goto("/");
+    await expect(page.locator(".model-chip")).toHaveText("claude-haiku-4-5");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  });
+
+  test("shows chat context usage, model pricing, and compacts a conversation", async ({ page }) => {
+    const state = createMockApiState();
+    const conversation = addMockConversation(state, "Context test");
+    conversation.provider = "opencode-go";
+    conversation.model = "deepseek-v4-pro";
+    conversation.contextTokens = 125_000;
+    conversation.contextWindow = 1_000_000;
+    state.credentials = [
+      {
+        id: "00000000-0000-4000-8000-000000000401",
+        provider: "opencode-go",
+        lastFour: "1234",
+        algorithm: "aes-256-gcm",
+        keyVersion: 1,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        lastUsedAt: null,
+      },
+    ];
+    const base = Date.parse("2026-12-16T10:00:00.000Z");
+    state.messages[conversation.id] = Array.from({ length: 8 }, (_, index) => ({
+      id: `context-message-${index + 1}`,
+      conversationId: conversation.id,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `Context message ${index + 1}`,
+      status: "complete",
+      model: index % 2 === 0 ? null : "opencode-go/deepseek-v4-pro",
+      sequence: index + 1,
+      citations: [],
+      feedback: null,
+      createdAt: new Date(base + index * 1000).toISOString(),
+      updatedAt: new Date(base + index * 1000).toISOString(),
+    }));
+    await installMockApi(page, state);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto(`/?conversation=${encodeURIComponent(conversation.id)}`);
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    if (await showTools.isVisible()) await showTools.click();
+    const contextChip = page.getByRole("button", { name: /Chat context usage/ });
+    await expect(contextChip).toContainText("13% ctx");
+    await contextChip.click();
+    await expect(page.getByRole("heading", { name: "Chat context" })).toBeVisible();
+    await expect(page.getByText("125K of 1M estimated context tokens used (13%).")).toBeVisible();
+    await expect(
+      page.locator(".context-popover").getByText(/\$0\.66 in \/ \$1\.98 out \/1M/),
+    ).toBeVisible();
+    await expect(
+      page.locator(".context-popover").getByRole("button", { name: "Close" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+
+    await page.getByRole("button", { name: "Compact context" }).click();
+    await expect(
+      page.getByText("Context compacted. Older messages were replaced by a summary."),
+    ).toBeVisible();
+    await expect(contextChip).toContainText("Compacted");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Chat context" })).toBeHidden();
+
+    await page.reload();
+    await expect(page.getByRole("button", { name: /Chat context usage, Compacted/ })).toBeVisible();
+    expect(conversation.compacted).toBe(true);
+    expect(conversation.contextTokens).toBeNull();
+  });
+
   test("signs out from settings and clears local data", async ({ page }) => {
     const state = createMockApiState();
     await installMockApi(page, state);
 
     await page.goto("/settings");
+    await showSettingsSection(page, "Access");
     await expect(page.getByText("person@example.test")).toBeVisible();
     await page.evaluate(() => window.localStorage.setItem("refrisson.test", "1"));
     await page.getByRole("button", { name: "Sign out" }).click();
@@ -1937,6 +2631,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/settings");
+    await showSettingsSection(page, "Data");
     const deletePanel = page.locator('section[aria-labelledby="delete-account-title"]');
     await deletePanel.getByRole("button", { name: "Delete account" }).click();
     await expect(page.getByRole("alertdialog")).toBeVisible();

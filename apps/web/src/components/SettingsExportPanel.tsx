@@ -30,43 +30,85 @@ export function SettingsExportPanel() {
   }
 
   return (
-    <section className="panel" aria-labelledby="data-export-title">
+    <section className="panel" id="data-export" aria-labelledby="data-export-title">
       <div className="panel__head">
         <span className="panel__icon" aria-hidden="true">
           <ShareIcon />
         </span>
-        <h2 id="data-export-title">Data</h2>
+        <h3 id="data-export-title">Export and import</h3>
       </div>
       <p>
         Download your memories or a full account archive, and import a memories file back. Exports
         never include credentials, passkeys, or recovery codes.
       </p>
-      <div className="panel__actions">
-        <a
-          className="button button--quiet button--compact"
-          href="/api/memories/export?format=json"
-          download
-        >
-          Memories (JSON)
-        </a>
-        <a
-          className="button button--quiet button--compact"
-          href="/api/memories/export?format=markdown"
-          download
-        >
-          Memories (Markdown)
-        </a>
-        <a className="button button--quiet button--compact" href="/api/account/export" download>
-          Full account export
-        </a>
-        <button
-          type="button"
-          className="button button--quiet button--compact"
-          disabled={busy}
-          onClick={() => fileInput.current?.click()}
-        >
-          {busy ? "Importing…" : "Import memories file"}
-        </button>
+      <div className="settings-subsection">
+        <h4>Export</h4>
+        <ul className="settings-list">
+          <li className="settings-item">
+            <div className="settings-item__head">
+              <span className="settings-item__title">Memories</span>
+              <div className="settings-item__actions">
+                <a
+                  className="button button--quiet button--compact"
+                  href="/api/memories/export?format=json"
+                  download
+                >
+                  Memories (JSON)
+                </a>
+                <a
+                  className="button button--quiet button--compact"
+                  href="/api/memories/export?format=markdown"
+                  download
+                >
+                  Memories (Markdown)
+                </a>
+              </div>
+            </div>
+            <p className="settings-item__meta">
+              JSON restores into Refrisson; Markdown is for reading or archiving elsewhere.
+            </p>
+          </li>
+          <li className="settings-item">
+            <div className="settings-item__head">
+              <span className="settings-item__title">Full account archive</span>
+              <div className="settings-item__actions">
+                <a
+                  className="button button--quiet button--compact"
+                  href="/api/account/export"
+                  download
+                >
+                  Full account export
+                </a>
+              </div>
+            </div>
+            <p className="settings-item__meta">
+              Memories, notes, inbox captures, non-incognito chats, and audit events.
+            </p>
+          </li>
+        </ul>
+      </div>
+      <div className="settings-subsection">
+        <h4>Import</h4>
+        <ul className="settings-list">
+          <li className="settings-item">
+            <div className="settings-item__head">
+              <span className="settings-item__title">Memories file</span>
+              <div className="settings-item__actions">
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  disabled={busy}
+                  onClick={() => fileInput.current?.click()}
+                >
+                  {busy ? "Importing…" : "Import memories file"}
+                </button>
+              </div>
+            </div>
+            <p className="settings-item__meta">
+              Accepts a JSON or Markdown memories export. Memories already present are skipped.
+            </p>
+          </li>
+        </ul>
         <input
           ref={fileInput}
           type="file"

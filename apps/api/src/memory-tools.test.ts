@@ -299,6 +299,90 @@ describe("memory tools", () => {
     expect(resultText(exhausted)).toContain("call limit reached");
   });
 
+  it("detects conflicts and proposes memory updates and deletes", async () => {
+    const fixture = await createTwoAccountFixture();
+    const fence = await postMemory(fixture, fixture.owner, "The garden fence paint is sage green.");
+    const conflicting = await postMemory(
+      fixture,
+      fixture.owner,
+      "The garden fence paint is navy blue.",
+    );
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: {} },
+    );
+    expect(conversationResponse.status).toBe(201);
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const run = createMemoryTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
+    });
+    const emitted: MemoryProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
+
+    const createResult = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "The garden fence paint is forest green.",
+      reason: "User corrected the colour",
+    });
+    expect(createResult.isError).toBe(false);
+    expect(resultText(createResult)).toContain("Potential conflict");
+    expect(resultText(createResult)).toContain(fence.id);
+    expect(resultText(createResult)).toContain(conflicting.id);
+    expect(emitted[0]).toMatchObject({
+      action: "create",
+      text: "The garden fence paint is forest green.",
+    });
+
+    const updateResult = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "update",
+      memoryId: fence.id,
+      text: "The garden fence paint is forest green.",
+      reason: "User corrected the colour",
+    });
+    expect(updateResult.isError).toBe(false);
+    expect(emitted[1]).toMatchObject({
+      action: "update",
+      targetMemoryId: fence.id,
+      previousText: fence.text,
+      text: "The garden fence paint is forest green.",
+    });
+    expect(resultText(updateResult)).toContain(conflicting.id);
+    expect(resultText(updateResult)).not.toContain(`[${fence.id}]`);
+
+    const deleteResult = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "delete",
+      memoryId: conflicting.id,
+      reason: "Resolve the conflict",
+    });
+    expect(deleteResult.isError).toBe(false);
+    expect(emitted[2]).toMatchObject({
+      action: "delete",
+      targetMemoryId: conflicting.id,
+      previousText: conflicting.text,
+      text: conflicting.text,
+    });
+    const missing = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "delete",
+      memoryId: "missing-memory",
+    });
+    expect(missing.isError).toBe(true);
+    expect(resultText(missing)).toBe("Memory not found");
+
+    const rows = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.userId, fixture.owner.id))
+      .all();
+    expect(rows.map((row) => row.action)).toEqual(["create", "update", "delete"]);
+    expect(rows[1]).toMatchObject({
+      targetMemoryId: fence.id,
+      previousText: fence.text,
+    });
+  });
+
   it("does not offer memory_propose without a proposal store", async () => {
     const fixture = await createTwoAccountFixture();
     const run = createMemoryTools({

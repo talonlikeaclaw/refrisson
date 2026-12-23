@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
+  buildMemoryReviewResponse,
   type Citation,
   citationSchema,
   type MemoryEntry,
   type MemoryProposal,
+  memoryEntrySchema,
   memoryProposalSchema,
+  proposalActionSchema,
 } from "@refrisson/shared";
 import { Type } from "typebox";
 import type { AppDatabase } from "./db/index.js";
@@ -20,7 +23,7 @@ export const MEMORY_SEARCH_DEFAULT_LIMIT = 3;
 export const MEMORY_SEARCH_MAX_LIMIT = 5;
 export const MEMORY_SEARCH_MAX_CALLS = 4;
 export const MEMORY_GET_MAX_CALLS = 6;
-export const MEMORY_PROPOSE_MAX_CALLS = 2;
+export const MEMORY_PROPOSE_MAX_CALLS = 4;
 export const MEMORY_CONTEXT_MAX_MATCHES = 3;
 
 const MEMORY_QUERY_MAX_LENGTH = 200;
@@ -143,6 +146,42 @@ function normalizeProposalText(value: string): string {
     .trim()
     .replace(/^["'“”]+|["'“”]+$/g, "")
     .trim();
+}
+
+function findMemoryProposalConflicts(
+  entries: readonly MemoryEntry[],
+  text: string,
+  excludeMemoryId?: string,
+): MemoryEntry[] {
+  const timestamp = new Date().toISOString();
+  const candidate = memoryEntrySchema.parse({
+    id: "__proposal_candidate__",
+    scope: "private",
+    text,
+    sourceConversationId: null,
+    sourceMessageId: null,
+    status: "active",
+    confidence: 1,
+    reviewBy: null,
+    privacy: "private",
+    epistemic: null,
+    filePath: "MEMORY.md",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
+  const review = buildMemoryReviewResponse(
+    [...entries.filter((entry) => entry.id !== excludeMemoryId), candidate],
+    new Date(),
+  );
+  const conflicts = new Map<string, MemoryEntry>();
+  for (const item of review.reviews) {
+    if (item.kind !== "conflict" && item.kind !== "duplicate") continue;
+    if (!item.memories.some((entry) => entry.id === candidate.id)) continue;
+    for (const entry of item.memories) {
+      if (entry.id !== candidate.id) conflicts.set(entry.id, entry);
+    }
+  }
+  return [...conflicts.values()];
 }
 
 export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
@@ -276,11 +315,17 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
   const proposeTool = options.proposalStore
     ? defineTool({
         name: MEMORY_PROPOSE_TOOL_NAME,
-        label: "Propose memory",
+        label: "Propose memory change",
         description:
-          "Propose one concise durable fact, preference, decision, or plan the user shared or confirmed, for the user to review. The proposal is not saved as memory until the user confirms it. Never claim anything is remembered or saved.",
+          "Propose creating, updating, or deleting one saved memory for user review. Use action create for a new fact, update with memoryId and replacement text, or delete with memoryId. Never change memory directly; the proposal is not applied until the user confirms it. Check for conflicts and include them when asking the user.",
         parameters: Type.Object({
-          text: Type.String({ minLength: 1, maxLength: MEMORY_PROPOSAL_TEXT_MAX_CHARS }),
+          action: Type.Optional(
+            Type.Union([Type.Literal("create"), Type.Literal("update"), Type.Literal("delete")]),
+          ),
+          memoryId: Type.Optional(Type.String({ minLength: 1, maxLength: MEMORY_ID_MAX_LENGTH })),
+          text: Type.Optional(
+            Type.String({ minLength: 1, maxLength: MEMORY_PROPOSAL_TEXT_MAX_CHARS }),
+          ),
           reason: Type.Optional(Type.String({ maxLength: MEMORY_PROPOSAL_REASON_MAX_CHARS })),
         }),
         async execute(_toolCallId, params, signal) {
@@ -288,24 +333,51 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
           if (proposeCalls >= MEMORY_PROPOSE_MAX_CALLS) {
             return toolResult("Memory proposal call limit reached for this turn", true);
           }
-          const text = normalizeProposalText(params.text);
+          const actionParsed = proposalActionSchema.safeParse(params.action ?? "create");
+          if (!actionParsed.success) return toolResult("Memory proposal is invalid", true);
+          const action = actionParsed.data;
           const reason = params.reason ? normalizeProposalText(params.reason) : "";
-          if (
-            text.length === 0 ||
-            text.length > MEMORY_PROPOSAL_TEXT_MAX_CHARS ||
-            reason.length > MEMORY_PROPOSAL_REASON_MAX_CHARS
-          ) {
+          if (reason.length > MEMORY_PROPOSAL_REASON_MAX_CHARS) {
             return toolResult("Memory proposal is invalid", true);
           }
-          proposeCalls += 1;
+          let text = params.text ? normalizeProposalText(params.text) : "";
+          let targetMemoryId: string | undefined;
+          let previousText: string | undefined;
+          let existingEntries: MemoryEntry[] | null = null;
+          if (action === "create") {
+            if (text.length === 0 || text.length > MEMORY_PROPOSAL_TEXT_MAX_CHARS) {
+              return toolResult("Memory proposal is invalid", true);
+            }
+          } else {
+            const memoryId = (params.memoryId ?? "").trim();
+            if (memoryId.length === 0 || memoryId.length > MEMORY_ID_MAX_LENGTH) {
+              return toolResult("Memory ID is invalid", true);
+            }
+            const entries = await activeMemories();
+            if (!entries) return toolResult("Memory is unavailable", true);
+            const current = entries.find((entry) => entry.id === memoryId);
+            if (!current) return toolResult("Memory not found", true);
+            targetMemoryId = current.id;
+            previousText = current.text;
+            if (action === "delete") {
+              text = current.text;
+            } else if (text.length === 0 || text.length > MEMORY_PROPOSAL_TEXT_MAX_CHARS) {
+              return toolResult("Memory proposal is invalid", true);
+            }
+          }
           const store = options.proposalStore;
           if (!store) return toolResult("Memory proposals are unavailable", true);
+          existingEntries = existingEntries ?? (await activeMemories());
           const proposal = memoryProposalSchema.parse({
             id: randomUUID(),
+            action,
             text,
+            ...(targetMemoryId ? { targetMemoryId } : {}),
+            ...(previousText ? { previousText } : {}),
             ...(reason ? { reason } : {}),
             ...(proposalSourceMessageId ? { sourceMessageId: proposalSourceMessageId } : {}),
           });
+          proposeCalls += 1;
           const timestamp = new Date();
           try {
             store.db
@@ -315,6 +387,9 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
                 userId: options.userId,
                 conversationId: store.conversationId,
                 sourceMessageId: proposalSourceMessageId,
+                action: proposal.action,
+                targetMemoryId: proposal.targetMemoryId ?? null,
+                previousText: proposal.previousText ?? null,
                 text: proposal.text,
                 reason: proposal.reason ?? null,
                 status: "pending",
@@ -338,8 +413,24 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
             return toolResult("Memory proposal could not be recorded", true);
           }
           proposalEmitter?.(proposal);
+          const conflicts =
+            existingEntries === null
+              ? []
+              : findMemoryProposalConflicts(
+                  existingEntries,
+                  text,
+                  action === "update" || action === "delete" ? targetMemoryId : undefined,
+                );
+          const conflictText =
+            conflicts.length > 0
+              ? `\nPotential conflict with existing memory ${conflicts
+                  .map((entry) => `[${entry.id}] "${entry.text}"`)
+                  .join(
+                    ", ",
+                  )}. Tell the user about the conflict and ask which memory to keep before proposing a resolution.`
+              : "";
           return toolResult(
-            "Memory proposal recorded for user review. It is not saved as memory yet. Do not claim the fact is remembered; continue the reply normally.",
+            `Memory proposal (${action}) recorded for user review. It is not saved as memory yet. Do not claim the fact is remembered; continue the reply normally.${conflictText}`,
           );
         },
       })

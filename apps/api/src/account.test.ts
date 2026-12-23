@@ -103,7 +103,7 @@ describe("account deletion", () => {
       (
         await requestAs(app, owner, "/api/providers/credentials", {
           method: "POST",
-          body: { provider: "opencode-go", apiKey: "test-key" },
+          body: { provider: "opencode-go", apiKey: "test-key-1234" },
         })
       ).status,
     ).toBe(201);

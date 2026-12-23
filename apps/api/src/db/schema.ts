@@ -20,6 +20,9 @@ export const userSettings = sqliteTable("user_settings", {
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
   timezone: text("timezone").notNull().default("UTC"),
+  defaultProvider: text("default_provider"),
+  defaultModel: text("default_model"),
+  thinkingLevel: text("thinking_level"),
   notificationsEnabled: integer("notifications_enabled", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -57,6 +60,13 @@ export const conversations = sqliteTable(
     spaceId: text("space_id"),
     title: text("title"),
     incognito: integer("incognito", { mode: "boolean" }).notNull().default(false),
+    provider: text("provider"),
+    model: text("model"),
+    thinkingLevel: text("thinking_level"),
+    contextTokens: integer("context_tokens"),
+    contextWindow: integer("context_window"),
+    summary: text("summary"),
+    summaryThroughSequence: integer("summary_through_sequence"),
     pinnedAt: integer("pinned_at", { mode: "timestamp" }),
     archivedAt: integer("archived_at", { mode: "timestamp" }),
     ...timestamps,
@@ -276,6 +286,9 @@ export const memoryProposals = sqliteTable(
     sourceMessageId: text("source_message_id").references(() => messages.id, {
       onDelete: "set null",
     }),
+    action: text("action").notNull().default("create"),
+    targetMemoryId: text("target_memory_id"),
+    previousText: text("previous_text"),
     text: text("text").notNull(),
     reason: text("reason"),
     status: text("status").notNull().default("pending"),
@@ -301,6 +314,9 @@ export const noteProposals = sqliteTable(
     sourceMessageId: text("source_message_id").references(() => messages.id, {
       onDelete: "set null",
     }),
+    action: text("action").notNull().default("create"),
+    targetNoteId: text("target_note_id"),
+    targetTitle: text("target_title"),
     title: text("title").notNull(),
     body: text("body").notNull(),
     tagsJson: text("tags_json").notNull().default("[]"),

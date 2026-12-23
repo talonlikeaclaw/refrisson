@@ -35,6 +35,7 @@ import {
   noteSourceUrlSchema,
   noteSummaryFrom,
   noteUpdateInputSchema,
+  proposalActionSchema,
 } from "@refrisson/shared";
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -43,6 +44,8 @@ import type { CredentialConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import {
   auditEvents,
+  conversations,
+  messages,
   noteContradictions,
   noteInbox as noteInboxTable,
   noteProposals,
@@ -51,6 +54,7 @@ import {
 import { createKeyedMutex } from "./lock.js";
 import { curateCapturedPage, draftChatNote, noteTitleFromText } from "./note-curation.js";
 import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
+import type { ProviderCatalog } from "./provider-catalog.js";
 import { SafeFetchError, type SafeFetchResult, safeFetch } from "./safe-fetch.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
 import type { PageFetcher } from "./web-tools.js";
@@ -154,6 +158,7 @@ export function serializeNoteFile(note: Note): string {
     `title: ${parsed.title}`,
     `tags: ${parsed.tags.join(", ")}`,
     `source_url: ${parsed.sourceUrl ?? ""}`,
+    `source_message_id: ${parsed.sourceMessageId ?? ""}`,
     `epistemic: ${parsed.epistemic ?? ""}`,
     `status: ${parsed.status}`,
     `review_by: ${parsed.reviewBy ?? ""}`,
@@ -199,6 +204,7 @@ export function parseNoteFile(content: string, expectedId?: string): Note {
     body: bodyLines.join("\n"),
     tags,
     sourceUrl: fields.get("source_url") || null,
+    sourceMessageId: fields.get("source_message_id") || null,
     epistemic: fields.get("epistemic") || null,
     status: fields.get("status") || "active",
     reviewBy: fields.get("review_by") || null,
@@ -439,11 +445,28 @@ function toInboxSummary(row: NoteInboxRow) {
   });
 }
 
+function ownsNonIncognitoMessage(db: AppDatabase, userId: string, messageId: string): boolean {
+  const row = db
+    .select({ id: messages.id })
+    .from(messages)
+    .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(conversations.userId, userId),
+        eq(conversations.incognito, false),
+      ),
+    )
+    .get();
+  return Boolean(row);
+}
+
 export interface NoteRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   credentialConfig: CredentialConfig;
   usageConfig?: UsageConfig;
+  catalog?: ProviderCatalog;
   vaultRoot: string;
   trustedOrigins: string[];
   fetchPage?: PageFetcher;
@@ -521,6 +544,9 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
   function toStoredNoteProposal(row: NoteProposalRow) {
     return {
       id: row.id,
+      action: proposalActionSchema.parse(row.action),
+      ...(row.targetNoteId ? { targetNoteId: row.targetNoteId } : {}),
+      ...(row.targetTitle ? { targetTitle: row.targetTitle } : {}),
       title: row.title,
       body: row.body,
       tags: rowTags(row),
@@ -964,6 +990,13 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       );
     }
 
+    if (
+      parsed.data.sourceMessageId &&
+      !ownsNonIncognitoMessage(options.db, userId, parsed.data.sourceMessageId)
+    ) {
+      return c.json({ error: "Source message not found" }, 400);
+    }
+
     return withUserLock(userId, async () => {
       try {
         const existing = await readNotes(options.vaultRoot, userId);
@@ -973,6 +1006,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           title: parsed.data.title,
           body: parsed.data.body,
           tags: parsed.data.tags,
+          sourceMessageId: parsed.data.sourceMessageId ?? null,
           epistemic: parsed.data.epistemic,
           status: parsed.data.status,
           reviewBy: parsed.data.reviewBy,
@@ -1058,27 +1092,63 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       }
 
       try {
+        const action = proposalActionSchema.parse(row.action);
         const existing = await readNotes(options.vaultRoot, userId);
         const timestamp = now().toISOString();
-        const note = noteSchema.parse({
-          id: randomUUID(),
-          title: parsed.data.title ?? row.title,
-          body: parsed.data.body ?? row.body,
-          tags: parsed.data.tags ?? rowTags(row),
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        });
-        await writeNoteFile(options.vaultRoot, userId, note);
-        const nextNotes = [...existing, note];
-        syncNoteIndex(options.db, userId, nextNotes);
-        syncNoteContradictions(options.db, userId, nextNotes, now());
+        let note: Note | null = null;
+        if (action === "create") {
+          const sourceMessageId =
+            row.sourceMessageId && ownsNonIncognitoMessage(options.db, userId, row.sourceMessageId)
+              ? row.sourceMessageId
+              : null;
+          note = noteSchema.parse({
+            id: randomUUID(),
+            title: parsed.data.title ?? row.title,
+            body: parsed.data.body ?? row.body,
+            tags: parsed.data.tags ?? rowTags(row),
+            sourceMessageId,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          });
+          await writeNoteFile(options.vaultRoot, userId, note);
+          const nextNotes = [...existing, note];
+          syncNoteIndex(options.db, userId, nextNotes);
+          syncNoteContradictions(options.db, userId, nextNotes, now());
+        } else {
+          if (!row.targetNoteId) return c.json({ error: "Note not found" }, 404);
+          const current = existing.find((item) => item.id === row.targetNoteId);
+          if (!current) return c.json({ error: "Note not found" }, 404);
+          if (action === "delete") {
+            await removeNoteFile(options.vaultRoot, userId, current.id);
+            const nextNotes = existing.filter((item) => item.id !== current.id);
+            syncNoteIndex(options.db, userId, nextNotes);
+            syncNoteContradictions(options.db, userId, nextNotes, now());
+          } else {
+            const updatedNote = noteSchema.parse({
+              ...current,
+              title: parsed.data.title ?? row.title,
+              body: parsed.data.body ?? row.body,
+              tags: parsed.data.tags ?? rowTags(row),
+              updatedAt: timestamp,
+            });
+            note = updatedNote;
+            await writeNoteFile(options.vaultRoot, userId, updatedNote);
+            const nextNotes = existing.map((item) => (item.id === current.id ? updatedNote : item));
+            syncNoteIndex(options.db, userId, nextNotes);
+            syncNoteContradictions(options.db, userId, nextNotes, now());
+          }
+        }
         options.db
           .update(noteProposals)
           .set({
             status: "accepted",
-            title: note.title,
-            body: note.body,
-            tagsJson: JSON.stringify(note.tags),
+            ...(note
+              ? {
+                  title: note.title,
+                  body: note.body,
+                  tagsJson: JSON.stringify(note.tags),
+                }
+              : {}),
             updatedAt: now(),
           })
           .where(eq(noteProposals.id, row.id))
@@ -1195,6 +1265,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           db: options.db,
           credentialConfig: options.credentialConfig,
           usageConfig: options.usageConfig,
+          catalog: options.catalog,
           vaultRoot: options.vaultRoot,
           userId,
           signal: c.req.raw.signal,
@@ -1280,6 +1351,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         db: options.db,
         credentialConfig: options.credentialConfig,
         usageConfig: options.usageConfig,
+        catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
         signal: c.req.raw.signal,

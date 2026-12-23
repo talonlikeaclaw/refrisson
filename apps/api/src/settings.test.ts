@@ -41,6 +41,9 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: true,
       },
+      defaultProvider: harness.credentialConfig.defaultProvider,
+      defaultModel: harness.credentialConfig.defaultModel,
+      thinkingLevel: null,
     });
   });
 
@@ -70,6 +73,9 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: false,
       },
+      defaultProvider: harness.credentialConfig.defaultProvider,
+      defaultModel: harness.credentialConfig.defaultModel,
+      thinkingLevel: null,
     });
 
     const session = await authRequest(harness.app, "/get-session", { cookie: account.cookie });
@@ -91,6 +97,9 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: false,
       },
+      defaultProvider: harness.credentialConfig.defaultProvider,
+      defaultModel: harness.credentialConfig.defaultModel,
+      thinkingLevel: null,
     });
 
     const timezoneOnly = await requestAs(harness.app, account, "/api/settings", {
@@ -99,6 +108,24 @@ describe("settings API", () => {
     });
     expect(timezoneOnly.status).toBe(200);
     expect((await readSettings(harness, account)).timezone).toBe("America/New_York");
+
+    const thinking = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { thinkingLevel: "high" },
+    });
+    expect(thinking.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await thinking.json()).settings).toMatchObject({
+      thinkingLevel: "high",
+    });
+
+    const thinkingCleared = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { thinkingLevel: null },
+    });
+    expect(thinkingCleared.status).toBe(200);
+    expect(
+      accountSettingsResponseSchema.parse(await thinkingCleared.json()).settings,
+    ).toMatchObject({ thinkingLevel: null });
   });
 
   it("rejects invalid settings, malformed JSON, and untrusted origins", async () => {
@@ -141,6 +168,7 @@ describe("settings API", () => {
       { timezone: "Mars/Olympus" },
       { timezone: "+02:00" },
       { notifications: { enabled: "yes" } },
+      { thinkingLevel: "extreme" },
     ]) {
       const response = await requestAs(harness.app, account, "/api/settings", {
         method: "PATCH",
@@ -166,6 +194,8 @@ describe("settings API", () => {
         name: "Owner New",
         timezone: "Asia/Tokyo",
         notifications: { enabled: true, memoryReview: false },
+        defaultProvider: "opencode-go",
+        defaultModel: "deepseek-v4-pro",
       },
     });
     expect(update.status).toBe(200);
@@ -174,6 +204,8 @@ describe("settings API", () => {
       name: "Owner New",
       timezone: "Asia/Tokyo",
       notifications: { enabled: true, memoryReview: false },
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4-pro",
     });
     expect(await readSettings(harness, other)).toEqual({
       name: "Other",
@@ -185,10 +217,67 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: true,
       },
+      defaultProvider: harness.credentialConfig.defaultProvider,
+      defaultModel: harness.credentialConfig.defaultModel,
+      thinkingLevel: null,
     });
 
     const rows = harness.db.db.select().from(userSettings).all();
     expect(rows).toHaveLength(1);
     expect(rows[0]?.userId).toBe(owner.id);
+  });
+
+  it("saves a valid default model pair and rejects unavailable selections", async () => {
+    const harness = await createHarness({
+      credentialConfig: { defaultProvider: "opencode-go", defaultModel: "deepseek-v4.1-flash" },
+    });
+    const account = await registerTestAccount(harness, {
+      email: "person@example.test",
+      name: "Person",
+    });
+
+    const saved = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { defaultProvider: "opencode-go", defaultModel: "deepseek-v4-pro" },
+    });
+    expect(saved.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await saved.json()).settings).toMatchObject({
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4-pro",
+    });
+
+    const timezoneOnly = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { timezone: "Asia/Tokyo" },
+    });
+    expect(timezoneOnly.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await timezoneOnly.json()).settings).toMatchObject({
+      timezone: "Asia/Tokyo",
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4-pro",
+    });
+
+    for (const [body, code] of [
+      [{ defaultProvider: "opencode-go" }, undefined],
+      [{ defaultModel: "deepseek-v4-pro" }, undefined],
+      [{ defaultProvider: "opencode-go", defaultModel: "missing-model" }, "MODEL_NOT_FOUND"],
+      [
+        { defaultProvider: "missing-provider", defaultModel: "deepseek-v4-pro" },
+        "INVALID_CONFIGURATION",
+      ],
+    ] as const) {
+      const response = await requestAs(harness.app, account, "/api/settings", {
+        method: "PATCH",
+        body,
+      });
+      expect(response.status).toBe(400);
+      if (code) expect(await response.json()).toMatchObject({ code });
+    }
+
+    expect(await readSettings(harness, account)).toMatchObject({
+      timezone: "Asia/Tokyo",
+      defaultProvider: "opencode-go",
+      defaultModel: "deepseek-v4-pro",
+    });
   });
 });

@@ -135,7 +135,7 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
         <span className="panel__icon" aria-hidden="true">
           <AccountIcon />
         </span>
-        <h2 id="profile-title">Profile</h2>
+        <h3 id="profile-title">Profile</h3>
       </div>
       <p>Set the name shown in Refrisson and the time zone for your account.</p>
 
