@@ -1,0 +1,239 @@
+import type { AccountSettings } from "@refrisson/shared";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useAppRefreshSignal } from "../lib/appRefresh";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
+import { getSettings, saveSettings } from "../lib/settingsApi";
+import { AccountIcon, AlertIcon, CheckIcon } from "./Icons";
+import { LiquidInput } from "./LiquidControls";
+import { GlassSelect } from "./liquid-glass/glass-select";
+
+const FALLBACK_TIMEZONES = [
+  "UTC",
+  "Europe/London",
+  "Europe/Amsterdam",
+  "America/New_York",
+  "America/Los_Angeles",
+  "Asia/Tokyo",
+  "Australia/Sydney",
+];
+
+function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function timeZoneOptions(current: string): string[] {
+  let supported: string[] = [];
+  try {
+    const intl = Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+    supported = intl.supportedValuesOf?.("timeZone") ?? [];
+  } catch {
+    supported = [];
+  }
+  const zones = new Set(
+    ["UTC", ...FALLBACK_TIMEZONES, localTimeZone(), current, ...supported].filter(Boolean),
+  );
+  return [...zones].sort((left, right) => {
+    if (left === "UTC") return -1;
+    if (right === "UTC") return 1;
+    return left.localeCompare(right);
+  });
+}
+
+function timeZoneSearchValue(value: string): string {
+  return value.toLowerCase().replace(/[_-]/g, " ");
+}
+
+export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
+  const refreshSignal = useAppRefreshSignal();
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [timezone, setTimezone] = useState("UTC");
+  const [zoneQuery, setZoneQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const zones = useMemo(() => timeZoneOptions(timezone), [timezone]);
+  const zoneSelectOptions = useMemo(() => {
+    const query = timeZoneSearchValue(zoneQuery.trim());
+    const matches = query
+      ? zones.filter((zone) => timeZoneSearchValue(zone).includes(query)).slice(0, 60)
+      : [
+          ...new Set(["UTC", localTimeZone(), timezone, ...FALLBACK_TIMEZONES].filter(Boolean)),
+        ].sort((left, right) => {
+          if (left === "UTC") return -1;
+          if (right === "UTC") return 1;
+          return left.localeCompare(right);
+        });
+    if (query && matches.length === 0) {
+      return [{ value: "__no-match", label: "No matching time zones", disabled: true }];
+    }
+    return matches.map((zone) => ({ value: zone, label: zone }));
+  }, [timezone, zoneQuery, zones]);
+  const selectedZone =
+    zoneQuery.trim() && !zoneSelectOptions.some((option) => option.value === timezone)
+      ? null
+      : timezone;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError(null);
+    getSettings(controller.signal)
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        applySettings(response.settings);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (redirectIfUnauthorized(cause)) return;
+        setLoadError(cause instanceof Error ? cause.message : "Could not load profile settings.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [reloadKey, refreshSignal]);
+
+  function applySettings(settings: AccountSettings) {
+    setName(settings.name);
+    setEmail(settings.email);
+    setTimezone(settings.timezone);
+    setZoneQuery("");
+  }
+
+  async function handleSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Enter a display name.");
+      setStatus(null);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const response = await saveSettings({ name: trimmedName, timezone });
+      applySettings(response.settings);
+      setStatus("Profile saved.");
+      onSaved?.();
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setError(cause instanceof Error ? cause.message : "Could not save profile settings.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-labelledby="profile-title" id="profile">
+      <div className="panel__head">
+        <span className="panel__icon" aria-hidden="true">
+          <AccountIcon />
+        </span>
+        <h2 id="profile-title">Profile</h2>
+      </div>
+      <p>Set the name shown in Refrisson and the time zone for your account.</p>
+
+      {loading ? (
+        <div className="settings-loading" role="status" aria-label="Loading profile">
+          <span className="skeleton skeleton--short" />
+          <span className="skeleton skeleton--bubble" />
+        </div>
+      ) : loadError ? (
+        <div className="settings-inline-error" role="alert">
+          <p className="form-error">
+            <AlertIcon />
+            <span>{loadError}</span>
+          </p>
+          <button
+            type="button"
+            className="button button--primary button--compact"
+            onClick={() => setReloadKey((current) => current + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      ) : (
+        <form className="settings-form" onSubmit={handleSave}>
+          <div className="settings-form__grid settings-form__grid--profile">
+            <div className="settings-field">
+              <label htmlFor="profile-name">Display name</label>
+              <LiquidInput
+                autoComplete="name"
+                clearable={false}
+                disabled={saving}
+                id="profile-name"
+                maxLength={120}
+                name="name"
+                onValueChange={setName}
+                required
+                type="text"
+                value={name}
+              />
+            </div>
+            <div className="settings-field">
+              <label htmlFor="profile-email">Email</label>
+              <input id="profile-email" name="email" readOnly type="email" value={email} />
+              <p className="form-hint">Email stays tied to your sign-in and invite.</p>
+            </div>
+            <div className="settings-field settings-field--timezone">
+              <span>Time zone</span>
+              <div className="settings-timezone-controls">
+                <LiquidInput
+                  aria-label="Search time zones"
+                  autoComplete="off"
+                  clearLabel="Clear time zone search"
+                  disabled={saving}
+                  id="profile-timezone-search"
+                  placeholder="Search time zones"
+                  spellCheck={false}
+                  type="text"
+                  value={zoneQuery}
+                  onValueChange={setZoneQuery}
+                />
+                <GlassSelect
+                  className="settings-timezone-select w-full"
+                  disabled={saving}
+                  label={<span className="sr-only">Time zone</span>}
+                  options={zoneSelectOptions}
+                  placeholder="Choose a time zone"
+                  tempo="quick"
+                  value={selectedZone}
+                  onValueChange={(value) => {
+                    if (value) {
+                      setTimezone(value);
+                      setZoneQuery("");
+                    }
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+          <div className="panel__actions">
+            <button type="submit" className="button button--primary" disabled={saving}>
+              {saving ? "Saving…" : "Save profile"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {status ? (
+        <p className="settings-feedback" role="status">
+          <CheckIcon />
+          <span>{status}</span>
+        </p>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+    </section>
+  );
+}

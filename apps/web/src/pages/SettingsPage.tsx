@@ -1,14 +1,23 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useState } from "react";
-import { useLocation } from "react-router-dom";
-import { AccountIcon, AlertIcon, ContrastIcon, InfoIcon, InstallIcon } from "../components/Icons";
+import { Link, useLocation } from "react-router-dom";
+import {
+  AccountIcon,
+  AlertIcon,
+  ContrastIcon,
+  InfoIcon,
+  InstallIcon,
+  LockIcon,
+} from "../components/Icons";
 import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
 import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
+import { SettingsNotificationsPanel } from "../components/SettingsNotificationsPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
+import { SettingsProfilePanel } from "../components/SettingsProfilePanel";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
@@ -24,7 +33,7 @@ import {
   saveThemePreference,
   type ThemePreference,
 } from "../lib/preferences";
-import { isStandaloneDisplay } from "../lib/pwa";
+import { isIosDevice, isStandaloneDisplay } from "../lib/pwa";
 
 const themeChoices: { value: ThemePreference; label: string }[] = [
   { value: "system", label: "System" },
@@ -33,7 +42,7 @@ const themeChoices: { value: ThemePreference; label: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { data: session } = authClient.useSession();
+  const { data: session, refetch } = authClient.useSession();
   const location = useLocation();
   const refreshSignal = useAppRefreshSignal();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
@@ -44,6 +53,7 @@ export function SettingsPage() {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const standalone = isStandaloneDisplay();
+  const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
   const initial = (session?.user.name?.trim() || session?.user.email || "Refrisson")
     .slice(0, 1)
     .toUpperCase();
@@ -103,8 +113,14 @@ export function SettingsPage() {
     <div className="page-scroll">
       <div className="page-column">
         <p className="page-intro">
-          Manage your account, sign-in methods, provider credentials, invites, and install options.
+          Manage your profile, sign-in methods, provider credentials, invites, and install options.
         </p>
+
+        <SettingsProfilePanel
+          onSaved={() => {
+            void refetch();
+          }}
+        />
 
         <section className="panel" aria-labelledby="account-title">
           <div className="panel__head">
@@ -204,28 +220,65 @@ export function SettingsPage() {
           </p>
         </section>
 
+        <SettingsNotificationsPanel />
+
         <section className="panel" aria-labelledby="install-title">
           <div className="panel__head">
             <span className="panel__icon" aria-hidden="true">
               <InstallIcon />
             </span>
-            <h2 id="install-title">Install</h2>
+            <h2 id="install-title">Install guide</h2>
           </div>
           {standalone ? (
-            <p>Refrisson is open as an installed app.</p>
+            <p>
+              Refrisson is open as an installed app. Install steps below still help on another
+              device.
+            </p>
           ) : (
             <p>
-              Install from a browser tab. The install hint stays hidden inside the installed app.
+              Install Refrisson from a browser tab over HTTPS. The install hint stays hidden inside
+              the installed app.
             </p>
           )}
           <ol className="install-steps">
-            <li>Open Refrisson in a browser tab over HTTPS.</li>
-            <li>
-              On iPhone or iPad, tap Share, then Add to Home Screen, keep Open as Web App on, and
-              tap Add.
-            </li>
-            <li>On Android or desktop, use the browser install option.</li>
+            {ios ? (
+              <>
+                <li>Open Refrisson in a browser tab over HTTPS.</li>
+                <li>Tap Share, then Add to Home Screen.</li>
+                <li>Keep Open as Web App on, then tap Add.</li>
+              </>
+            ) : (
+              <>
+                <li>Open Refrisson in a browser tab over HTTPS.</li>
+                <li>
+                  On Android, open the browser menu and choose Install app or Add to Home screen.
+                </li>
+                <li>On desktop, choose Install from the address bar or browser menu.</li>
+              </>
+            )}
           </ol>
+          <p className="form-hint">
+            Installed apps open full screen, keep the offline app shell, and remember the standalone
+            controls.
+          </p>
+        </section>
+
+        <section className="panel" aria-labelledby="privacy-title">
+          <div className="panel__head">
+            <span className="panel__icon" aria-hidden="true">
+              <LockIcon />
+            </span>
+            <h2 id="privacy-title">Privacy</h2>
+          </div>
+          <p>
+            Refrisson keeps account data on this instance and sends model or search requests only to
+            the providers you configure.
+          </p>
+          <div className="panel__actions">
+            <Link className="button button--quiet button--compact" to="/settings/privacy">
+              Read privacy details
+            </Link>
+          </div>
         </section>
 
         <SettingsCredentialsPanel />

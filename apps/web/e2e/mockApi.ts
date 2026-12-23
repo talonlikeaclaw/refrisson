@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type {
+  AccountSettings,
   AuditEvent,
   Citation,
   Conversation,
@@ -96,6 +97,7 @@ export interface MockNoteProposal {
 export interface MockApiState {
   signedIn: boolean;
   setupRequired: boolean;
+  settings: AccountSettings;
   credentials: ProviderCredentialMetadata[];
   passkeys: MockPasskey[];
   sessions: MockSession[];
@@ -132,6 +134,17 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
   return {
     signedIn: true,
     setupRequired: false,
+    settings: {
+      name: "Person",
+      email: "person@example.test",
+      timezone: "UTC",
+      notifications: {
+        enabled: false,
+        replies: true,
+        memoryReview: true,
+        weeklyDigest: true,
+      },
+    },
     credentials: [],
     passkeys: [
       {
@@ -443,8 +456,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         },
         user: {
           id: "user-1",
-          name: "Person",
-          email: "person@example.test",
+          name: state.settings.name,
+          email: state.settings.email,
           emailVerified: true,
           image: null,
           createdAt: "2026-12-16T09:00:00.000Z",
@@ -681,6 +694,56 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     if (path === "/api/version") {
       await json(route, { name: "Refrisson", version: "0.1.0" });
       return;
+    }
+
+    if (path === "/api/settings") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      if (method === "GET") {
+        await json(route, { settings: state.settings });
+        return;
+      }
+      if (method === "PATCH") {
+        const body = (request.postDataJSON() ?? {}) as {
+          name?: unknown;
+          timezone?: unknown;
+          notifications?: Partial<AccountSettings["notifications"]>;
+        };
+        if (body.name !== undefined) {
+          const name = typeof body.name === "string" ? body.name.trim() : "";
+          if (!name) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = { ...state.settings, name };
+        }
+        if (body.timezone !== undefined) {
+          if (typeof body.timezone !== "string" || !body.timezone.trim()) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = { ...state.settings, timezone: body.timezone.trim() };
+        }
+        if (body.notifications !== undefined) {
+          const next = body.notifications;
+          if (
+            !next ||
+            Object.values(next).some((value) => typeof value !== "boolean") ||
+            Object.keys(next).length === 0
+          ) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            notifications: { ...state.settings.notifications, ...next },
+          };
+        }
+        await json(route, { settings: state.settings });
+        return;
+      }
     }
 
     if (path === "/api/usage" && method === "GET") {

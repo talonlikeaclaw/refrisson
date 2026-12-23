@@ -50,6 +50,10 @@ const app = createApp({
     config: authConfig,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  settings: {
+    db: database.db,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
   credentials: {
     db: database.db,
     config: credentialConfig,

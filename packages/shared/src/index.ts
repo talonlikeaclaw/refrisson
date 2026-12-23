@@ -51,6 +51,68 @@ export const accountSetupInputSchema = z.object({
 });
 export type AccountSetupInput = z.infer<typeof accountSetupInputSchema>;
 
+export const notificationPreferencesSchema = z.object({
+  enabled: z.boolean(),
+  replies: z.boolean(),
+  memoryReview: z.boolean(),
+  weeklyDigest: z.boolean(),
+});
+export type NotificationPreferences = z.infer<typeof notificationPreferencesSchema>;
+
+export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
+  enabled: false,
+  replies: true,
+  memoryReview: true,
+  weeklyDigest: true,
+};
+
+export const timeZoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*$/, "Time zone must use an IANA name")
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  }, "Time zone is not recognized");
+
+export const accountSettingsSchema = z.object({
+  name: accountNameSchema,
+  email: accountEmailSchema,
+  timezone: timeZoneSchema,
+  notifications: notificationPreferencesSchema,
+});
+export type AccountSettings = z.infer<typeof accountSettingsSchema>;
+
+export const accountSettingsResponseSchema = z.object({
+  settings: accountSettingsSchema,
+});
+export type AccountSettingsResponse = z.infer<typeof accountSettingsResponseSchema>;
+
+export const notificationPreferencesUpdateSchema = notificationPreferencesSchema
+  .partial()
+  .refine((value) => Object.values(value).some((entry) => entry !== undefined), {
+    message: "At least one notification preference is required",
+  });
+
+export const accountSettingsUpdateInputSchema = z
+  .object({
+    name: accountNameSchema.optional(),
+    timezone: timeZoneSchema.optional(),
+    notifications: notificationPreferencesUpdateSchema.optional(),
+  })
+  .refine(
+    (value) =>
+      value.name !== undefined || value.timezone !== undefined || value.notifications !== undefined,
+    { message: "At least one setting is required" },
+  );
+export type AccountSettingsUpdateInput = z.infer<typeof accountSettingsUpdateInputSchema>;
+
 export const inviteCreateInputSchema = z.object({
   email: accountEmailSchema,
   name: accountNameSchema.optional(),

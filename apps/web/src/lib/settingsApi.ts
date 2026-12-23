@@ -1,6 +1,10 @@
 import {
+  type AccountSettingsResponse,
+  type AccountSettingsUpdateInput,
   type AccountSetupInput,
   type AuditListResponse,
+  accountSettingsResponseSchema,
+  accountSettingsUpdateInputSchema,
   accountSetupInputSchema,
   apiErrorResponseSchema,
   auditListResponseSchema,
@@ -88,6 +92,23 @@ export async function listAuditEvents(
   const params = new URLSearchParams({ limit: String(limit) });
   const json = await requestJson(`/api/audit-events?${params.toString()}`, { signal });
   return auditListResponseSchema.parse(json);
+}
+
+export async function getSettings(signal?: AbortSignal): Promise<AccountSettingsResponse> {
+  const json = await requestJson("/api/settings", { signal });
+  return accountSettingsResponseSchema.parse(json);
+}
+
+export async function saveSettings(
+  input: AccountSettingsUpdateInput,
+): Promise<AccountSettingsResponse> {
+  const body = parseRequest(accountSettingsUpdateInputSchema, input, "Enter valid settings.");
+  const json = await requestJson("/api/settings", {
+    method: "PATCH",
+    headers: jsonHeaders(),
+    body: JSON.stringify(body),
+  });
+  return accountSettingsResponseSchema.parse(json);
 }
 
 export async function getUsageSummary(signal?: AbortSignal): Promise<UsageSummaryResponse> {

@@ -2,7 +2,7 @@
 
 ## Current state
 
-The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, web citation streaming and persistence, source cards after reload, and clear failure states. M2 T2.11 adds native `web_search` and `web_fetch` tools with untrusted result and page boundaries and bounded `safeFetch` excerpts. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. M2 T2.1 adds memory search, status filters, edit, soft delete, canonical history, restore, memory audit events, and active-only recall. Chat sessions use a Refrisson assistant system prompt that replaces Pi's coding-agent preamble, limits tool use to the supplied allowlist, and forbids raw tool-call syntax. Conversation sends, retries, and edits seed prior account-scoped messages into Pi session context, bounded to recent history. `Remember this` requests a concise server-generated proposal over bounded history with no tools or vault memory; the user confirms before any write. Local development shares an ignored mode-`0600` `.env.dev` profile and `data/dev` across worktrees. Private Markdown notes support tags, search, delete, URL/text capture through `safeFetch`, and explicit Save to notes from chat; note assistant tools and citations remain for T2.8. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land.
+The M1 T1.2 slice adds invite-only Better Auth accounts, passkeys, recovery codes, database-backed sessions, session revoke, and rate limits. M1 T1.3 adds a two-account fixture and cross-account authorization helper for user-owned routes. M1 T1.4 adds AES-256-GCM provider credential storage, metadata-only listing, provider test, delete, and credential audit events. M1 T1.5 adds an isolated Pi session adapter with per-account runtime credentials and a vault-only resource loader. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, idempotency, and per-account ownership checks. M1 T1.7 adds passkey onboarding and sign-in screens, recovery-code sign-in, sign-out with cache clearing, and a live chat UI with sanitized Markdown. M1 T1.8 adds canonical `MEMORY.md` writes with escaped table cells, an account-scoped derived index, source ownership checks, incognito memory context exclusion, and the Memory screen. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, web citation streaming and persistence, source cards after reload, and clear failure states. M2 T2.11 adds native `web_search` and `web_fetch` tools with untrusted result and page boundaries and bounded `safeFetch` excerpts. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. M2 T2.1 adds memory search, status filters, edit, soft delete, canonical history, restore, memory audit events, and active-only recall. Chat sessions use a Refrisson assistant system prompt that replaces Pi's coding-agent preamble, limits tool use to the supplied allowlist, and forbids raw tool-call syntax. Conversation sends, retries, and edits seed prior account-scoped messages into Pi session context, bounded to recent history. `Remember this` requests a concise server-generated proposal over bounded history with no tools or vault memory; the user confirms before any write. Local development shares an ignored mode-`0600` `.env.dev` profile and `data/dev` across worktrees. Private Markdown notes support tags, search, delete, URL/text capture through `safeFetch`, and explicit Save to notes from chat; note assistant tools and citations remain for T2.8. The demo route returns fixed synthetic data. The remaining controls apply to the full design and become testable as later slices land. M3 T3.4 adds account settings routes for profile name, time zone, and notification preferences with session, origin, validation, and account-isolation coverage, plus the `/settings/privacy` page.
 
 ## Assets
 
@@ -79,6 +79,14 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Sensitive memory writes need confirmation or go to the review queue.
 - Show tool calls and results as a collapsed UI step.
 - Run prompt-injection evals before release.
+
+### Account settings
+
+- `GET /api/settings` requires a session. `PATCH /api/settings` requires a session and a trusted `Origin`.
+- Profile name, time zone, and notification preferences are scoped to the session account ID. Response bodies contain no credentials, passkeys, recovery codes, sessions, or other accounts' data.
+- Validate trimmed names, IANA-style time zones, and boolean notification preferences. Reject empty updates, malformed JSON, and invalid values with `400`.
+- `user_settings` has a `user_id` primary key with cascade delete. New accounts default to `UTC`, notifications disabled, and all notification categories enabled.
+- The privacy page describes current storage, provider calls, incognito behavior, and browser storage; do not promise unavailable controls.
 
 ### Browser rendering
 
@@ -192,6 +200,13 @@ Provider failure must show a clear error. Never fabricate a citation.
 - `.env` files ignored by git and Docker. Local `pnpm dev` stores generated secrets in the ignored main-repository `.env.dev` with mode `0600`, reuses `data/dev`, and never prints secret values.
 - CI secret scan step.
 - No shell or exec tools.
+
+## Current settings tests
+
+- `GET/PATCH /api/settings` require a session; mutating requests require a trusted origin. Invalid JSON, empty updates, blank names, invalid time zones, and non-boolean notification values return `400`.
+- New accounts return default settings; partial updates preserve unchanged fields; profile name changes appear in later session reads.
+- Two accounts keep isolated settings, and deleting a user cascades its settings row.
+- WebKit smoke coverage edits profile name and time zone, toggles notification preferences, reloads saved values, checks the install guide and privacy route, and checks phone and desktop overflow.
 
 ## Current auth tests
 

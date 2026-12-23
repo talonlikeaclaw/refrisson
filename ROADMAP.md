@@ -11,6 +11,8 @@ A P1 richer-notes slice adds note lifecycle states (`active`, `stale`, `archived
 M3 T3.1 hardens the credential lifecycle: stored versions decrypt through `CREDENTIAL_PREVIOUS_MASTER_KEYS` while rotation is pending, `pnpm --filter @refrisson/api credential:rotate` atomically re-encrypts every account credential to `CREDENTIAL_KEY_VERSION` with preserved metadata and provider-only audit rows, and config rejects malformed key maps or current-version duplicates.
 M3 T3.2 adds the provider adapter boundary: built-in Pi providers keep their native implementation and model catalog with an optional `PROVIDER_BASE_URLS` override, custom provider names use an OpenAI-compatible `/chat/completions` endpoint with the configured model, and custom providers without a base URL fail before network access without a schema change.
 M3 T3.3 adds per-account usage tracking in `usage_events`, a Settings usage panel backed by `GET /api/usage` with a provider breakdown, and optional global and per-provider monthly caps via `MONTHLY_USAGE_CAP_TOKENS` and `PROVIDER_MONTHLY_USAGE_CAP_TOKENS`. Each session run records provider, model, token counts, estimated cost, and time without prompt or credential text. A capped account fails with `USAGE_CAP_REACHED` before network access and stores no conversation message.
+M3 T3.4 completes the baseline settings surface: `GET` and `PATCH /api/settings` store profile name, validated IANA time zone, and per-account notification preferences in `user_settings`, Settings edits profile/time zone and notification switches, the install guide adapts to standalone and iOS contexts, and `/settings/privacy` explains storage, provider calls, incognito behavior, and browser storage.
+M3 T3.8 is planned: add account-aware assistant context with the profile display name, IANA time zone, current local date and time, and sent-at timestamps on conversation messages formatted in the account time zone.
 
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
@@ -150,6 +152,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - Provider adapter boundary for OpenAI-compatible or local endpoints.
 - Account model selector: choose a default provider and model in Settings, and swap the active conversation's model in Chat without changing the default.
 - Per-account usage view and optional monthly cap.
+- Account-aware assistant context: profile display name, time zone, and current local date and time in the system context, with sent-at timestamps on conversation messages in the account time zone.
 - Settings: profile name, timezone, appearance, reduced transparency, notification settings, credential screen, install guide, privacy page.
 - Audit log for sign-in, credential changes, memory deletes, exports, and account deletion.
 - Account export and delete flow with confirmation.
@@ -162,6 +165,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - The configured provider and model work, and no provider is hardcoded in core logic.
 - Settings sets an account default provider and model, Chat swaps the active conversation's model without changing that default, and each assistant message records the provider and model actually used.
 - An unavailable or unconfigured model selection fails with a clear error before any message is stored.
+- The assistant answers current date/time and message sent times in the account time zone, and tests prove another account's profile or time zone never enters context.
 - Credential security tests pass.
 
 ### M4 — Notifications and polish

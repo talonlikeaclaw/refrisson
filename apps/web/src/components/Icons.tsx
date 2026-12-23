@@ -130,6 +130,15 @@ export function LockIcon({ className }: IconProps) {
   );
 }
 
+export function BellIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M6 10a6 6 0 0 1 12 0c0 3.2.8 5.1 1.8 6.2.5.5.1 1.3-.6 1.3H4.8c-.7 0-1.1-.8-.6-1.3C5.2 15.1 6 13.2 6 10Z" />
+      <path d="M10 20a2.2 2.2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
 export function IncognitoIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>

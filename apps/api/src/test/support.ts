@@ -111,6 +111,11 @@ export async function createHarness(
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
+    settings: {
+      db: db.db,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
     credentials: {
       db: db.db,
       config: credentialConfig,

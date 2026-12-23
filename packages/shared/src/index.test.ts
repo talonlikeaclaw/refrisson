@@ -3,6 +3,8 @@ import {
   ACCOUNT_EXPORT_FORMAT,
   accountExportSchema,
   accountImportInputSchema,
+  accountSettingsResponseSchema,
+  accountSettingsUpdateInputSchema,
   accountSetupInputSchema,
   apiErrorResponseSchema,
   auditEventSchema,
@@ -19,6 +21,7 @@ import {
   conversationMessageSchema,
   conversationSchema,
   conversationUpdateInputSchema,
+  DEFAULT_NOTIFICATION_PREFERENCES,
   demoChatRequestSchema,
   demoConversation,
   demoConversationSchema,
@@ -76,6 +79,7 @@ import {
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
   storedMemoryProposalSchema,
+  timeZoneSchema,
   webSearchResultSchema,
 } from "./index.js";
 
@@ -289,6 +293,33 @@ describe("shared contracts", () => {
         url: "https://assistant.example.test/onboarding?invite=invite-token",
       }).token,
     ).toBe("invite-token");
+  });
+
+  it("validates account settings contracts", () => {
+    expect(
+      accountSettingsResponseSchema.parse({
+        settings: {
+          name: " Sam ",
+          email: "Person@Example.test",
+          timezone: " Europe/Amsterdam ",
+          notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+        },
+      }).settings,
+    ).toEqual({
+      name: "Sam",
+      email: "person@example.test",
+      timezone: "Europe/Amsterdam",
+      notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+    });
+    expect(accountSettingsUpdateInputSchema.parse({ name: "Sam" })).toEqual({ name: "Sam" });
+    expect(
+      accountSettingsUpdateInputSchema.parse({ notifications: { weeklyDigest: false } }),
+    ).toEqual({ notifications: { weeklyDigest: false } });
+    expect(() => accountSettingsUpdateInputSchema.parse({})).toThrow();
+    expect(() => accountSettingsUpdateInputSchema.parse({ notifications: {} })).toThrow();
+    expect(() => timeZoneSchema.parse("Mars/Olympus")).toThrow();
+    expect(() => timeZoneSchema.parse("+02:00")).toThrow();
+    expect(timeZoneSchema.parse("America/New_York")).toBe("America/New_York");
   });
 
   it("validates memory create and list contracts", () => {

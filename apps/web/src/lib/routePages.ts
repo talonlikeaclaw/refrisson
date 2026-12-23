@@ -8,6 +8,8 @@ const loadNotesPage = () =>
   import("../pages/NotesPage").then((module) => ({ default: module.NotesPage }));
 const loadSettingsPage = () =>
   import("../pages/SettingsPage").then((module) => ({ default: module.SettingsPage }));
+const loadPrivacyPage = () =>
+  import("../pages/PrivacyPage").then((module) => ({ default: module.PrivacyPage }));
 const loadOnboardingPage = () =>
   import("../pages/OnboardingPage").then((module) => ({ default: module.OnboardingPage }));
 const loadSetupPage = () =>
@@ -19,6 +21,7 @@ export const ChatPage = lazy(loadChatPage);
 export const MemoryPage = lazy(loadMemoryPage);
 export const NotesPage = lazy(loadNotesPage);
 export const SettingsPage = lazy(loadSettingsPage);
+export const PrivacyPage = lazy(loadPrivacyPage);
 export const OnboardingPage = lazy(loadOnboardingPage);
 export const SetupPage = lazy(loadSetupPage);
 export const SignInPage = lazy(loadSignInPage);
@@ -28,6 +31,7 @@ const routeLoaders: Record<string, () => Promise<unknown>> = {
   "/memory": loadMemoryPage,
   "/notes": loadNotesPage,
   "/settings": loadSettingsPage,
+  "/settings/privacy": loadPrivacyPage,
   "/onboarding": loadOnboardingPage,
   "/setup": loadSetupPage,
   "/sign-in": loadSignInPage,

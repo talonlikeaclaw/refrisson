@@ -45,6 +45,8 @@ function pageTitle(pathname: string, chatMeta: ChatMeta): string {
       return "Notes";
     case "/settings":
       return "Settings";
+    case "/settings/privacy":
+      return "Privacy";
     default:
       return chatMeta.title.trim() || "New chat";
   }

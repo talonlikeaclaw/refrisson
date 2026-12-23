@@ -15,6 +15,20 @@ export const users = sqliteTable("users", {
   updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
 });
 
+export const userSettings = sqliteTable("user_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  timezone: text("timezone").notNull().default("UTC"),
+  notificationsEnabled: integer("notifications_enabled", { mode: "boolean" })
+    .notNull()
+    .default(false),
+  notifyReplies: integer("notify_replies", { mode: "boolean" }).notNull().default(true),
+  notifyMemoryReview: integer("notify_memory_review", { mode: "boolean" }).notNull().default(true),
+  notifyWeeklyDigest: integer("notify_weekly_digest", { mode: "boolean" }).notNull().default(true),
+  ...timestamps,
+});
+
 export const invites = sqliteTable(
   "invites",
   {

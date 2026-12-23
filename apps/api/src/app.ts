@@ -19,6 +19,7 @@ import { type CredentialRoutesOptions, registerCredentialRoutes } from "./creden
 import { type ExportRoutesOptions, registerExportRoutes } from "./export.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
 import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
+import { registerSettingsRoutes, type SettingsRoutesOptions } from "./settings.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 import { registerUsageRoutes, type UsageRoutesOptions } from "./usage.js";
 
@@ -30,6 +31,7 @@ export interface AppOptions {
   enableDemo?: boolean;
   auth?: AppAuth;
   setup?: Omit<SetupRoutesOptions, "auth">;
+  settings?: Omit<SettingsRoutesOptions, "auth">;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
@@ -172,6 +174,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Setup routes require auth");
     }
     registerSetupRoutes(app, { ...options.setup, auth: options.auth });
+  }
+
+  if (options.settings) {
+    if (!options.auth) {
+      throw new Error("Settings routes require auth");
+    }
+    registerSettingsRoutes(app, { ...options.settings, auth: options.auth });
   }
 
   if (options.credentials) {

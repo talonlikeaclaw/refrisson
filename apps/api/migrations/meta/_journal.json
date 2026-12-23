@@ -64,6 +64,13 @@
       "when": 1797966966346,
       "tag": "0008_chemical_doctor_spectrum",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797978078018,
+      "tag": "0009_fine_sumo",
+      "breakpoints": true
     }
   ]
 }

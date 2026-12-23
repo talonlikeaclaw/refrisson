@@ -1835,6 +1835,85 @@ test.describe("chat UI", () => {
     await expect(dataPanel.getByText("Import memories file")).toBeVisible();
   });
 
+  test("edits profile, timezone, notifications, install guide, and privacy", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/settings");
+    const profilePanel = page.locator('section[aria-labelledby="profile-title"]');
+    await expect(profilePanel.getByRole("heading", { name: "Profile" })).toBeVisible();
+    await expect(profilePanel.getByLabel("Display name")).toHaveValue("Person");
+    await expect(profilePanel.getByLabel("Email", { exact: true })).toHaveValue(
+      "person@example.test",
+    );
+    await profilePanel.getByLabel("Display name").fill("Sam");
+    await profilePanel.getByLabel("Search time zones").fill("amsterdam");
+    await chooseOption(page, "Time zone", "Europe/Amsterdam");
+    await profilePanel.getByRole("button", { name: "Save profile" }).click();
+    await expect(profilePanel.getByText("Profile saved.")).toBeVisible();
+    await expect(page.locator(".account-identity").getByText("Sam")).toBeVisible();
+    expect(state.settings.name).toBe("Sam");
+    expect(state.settings.timezone).toBe("Europe/Amsterdam");
+
+    await page.reload();
+    await expect(profilePanel.getByLabel("Display name")).toHaveValue("Sam");
+    await expect(profilePanel.getByRole("combobox", { name: "Time zone" })).toContainText(
+      "Europe/Amsterdam",
+    );
+
+    const notificationsPanel = page.locator('section[aria-labelledby="notifications-title"]');
+    const allow = notificationsPanel.getByRole("switch", { name: "Allow notifications" });
+    const digest = notificationsPanel.getByRole("switch", { name: "Weekly memory digest" });
+    await expect(allow).toHaveAttribute("aria-checked", "false");
+    await expect(digest).toHaveAttribute("aria-checked", "true");
+    await allow.click();
+    await digest.click();
+    await notificationsPanel.getByRole("button", { name: "Save notifications" }).click();
+    await expect(notificationsPanel.getByText("Notification preferences saved.")).toBeVisible();
+    expect(state.settings.notifications).toEqual({
+      enabled: true,
+      replies: true,
+      memoryReview: true,
+      weeklyDigest: false,
+    });
+
+    await page.reload();
+    await expect(
+      notificationsPanel.getByRole("switch", { name: "Allow notifications" }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(
+      notificationsPanel.getByRole("switch", { name: "Weekly memory digest" }),
+    ).toHaveAttribute("aria-checked", "false");
+
+    const installPanel = page.locator('section[aria-labelledby="install-title"]');
+    await expect(installPanel.getByRole("heading", { name: "Install guide" })).toBeVisible();
+    await expect(
+      installPanel.getByText("Open Refrisson in a browser tab over HTTPS."),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+
+    const privacyPanel = page.locator('section[aria-labelledby="privacy-title"]');
+    await privacyPanel.getByRole("link", { name: "Read privacy details" }).click();
+    await expect(page).toHaveURL(/\/settings\/privacy$/);
+    await expect(page.getByRole("heading", { name: "Data on this instance" })).toBeVisible();
+    await expect(page.getByText("Incognito chats stay in server memory")).toBeVisible();
+    await expect(page.getByText("Refrisson has no analytics or telemetry.")).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+
+    await page.getByRole("link", { name: "Back to settings" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(page.locator('section[aria-labelledby="profile-title"]')).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  });
+
   test("signs out from settings and clears local data", async ({ page }) => {
     const state = createMockApiState();
     await installMockApi(page, state);

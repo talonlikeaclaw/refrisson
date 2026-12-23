@@ -3328,6 +3328,11 @@
   border-radius: var(--radius-control);
 }
 
+.privacy-back {
+  display: flex;
+  margin-bottom: 4px;
+}
+
 .settings-group {
   display: flex;
   flex-direction: column;
@@ -3409,6 +3414,7 @@
   color: var(--color-ink);
   font-size: 0.9rem;
   line-height: 1.55;
+  list-style: disc;
 }
 
 .install-steps li::marker {
@@ -3416,6 +3422,10 @@
   font-family: var(--font-mono);
   font-size: 0.8em;
   font-weight: 600;
+}
+
+ol.install-steps {
+  list-style: decimal;
 }
 
 .account-identity {
@@ -3630,6 +3640,25 @@
   gap: 12px;
 }
 
+.settings-form__grid--profile {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-field--timezone {
+  grid-column: 1 / -1;
+}
+
+.settings-timezone-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.settings-timezone-controls .settings-timezone-select {
+  gap: 0;
+}
+
 .settings-form--inline {
   flex-direction: row;
   flex-wrap: wrap;
@@ -3793,6 +3822,10 @@
   }
 
   .settings-form__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-timezone-controls {
     grid-template-columns: 1fr;
   }
 

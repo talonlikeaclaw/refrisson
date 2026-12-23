@@ -4,7 +4,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { openAppDatabase, openDatabase } from "./index.js";
-import { conversations, messages, notes, providerKeys, users } from "./schema.js";
+import { conversations, messages, notes, providerKeys, userSettings, users } from "./schema.js";
 
 const tempDirs: string[] = [];
 
@@ -61,6 +61,7 @@ describe("SQLite database", () => {
     first.close();
 
     expect(tableNames).toContain("users");
+    expect(tableNames).toContain("user_settings");
     expect(tableNames).toContain("conversations");
     expect(tableNames).toContain("messages");
     expect(tableNames).toContain("message_requests");
@@ -121,12 +122,23 @@ describe("SQLite database", () => {
         createdAt: now,
         updatedAt: now,
       });
+      await opened.db.insert(userSettings).values({
+        userId: "user-a",
+        timezone: "UTC",
+        notificationsEnabled: false,
+        notifyReplies: true,
+        notifyMemoryReview: true,
+        notifyWeeklyDigest: true,
+        createdAt: now,
+        updatedAt: now,
+      });
 
       await opened.db.delete(users).where(eq(users.id, "user-a"));
 
       expect(await opened.db.select().from(conversations)).toHaveLength(0);
       expect(await opened.db.select().from(messages)).toHaveLength(0);
       expect(await opened.db.select().from(notes)).toHaveLength(0);
+      expect(await opened.db.select().from(userSettings)).toHaveLength(0);
     } finally {
       opened.close();
     }

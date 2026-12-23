@@ -12,7 +12,7 @@ packages/shared/   Zod contracts, event types, and synthetic demo fixtures
 
 The production container runs one Node 24 process. The Hono app serves `/api/*` and the built web files from `apps/web/dist`. Client routes fall back to `index.html`.
 
-The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, search turn integration, web citation streaming and persistence, source cards after reload, and search failure state. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls.
+The API opens SQLite with WAL mode and applies Drizzle migrations from `apps/api/migrations` at startup. The default data root is `./data` locally and `/data` in the container. The database path is `<data>/refrisson.sqlite` and account vaults use `<data>/vaults/<userId>/`. M1 T1.1 adds the initial schema, vault directories, and atomic file writes. M1 T1.2 adds Better Auth tables, invite-only passkey onboarding, recovery codes, and database-backed sessions. M1 T1.4 adds encrypted provider credential storage and routes. M1 T1.5 adds the per-account provider call path and Pi session adapter. M1 T1.6 adds conversation and message routes with SSE streaming, stop, retry, and idempotency. M1 T1.7 adds auth screens, passkey onboarding, recovery-code sign-in, and the live chat UI. M1 T1.8 adds the canonical `MEMORY.md` table format, derived SQLite index, explicit memory save, recall context, and source message links. M1 T1.9 adds the configurable search provider client, shared search result contract, and SSRF-safe HTTPS fetcher. M1 T1.10 adds the Web search toggle, search turn integration, web citation streaming and persistence, source cards after reload, and search failure state. M1 T1.11 adds guarded first-account setup, invite management, and Settings provider credential, passkey, and session controls. M3 T3.4 adds per-account `user_settings`, `GET/PATCH /api/settings` for profile name, time zone, and notification preferences, Settings profile and notification panels, an install guide, and the `/settings/privacy` route.
 
 The API has these routes:
 
@@ -57,6 +57,8 @@ The API has these routes:
 - `POST /api/note-inbox/:id/promote` — create a note from a reviewed inbox capture, optionally with edited fields.
 - `DELETE /api/note-inbox/:id` — discard one inbox capture.
 - `GET /api/usage` — return the signed-in account's current UTC month token usage summary, optional monthly cap, remaining tokens, and cap status.
+- `GET /api/settings` — return the signed-in account's profile name, email, time zone, and notification preferences.
+- `PATCH /api/settings` — update profile name, time zone, or notification preferences for the signed-in account.
 - `GET /api/audit-events` — list recent audit events for the signed-in account, newest first, with a bounded limit.
 - `POST /api/conversations/:id/messages/:messageId/memory-proposal` — generate one concise editable memory proposal from the conversation context through an assistant message.
 
@@ -90,7 +92,7 @@ For first-account setup, `GET /api/setup/status` reports whether `users` is empt
 
 ## Web app (M1 T1.7)
 
-The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`, which redirects to `/setup` while first-account setup is required. The setup page creates the setup invite and continues through `/onboarding`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows the signed-in account, passkeys, active sessions, provider credentials, invites, a read-only audit log, appearance, install, and about panels. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`.
+The web app uses Better Auth's React client and passkey client plugin. `RequireAuth` checks `/api/auth/get-session` before it renders the app shell. Signed-out users go to `/sign-in`, which redirects to `/setup` while first-account setup is required. The setup page creates the setup invite and continues through `/onboarding`. The sign-in page supports passkey sign-in and recovery-code sign-in. The onboarding page accepts an invite token, registers a passkey, and shows ten recovery codes after registration. Settings shows profile name and time zone, passkeys, active sessions, notification preferences, provider credentials, usage, invites, a read-only audit log, appearance, an install guide, privacy details, and about information. Sign-out clears local storage and Cache Storage, then returns to `/sign-in`. `/settings/privacy` explains stored account data, provider and search calls, incognito behavior, and browser storage.
 
 The visual system is Liquid Glasshouse (ADR 0006): CSS custom properties define the ambient light, glass rims, shadows, and signal colors; Tailwind CSS v4 utilities and verbatim vendored Liquid Glass UI components render the glass buttons, action buttons, button groups, tabs, inputs, cards, and switch. `LiquidControls` wraps those components with opaque CSS fallbacks for solid surfaces and reduced transparency. The top bar, side rail, and bottom dock are translucent Bottle Green glass; panels, cards, the composer, history sheet, and auth card use tinted frosted glass over the warm Stone ambient ground. Long prose and textareas sit on tinted panel backing rather than unbacked blur. The sign-in page uses a glass auth card with a GlassActionButton for the passkey commit; appearance, memory, note, and history filters use segmented GlassTabs; composer and chat toolbars use GlassButtonGroup; short auth, settings, and note inputs use tinted GlassInput. Solid mode swaps every library control to an opaque native/CSS fallback and removes blur and ambient light.
 
@@ -238,7 +240,7 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 
 SQLite tables:
 
-- `users`, `invites`
+- `users`, `user_settings`, `invites`
 - `sessions`, `auth_accounts`, `verifications`, `passkeys`
 - `recovery_codes`, `recovery_attempts`, `rate_limit`
 - `conversations`, `messages`, `message_requests`, `message_sources`
@@ -282,7 +284,7 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 - The service worker precaches the app shell only. It does not cache `/api/*` responses or auth data.
 - The API sends a strict Content Security Policy and security headers.
 - The install hint appears only in an iOS browser tab outside standalone mode.
-- Routes: `/` Chat, `/memory` Memory, `/notes` Notes, `/settings` Settings.
+- Routes: `/` Chat, `/memory` Memory, `/notes` Notes, `/settings` Settings, `/settings/privacy` Privacy.
 - The live UI uses the conversation, memory, notes, auth, and settings APIs. Synthetic demo fixtures are used only in tests.
 
 ## Deployment
