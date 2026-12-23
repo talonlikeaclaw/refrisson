@@ -377,7 +377,10 @@ function ssePayload(event: ChatStreamEvent): { event: string; data: string } {
   return { event: parsed.type, data: JSON.stringify(parsed) };
 }
 
-export function registerConversationRoutes(app: Hono, options: ConversationRoutesOptions): void {
+export function registerConversationRoutes(
+  app: Hono,
+  options: ConversationRoutesOptions,
+): { clearUserState: (userId: string) => Promise<void> } {
   const now = options.now ?? (() => new Date());
   const turns = options.turns ?? createTurnRegistry();
   const ephemeralConversations = new Map<string, EphemeralConversation>();
@@ -2195,4 +2198,17 @@ export function registerConversationRoutes(app: Hono, options: ConversationRoute
     await active.stop().catch(() => undefined);
     return c.json(stopConversationResponseSchema.parse({ ok: true, stopped: true }), 200);
   });
+
+  return {
+    async clearUserState(userId) {
+      await turns.abortUser(userId);
+      for (const [id, record] of ephemeralConversations) {
+        if (record.userId !== userId) continue;
+        ephemeralConversations.delete(id);
+        for (const [key, request] of ephemeralRequests) {
+          if (request.conversationId === id) ephemeralRequests.delete(key);
+        }
+      }
+    },
+  };
 }

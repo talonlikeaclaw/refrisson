@@ -95,6 +95,19 @@ export async function ensureAccountVault(vaultRoot: string, userId: string): Pro
   return vault;
 }
 
+export async function removeAccountVault(vaultRoot: string, userId: string): Promise<void> {
+  const target = accountVaultPath(vaultRoot, userId);
+  try {
+    const stat = await lstat(target);
+    if (stat.isSymbolicLink()) throw new Error("Account vault is a symlink");
+    if (!stat.isDirectory()) throw new Error("Account vault is not a directory");
+  } catch (error) {
+    if (isNotFound(error)) return;
+    throw error;
+  }
+  await rm(target, { recursive: true, force: true });
+}
+
 export async function atomicWriteFile(
   root: string,
   relativePath: string,

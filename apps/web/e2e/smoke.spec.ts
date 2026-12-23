@@ -1932,6 +1932,30 @@ test.describe("chat UI", () => {
     expect(await page.evaluate(() => window.localStorage.getItem("refrisson.test"))).toBeNull();
   });
 
+  test("deletes the account from settings after slide confirmation", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/settings");
+    const deletePanel = page.locator('section[aria-labelledby="delete-account-title"]');
+    await deletePanel.getByRole("button", { name: "Delete account" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    expect(state.signedIn).toBe(true);
+
+    await page.evaluate(() => window.localStorage.setItem("refrisson.delete-test", "1"));
+    await deletePanel.getByRole("button", { name: "Delete account" }).click();
+    await slideToConfirm(page, "Slide to delete account permanently");
+
+    await expect(page).toHaveURL(/\/sign-in$/);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    expect(state.signedIn).toBe(false);
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("refrisson.delete-test")),
+    ).toBeNull();
+  });
+
   test("switches theme and solid surfaces from appearance controls", async ({ page }) => {
     await installMockApi(page, createMockApiState());
     await page.goto("/settings");

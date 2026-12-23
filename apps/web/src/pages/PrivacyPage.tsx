@@ -97,7 +97,8 @@ export function PrivacyPage() {
             </li>
             <li>
               Signing out clears local app data and cache storage. Settings lets you review sessions
-              and activity, export your data, forget memories, and delete notes.
+              and activity, export your data, forget memories, delete notes, and delete your
+              account.
             </li>
           </ul>
         </section>

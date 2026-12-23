@@ -164,6 +164,8 @@ export function createApp(options: AppOptions): Hono {
     });
   }
 
+  let clearConversationUserState: ((userId: string) => Promise<void>) | undefined;
+
   if (options.auth) {
     const auth = options.auth;
     app.all("/api/auth/*", (c) => auth.handler(c.req.raw));
@@ -194,7 +196,10 @@ export function createApp(options: AppOptions): Hono {
     if (!options.auth) {
       throw new Error("Conversation routes require auth");
     }
-    registerConversationRoutes(app, { ...options.conversations, auth: options.auth });
+    clearConversationUserState = registerConversationRoutes(app, {
+      ...options.conversations,
+      auth: options.auth,
+    }).clearUserState;
   }
 
   if (options.memories) {
@@ -222,7 +227,11 @@ export function createApp(options: AppOptions): Hono {
     if (!options.auth) {
       throw new Error("Export routes require auth");
     }
-    registerExportRoutes(app, { ...options.exports, auth: options.auth });
+    registerExportRoutes(app, {
+      ...options.exports,
+      auth: options.auth,
+      cleanupAccountRuntime: clearConversationUserState,
+    });
   }
 
   if (options.usage) {

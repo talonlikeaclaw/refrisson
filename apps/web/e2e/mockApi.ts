@@ -820,6 +820,31 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       return;
     }
 
+    if (path === "/api/account" && method === "DELETE") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const body = (request.postDataJSON() ?? {}) as { confirm?: string };
+      if (body.confirm !== "DELETE") {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      state.signedIn = false;
+      state.credentials = [];
+      state.conversations = [];
+      state.messages = {};
+      state.memories = [];
+      state.notes = [];
+      state.noteInbox = [];
+      state.passkeys = [];
+      state.sessions = [];
+      state.invites = [];
+      state.auditEvents = [];
+      await json(route, { ok: true });
+      return;
+    }
+
     if (path === "/api/notes") {
       if (method === "GET") {
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();

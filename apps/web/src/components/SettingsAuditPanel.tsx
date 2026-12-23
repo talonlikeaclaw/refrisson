@@ -17,6 +17,11 @@ const actionLabels: Record<string, string> = {
   "memory.deleted": "Moved a memory to Deleted",
   "memory.restored": "Restored a memory",
   "memory.forgotten": "Forgot a memory",
+  "memory.exported": "Exported memories",
+  "memory.imported": "Imported memories",
+  "account.exported": "Exported account data",
+  "account.imported": "Imported account data",
+  "account.deleted": "Deleted account",
 };
 
 export function SettingsAuditPanel() {

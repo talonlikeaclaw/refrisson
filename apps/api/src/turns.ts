@@ -9,6 +9,7 @@ export interface TurnRegistry {
   get(userId: string, conversationId: string): ActiveTurn | undefined;
   set(userId: string, conversationId: string, turn: ActiveTurn): void;
   delete(userId: string, conversationId: string, expected?: ActiveTurn): void;
+  abortUser(userId: string): Promise<void>;
   abortAll(): Promise<void>;
 }
 
@@ -32,6 +33,17 @@ export function createTurnRegistry(): TurnRegistry {
       const key = turnKey(userId, conversationId);
       if (expected && turns.get(key) !== expected) return;
       turns.delete(key);
+    },
+    async abortUser(userId) {
+      const prefix = `${userId}:`;
+      const entries = [...turns.entries()].filter(([key]) => key.startsWith(prefix));
+      await Promise.allSettled(
+        entries.map(async ([key, turn]) => {
+          await turn.stop().catch(() => undefined);
+          await turn.done;
+          turns.delete(key);
+        }),
+      );
     },
     async abortAll() {
       const active = [...turns.values()];

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   ACCOUNT_EXPORT_FORMAT,
   type AccountExport,
+  accountDeleteInputSchema,
+  accountDeleteResponseSchema,
   accountExportSchema,
   accountImportInputSchema,
   accountImportResponseSchema,
@@ -17,11 +19,18 @@ import {
   type NoteInboxItem,
   noteSchema,
 } from "@refrisson/shared";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, or } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
-import { auditEvents, conversations, messages, noteInbox as noteInboxTable } from "./db/schema.js";
+import {
+  auditEvents,
+  conversations,
+  invites,
+  messages,
+  noteInbox as noteInboxTable,
+  users,
+} from "./db/schema.js";
 import {
   MEMORY_FILE_PATH,
   MemoryFileError,
@@ -40,13 +49,14 @@ import {
   syncNoteIndex,
   writeNoteFile,
 } from "./notes.js";
-import { writeVaultFile } from "./vault.js";
+import { removeAccountVault, writeVaultFile } from "./vault.js";
 
 export interface ExportRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   vaultRoot: string;
   trustedOrigins: string[];
+  cleanupAccountRuntime?: (userId: string) => Promise<void>;
   now?: () => Date;
 }
 
@@ -83,7 +93,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
   }
 
   function writeAudit(
-    userId: string,
+    userId: string | null,
     action: string,
     targetType: string,
     targetId: string | null,
@@ -344,7 +354,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
     try {
       const entries = await readMemories(options.vaultRoot, userId);
       if (format === "markdown") {
-        return c.body(serializeMemoryFile(entries), 200, {
+        const content = serializeMemoryFile(entries);
+        writeAudit(userId, "memory.exported", "memory", null, { format });
+        return c.body(content, 200, {
           "Content-Type": "text/markdown; charset=utf-8",
           "Content-Disposition": 'attachment; filename="MEMORY.md"',
         });
@@ -354,6 +366,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         exportedAt: now().toISOString(),
         memories: entries,
       });
+      writeAudit(userId, "memory.exported", "memory", null, { format });
       return c.body(`${JSON.stringify(body, null, 2)}\n`, 200, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Disposition": 'attachment; filename="refrisson-memories.json"',
@@ -426,6 +439,11 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         readNotes(options.vaultRoot, userId),
       ]);
       const archive = buildArchive(userId, memories, notes);
+      writeAudit(userId, "account.exported", "account", userId, {
+        memories: archive.memories.length,
+        notes: archive.notes.length,
+        conversations: archive.conversations.length,
+      });
       return c.body(`${JSON.stringify(archive, null, 2)}\n`, 200, {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Disposition": 'attachment; filename="refrisson-account-export.json"',
@@ -496,6 +514,70 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         }
       }),
     );
+  });
+
+  app.delete("/api/account", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
+    if (!session) return c.json({ error: "Unauthorized" }, 401);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = accountDeleteInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+
+    const userId = session.user.id;
+    const signOut = await options.auth.api.signOut({
+      headers: c.req.raw.headers,
+      returnHeaders: true,
+    });
+    try {
+      await options.cleanupAccountRuntime?.(userId);
+      await memoryUserLock(userId, () =>
+        noteUserLock(userId, async () => {
+          const deletedAt = now();
+          options.db.transaction((tx) => {
+            tx.delete(auditEvents).where(eq(auditEvents.userId, userId)).run();
+            tx.delete(invites)
+              .where(or(eq(invites.createdByUserId, userId), eq(invites.usedByUserId, userId)))
+              .run();
+            tx.delete(users).where(eq(users.id, userId)).run();
+            tx.insert(auditEvents)
+              .values({
+                id: randomUUID(),
+                userId: null,
+                action: "account.deleted",
+                targetType: "account",
+                targetId: userId,
+                metadataJson: "{}",
+                createdAt: deletedAt,
+              })
+              .run();
+          });
+          await removeAccountVault(options.vaultRoot, userId);
+        }),
+      );
+    } catch {
+      return c.json({ error: "Account deletion failed" }, 500);
+    }
+
+    for (const cookie of signOut.headers?.getSetCookie() ?? []) {
+      c.header("set-cookie", cookie, { append: true });
+    }
+    return c.json(accountDeleteResponseSchema.parse({ ok: true }), 200);
   });
 }
 

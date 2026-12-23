@@ -356,6 +356,42 @@ describe("memory and account export/import", () => {
     ).toBe(400);
   });
 
+  it("audits memory and account exports without exported content", async () => {
+    const fixture = await createTwoAccountFixture();
+    const exportText = "Owner secret export fact.";
+    await postMemory(fixture, fixture.owner, exportText);
+
+    expect(
+      (await requestAs(app(fixture), fixture.owner, "/api/memories/export?format=json")).status,
+    ).toBe(200);
+    expect(
+      (await requestAs(app(fixture), fixture.owner, "/api/memories/export?format=markdown")).status,
+    ).toBe(200);
+    expect((await requestAs(app(fixture), fixture.owner, "/api/account/export")).status).toBe(200);
+
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, fixture.owner.id))
+      .all();
+    const memoryExports = audits
+      .filter((row) => row.action === "memory.exported")
+      .map((row) => JSON.parse(row.metadataJson) as Record<string, unknown>);
+    expect(memoryExports).toHaveLength(2);
+    expect(memoryExports.map((metadata) => metadata.format).sort()).toEqual(["json", "markdown"]);
+    const accountExport = audits.find((row) => row.action === "account.exported");
+    expect(accountExport).toMatchObject({
+      targetType: "account",
+      targetId: fixture.owner.id,
+    });
+    expect(JSON.parse(accountExport?.metadataJson ?? "{}")).toEqual({
+      memories: 1,
+      notes: 0,
+      conversations: 0,
+    });
+    expect(JSON.stringify(audits)).not.toContain(exportText);
+  });
+
   it("never leaks the other account's memories in an export", async () => {
     const fixture = await createTwoAccountFixture();
     await postMemory(fixture, fixture.owner, "Owner secret fence fact.");

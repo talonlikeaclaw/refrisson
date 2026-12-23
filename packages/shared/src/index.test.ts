@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_DELETE_CONFIRMATION,
   ACCOUNT_EXPORT_FORMAT,
+  accountDeleteInputSchema,
+  accountDeleteResponseSchema,
   accountExportSchema,
   accountImportInputSchema,
   accountSettingsResponseSchema,
@@ -489,6 +492,12 @@ describe("shared contracts", () => {
     expect(accountImportInputSchema.parse({ format: ACCOUNT_EXPORT_FORMAT }).conversations).toEqual(
       [],
     );
+    expect(accountDeleteInputSchema.parse({ confirm: ACCOUNT_DELETE_CONFIRMATION })).toEqual({
+      confirm: "DELETE",
+    });
+    expect(() => accountDeleteInputSchema.parse({ confirm: "delete" })).toThrow();
+    expect(accountDeleteResponseSchema.parse({ ok: true })).toEqual({ ok: true });
+    expect(() => accountDeleteResponseSchema.parse({ ok: false })).toThrow();
   });
 
   it("validates note create, update, list, and summary contracts", () => {

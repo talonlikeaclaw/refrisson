@@ -13,6 +13,7 @@ import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidCont
 import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
+import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
 import { SettingsNotificationsPanel } from "../components/SettingsNotificationsPanel";
@@ -290,6 +291,8 @@ export function SettingsPage() {
         <SettingsAuditPanel />
 
         <SettingsExportPanel />
+
+        <SettingsDeleteAccountPanel />
 
         <section className="panel" aria-labelledby="about-title">
           <div className="panel__head">

@@ -1,4 +1,7 @@
 import {
+  ACCOUNT_DELETE_CONFIRMATION,
+  accountDeleteInputSchema,
+  accountDeleteResponseSchema,
   apiErrorResponseSchema,
   MEMORY_EXPORT_FORMAT,
   type MemoryImportResponse,
@@ -63,4 +66,16 @@ export async function importMemoriesFile(file: File): Promise<MemoryImportRespon
   });
   if (!response.ok) throw await toApiError(response);
   return memoryImportResponseSchema.parse(await response.json());
+}
+
+export async function deleteAccount(): Promise<void> {
+  const body = accountDeleteInputSchema.parse({ confirm: ACCOUNT_DELETE_CONFIRMATION });
+  const response = await fetch("/api/account", {
+    method: "DELETE",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await toApiError(response);
+  accountDeleteResponseSchema.parse(await response.json());
 }

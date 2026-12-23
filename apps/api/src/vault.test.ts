@@ -7,6 +7,7 @@ import {
   atomicWriteFile,
   ensureAccountVault,
   ensureVaultRoot,
+  removeAccountVault,
   writeVaultFile,
 } from "./vault.js";
 
@@ -56,6 +57,32 @@ describe("account vaults", () => {
     expect(() => accountVaultPath(root, "a/b")).toThrow("Invalid account ID");
     expect(() => accountVaultPath(root, "")).toThrow("Invalid account ID");
     await expect(ensureAccountVault(root, "user a")).rejects.toThrow("Invalid account ID");
+  });
+
+  it("removes one account vault and tolerates a missing vault", async () => {
+    const root = await createTempDir();
+    const vaultRoot = path.join(root, "vaults");
+    const removed = await ensureAccountVault(vaultRoot, "user-a");
+    const kept = await ensureAccountVault(vaultRoot, "user-b");
+    await writeFile(path.join(removed, "MEMORY.md"), "Owner memory");
+    await writeFile(path.join(kept, "MEMORY.md"), "Other memory");
+
+    await removeAccountVault(vaultRoot, "user-a");
+    await expect(lstat(removed)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(path.join(kept, "MEMORY.md"), "utf8")).toBe("Other memory");
+    await expect(removeAccountVault(vaultRoot, "user-a")).resolves.toBeUndefined();
+  });
+
+  it("rejects a symlink vault path when removing a vault", async () => {
+    const root = await createTempDir();
+    const vaultRoot = await ensureVaultRoot(path.join(root, "vaults"));
+    const outside = path.join(root, "outside");
+    await mkdir(outside);
+    await writeFile(path.join(outside, "keep.txt"), "keep");
+    await symlink(outside, path.join(vaultRoot, "user-link"));
+
+    await expect(removeAccountVault(vaultRoot, "user-link")).rejects.toThrow("symlink");
+    expect(await readFile(path.join(outside, "keep.txt"), "utf8")).toBe("keep");
   });
 });
 

@@ -193,7 +193,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Citations persist in `message_sources` with the assistant message and account ID. Every source read and write filters by `user_id`. Retry replaces old source rows. Edit removes later sources through the message cascade. Idempotent replays read stored citations without another search or provider call. Memory tool citations use the same source rows with `kind: "memory"`.
 - Answer feedback persists on the owned message row with account-scoped reads and writes. Feedback is reset on retry and starts as `null` on edited replies.
 - Live web tool steps render in a collapsed UI disclosure. Tool steps are not persisted across reload; persisted source cards and quotes remain.
-- Memory and account exports require a session and are built only from the caller's vault files and `user_id`-scoped rows. Exports never include credential ciphertext or plaintext, passkeys, sessions, recovery codes, or push subscriptions. Incognito conversations are excluded from account exports.
+- Memory and account exports require a session and are built only from the caller's vault files and `user_id`-scoped rows. Exports never include credential ciphertext or plaintext, passkeys, sessions, recovery codes, or push subscriptions. Incognito conversations are excluded from account exports. Exports write `memory.exported` and `account.exported` audit events with format or count metadata only.
+- Account deletion requires a session, trusted `Origin`, and `{ "confirm": "DELETE" }`. It deletes only the session account, aborts active turns, clears incognito state, removes owner audit rows and associated invites, removes the vault after symlink-safe path validation, and writes one `account.deleted` audit marker with `user_id = NULL` and empty metadata. No account ID, profile name, or email is accepted from the client.
 - Memory and account imports require a session and a trusted `Origin`. Imported entries always receive fresh server IDs; client-supplied IDs, source conversation/message references, and file paths are ignored. Memory imports are capped at 1,000 entries, deduplicate by normalized text (notes by title+body), run under the existing per-user locks, and write audit events carrying counts only, never imported content.
 - Better Auth reads the client IP from `AUTH_IP_ADDRESS_HEADERS` (default `x-forwarded-for`). Set `AUTH_TRUSTED_PROXIES` to the actual reverse proxy address or CIDR for multi-hop `X-Forwarded-For` chains. Local development and test runs use a loopback fallback.
 - The WebKit smoke suite checks the built server CSP header and fails on any `securitypolicyviolation` event, including blocked eval, inline script, inline style, and font loading.
@@ -210,6 +211,13 @@ Provider failure must show a clear error. Never fabricate a citation.
 - New accounts return default settings; partial updates preserve unchanged fields; profile name changes appear in later session reads.
 - Two accounts keep isolated settings, and deleting a user cascades its settings row.
 - WebKit smoke coverage edits profile name and time zone, toggles notification preferences, reloads saved values, checks the install guide and privacy route, and checks phone and desktop overflow.
+
+## Current account deletion tests
+
+- `DELETE /api/account` requires a session, trusted `Origin`, and exact `DELETE` confirmation. Invalid JSON and wrong confirmation return `400` without changes.
+- Successful deletion removes owner rows from account tables, removes the vault, removes old audit rows and associated invites, writes one `account.deleted` marker with a null user ID and empty metadata, expires session cookies, and leaves another account, vault, and rows intact.
+- Vault removal deletes one account vault, tolerates a missing vault, and rejects a symlink vault path.
+- WebKit smoke tests cancel and then confirm account deletion with the slider, see `/sign-in`, clear local storage, and verify the mock session is signed out.
 
 ## Current auth tests
 

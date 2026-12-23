@@ -947,6 +947,17 @@ export const accountImportResponseSchema = z.object({
 });
 export type AccountImportResponse = z.infer<typeof accountImportResponseSchema>;
 
+export const ACCOUNT_DELETE_CONFIRMATION = "DELETE";
+export const accountDeleteInputSchema = z.object({
+  confirm: z.literal(ACCOUNT_DELETE_CONFIRMATION),
+});
+export type AccountDeleteInput = z.infer<typeof accountDeleteInputSchema>;
+
+export const accountDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type AccountDeleteResponse = z.infer<typeof accountDeleteResponseSchema>;
+
 export const NOTE_EXCERPT_MAX = 160;
 
 export function noteExcerpt(body: string): string {

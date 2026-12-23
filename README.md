@@ -19,7 +19,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 - **Inspectable memory.** Memories live in `MEMORY.md` as readable Markdown rows. The assistant proposes memories for confirmation. The memory manager supports search, filters, edit, delete, restore, permanent forget, review dates, conflict flags, canonical history, and export/import.
 - **Notes and capture.** Notes are Markdown files with tags, search, lifecycle states, review dates, contradiction checks, and a capture inbox. URL and text captures pass through extraction and optional model curation. Chat can save a curated draft with `Save to notes`.
 - **Provider control.** Each account stores its own AES-256-GCM credential with key rotation. Built-in Pi providers keep their native transport. `PROVIDER_BASE_URLS` can point a custom provider name at an OpenAI-compatible endpoint. Usage shows provider breakdowns and optional monthly caps.
-- **Account settings and context.** Settings cover profile name, IANA time zone, appearance, reduced transparency, text size, credentials, passkeys, sessions, invites, usage, notification preferences, audit log, and data export. Chat uses the account time zone for current date/time context and visible message timestamps.
+- **Account settings and context.** Settings cover profile name, IANA time zone, appearance, reduced transparency, text size, credentials, passkeys, sessions, invites, usage, notification preferences, audit log, data export, and account deletion. Chat uses the account time zone for current date/time context and visible message timestamps. Account deletion removes account data and the vault after slide confirmation.
 - **Installable PWA.** The web app ships an offline app shell, standalone controls, safe-area layout, light and dark themes, reduced-motion and reduced-transparency support, and a strict Content Security Policy.
 - **Self-hosted.** One Node process serves the API and built web app. SQLite runs in WAL mode on local disk, and the data directory holds the database and account vaults.
 
@@ -118,7 +118,8 @@ A memory delete writes history and keeps the row in the vault with a superseded 
 ### Settings, providers, and access
 
 - Passkey sign-in is the primary method, with ten one-time recovery codes, hashed storage, lockout after failed attempts, active session listing, and session revoke.
-- Settings covers profile name, IANA time zone, theme, reduced transparency, text size, passkeys, recovery codes, sessions, invite links, provider credentials, usage, notification preferences, audit log, install guide, privacy, and data export.
+- Settings covers profile name, IANA time zone, theme, reduced transparency, text size, passkeys, recovery codes, sessions, invite links, provider credentials, usage, notification preferences, audit log, install guide, privacy, data export, and account deletion. Account deletion uses a slide-to-confirm dialog and removes the account database rows, vault, and incognito state.
+- Memory and account exports write audit events with format or count metadata only. Exports never include credentials, passkeys, sessions, or recovery codes.
 - Each account stores one encrypted credential per provider. The API returns only the last four characters and timestamps. Key versioning and `credential:rotate` re-encrypt stored credentials in one transaction.
 - Built-in Pi providers use their native transport and model catalog. A custom provider name with a `PROVIDER_BASE_URLS` entry uses the OpenAI-compatible `/chat/completions` path. Missing endpoints fail before network access.
 - Usage records provider, model, token counts, estimated cost, and time. `MONTHLY_USAGE_CAP_TOKENS` and `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` block calls before credential use when an account reaches a cap.
@@ -213,7 +214,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, baseline settings, and account-aware chat context are landed. Account model selection, notification delivery, account deletion, and remaining M3 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, baseline settings, account-aware chat context, export auditing, and account deletion are landed. Account model selection, notification delivery, and remaining M3 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
 
 CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke tests, secret scanning, and a container build validation.
 
