@@ -58,6 +58,8 @@ import {
   messageSendInputSchema,
   messageStatusSchema,
   modelCatalogResponseSchema,
+  modelCheckInputSchema,
+  modelCheckResponseSchema,
   modelNameSchema,
   modelSelectionSchema,
   NOTE_BODY_MAX_CHARS,
@@ -422,6 +424,51 @@ describe("shared contracts", () => {
       maxOutputTokens: 384_000,
       cost: { input: 0.66, output: 1.98, cacheRead: 0.022, cacheWrite: 0 },
     });
+    expect(
+      modelCheckInputSchema.parse({
+        provider: "opencode-go",
+        model: "deepseek-v4-pro",
+        thinkingLevel: "high",
+      }),
+    ).toEqual({
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+      thinkingLevel: "high",
+    });
+    expect(() =>
+      modelCheckInputSchema.parse({ provider: "opencode-go", model: "not a model" }),
+    ).toThrow();
+    const modelCheck = modelCheckResponseSchema.parse({
+      run: {
+        provider: "opencode-go",
+        model: "deepseek-v4-pro",
+        thinkingLevel: null,
+        passed: 1,
+        total: 1,
+        totalDurationMs: 100,
+        totalUsage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0.001 },
+        checks: [
+          {
+            id: "style",
+            label: "Product and style",
+            status: "pass",
+            summary: "Answered about Refrisson.",
+            response: "Refrisson is a private assistant.",
+            durationMs: 100,
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, costUsd: 0.001 },
+          },
+        ],
+      },
+    });
+    expect(modelCheck.run.checks[0]?.status).toBe("pass");
+    expect(() =>
+      modelCheckResponseSchema.parse({
+        run: {
+          ...modelCheck.run,
+          checks: [{ ...modelCheck.run.checks[0], status: "unknown" }],
+        },
+      }),
+    ).toThrow();
     expect(() => timeZoneSchema.parse("Mars/Olympus")).toThrow();
     expect(() => timeZoneSchema.parse("+02:00")).toThrow();
     expect(timeZoneSchema.parse("America/New_York")).toBe("America/New_York");

@@ -29,6 +29,7 @@ const mutatingRoutes: Array<[string, string]> = [
   ["POST", "/api/setup/invite"],
   ["POST", "/api/invites"],
   ["PATCH", "/api/settings"],
+  ["POST", "/api/model-checks"],
   ["POST", "/api/providers/credentials"],
   ["POST", "/api/providers/credentials/credential-id/test"],
   ["DELETE", "/api/providers/credentials/credential-id"],

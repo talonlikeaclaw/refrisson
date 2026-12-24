@@ -15,7 +15,11 @@ import {
   inviteCreateInputSchema,
   inviteListResponseSchema,
   type ModelCatalogResponse,
+  type ModelCheckInput,
+  type ModelCheckResponse,
   modelCatalogResponseSchema,
+  modelCheckInputSchema,
+  modelCheckResponseSchema,
   type ProviderCredentialInput,
   type ProviderCredentialListResponse,
   type ProviderCredentialMetadata,
@@ -121,6 +125,16 @@ export async function getUsageSummary(signal?: AbortSignal): Promise<UsageSummar
 export async function getModelCatalog(signal?: AbortSignal): Promise<ModelCatalogResponse> {
   const json = await requestJson("/api/models", { signal });
   return modelCatalogResponseSchema.parse(json);
+}
+
+export async function runModelChecks(input: ModelCheckInput): Promise<ModelCheckResponse> {
+  const body = parseRequest(modelCheckInputSchema, input, "Choose a valid provider and model.");
+  const json = await requestJson("/api/model-checks", {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: JSON.stringify(body),
+  });
+  return modelCheckResponseSchema.parse(json);
 }
 
 export async function saveProviderCredential(

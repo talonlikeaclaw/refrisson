@@ -1,6 +1,6 @@
 import type { ProviderCredentialMetadata } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
+import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -134,7 +134,7 @@ export function SettingsCredentialsPanel() {
       setProvider("");
       setApiKey("");
       setStatus(`Saved ${saved.provider} credential ending in ${saved.lastFour}.`);
-      setReloadKey((current) => current + 1);
+      requestAppRefresh();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The credential could not be saved.");
@@ -167,6 +167,7 @@ export function SettingsCredentialsPanel() {
       setConfirmDeleteId(null);
       setCredentials((current) => current.filter((credential) => credential.id !== id));
       setStatus("Credential removed.");
+      requestAppRefresh();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setError(cause instanceof Error ? cause.message : "The credential could not be removed.");

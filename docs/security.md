@@ -348,6 +348,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Every mutating app route rejects missing and untrusted `Origin` headers with `403`, including exact-origin suffix and scheme mismatches. Recovery-code and Better Auth session mutation endpoints enforce origin checks as well.
 - Setup invite creation, recovery-code verification, and passkey verification apply their configured rate limits and return `429` after the limit.
 - Cross-account tests cover notes, memories, conversations, provider credentials, account and memory exports, audit rows, and account lists. Rejected requests leave owner data intact.
+- Model checks require a session and trusted `Origin`, use only the caller's provider credential, allow one active run per account, and run isolated fixture tools with no vault, memory, note, proposal, or conversation writes.
 - Encoded path traversal note IDs return `404` or `403` without touching outside files. Symlinked note files fail with `NOTE_FILE_INVALID` and expose no outside content.
 - `web_fetch` blocks a private URL returned by search before any network request. Hostile search and page text stays in a labelled untrusted block, and search-enabled tools expose only `web_search` and `web_fetch`.
 - `apps/api/src/prompt-injection.test.ts` loads the HTML fixtures in `apps/api/src/fixtures/prompt-injection/`. It proves every fixture stays inside untrusted tool output, strips scripts and HTML, keeps the tool allowlist and provider system prompt unchanged, rejects a page-named exfiltration URL, and writes no memory or note.

@@ -75,6 +75,26 @@ describe("provider model catalog", () => {
               },
             },
           },
+          {
+            id: "muse-ember-1.1",
+            type: "chat",
+            name: "Muse Ember 1.1",
+            recommended_api: "responses",
+            api: { responses: { base_url: "https://opencode.ai/inference/go/openai/v1" } },
+            limit: { context: 1_048_576, output: 270_000 },
+            cost: {
+              text: {
+                input: { price: 0.07, cache: { read: 0.002 } },
+                output: { price: 0.35 },
+              },
+            },
+            capabilities: {
+              reasoning: {
+                supported: true,
+                effort: ["minimal", "low", "medium", "high", "xhigh", "max"],
+              },
+            },
+          },
           { id: "image-only", type: "image", name: "Image" },
           {
             id: "bad id",
@@ -95,7 +115,7 @@ describe("provider model catalog", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.url).toBe("https://opencode.ai/inference/go/openai/v1/models");
     expect(requests[0]?.authorization).toBe("Bearer secret-key");
-    expect(models).toHaveLength(2);
+    expect(models).toHaveLength(3);
     const flash = models?.find((model) => model.id === "deepseek-v4.1-flash");
     expect(flash).toMatchObject({
       name: "DeepSeek V4.1 Flash 1214",
@@ -112,6 +132,20 @@ describe("provider model catalog", () => {
       api: "anthropic-messages",
       baseUrl: "https://opencode.ai/inference/go/anthropic",
       cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    });
+    const muse = models?.find((model) => model.id === "muse-ember-1.1");
+    expect(muse).toMatchObject({
+      api: "openai-responses",
+      reasoning: true,
+      thinkingLevelMap: {
+        off: null,
+        minimal: "minimal",
+        low: "low",
+        medium: "medium",
+        high: "high",
+        xhigh: "xhigh",
+        max: "max",
+      },
     });
 
     await catalog.listModels("opencode-go", { apiKey: "secret-key" });
@@ -180,6 +214,14 @@ describe("provider model catalog", () => {
         maxOutputTokens: 384_000,
         cost: { input: 0.15, output: 0.6, cacheRead: 0.003, cacheWrite: 0 },
         reasoning: true,
+        thinkingLevelMap: {
+          off: null,
+          minimal: null,
+          low: null,
+          medium: null,
+          high: "high",
+          max: "max",
+        },
         input: ["text", "image"],
       },
       {
@@ -191,6 +233,7 @@ describe("provider model catalog", () => {
         maxOutputTokens: 384_000,
         cost: { input: 0.3, output: 1.2, cacheRead: 0, cacheWrite: 0 },
         reasoning: true,
+        thinkingLevelMap: { off: null, minimal: "minimal", high: "high" },
         input: ["text", "image"],
       },
     ];
@@ -201,12 +244,21 @@ describe("provider model catalog", () => {
       baseUrl: "http://mock.test/v1",
       cost: { input: 0.15, output: 0.6 },
       contextWindow: 1_000_000,
+      thinkingLevelMap: {
+        off: null,
+        minimal: null,
+        low: null,
+        medium: null,
+        high: "high",
+        max: "max",
+      },
     });
     expect(runtime.getModel("opencode-go", "deepseek-v4.1-flash-fast")).toMatchObject({
       name: "DeepSeek V4.1 Flash 1214 Fast",
       api: "openai-completions",
       baseUrl: "http://mock.test/v1",
       cost: { input: 0.3, output: 1.2 },
+      thinkingLevelMap: { off: null, minimal: "minimal", high: "high" },
     });
     expect(runtime.getModel("opencode-go", "deepseek-v4-pro")).toBeDefined();
   });

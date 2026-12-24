@@ -18,6 +18,7 @@ import { type ConversationRoutesOptions, registerConversationRoutes } from "./co
 import { type CredentialRoutesOptions, registerCredentialRoutes } from "./credentials.js";
 import { type ExportRoutesOptions, registerExportRoutes } from "./export.js";
 import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
+import { type ModelCheckRoutesOptions, registerModelCheckRoutes } from "./model-checks.js";
 import { type ModelRoutesOptions, registerModelRoutes } from "./models.js";
 import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
 import { registerSettingsRoutes, type SettingsRoutesOptions } from "./settings.js";
@@ -35,6 +36,7 @@ export interface AppOptions {
   settings?: Omit<SettingsRoutesOptions, "auth">;
   credentials?: Omit<CredentialRoutesOptions, "auth">;
   models?: Omit<ModelRoutesOptions, "auth">;
+  modelChecks?: Omit<ModelCheckRoutesOptions, "auth">;
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
   notes?: Omit<NoteRoutesOptions, "auth">;
@@ -199,6 +201,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Model routes require auth");
     }
     registerModelRoutes(app, { ...options.models, auth: options.auth });
+  }
+
+  if (options.modelChecks) {
+    if (!options.auth) {
+      throw new Error("Model check routes require auth");
+    }
+    registerModelCheckRoutes(app, { ...options.modelChecks, auth: options.auth });
   }
 
   if (options.conversations) {

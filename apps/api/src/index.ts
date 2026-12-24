@@ -68,6 +68,14 @@ const app = createApp({
     config: credentialConfig,
     catalog: providerCatalog,
   },
+  modelChecks: {
+    db: database.db,
+    credentialConfig,
+    usageConfig,
+    catalog: providerCatalog,
+    vaultRoot: data.vaultRoot,
+    trustedOrigins: authConfig.trustedOrigins,
+  },
   conversations: {
     db: database.db,
     credentialConfig,

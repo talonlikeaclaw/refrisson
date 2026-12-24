@@ -2589,6 +2589,109 @@
   grid-column: 1 / -1;
 }
 
+.model-checks-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--color-amber) 46%, var(--color-border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-amber) 12%, var(--color-surface));
+  color: var(--color-ink);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.model-checks-warning svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.model-checks-results {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.model-checks-results__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-ground-raised) 70%, transparent);
+  color: var(--color-muted);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.model-checks-results__summary strong {
+  color: var(--color-ink);
+  font-size: 0.94rem;
+}
+
+.model-checks-results__model {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.model-check__badge--pass {
+  border-color: color-mix(in srgb, var(--color-link) 36%, var(--color-border));
+  background: color-mix(in srgb, var(--color-link) 10%, var(--color-surface));
+  color: var(--color-link);
+}
+
+.model-check__badge--fail,
+.model-check__badge--error {
+  border-color: color-mix(in srgb, var(--color-danger) 52%, var(--color-border));
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
+}
+
+.model-checks-results__failed {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.model-check__summary {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.model-check__response {
+  margin-top: 2px;
+}
+
+.model-check__response summary {
+  width: fit-content;
+  color: var(--color-link);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.model-check__response pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .model-catalog__filters {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

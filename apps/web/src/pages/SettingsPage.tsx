@@ -16,6 +16,7 @@ import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
+import { SettingsModelChecksPanel } from "../components/SettingsModelChecksPanel";
 import { SettingsModelPanel } from "../components/SettingsModelPanel";
 import { SettingsNotificationsPanel } from "../components/SettingsNotificationsPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
@@ -63,7 +64,8 @@ const settingsSections: readonly {
   {
     value: "providers",
     label: "Providers",
-    description: "Default model, model catalog favorites, provider credentials, and monthly usage.",
+    description:
+      "Default model, model catalog favorites, provider credentials, model checks, and monthly usage.",
   },
   {
     value: "data",
@@ -82,6 +84,7 @@ const sectionByPanelId: Record<string, SettingsSection> = {
   "default-model": "providers",
   "model-catalog": "providers",
   "provider-credentials": "providers",
+  "model-checks": "providers",
   usage: "providers",
   account: "access",
   passkeys: "access",
@@ -412,6 +415,7 @@ export function SettingsPage() {
             <div className="settings-section__panels">
               <SettingsModelPanel />
               <SettingsCredentialsPanel />
+              <SettingsModelChecksPanel />
               <SettingsUsagePanel />
             </div>
           ) : null}

@@ -2546,6 +2546,55 @@ test.describe("chat UI", () => {
     ).toBe(true);
   });
 
+  test("runs model checks from settings and warns about token use", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    const panel = page.locator('section[aria-labelledby="model-checks-title"]');
+    await expect(panel.getByText("Add a saved provider credential above")).toBeVisible();
+
+    state.credentials = [
+      {
+        id: "00000000-0000-4000-8000-000000000401",
+        provider: "opencode-go",
+        lastFour: "1234",
+        algorithm: "aes-256-gcm",
+        keyVersion: 1,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        lastUsedAt: null,
+      },
+    ];
+    await page.reload();
+    await showSettingsSection(page, "Providers");
+
+    await expect(
+      panel.getByRole("combobox", { name: "Check provider", exact: true }),
+    ).toContainText("OpenCode Go");
+    await expect(panel.getByRole("combobox", { name: "Check model", exact: true })).toContainText(
+      "DeepSeek V4.1 Flash",
+    );
+    await expect(panel.getByRole("note")).toContainText("tokens");
+    await chooseOption(page, "Check model", "DeepSeek V4 Pro");
+    await chooseOption(page, "Check thinking level", "High");
+    await panel.getByRole("button", { name: "Run model checks" }).click();
+
+    await expect(panel.getByText("6 of 6 checks passed")).toBeVisible();
+    await expect(panel.locator(".model-check")).toHaveCount(6);
+    await expect(panel.locator(".model-check__badge")).toHaveCount(6);
+    await expect(panel.locator(".model-check__badge").first()).toHaveText("Pass");
+    await expect(panel.getByText("180 tokens")).toBeVisible();
+    await panel.locator(".model-check__response summary").first().click();
+    await expect(panel.locator(".model-check__response pre").first()).toContainText(
+      "Fixture response",
+    );
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  });
+
   test("shows chat context usage, model pricing, and compacts a conversation", async ({ page }) => {
     const state = createMockApiState();
     const conversation = addMockConversation(state, "Context test");

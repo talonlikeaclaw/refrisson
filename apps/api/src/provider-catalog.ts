@@ -1,5 +1,5 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { ModelCost } from "@refrisson/shared";
+import type { ModelCost, ThinkingLevel } from "@refrisson/shared";
 import { modelNameSchema } from "@refrisson/shared";
 import { z } from "zod";
 
@@ -15,6 +15,7 @@ export interface ProviderCatalogModel {
   maxOutputTokens: number | null;
   cost: ModelCost | null;
   reasoning: boolean;
+  thinkingLevelMap?: Partial<Record<ThinkingLevel, string | null>>;
   input: ("text" | "image")[];
 }
 
@@ -78,7 +79,12 @@ const openCodeModelSchema = z.object({
     .optional(),
   capabilities: z
     .object({
-      reasoning: z.object({ supported: z.boolean().optional() }).optional(),
+      reasoning: z
+        .object({
+          supported: z.boolean().optional(),
+          effort: z.array(z.string()).optional(),
+        })
+        .optional(),
     })
     .optional(),
   cost: z
@@ -154,6 +160,29 @@ function parseInput(raw: OpenCodeModelPayload): ("text" | "image")[] {
   return hasImage ? ["text", "image"] : ["text"];
 }
 
+function parseThinkingLevelMap(
+  raw: OpenCodeModelPayload,
+  reasoning: boolean,
+): Partial<Record<ThinkingLevel, string | null>> | undefined {
+  const efforts = raw.capabilities?.reasoning?.effort;
+  if (!reasoning || !efforts || efforts.length === 0) return undefined;
+  const values = new Map<string, string>();
+  for (const effort of efforts) {
+    const normalized = effort.trim().toLowerCase();
+    if (normalized) values.set(normalized, normalized);
+  }
+  if (values.size === 0) return undefined;
+  const map: Partial<Record<ThinkingLevel, string | null>> = {
+    off: values.get("none") ?? values.get("off") ?? null,
+  };
+  for (const level of ["minimal", "low", "medium", "high", "xhigh", "max"] as const) {
+    const mapped = values.get(level);
+    if (mapped) map[level] = mapped;
+    else if (level !== "xhigh" && level !== "max") map[level] = null;
+  }
+  return map;
+}
+
 function parseOpenCodeModels(payload: unknown): ProviderCatalogModel[] {
   const response = z.object({ data: z.array(z.unknown()) }).safeParse(payload);
   if (!response.success) return [];
@@ -170,6 +199,7 @@ function parseOpenCodeModels(payload: unknown): ProviderCatalogModel[] {
     const id = idResult.data;
     if (models.has(id)) continue;
     const name = raw.name?.trim() ? raw.name.trim().slice(0, 200) : id;
+    const reasoning = raw.capabilities?.reasoning?.supported === true;
     models.set(id, {
       id,
       name,
@@ -178,7 +208,8 @@ function parseOpenCodeModels(payload: unknown): ProviderCatalogModel[] {
       contextWindow: positiveInteger(raw.limit?.context),
       maxOutputTokens: positiveInteger(raw.limit?.output),
       cost: parseCost(raw.cost),
-      reasoning: raw.capabilities?.reasoning?.supported === true,
+      reasoning,
+      thinkingLevelMap: parseThinkingLevelMap(raw, reasoning),
       input: parseInput(raw),
     });
   }
@@ -309,6 +340,7 @@ export function applyProviderCatalog(
         cost: model.cost ?? previous.cost,
         contextWindow: model.contextWindow ?? previous.contextWindow,
         maxTokens: model.maxOutputTokens ?? previous.maxTokens,
+        thinkingLevelMap: model.thinkingLevelMap ?? priorDefinition.thinkingLevelMap,
       });
       continue;
     }
@@ -319,6 +351,7 @@ export function applyProviderCatalog(
       api: model.api,
       baseUrl,
       reasoning: model.reasoning,
+      thinkingLevelMap: model.thinkingLevelMap,
       input: model.input.length > 0 ? model.input : ["text"],
       cost: model.cost ?? ZERO_COST,
       contextWindow: model.contextWindow ?? 128_000,

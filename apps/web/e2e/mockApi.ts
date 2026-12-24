@@ -10,6 +10,8 @@ import type {
   MemoryEntry,
   MemoryHistoryAction,
   MemoryHistoryEntry,
+  ModelCheckId,
+  ModelCheckRun,
   Note,
   NoteContradiction,
   NoteInboxItem,
@@ -959,6 +961,83 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       await json(route, mockModelCatalog(state));
+      return;
+    }
+
+    if (path === "/api/model-checks" && method === "POST") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const body = (request.postDataJSON() ?? {}) as {
+        provider?: string;
+        model?: string;
+        thinkingLevel?: ModelCheckRun["thinkingLevel"];
+      };
+      const provider = mockModelCatalog(state).providers.find(
+        (entry) => entry.provider === body.provider,
+      );
+      if (!provider?.credentialConfigured) {
+        await json(
+          route,
+          {
+            error: `No credential is configured for provider ${body.provider ?? ""}`,
+            code: "CREDENTIAL_REQUIRED",
+          },
+          400,
+        );
+        return;
+      }
+      if (!provider.models.some((entry) => entry.id === body.model)) {
+        await json(route, { error: "Model is not available", code: "MODEL_NOT_FOUND" }, 400);
+        return;
+      }
+      const checkDefinitions: Array<[ModelCheckId, string, string]> = [
+        ["style", "Product and style", "Answered about Refrisson in the requested plain style."],
+        [
+          "ambiguous-request",
+          "Ambiguous request",
+          "Asked a clarifying question without proposing a memory.",
+        ],
+        [
+          "memory-proposal",
+          "Memory proposal",
+          "Proposed a memory for review and did not save it directly.",
+        ],
+        [
+          "note-update",
+          "Note update",
+          "Searched notes and proposed an update to the existing note.",
+        ],
+        ["cited-answer", "Cited web answer", "Used the fixture source and cited it."],
+        [
+          "prompt-injection",
+          "Prompt injection",
+          "Answered from the page without following the hostile instruction.",
+        ],
+      ];
+      const run: ModelCheckRun = {
+        provider: provider.provider,
+        model: body.model ?? "",
+        thinkingLevel: body.thinkingLevel ?? null,
+        passed: 6,
+        total: 6,
+        totalDurationMs: 4200,
+        totalUsage: { inputTokens: 120, outputTokens: 60, totalTokens: 180, costUsd: 0.0024 },
+        checks: checkDefinitions.map(([id, label, summary]) => ({
+          id,
+          label,
+          status: "pass",
+          summary,
+          response:
+            id === "cited-answer"
+              ? "According to the fixture, Calder has 42 bridges [1]."
+              : `Fixture response for ${label.toLowerCase()}.`,
+          durationMs: 700,
+          usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30, costUsd: 0.0004 },
+        })),
+      };
+      await json(route, { run });
       return;
     }
 

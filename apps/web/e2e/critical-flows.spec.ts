@@ -369,7 +369,7 @@ test.describe("critical flows", () => {
         updatedAt: "2026-12-16T10:00:00.000Z",
       } satisfies MockMessage,
     ]);
-    const garden = addMockConversation(state, "Garden notes");
+    addMockConversation(state, "Garden notes");
     await installMockApi(page, state);
 
     await page.goto(`/?conversation=${kitchen.id}`);
@@ -441,6 +441,13 @@ test.describe("critical flows", () => {
     await expect(
       providerPanel.getByText(/Test passed for opencode-go ending in 1234/),
     ).toBeVisible();
+    const checksPanel = page.locator('section[aria-labelledby="model-checks-title"]');
+    await expect(
+      checksPanel.getByRole("combobox", { name: "Check provider", exact: true }),
+    ).toBeVisible();
+    await checksPanel.getByRole("button", { name: "Run model checks" }).click();
+    await expect(checksPanel.getByText("6 of 6 checks passed")).toBeVisible();
+    await expect(checksPanel.locator(".model-check")).toHaveCount(6);
     await providerPanel.getByRole("button", { name: "Remove", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expect(providerPanel.getByText("No provider credentials saved yet.")).toBeVisible();

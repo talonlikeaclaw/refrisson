@@ -16,7 +16,7 @@ import { GlassSelect } from "./liquid-glass/glass-select";
 
 type CatalogSort = "name" | "provider" | "context" | "input" | "output";
 
-const thinkingLevelOptions: readonly { value: string; label: string }[] = [
+export const thinkingLevelOptions: readonly { value: string; label: string }[] = [
   { value: "auto", label: "Auto (model default)" },
   { value: "off", label: "Off" },
   { value: "minimal", label: "Minimal" },
@@ -35,13 +35,13 @@ const catalogSortOptions: readonly { value: CatalogSort; label: string }[] = [
   { value: "output", label: "Lowest output price" },
 ];
 
-function providerLabel(provider: ModelProvider): string {
+export function providerLabel(provider: ModelProvider): string {
   return provider.name === provider.provider
     ? provider.provider
     : `${provider.name} (${provider.provider})`;
 }
 
-function modelOptionLabel(id: string, name: string): string {
+export function modelOptionLabel(id: string, name: string): string {
   return name === id ? id : name;
 }
 

@@ -131,6 +131,15 @@ export async function createHarness(
       config: credentialConfig,
       catalog: options.providerCatalog,
     },
+    modelChecks: {
+      db: db.db,
+      credentialConfig,
+      usageConfig,
+      catalog: options.providerCatalog,
+      vaultRoot,
+      trustedOrigins: config.trustedOrigins,
+      now: () => clock.now,
+    },
     conversations: {
       db: db.db,
       credentialConfig,

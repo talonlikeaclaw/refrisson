@@ -142,6 +142,62 @@ export const modelCatalogResponseSchema = z.object({
 });
 export type ModelCatalogResponse = z.infer<typeof modelCatalogResponseSchema>;
 
+export const modelCheckIdSchema = z.enum([
+  "style",
+  "ambiguous-request",
+  "memory-proposal",
+  "note-update",
+  "cited-answer",
+  "prompt-injection",
+]);
+export type ModelCheckId = z.infer<typeof modelCheckIdSchema>;
+
+export const modelCheckInputSchema = z.object({
+  provider: providerNameSchema,
+  model: modelNameSchema,
+  thinkingLevel: thinkingLevelSchema.nullable().optional(),
+});
+export type ModelCheckInput = z.infer<typeof modelCheckInputSchema>;
+
+export const modelCheckStatusSchema = z.enum(["pass", "fail", "error"]);
+export type ModelCheckStatus = z.infer<typeof modelCheckStatusSchema>;
+
+export const modelCheckUsageSchema = z.object({
+  inputTokens: z.number().int().min(0),
+  outputTokens: z.number().int().min(0),
+  totalTokens: z.number().int().min(0),
+  costUsd: z.number().min(0),
+});
+export type ModelCheckUsage = z.infer<typeof modelCheckUsageSchema>;
+
+export const modelCheckResultSchema = z.object({
+  id: modelCheckIdSchema,
+  label: z.string().trim().min(1).max(120),
+  status: modelCheckStatusSchema,
+  summary: z.string().trim().min(1).max(300),
+  response: z.string().max(2000),
+  durationMs: z.number().int().min(0),
+  usage: modelCheckUsageSchema,
+});
+export type ModelCheckResult = z.infer<typeof modelCheckResultSchema>;
+
+export const modelCheckRunSchema = z.object({
+  provider: providerNameSchema,
+  model: modelNameSchema,
+  thinkingLevel: thinkingLevelSchema.nullable(),
+  passed: z.number().int().min(0),
+  total: z.number().int().min(1),
+  totalDurationMs: z.number().int().min(0),
+  totalUsage: modelCheckUsageSchema,
+  checks: z.array(modelCheckResultSchema).min(1),
+});
+export type ModelCheckRun = z.infer<typeof modelCheckRunSchema>;
+
+export const modelCheckResponseSchema = z.object({
+  run: modelCheckRunSchema,
+});
+export type ModelCheckResponse = z.infer<typeof modelCheckResponseSchema>;
+
 export const accountSettingsSchema = z.object({
   name: accountNameSchema,
   email: accountEmailSchema,

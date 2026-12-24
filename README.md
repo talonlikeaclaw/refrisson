@@ -215,7 +215,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, and the finalized release candidate eval suite are landed. Notification delivery and remaining M4 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Notification delivery and remaining M4 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
 
 CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke and critical-flow matrix tests, secret scanning, and a container build validation.
 
