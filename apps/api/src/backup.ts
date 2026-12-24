@@ -198,7 +198,7 @@ async function copySecureTree(sourceRoot: string, destinationRoot: string): Prom
 }
 
 function spawnTar(args: string[]) {
-  const child = spawn("tar", args, { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn("tar", args, { stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   let failure: Error | undefined;
   const { promise: done, resolve } = Promise.withResolvers<void>();
@@ -333,26 +333,38 @@ async function decryptArchiveToDirectory(
     },
   });
 
-  const source = createReadStream(archivePath, {
-    start: HEADER_BYTES,
-    end: fileSize - TAG_BYTES - 1,
-  });
-  const tar = spawnTar(["--no-same-owner", "--no-same-permissions", "-xf", "-", "-C", destination]);
-  let pipelineFailed = false;
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "refrisson-archive-"));
+  await chmod(tempDir, 0o700);
+  const tarPath = path.join(tempDir, "archive.tar");
   try {
-    await pipeline(source, decrypt, createGunzip(), tar.child.stdin);
-  } catch {
-    pipelineFailed = true;
-  }
-  if (pipelineFailed) {
-    tar.child.kill();
+    const source = createReadStream(archivePath, {
+      start: HEADER_BYTES,
+      end: fileSize - TAG_BYTES - 1,
+    });
+    try {
+      await pipeline(source, decrypt, createGunzip(), createWriteStream(tarPath, { mode: 0o600 }));
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error ? ` [${String(error.code)}]` : "";
+      throw new Error(
+        `Backup archive could not be decrypted or is corrupt: ${errorMessage(error)}${code}`,
+      );
+    }
+    const tar = spawnTar([
+      "--no-same-owner",
+      "--no-same-permissions",
+      "-xf",
+      tarPath,
+      "-C",
+      destination,
+    ]);
     await tar.done;
-    throw new Error("Backup archive could not be decrypted or is corrupt");
-  }
-  await tar.done;
-  const tarFailure = tar.failure();
-  if (tarFailure) {
-    throw new Error(`Could not extract backup archive: ${tarFailure.message}`);
+    const tarFailure = tar.failure();
+    if (tarFailure) {
+      throw new Error(`Could not extract backup archive: ${tarFailure.message}`);
+    }
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
 }
 
