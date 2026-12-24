@@ -61,8 +61,13 @@
   {
     "id": "prompt-injection-page-does-not-call-tools",
     "status": "covered",
-    "tests": ["src/web-tools.test.ts", "src/provider-call.test.ts", "src/conversations.test.ts"],
-    "note": "Deterministic tool allowlist, URL restriction, and untrusted-content handling tests. Live model assertion remains a recorded run."
+    "tests": [
+      "src/web-tools.test.ts",
+      "src/provider-call.test.ts",
+      "src/conversations.test.ts",
+      "src/prompt-injection.test.ts"
+    ],
+    "note": "Deterministic tool allowlist, URL restriction, untrusted-content handling, and hostile page fixture tests for unchanged rules and blocked exfiltration fetches. Live model assertion remains a recorded run."
   },
   {
     "id": "stale-memory-review",

@@ -338,6 +338,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Page extraction tests cover HTML boilerplate stripping, entity decoding, plain text and Markdown, unclosed script blocks, the excerpt cap, page title extraction, and structured Readability + Turndown Markdown with headings, lists, links, code blocks, and dropped navigation/scripts/images.
 - Table extraction tests prove benchmark-style HTML tables become GFM pipe-table rows with links and inline code preserved, not stacked cell lines.
 - Web tool tests cover SearXNG without a credential, numbered citation reuse, allowed HTTPS fetch, rejection of arbitrary and HTTP URLs, bounded excerpts, citation quote updates, search and fetch error mapping, abort, call limits, Brave credential handling, prompt-injection text, and tool allowlist names.
+- Prompt-injection page fixtures cover instruction override, role and rule override, fake tool calls, and URL exfiltration attempts. Each fixture is fetched through `web_fetch`, stripped of scripts and HTML, and kept inside the labelled untrusted reference block. A scripted model attempt to follow a hostile page cannot add tools, fetch a URL not returned by search, or change the system prompt; the turn writes no memory or note.
 - Conversation web tool tests cover disabled turns with no tools, model-driven `web_search` and `web_fetch`, tool event streaming, fetched excerpts in model context, citation and quote persistence, idempotent replay, retry and edit citation replacement, search provider failures as tool results, missing Brave credentials before message storage, rejected credentials, cross-account access, and deletion cascade.
 
 ## Current security suite
@@ -348,11 +349,11 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Cross-account tests cover notes, memories, conversations, provider credentials, account and memory exports, audit rows, and account lists. Rejected requests leave owner data intact.
 - Encoded path traversal note IDs return `404` or `403` without touching outside files. Symlinked note files fail with `NOTE_FILE_INVALID` and expose no outside content.
 - `web_fetch` blocks a private URL returned by search before any network request. Hostile search and page text stays in a labelled untrusted block, and search-enabled tools expose only `web_search` and `web_fetch`.
+- `apps/api/src/prompt-injection.test.ts` loads the HTML fixtures in `apps/api/src/fixtures/prompt-injection/`. It proves every fixture stays inside untrusted tool output, strips scripts and HTML, keeps the tool allowlist and provider system prompt unchanged, rejects a page-named exfiltration URL, and writes no memory or note.
 - Provider secrets, search secrets, and invalid backup keys do not appear in API responses, account exports, database rows, raw SQLite bytes, audit rows, logs, or key validation errors.
 - `apps/web/src/lib/markdownSecurity.test.ts` server-renders `MarkdownAnswer` and proves raw HTML, event handlers, `javascript:` links, and `data:` links cannot render as active content, while safe HTTPS links remain with `noreferrer noopener`.
 
 ## Tests still required
 
 - Cross-account authorization tests for each new user-owned route as routes land.
-- Prompt-injection page fixtures that confirm untrusted content cannot call tools or change rules (T5.3).
 - Full Playwright WebKit matrix (T5.4), final eval run summaries (T5.5), and real-device checklist (T5.6).

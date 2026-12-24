@@ -18,6 +18,6 @@ The deterministic baseline covers:
 - Web search, fetch, citation persistence, and tool allowlists.
 - Active-only memory tool citations, persisted memory source rows, and answer feedback persistence.
 - Ambiguous requests: the system prompt requires a clarifying question before any write, and a scripted proposal of uncertain text stays pending until the user accepts it.
-- Prompt-injection data handling and blocked tool definitions.
+- Prompt-injection data handling, hostile HTML page fixtures, unchanged rules and tool allowlists, blocked exfiltration fetches, and blocked tool definitions.
 
 All 15 cases are covered deterministically after T2.10 and the chat retrieval/UX follow-up. Live-model judgment remains manual for three assertions: ambiguous-request wording, cited-answer wording, and prompt-injection model behavior. Whether a live model searches saved context or proposes a note unprompted is also manual. See `REPORT.md` for the baseline and result runs and the exact manual procedure. Do not call live providers in the default test suite.
