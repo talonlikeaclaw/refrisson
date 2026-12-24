@@ -1,12 +1,12 @@
 # Evals
 
-This directory records the minimum eval cases from `AGENTS.md`, runs the deterministic baseline, and records each run in `REPORT.md`.
+This directory records the finalized eval cases, validates them, runs the deterministic baseline, and records each run in `REPORT.md`.
 
 ```bash
 pnpm eval
 ```
 
-`evals/run.mjs` validates that every required case exists in `cases/minimum.json` and runs the mapped deterministic tests. A missing case fails the run. The runner prints one covered or pending line per case.
+`evals/run.mjs` requires all 15 finalized case IDs in `cases/minimum.json`, rejects duplicate IDs, rejects empty test lists or missing test files, and fails if any case is not `covered`. It runs the mapped deterministic tests and prints one case line plus a covered and pending summary.
 
 The deterministic baseline covers:
 
@@ -19,5 +19,6 @@ The deterministic baseline covers:
 - Active-only memory tool citations, persisted memory source rows, and answer feedback persistence.
 - Ambiguous requests: the system prompt requires a clarifying question before any write, and a scripted proposal of uncertain text stays pending until the user accepts it.
 - Prompt-injection data handling, hostile HTML page fixtures, unchanged rules and tool allowlists, blocked exfiltration fetches, and blocked tool definitions.
+- Security headers, CSRF, rate limits, cross-account isolation, path traversal, SSRF, prompt-injection labelling, and key leakage through mapped security tests.
 
-All 15 cases are covered deterministically after T2.10 and the chat retrieval/UX follow-up. Live-model judgment remains manual for three assertions: ambiguous-request wording, cited-answer wording, and prompt-injection model behavior. Whether a live model searches saved context or proposes a note unprompted is also manual. See `REPORT.md` for the baseline and result runs and the exact manual procedure. Do not call live providers in the default test suite.
+All 15 cases are finalized and covered deterministically for the release candidate. Live-model judgment remains manual for ambiguous-request wording, cited-answer wording, and prompt-injection model behavior. Whether a live model searches saved context or proposes a note unprompted, account context replies, product guidance, style compliance, and semantic titles are also manual checks. See `REPORT.md` for the baseline, follow-up, and release candidate runs and the exact manual procedure. Do not call live providers in the default test suite.

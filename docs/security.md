@@ -357,4 +357,4 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Tests still required
 
 - Cross-account authorization tests for each new user-owned route as routes land.
-- Final eval run summaries (T5.5), real-device checklist (T5.6), doc/roadmap update (T5.7), and release signoff (T5.8).
+- Real-device checklist (T5.6), doc/roadmap update (T5.7), and release signoff (T5.8).
