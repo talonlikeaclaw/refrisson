@@ -2,7 +2,7 @@
 
 ## Current state
 
-**M1 is in progress.** M0 spike S3 and real-device checks remain open. The workspace, PWA shell with offline shell and standalone controls, unit and Playwright tests, CI with container build validation, SQLite schema/migrations, vault storage, invite-only Better Auth passkeys, recovery codes, sessions, session revoke, rate limits, encrypted provider credentials, the Pi provider adapter, conversation API/SSE streaming, auth and onboarding screens, live chat UI, Markdown memory with proposals, edit, delete, permanent forget, audit log, history, restore, search, cited web search via `web_search` and `web_fetch`, cited notes via `note_search` and `note_read`, and the SSRF-safe fetcher exist. Incognito conversations run in server memory with a persistent marker and no memory, note, or history reads or writes. Private Markdown notes with tags, search, delete, and a Notes editor are canonical in `notes/`. Automatic memory proposals with editable confirmation exist (T2.13/T2.14). Push and live-model eval runs remain; the deterministic eval baseline and recorded runs are in `evals/`.
+**M1 is in progress.** M0 spike S3 and real-device checks remain open. The workspace, PWA shell with offline shell and standalone controls, unit and Playwright tests, CI with container build validation, SQLite schema/migrations, vault storage, invite-only Better Auth passkeys, recovery codes, sessions, session revoke, rate limits, encrypted provider credentials, the Pi provider adapter, conversation API/SSE streaming, auth and onboarding screens, live chat UI, Markdown memory with proposals, edit, delete, permanent forget, audit log, history, restore, search, cited web search via `web_search` and `web_fetch`, cited notes via `note_search` and `note_read`, and the SSRF-safe fetcher exist. Incognito conversations run in server memory with a persistent marker and no memory, note, or history reads or writes. Private Markdown notes with tags, search, delete, and a Notes editor are canonical in `notes/`. Automatic memory proposals with editable confirmation exist (T2.13/T2.14). Live-model eval runs remain; push delivery is deferred after v0.1.0. The deterministic eval baseline and recorded runs are in `evals/`.
 M2 T2.13 adds the `memory_propose` assistant tool: a model proposal during a non-search, non-incognito turn is stored as a pending proposal, streamed as a `memory.proposed` event, audited without proposal text, and listed at `GET /api/memory-proposals`, with no automatic memory write. M2 T2.14 shows that proposal in chat as an editable Save/Dismiss prompt (restored after reload from the pending list); accepting creates the memory from the confirmed text and marks the proposal accepted, dismissing marks it dismissed, both audited.
 M2 T2.10 records all M2 eval cases in `evals/REPORT.md`: baseline and result deterministic runs with 14 covered cases and no pending case, including the ambiguous-request ask-before-write rule. Live-model runs remain manual checks.
 A chat retrieval and UX follow-up adds bounded deterministic saved-context matching for non-search, non-incognito turns (shared citations plus a small saved-notes index) while keeping `memory_search`, `note_search`, `note_read`, and proposal-gated `note_write` tools for deeper reads and user-confirmed writes. It also fixes streaming auto-scroll with a ResizeObserver follow mode and Latest jump controls, labels note and memory tool activity, shows a stable composer scope line when web search or incognito is on, replaces the static empty-chat prompts with a compact tool guide, collapses mobile sources, moves secondary message actions into a mobile More actions disclosure, removes the sticky mobile note save bar, and adds an optional `epistemic` evidence label (`verified`, `assumption`, `opinion`) to notes across frontmatter, index, summary, and Notes UI. Incognito and search-enabled turns remain excluded. Live model tool-choice remains a manual check.
@@ -21,6 +21,9 @@ M5 T5.3 adds hostile HTML page fixtures for instruction override, role and rule 
 M5 T5.4 adds a desktop and phone Playwright WebKit critical-flow matrix. The shared critical-flow suite runs under `webkit-desktop` and a 390x844 touch `webkit-phone` project, covering auth/setup, chat stream/edit/regenerate/stop, web search citations, memory and notes save/management, incognito and history, settings and account safety, offline shell, CSP monitoring, and horizontal-overflow checks.
 M5 T5.5 finalizes the 15-case deterministic eval suite. `evals/run.mjs` requires every finalized case to be covered, rejects duplicate IDs and invalid test mappings, and runs the mapped security tests in the cross-account and prompt-injection cases. The release candidate run records 13 test files, 166 tests, 15 covered cases, and 0 pending cases in `evals/REPORT.md`.
 A model checks follow-up adds Settings > Providers > Model checks. `POST /api/model-checks` runs six isolated behavior checks against a configured provider and model with the caller's credential, grading product style, ambiguous requests, memory proposals, note updates, cited answers, and prompt injection. The panel warns that a run can use a noticeable number of tokens, shows each response and result, and records usage without reading or changing account conversations, memories, notes, or proposals.
+A demo seed follow-up adds `pnpm seed` for local UI review. It creates or resets a demo account with sample conversations, cited messages, memories, notes, and a capture inbox item, prints a one-time recovery code for sign-in, and stays disabled in production unless `ENABLE_DEMO=true`.
+
+M4 was skipped for `0.1.0`. The useful M4 polish tasks are folded into M5 T5.6 and T5.7. Push notification delivery is deferred after `0.1.0`. Version assignments for future ideas are in [`docs/future.md`](docs/future.md).
 
 This roadmap defines the scope bands, milestones, and exit criteria.
 The detailed task order is in [`docs/plan.md`](docs/plan.md).
@@ -41,40 +44,43 @@ The differentiator is control. Memory stays readable and reversible. Every answe
 
 - Invite-only accounts with secure isolation between accounts.
 - Passkey sign-in with recovery codes, session management, and rate limits.
-- Installable PWA with an offline shell and standalone controls.
-- Chat with streaming replies, stop, retry, edit, regenerate, copy, and conversation management.
+- Installable PWA with an offline shell, standalone controls, and app shortcuts for New chat, Notes, and Memory.
+- Chat with streaming replies, stop, retry, edit, regenerate, copy, draft persistence, and conversation management.
 - Incognito conversations.
 - Quick web search with inline citations and source cards.
 - Markdown memory with proposals, review, conflicts, forget, audit, and export.
 - Notes with search, AI-curated URL capture, text capture, and curated "Save to notes" drafts.
 - Per-account encrypted provider credential with configurable provider and model: set a default in Settings and swap the active conversation's model in Chat.
-- Optional Web Push after install, with quiet hours and a test button.
 - Settings, appearance, reduced transparency, data export, account deletion, and audit log.
 - Mobile-first accessibility and safe-area layout.
-- Single-container deployment with SQLite WAL, HTTPS, backups, and migrations.
+- Single-container deployment with SQLite WAL, HTTPS, verified backups, and migrations.
 - CI with typecheck, lint, unit tests, Playwright WebKit smoke tests, and secret scan.
 
 ### P1 — after the first trial
 
-- Personal projects with instructions, files, and project-only or layered memory.
-- Deep Research mode with a visible plan, progress, and cancel.
-- Voice input and optional read-aloud.
-- Richer notes: backlinks, graph view, PDF/URL ingest, chunked retrieval, note lifecycle (`active`, `stale`, `archived`) with review dates, a note review queue for stale, duplicate, and conflicting notes, an open contradiction register, and inbox quarantine for raw captures promoted only after review.
-- Memory maintenance: duplicate merge, contradiction register, stale review, consolidated summaries with review.
-- Self-improvement loop: correction log, weekly lint, eval gate, and admin review; skill proposal drafts wait for the agent workspace.
-- Scheduled opt-in briefs and reminders with read-only output.
-- Usage dashboard, provider fallback, local embeddings, image input, and artifacts.
-- Shared spaces only if a real need appears: shared notes, memory, comments, expiring links, and per-item permissions.
+- **v0.2 — Workspace and trust:** sandboxed file and shell workspace, rendered HTML artifacts, Ask/Plan/Act prompt modes, per-role model and thinking settings, step-up passkey approval, agent activity timeline, workspace snapshots, restricted notes and memories, per-turn memory toggle, and web source controls.
+- **v0.3 — Skills and evals:** user and agent-authored procedural skills with review, versioning, scoped tool permissions, permissions preview, skill checks in Settings and `pnpm eval`, skill pack import and export, saved prompts and commands, custom instructions and response preferences, save-as-eval, and eval history and trends.
+- **v0.4 — Projects and daily use:** personal projects with layered memory, Deep Research mode, memory maintenance and correction log, scheduled opt-in briefs, richer notes, voice and multimodal capture, import paths, watched pages and feeds, PWA Share Target, single-item export, provider health and fallback, model comparison, local embeddings, per-conversation and per-project budgets, sensitive-data guard, per-account rate limits, retention controls, and backup key rotation.
 
 ### P2 — later or never in V1
 
-- Native mobile apps or wrapper shells.
-- Widgets, Live Activities, Siri, App Intents, Share Extension, and native notification actions.
-- Messaging channels, email or calendar connectors, MCP connectors, billing, and public multi-tenant signup.
+- **v0.5 — Connected assistant and platform:** allowlisted email, calendar, messaging, and MCP connectors; shared spaces with per-item permissions; optional Web Push after install; native mobile features; encrypted sync between devices; optional encrypted vault at rest; read-only operator admin view; localization and right-to-left layout; household display mode; public federation or signup only after a new privacy and abuse model.
 - On-device models.
-- Agent workspace: sandboxed file and shell tools, web content viewing, prompt command modes with read-only and plan modes, per-role model and thinking settings, and procedural skills. Requires a separate security model and ADR; not part of V1.
+- Public skill marketplace, broad browser automation, autonomous outbound actions, connector sprawl, and full offline-first local database sync.
 
 Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous outbound messages, browser automation, connector sprawl, and public federation.
+
+See [`docs/future.md`](docs/future.md) for the version map, feature details, and security gates.
+
+### Version map
+
+| Version | Theme                  | Main scope                                                                                                           | Gate                                    |
+| ------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| v0.1.0  | Release finish         | Current M5 scope plus backup verification, draft persistence, and PWA app shortcuts                                  | M5 checks                               |
+| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, activity timeline, and memory and source controls      | Security model and ADR                  |
+| v0.3    | Skills and evals       | Skills, skill evals, permissions preview, skill packs, prompts, custom instructions, and eval history                | Skill permission and eval specification |
+| v0.4    | Projects and daily use | Projects, Deep Research, memory maintenance, multimodal capture, import paths, budgets, and operations hardening     | Scope review with maintainer            |
+| v0.5    | Connected assistant    | Connectors, shared spaces, optional push, native features, encrypted sync, admin, localization, and federation gates | Only if a real need appears             |
 
 ## Milestones
 
@@ -84,8 +90,8 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 | M1        | Working vertical slice over HTTPS                                   | In progress |
 | M2        | Complete memory and notes behavior with evals                       | In progress |
 | M3        | Credential lifecycle, provider adapter, usage, and settings         | In progress |
-| M4        | Notifications, install onboarding, visual polish, and accessibility | Not started |
-| M5        | Hardening, backup drill, full security matrix, and signoff          | In progress |
+| M4        | Notifications (deferred after v0.1.0)                               | Deferred    |
+| M5        | Hardening, accessibility, polish, backup drill, and release signoff | In progress |
 
 ### M0 — Foundation and platform spikes
 
@@ -100,7 +106,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - Three time-boxed spikes:
   - **S1:** Pi SDK per-account provider credential and event streaming.
   - **S2:** auth library passkey registration, sign-in, recovery codes, and cookie sessions.
-  - **S3:** real-device install, offline shell, SSE stream, and push over HTTPS on current iOS Safari/WebKit and one Chromium browser.
+  - **S3:** real-device install, offline shell, and SSE stream over HTTPS on current iOS Safari/WebKit and one Chromium browser. Push delivery is deferred after v0.1.0.
 
 **Exit criteria**
 
@@ -176,42 +182,40 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 - The assistant answers current date/time and message sent times in the account time zone, and tests prove another account's profile or time zone never enters context.
 - Credential security tests pass.
 
-### M4 — Notifications and polish
+### M4 — Notifications (deferred)
+
+M4 was skipped for `0.1.0`. Push notification delivery is deferred after `0.1.0`. The useful polish tasks were moved into M5:
+
+- Install onboarding and install hint behavior: M5 T5.7.
+- Translucent material tokens with solid fallbacks and reduced transparency: M5 T5.6.
+- Empty, offline, reconnecting, error, and failed-tool states: M5 T5.6.
+- Accessibility and UI review with `web-design-guidelines` and `impeccable`: M5 T5.6.
+
+Notification delivery stays in [`docs/future.md`](docs/future.md). Settings keeps the stored notification preferences from T3.4.
+
+### M5 — Hardening, accessibility, and signoff
 
 **Deliverables**
 
-- VAPID key setup, subscription storage, unsubscribe, test notification, and stale subscription cleanup.
-- Declarative Web Push JSON with a root-scoped service worker fallback handler.
-- Notification categories, quiet hours, badge support, and route-aware tap handling.
-- Install onboarding and install hint shown only in a browser tab.
-- Translucent material design tokens with solid fallbacks and reduced transparency.
-- Empty, offline, reconnecting, error, and failed-tool states.
-- Accessibility pass with the `web-design-guidelines` skill and rendered checks at phone and desktop sizes.
-
-**Exit criteria**
-
-- The installed app receives a test notification. A browser tab shows install guidance instead.
-- A notification tap opens the correct in-app route.
-- Unsubscribe removes delivery. Notifications arrive when the network is off, and a tap opens the app when it is on.
-- Touch targets are at least 44pt. Inputs are at least 16px. Keyboard and screen-reader checks pass.
-- UI review confirms light, dark, rotation, safe-area, and reduced-motion behavior.
-
-### M5 — Hardening and signoff
-
-**Deliverables**
-
-- Backup and restore drill with a documented backup tool and a written runbook.
+- Backup and restore drill with backup verification, a documented backup tool, and a written runbook.
 - Security test suite for SSRF, CSRF, XSS, path traversal, prompt injection, cross-account access, key leakage, and rate limits.
 - Prompt-injection page tests confirm that untrusted content cannot call tools or change rules.
 - Full Playwright WebKit matrix for critical flows.
 - Completed eval suite and recorded run summaries.
+- Accessibility, state, and UI polish: empty, offline, reconnecting, error, and failed-tool states; draft persistence across reloads; translucent material tokens with solid fallbacks and reduced transparency; keyboard, screen-reader, touch-target, and text-size checks; UI review with `web-design-guidelines` and `impeccable`.
+- Install onboarding, install hint verification in a browser tab and in the installed app, and PWA app shortcuts for New chat, Notes, and Memory.
 - Seed/demo mode, docs, and a signed real-device checklist.
 - Final review of open design choices and V1 scope.
 
 **Exit criteria**
 
-- Restore from backup succeeds in a clean host.
+- Restore from backup succeeds in a clean host and backup verification rejects corrupt or wrong-key archives without touching live data.
 - All required security tests and evals pass.
+- The accessibility and state review passes with no unresolved critical findings.
+- Unsent chat drafts survive a reload, and PWA app shortcuts open the right routes.
+- Touch targets are at least 44pt. Inputs are at least 16px. Keyboard and screen-reader checks pass.
+- UI review confirms light, dark, rotation, safe-area, reduced-motion, and reduced-transparency behavior.
+- The install hint shows in a browser tab and stays hidden in the installed app.
 - The real-device checklist is signed off for current iOS Safari/WebKit and one Chromium browser.
 - Docs match the deployed system. No critical open risk remains without a maintainer decision.
 
@@ -223,7 +227,7 @@ Explicit V1 non-goals: shell or exec tools, arbitrary MCP servers, autonomous ou
 | Cross-account auth tests for new routes                    | Any user-owned route          |
 | Browser or WebKit proof for changed UI                     | Any UI change                 |
 | Eval run before and after prompt, memory, or skill changes | Any assistant behavior change |
-| Real-device PWA check                                      | M0, M1, M4, M5 close          |
+| Real-device PWA check                                      | M0, M1, M5 close              |
 | Backup restore drill                                       | M5 close                      |
 
 ## Deployment choices

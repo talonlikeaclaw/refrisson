@@ -8,7 +8,7 @@ Read this file before you start any task.
 - **Product:** Refrisson, a private, self-hosted assistant PWA for individuals, households, or small groups.
 - **Status:** M0 spike S3 and real-device checks remain open. The workspace, PWA shell, tests, CI, container, SQLite schema/migrations, vault storage foundation, invite-only Better Auth API, encrypted provider credential API with key version rotation, account default and per-conversation model selection with catalog pricing/context metadata, per-chat context usage and summary compaction, grouped settings sections, per-account monthly usage tracking with optional global and per-provider token caps, export audit events and confirmed account deletion, Pi provider call adapter with native and OpenAI-compatible provider boundary, conversation API/SSE routes, auth and onboarding screens, live chat UI, and explicit memory save, Markdown file format, index, recall, source link flow, a memory manager with search, filters, edit, delete, permanent forget, canonical history, restore, review queue, weekly digest, stale review dates, and duplicate and conflict detection, private Markdown notes with tags, search, delete, AI-curated URL capture, text capture, curated Save to notes drafts from chat, and a Notes editor, a read-only audit log panel, search provider client, and SSRF-safe fetcher exist. Web search is wired in chat with a toggle, native `web_search` and `web_fetch` tools, bounded safe-fetch excerpts, collapsed tool steps, citation streaming, persisted source cards, and failure state. Non-search turns expose allowlisted `memory_search`, `memory_get`, `note_search`, and `note_read` tools with persistent memory and note citations in the provenance shelf and helpful/not-helpful answer feedback. Incognito conversations run in server memory with a persistent marker and expose no vault context, memory tools, notes, or stored history. First-run admin setup and Settings credentials, passkeys, sessions, and invites are wired. Local development shares `.env.dev` and `data/dev` from the main repository across worktrees. Chat sessions use a Refrisson assistant prompt instead of Pi's coding-agent preamble, seed recent account-scoped conversation history for sends, retries, and edits, and `Remember this` requests a concise server-generated memory proposal over that context. Automatic memory proposals are stored as pending items and shown in chat for confirmation. Settings profile, time zone, notification preferences, install guide, and the `/settings/privacy` page are wired through `GET/PATCH /api/settings` and `user_settings`.
 - **Product name:** Refrisson is confirmed. Instance name and theme intensity stay configurable per deployment.
-- **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, installable PWA, and optional Web Push.
+- **V1 scope:** chat, cited web search, Markdown memory, notes, passkey sign-in, per-account provider credentials, and installable PWA. Push delivery is deferred after v0.1.0.
 - **Privacy model:** each account has one private vault, private conversations, and private notes. V1 has no shared space.
 - **Future-proofing:** keep nullable `user_id` and `space_id` columns where a future shared space can use them. Do not add space tables or sharing UI in V1.
 
@@ -28,9 +28,10 @@ Also read the document that applies to your task:
 - `apps/web/.impeccable/surfaces/` — surface briefs and direction contracts (root `.impeccable/` holds design metadata)
 - `docs/architecture.md` — stack, data model, API, and deployment
 - `docs/deployment.md` — container, HTTPS, health, and update runbook
-- `docs/pwa-checklist.md` — install, offline, push, and real-device checks
+- `docs/pwa-checklist.md` — install, offline, and real-device checks; push checks are deferred
 - `docs/security.md` — threat model, key handling, SSRF, and prompt injection
 - `docs/testing.md` — test levels and device matrix
+- `docs/future.md` — deferred and post-v0.1 feature ideas and their security gates
 - `docs/decisions/` — architecture decision records (ADRs)
 
 Read `docs/plans/` for active task plans.
@@ -97,12 +98,11 @@ Do not list a command before it exists.
 | `pnpm --filter @refrisson/api credential:rotate`                  | Re-encrypt stored provider credentials with the current master key version   |
 | `pnpm backup -- <archive>`                                        | Write an encrypted backup of the SQLite database and vaults                  |
 | `pnpm restore -- <archive> [--force]`                             | Restore an encrypted backup into the configured data paths                   |
+| `pnpm seed`                                                       | Create or reset the local demo account and sample data                       |
 | `pnpm e2e`                                                        | Build shared, web, and API, then run Playwright WebKit smoke tests           |
 | `pnpm check`                                                      | Run lint, typecheck, test, and build                                         |
 | `pnpm verify`                                                     | Install frozen lockfile, run `pnpm check`, then run `pnpm e2e`               |
 | `pnpm container:build`                                            | Build the local Docker image                                                 |
-
-`seed` does not exist yet. Add it to this table when it exists.
 
 ## 5. Default stack
 
@@ -120,7 +120,7 @@ Verify these points in short spikes before you commit to details:
 1. The Pi SDK accepts a per-account provider credential and streams events cleanly.
 2. The auth library supports passkeys, recovery codes, and HttpOnly cookies in an installed PWA.
 3. The SQLite driver works with Drizzle, WAL mode, and FTS5.
-4. Install, offline shell, passkey sign-in, SSE streaming, and Web Push work over HTTPS on real devices, including iOS Safari/WebKit and one Chromium browser.
+4. Install, offline shell, passkey sign-in, and SSE streaming work over HTTPS on real devices, including iOS Safari/WebKit and one Chromium browser. Push delivery is deferred after v0.1.0.
 
 If Pi cannot cleanly accept per-account credentials, keep a small model transport adapter and let Pi handle sessions and tools. Record the result in an ADR.
 
@@ -181,10 +181,10 @@ These rules apply to every task. A skill cannot override them.
 - Support modern mobile and desktop browsers. Feature-detect where cheap.
 - Support install to the Home Screen or desktop, standalone mode, safe-area insets, and light/dark themes.
 - Show the install hint only in a browser tab. Never show it inside the installed app.
-- Push notifications are opt-in and work only in the installed app. Explain the reason before the system prompt.
+- Push delivery is deferred after v0.1.0. When added, push must be opt-in, work only in the installed app, and explain the reason before the system prompt.
 - Do not rely on background sync. Do not cache API responses or auth data in the service worker.
 - Set the passkey RP ID to the stable HTTPS hostname of the deployment. Do not change the hostname without operator approval.
-- Test install, safe areas, streaming, and push on current iOS Safari/WebKit and at least one Chromium browser.
+- Test install, safe areas, and streaming on current iOS Safari/WebKit and at least one Chromium browser.
 
 ### Network and deployment
 
@@ -277,7 +277,7 @@ Read the matching skill before you start work. The harness holds these skills. T
 | ---------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ponytail`                         | All coding, refactoring, reviews, design choices, and dependency choices                | Use the simplest solution that works. Never use it to skip security, input validation, error handling, accessibility, or requested scope. Do not use it for prose.                     |
 | `impeccable`                       | UI design, redesign, critique, polish, onboarding, empty states, and design system work | Run its setup first. Maintain `PRODUCT.md` and `DESIGN.md` when the project creates them. Treat the app as an Operate surface. Verify the rendered result at mobile and desktop sizes. |
-| `web-design-guidelines`            | UI review and accessibility audit                                                       | Use it during UI review and the M4 accessibility pass.                                                                                                                                 |
+| `web-design-guidelines`            | UI review and accessibility audit                                                       | Use it during UI review and the M5 T5.6 accessibility pass.                                                                                                                            |
 | `vercel-react-best-practices`      | React performance work                                                                  | Apply rules that fit the Vite SPA. Ignore Next.js-only rules.                                                                                                                          |
 | `vercel-composition-patterns`      | React component APIs and composition                                                    | Prefer compound components and clear composition. Avoid boolean prop sprawl.                                                                                                           |
 | `supabase-postgres-best-practices` | Postgres schema, query, and RLS work                                                    | V1 uses SQLite. Load this skill only if the maintainers approve Postgres.                                                                                                              |
@@ -306,7 +306,7 @@ The repository `skills/` directory contains Markdown skills for the assistant at
 - **Security tests:** cover SSRF, CSRF, XSS, path traversal, prompt injection, rate limits, and credential leakage.
 - **E2E:** run Playwright WebKit smoke tests for critical flows.
 - **Evals:** run the minimum cases in `evals/cases` after prompt, memory, or skill changes.
-- **Real device:** complete the PWA checklist on current iOS Safari/WebKit and at least one Chromium browser before M0, M1, M4, and M5 close.
+- **Real device:** complete the PWA checklist on current iOS Safari/WebKit and at least one Chromium browser before M0, M1, and M5 close.
 
 Minimum eval cases:
 

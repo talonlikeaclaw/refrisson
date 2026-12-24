@@ -48,6 +48,11 @@ async function hashRecoveryCode(code: string, secret: string): Promise<string> {
   return makeSignature(normalizeRecoveryCode(code), secret);
 }
 
+export async function createRecoveryCode(secret: string): Promise<{ code: string; hash: string }> {
+  const code = formatRecoveryCode(generateRandomString(RECOVERY_CODE_LENGTH, "A-Z", "0-9"));
+  return { code, hash: await hashRecoveryCode(code, secret) };
+}
+
 export function recoveryCodesPlugin(options: RecoveryPluginOptions): BetterAuthPlugin {
   const { db, secret } = options;
   const now = options.now ?? (() => new Date());
@@ -76,10 +81,11 @@ export function recoveryCodesPlugin(options: RecoveryPluginOptions): BetterAuthP
             });
           }
 
-          const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () =>
-            formatRecoveryCode(generateRandomString(RECOVERY_CODE_LENGTH, "A-Z", "0-9")),
+          const generated = await Promise.all(
+            Array.from({ length: RECOVERY_CODE_COUNT }, () => createRecoveryCode(secret)),
           );
-          const hashes = await Promise.all(codes.map((code) => hashRecoveryCode(code, secret)));
+          const codes = generated.map((item) => item.code);
+          const hashes = generated.map((item) => item.hash);
           const createdAt = now();
 
           db.transaction((tx) => {

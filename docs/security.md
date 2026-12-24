@@ -127,7 +127,8 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Request bodies on `/api/*` are limited to 512 KiB with a streamed byte check and return `413` when exceeded. The two import endpoints (`/api/memories/import`, `/api/account/import`) allow 16MB so exported archives can be restored; their payloads are still schema-capped (entry counts and field lengths).
 - The web client disables Zod JIT compilation under the strict CSP. Zod does not call `Function` or `eval` in the browser.
 - Vendored Liquid Glass components inject fixed `<style>` blocks for glass layers, action labels, popups, counters, and sweep transitions. `style-src` permits only their SHA-256 hashes; recompute the hashes if the vendored files change. UI SDK styles use `adoptedStyleSheets`. The strict CSP browser tests cover signed-out and signed-in pages and check for no style or script violations.
-- Production disables `/api/demo/chat` unless `ENABLE_DEMO=true`.
+- Production disables `/api/demo/chat` and demo seeding unless `ENABLE_DEMO=true`.
+- `pnpm seed` writes only the fixed demo account in the configured data directory. It exists to remove any previous demo account vault and rows before it writes new demo data. The printed recovery code is one-time and stored only as a signature hash.
 - Vite does not inline font files as `data:` URLs. Fonts load from the same origin.
 - `no-store` on `/api/*`.
 - Zod validation for API request bodies and shared event schemas.

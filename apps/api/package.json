@@ -13,7 +13,8 @@
     "invite:create": "tsx src/invite-cli.ts",
     "credential:rotate": "tsx src/credential-cli.ts",
     "backup": "tsx src/backup-cli.ts",
-    "restore": "tsx src/restore-cli.ts"
+    "restore": "tsx src/restore-cli.ts",
+    "seed": "tsx src/seed-cli.ts"
   },
   "dependencies": {
     "@better-auth/passkey": "1.7.30",

@@ -17,7 +17,7 @@ Confirmed: the default stack in `AGENTS.md` and `README.md`. The M0 bootstrap sc
 - **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
 - **Deployment:** one app container that serves the built web app and the API, plus a data volume. HTTPS goes through a reverse proxy, a private overlay network, or a local TLS terminator. Public internet exposure is optional.
 
-Changes to the stack need an ADR and maintainer approval. Spikes S1–S3 verify the Pi SDK per-account credential, the auth library, and the PWA install, offline, SSE, and push behavior on real devices.
+Changes to the stack need an ADR and maintainer approval. Spikes S1–S3 verify the Pi SDK per-account credential, the auth library, and the PWA install, offline, and SSE behavior on real devices. Push delivery is deferred after v0.1.0.
 
 ## Users
 
@@ -52,7 +52,7 @@ A private, self-hosted assistant whose differentiator is control.
 - **Accounts:** invite-only onboarding. Passkey sign-in is primary, with one-time recovery codes. Each account configures its own provider and model in settings.
 - **Shared devices:** the house may share a device. The sign-in approach for shared devices is an open decision (see below).
 - **Provider:** each account brings its own provider credential. The provider and model are configurable.
-- **Notifications:** optional Web Push after install, with quiet hours and a test button.
+- **Notifications:** notification preferences are stored in Settings. Push delivery is deferred after v0.1.0.
 - **Browsers:** modern mobile and desktop browsers. Verification targets current iOS Safari/WebKit and at least one Chromium browser.
 - **Backup:** operators back up and restore the database and vaults.
 
@@ -62,14 +62,14 @@ A private, self-hosted assistant whose differentiator is control.
 
 - Invite-only accounts with secure isolation between accounts.
 - Passkey sign-in with recovery codes, session management, session revoke, and rate limits.
-- Installable PWA with an offline app shell, standalone controls, route fallback, and a contextual install hint shown only in a browser tab.
-- Chat with streaming replies: stop, retry, edit, regenerate, copy, and readable Markdown. Conversation history supports search, rename, pin, archive, delete, and an incognito toggle.
+- Installable PWA with an offline app shell, standalone controls, route fallback, app shortcuts, and a contextual install hint shown only in a browser tab.
+- Chat with streaming replies: stop, retry, edit, regenerate, copy, draft persistence, and readable Markdown. Conversation history supports search, rename, pin, archive, delete, and an incognito toggle.
 - Quick web search with a toggle, inline numbered citations, source cards, and failure states.
 - Markdown memory with proposals, source links, status, confidence, review dates, conflict flags, edit, forget, audit, and export.
 - Memory proposals after chat and explicit "Remember this" actions.
 - Notes with search, tags, Markdown editor, URL/text capture, and "Save to notes" from chat. Notes can be chat citations.
 - A separate encrypted provider credential for each account, with configurable provider and model. Display shows only the last four characters and timestamps.
-- Optional Web Push with categories, quiet hours, badge, route-aware tap handling, and a test button.
+- Notification preferences stored in Settings. Push delivery is deferred after v0.1.0.
 - Settings: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy, data export, account deletion, and audit log.
 - Mobile-first accessibility and safe-area layout.
 
@@ -79,7 +79,12 @@ A private, self-hosted assistant whose differentiator is control.
 
 ### P2 — later or never in V1
 
-- Agent workspace: sandboxed file and shell tools, web content viewing, prompt command modes with read-only and plan modes, per-role model and thinking settings, and procedural skills. Requires a separate security model and ADR; not part of V1.
+- Optional Web Push after install with categories, quiet hours, badge, and route-aware tap handling. Revisit only if reminders or briefs need it.
+- Agent workspace: sandboxed file and shell tools, prompt command modes with Ask, Plan, and Act, per-role model and thinking settings, and workspace snapshots. Requires a separate security model and ADR; not part of V1.
+- Rendered HTML artifacts: sandboxed HTML, CSS, and JavaScript previews with no app-origin access and network blocked by default. Requires a separate security model and ADR.
+- Procedural skills: user and agent-authored skills with review, versioning, scoped tool permissions, and eval gates. Agent-proposed skills must not activate without user review and passing evals.
+
+See `docs/future.md` for candidate future versions, feature ideas, and security gates.
 
 ### Hard constraints
 
@@ -92,8 +97,8 @@ A private, self-hosted assistant whose differentiator is control.
 - **Credentials:** each account has one credential record per provider. Encryption is AES-256-GCM with the master key in environment or secret storage. Credentials never go to the browser, logs, errors, prompts, or client storage. Sample config can name a default provider, but core logic must not hardcode one provider.
 - **Web security:** `web_fetch` uses HTTPS only and blocks private, link-local, loopback, and metadata IPs. Limit redirects, body size, content types, and timeouts. Sanitize rendered Markdown; never render raw HTML from users or models. Set a Content Security Policy. Use HttpOnly, Secure, SameSite session cookies. Keep secrets out of `localStorage`. Clear client caches on logout. Use origin and CSRF checks, rate limits, secure headers, and login throttling. Validate every API boundary with Zod.
 - **API contracts:** REST plus SSE. The message stream emits `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`. Use cursor pagination and idempotency keys on sends and retries. Set `Cache-Control: no-store` on private data. Write audit events for sign-in, credential changes, memory deletes, exports, and account deletion.
-- **PWA:** support install to Home Screen or desktop, standalone mode, safe-area insets, and light/dark themes. Show the install hint only in a browser tab. Push is opt-in and works only in the installed app; explain the reason before the system prompt. Do not rely on background sync. Do not cache API responses or auth data in the service worker. The passkey RP ID binds to the stable HTTPS hostname.
-- **Deployment:** keep deployment details configurable. Do not hardcode a hostname, network provider, or identity provider in core code. Keep a tested backup and restore procedure.
+- **PWA:** support install to Home Screen or desktop, standalone mode, safe-area insets, and light/dark themes. Show the install hint only in a browser tab. Push delivery is deferred after v0.1.0. When added, push must be opt-in, work only in the installed app, and explain the reason before the system prompt. Do not rely on background sync. Do not cache API responses or auth data in the service worker. The passkey RP ID binds to the stable HTTPS hostname.
+- **Deployment:** keep deployment details configurable. Do not hardcode a hostname, network provider, or identity provider in core code. Keep a tested backup, verification, and restore procedure.
 
 ### Open decisions
 

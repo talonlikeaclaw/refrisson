@@ -8,13 +8,13 @@
 - [x] Service worker precaches the app shell. It does not cache `/api/*`.
 - [x] Route fallback to `index.html` in the API server and service worker.
 - [x] Offline banner when `navigator.onLine` is false.
-- [x] Standalone detection. Back, Refresh, and Share controls show only in installed mode.
+- [x] Standalone detection. Back and Refresh controls show only in installed mode.
 - [x] Safe-area padding on the top bar and bottom dock.
 - [x] Light and dark themes, plus a solid-surface preference and system reduced-motion support.
 - [x] Install hint shown only in an iOS browser tab, never in standalone mode.
 - [x] Strict CSP from the production server.
-- [ ] Declarative Web Push and service worker push fallback (M4).
-- [ ] Real-device test signoff (M0 exit gate).
+- [ ] Declarative Web Push and service worker push fallback (deferred after v0.1.0; see [`future.md`](future.md)).
+- [ ] Real-device test signoff (M0 and M5 exit gate).
 - [ ] Full iOS splash image set if needed after device review.
 
 ## Install checks
@@ -23,7 +23,7 @@
 2. Open the app in a browser tab.
 3. Install to Home Screen on iPhone or iPad, or use the install option on Android and desktop.
 4. Confirm the app opens in standalone mode without browser controls.
-5. Confirm Back, Refresh, and Share controls work in standalone mode.
+5. Confirm Back and Refresh controls work in standalone mode.
 6. Confirm the install hint does not show in standalone mode.
 
 ## Offline and cache checks
@@ -45,7 +45,9 @@
 - Check keyboard focus order, focus rings, screen-reader names, and text contrast.
 - Check the composer, citation beads, source rows, proposal actions, and navigation.
 
-## Push checks (M4)
+## Push checks (deferred after v0.1.0)
+
+Keep these checks for a future release. Do not run them for v0.1.0. See [`future.md`](future.md).
 
 - Ask for permission only after the user installs the app and taps enable.
 - Explain the reason before the system prompt.

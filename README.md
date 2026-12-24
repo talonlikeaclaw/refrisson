@@ -167,6 +167,8 @@ Use Node 24 and pnpm 10.29.3.
 pnpm install
 pnpm dev:profile                     # create or show the shared dev profile and data dir
 pnpm dev                             # API on localhost:3000, Vite on localhost:5173
+DATA_DIR=./data/demo pnpm seed       # create or reset demo data for local UI review
+DATA_DIR=./data/demo pnpm dev        # run the app against the demo data dir
 pnpm --filter @refrisson/api invite:create -- --email person@example.test --name Person
 
 # Gates
@@ -177,6 +179,8 @@ pnpm verify                          # frozen install, pnpm check, then pnpm e2e
 ```
 
 `pnpm dev` creates or reuses `.env.dev` and `data/dev` in the main checkout. Every worktree shares the same local profile, so the account, passkey, vault, encrypted credential, and master key persist across branches. `pnpm dev` also fixes the API port to `3000` and the Vite origin to `http://localhost:5173` so the proxy always matches.
+
+`pnpm seed` creates or resets one demo account at `demo@refrisson.local` with sample conversations, memories, notes, and a capture inbox item. It prints a one-time recovery code for sign-in at `/sign-in`. Demo seeding is disabled in production unless `ENABLE_DEMO=true`.
 
 For a temporary production-style check, run the app in a subshell so its environment does not leak into later dev runs:
 
@@ -205,6 +209,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 | [`docs/security.md`](docs/security.md)         | Threat model, trust boundaries, authorization, SSRF, prompt injection, and credentials |
 | [`docs/testing.md`](docs/testing.md)           | Test commands, coverage, evals, and device checks                                      |
 | [`docs/plan.md`](docs/plan.md)                 | Execution plan, task order, gates, and status tracking                                 |
+| [`docs/future.md`](docs/future.md)             | Candidate future versions, feature ideas, and security gates                           |
 | [`ROADMAP.md`](ROADMAP.md)                     | Milestones, scope bands, and exit criteria                                             |
 | [`PRODUCT.md`](PRODUCT.md)                     | Users, positioning, principles, and durable constraints                                |
 | [`DESIGN.md`](DESIGN.md)                       | Visual direction and design rules                                                      |
@@ -215,7 +220,7 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Notification delivery and remaining M4 through M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility, state polish, draft persistence, PWA app shortcuts, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
 
 CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke and critical-flow matrix tests, secret scanning, and a container build validation.
 

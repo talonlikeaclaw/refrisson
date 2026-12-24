@@ -24,7 +24,8 @@
     "container:build": "docker build -t refrisson:local .",
     "db:generate": "pnpm --filter @refrisson/api db:generate",
     "backup": "pnpm --filter @refrisson/api exec tsx src/backup-cli.ts",
-    "restore": "pnpm --filter @refrisson/api exec tsx src/restore-cli.ts"
+    "restore": "pnpm --filter @refrisson/api exec tsx src/restore-cli.ts",
+    "seed": "pnpm --filter @refrisson/api exec tsx src/seed-cli.ts"
   },
   "pnpm": {
     "overrides": {

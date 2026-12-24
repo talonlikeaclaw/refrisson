@@ -258,6 +258,7 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 3. The message stream uses SSE. Event types are `message.delta`, `tool.start`, `tool.result`, `citation`, `memory.proposed`, `done`, and `error`.
 4. The client validates each event with the shared Zod schema.
 5. The optional demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only. It is for tests and local UI review; the live chat UI uses the conversation routes.
+6. `pnpm seed` creates a demo account at `demo@refrisson.local` with sample conversations, memories, notes, and a capture inbox item. It prints a one-time recovery code for sign-in and resets the demo account on repeat runs. Production requires `ENABLE_DEMO=true`.
 
 ## Target data model (M1)
 
