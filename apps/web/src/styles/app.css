@@ -5051,17 +5051,15 @@ ol.install-steps {
   }
 
   .composer__extra {
-    flex-direction: column;
+    flex-direction: column-reverse;
     align-items: stretch;
   }
 
   .composer__meta {
-    order: 1;
     padding: 0 2px;
   }
 
   .composer__tools {
-    order: 2;
     padding: 2px 2px 0;
   }
 

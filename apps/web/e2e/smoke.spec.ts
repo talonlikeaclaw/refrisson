@@ -1367,6 +1367,7 @@ test.describe("chat UI", () => {
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("Can I paint the fence?");
     await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".assistant-answer")).toHaveAttribute("aria-busy", "false");
 
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible();
@@ -1430,6 +1431,7 @@ test.describe("chat UI", () => {
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("What paint did I choose?");
     await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".assistant-answer")).toHaveAttribute("aria-busy", "false");
 
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible();
@@ -1504,6 +1506,7 @@ test.describe("chat UI", () => {
       .getByRole("textbox", { name: "Message", exact: true })
       .fill("Will it rain on Saturday?");
     await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".assistant-answer")).toHaveAttribute("aria-busy", "false");
 
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible({ timeout: 10_000 });

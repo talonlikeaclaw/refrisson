@@ -294,6 +294,7 @@ Provider failure must show a clear error. Never fabricate a citation.
 - Conversation deletion cascades messages and request rows.
 - Markdown URL transforms reject dangerous or relative links and keep citation links internal.
 - WebKit smoke tests cover the auth gate, onboarding entry, Markdown code copy, edit, regenerate, stop, history actions, memory proposal save and source link, memory forget, memory review digest and stale/duplicate/conflict flags, mark reviewed, conflict removal after delete, Settings audit log, sign-out cache clearing, and the offline shell.
+- The WebKit critical-flow matrix runs auth/setup, chat, search citations, memory/notes, incognito/history, settings/account safety, CSP monitoring, overflow checks, and the offline shell on both `webkit-desktop` and the 390x844 touch `webkit-phone` project.
 
 ## Current memory tests
 
@@ -356,4 +357,4 @@ Provider failure must show a clear error. Never fabricate a citation.
 ## Tests still required
 
 - Cross-account authorization tests for each new user-owned route as routes land.
-- Full Playwright WebKit matrix (T5.4), final eval run summaries (T5.5), and real-device checklist (T5.6).
+- Final eval run summaries (T5.5), real-device checklist (T5.6), doc/roadmap update (T5.7), and release signoff (T5.8).

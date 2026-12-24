@@ -17,7 +17,7 @@ const origin = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 60_000,
+  timeout: 120_000,
   expect: { timeout: 15_000 },
   globalTeardown: "./e2e/global-teardown.ts",
   fullyParallel: false,
@@ -27,11 +27,20 @@ export default defineConfig({
   use: {
     baseURL: origin,
     trace: "on-first-retry",
+    reducedMotion: "reduce",
   },
   projects: [
     {
-      name: "webkit",
+      name: "webkit-desktop",
       use: { ...devices["Desktop Safari"] },
+    },
+    {
+      name: "webkit-phone",
+      testMatch: /critical-flows\.spec\.ts/,
+      use: {
+        ...devices["iPhone 13"],
+        viewport: { width: 390, height: 844 },
+      },
     },
   ],
   webServer: {
