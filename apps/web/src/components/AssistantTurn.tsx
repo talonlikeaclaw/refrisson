@@ -15,10 +15,12 @@ import {
   memoryProposalText,
   noteDraftFromMessage,
   parseNoteTags,
+  requestChatScroll,
   type UiMessage,
   type UiToolStep,
   type UiToolStepStatus,
 } from "../lib/chat";
+import { getNote } from "../lib/notesApi";
 import {
   AlertIcon,
   CheckIcon,
@@ -46,6 +48,7 @@ import {
 } from "./liquid-glass/glass-dropdown-menu";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 import { NotePreview } from "./NotePreview";
+import { TextDiff } from "./TextDiff";
 
 interface RibbonPath {
   id: string;
@@ -214,11 +217,23 @@ function AutoProposalCard({
       ? "Update this memory?"
       : "Save this as a memory?";
   return (
-    <div className="memory-proposal memory-proposal--auto">
+    <div className="memory-proposal memory-proposal--auto" data-proposal-id={proposal.id}>
       <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
       {isUpdate && proposal.previousText ? (
-        <p className="memory-proposal__reason">Current: {proposal.previousText}</p>
+        proposal.previousText.trim() === text.trim() ? (
+          <p className="memory-proposal__reason">No changes yet.</p>
+        ) : (
+          <div className="proposal-diff">
+            <span className="memory-proposal__label">Changes</span>
+            <TextDiff
+              before={proposal.previousText}
+              after={text.trim()}
+              label="Memory changes"
+              mode="words"
+            />
+          </div>
+        )
       ) : null}
       {isDelete ? (
         <p className="memory-proposal__reason">{proposal.text}</p>
@@ -281,8 +296,36 @@ function NoteProposalCard({
   const [title, setTitle] = useState(proposal.title);
   const [body, setBody] = useState(proposal.body);
   const [tags, setTags] = useState(proposal.tags.join(", "));
+  const [bodyOpen, setBodyOpen] = useState(false);
+  const [previousNote, setPreviousNote] = useState<{
+    title: string;
+    body: string;
+    tags: string[];
+  } | null>(null);
+  const [previousLoading, setPreviousLoading] = useState(false);
+  const [previousError, setPreviousError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (proposal.action !== "update" || !proposal.targetNoteId) return undefined;
+    const controller = new AbortController();
+    setPreviousLoading(true);
+    setPreviousError(null);
+    getNote(proposal.targetNoteId, controller.signal)
+      .then((note) => {
+        if (controller.signal.aborted) return;
+        setPreviousNote({ title: note.title, body: note.body, tags: note.tags });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setPreviousError("Could not load the current note for comparison.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setPreviousLoading(false);
+      });
+    return () => controller.abort();
+  }, [proposal.action, proposal.targetNoteId]);
 
   async function save() {
     if (busy) return;
@@ -315,13 +358,20 @@ function NoteProposalCard({
     : isUpdate
       ? "Update this note?"
       : "Save this as a note?";
+  const draftTitle = title.trim();
+  const parsedTags = parseNoteTags(tags);
+  const parsedTagsText = parsedTags.join(", ");
+  const previousTagsText = previousNote?.tags.join(", ") ?? "";
+  const hasTitleDiff = previousNote !== null && previousNote.title !== draftTitle;
+  const hasTagsDiff = previousNote !== null && previousTagsText !== parsedTagsText;
+  const hasBodyDiff = previousNote !== null && previousNote.body !== body;
   return (
-    <div className="memory-proposal memory-proposal--auto note-capture">
+    <div
+      className="memory-proposal memory-proposal--auto note-capture"
+      data-proposal-id={proposal.id}
+    >
       <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      {isUpdate && proposal.targetTitle ? (
-        <p className="memory-proposal__reason">Current title: {proposal.targetTitle}</p>
-      ) : null}
       {isDelete ? (
         <>
           <p className="memory-proposal__reason">{proposal.title}</p>
@@ -329,6 +379,56 @@ function NoteProposalCard({
         </>
       ) : (
         <>
+          {isUpdate ? (
+            <div className="proposal-diff">
+              <span className="memory-proposal__label">Changes</span>
+              {previousLoading ? (
+                <p className="memory-proposal__reason">Loading current note…</p>
+              ) : previousNote ? (
+                hasTitleDiff || hasTagsDiff || hasBodyDiff ? (
+                  <>
+                    {hasTitleDiff ? (
+                      <div className="proposal-diff__row">
+                        <span className="proposal-diff__label">Title</span>
+                        <TextDiff
+                          before={previousNote.title}
+                          after={draftTitle}
+                          label="Title changes"
+                          mode="words"
+                        />
+                      </div>
+                    ) : null}
+                    {hasTagsDiff ? (
+                      <div className="proposal-diff__row">
+                        <span className="proposal-diff__label">Tags</span>
+                        <TextDiff
+                          before={previousTagsText}
+                          after={parsedTagsText}
+                          label="Tag changes"
+                          mode="words"
+                        />
+                      </div>
+                    ) : null}
+                    {hasBodyDiff ? (
+                      <div className="proposal-diff__row">
+                        <span className="proposal-diff__label">Body</span>
+                        <TextDiff
+                          before={previousNote.body}
+                          after={body}
+                          label="Body changes"
+                          mode="lines"
+                        />
+                      </div>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="memory-proposal__reason">No changes yet.</p>
+                )
+              ) : previousError ? (
+                <p className="memory-proposal__reason">{previousError}</p>
+              ) : null}
+            </div>
+          ) : null}
           <div className="note-field">
             <label
               className="memory-proposal__label"
@@ -360,26 +460,38 @@ function NoteProposalCard({
               disabled={busy !== null}
             />
           </div>
-          {body.trim().length > 0 ? (
+          {!isUpdate && body.trim().length > 0 ? (
             <div className="note-field">
               <span className="memory-proposal__label">Preview</span>
               <NotePreview content={body} />
             </div>
           ) : null}
           <div className="note-field">
-            <label className="memory-proposal__label" htmlFor={`note-proposal-body-${proposal.id}`}>
-              Note body
-            </label>
-            <textarea
-              id={`note-proposal-body-${proposal.id}`}
-              className="note-field__textarea note-capture__textarea"
-              aria-label="Proposed note body"
-              value={body}
-              onChange={(event) => setBody(event.target.value)}
-              maxLength={20_000}
-              rows={6}
-              disabled={busy !== null}
-            />
+            <details
+              className="note-disclosure note-body-disclosure"
+              open={bodyOpen}
+              onToggle={(event) => setBodyOpen(event.currentTarget.open)}
+            >
+              <summary className="note-disclosure__summary">
+                <span className="memory-proposal__label">Note body</span>
+                <ChevronIcon className="note-disclosure__chevron" />
+              </summary>
+              <div className="note-disclosure__body">
+                <label className="sr-only" htmlFor={`note-proposal-body-${proposal.id}`}>
+                  Proposed note body
+                </label>
+                <textarea
+                  id={`note-proposal-body-${proposal.id}`}
+                  className="note-field__textarea note-capture__textarea"
+                  aria-label="Proposed note body"
+                  value={body}
+                  onChange={(event) => setBody(event.target.value)}
+                  maxLength={20_000}
+                  rows={6}
+                  disabled={busy !== null}
+                />
+              </div>
+            </details>
           </div>
         </>
       )}
@@ -442,6 +554,7 @@ export function AssistantTurn({
   const citations = message.citations;
   const runningTool = message.tools.find((tool) => tool.status === "running") ?? null;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
+  const [citationScroll, setCitationScroll] = useState<{ id: string; nonce: number } | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(() =>
     typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
@@ -502,6 +615,7 @@ export function AssistantTurn({
   const noteCardRef = useRef<HTMLDivElement>(null);
   const noteTitleRef = useRef<HTMLInputElement>(null);
   const noteWasOpenRef = useRef(false);
+  const seenProposalIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 600px)");
@@ -514,7 +628,7 @@ export function AssistantTurn({
     if (proposalOpen) {
       proposalWasOpenRef.current = true;
       const frame = window.requestAnimationFrame(() => {
-        proposalRef.current?.scrollIntoView({ block: "end" });
+        requestChatScroll(proposalRef.current);
         if (!proposalLoading) proposalInputRef.current?.focus();
       });
       return () => window.cancelAnimationFrame(frame);
@@ -530,7 +644,7 @@ export function AssistantTurn({
   useLayoutEffect(() => {
     if (noteOpen) {
       noteWasOpenRef.current = true;
-      noteCardRef.current?.scrollIntoView({ block: "end" });
+      requestChatScroll(noteCardRef.current);
       noteTitleRef.current?.focus();
       return;
     }
@@ -539,6 +653,38 @@ export function AssistantTurn({
       moreActionsRef.current?.focus();
     }
   }, [noteOpen]);
+
+  useEffect(() => {
+    if (!citationScroll) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const row = turnRef.current?.querySelector<HTMLElement>(
+        `[data-source-id="${CSS.escape(citationScroll.id)}"]`,
+      );
+      requestChatScroll(row);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [citationScroll]);
+
+  useEffect(() => {
+    const ids = [...message.proposals.map((p) => p.id), ...message.noteProposals.map((p) => p.id)];
+    const seen = seenProposalIdsRef.current;
+    if (seen === null) {
+      seenProposalIdsRef.current = new Set(ids);
+      return undefined;
+    }
+    const unseen = ids.filter((id) => !seen.has(id));
+    for (const id of ids) seen.add(id);
+    if (unseen.length === 0) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      const id = unseen[0];
+      if (!id) return;
+      const target = turnRef.current?.querySelector<HTMLElement>(
+        `[data-proposal-id="${CSS.escape(id)}"]`,
+      );
+      requestChatScroll(target);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [message.noteProposals, message.proposals]);
 
   useLayoutEffect(() => {
     const root = turnRef.current;
@@ -802,8 +948,15 @@ export function AssistantTurn({
             citations={citations}
             activeCitationId={activeCitationId}
             onCitationSelect={(id) => {
+              const next = activeCitationId === id ? null : id;
               setSourcesOpen(true);
-              setActiveCitationId((current) => (current === id ? null : id));
+              setActiveCitationId(next);
+              if (next) {
+                setCitationScroll((current) => ({
+                  id: next,
+                  nonce: (current?.nonce ?? 0) + 1,
+                }));
+              }
             }}
           />
         ) : streaming && !runningTool ? (

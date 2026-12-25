@@ -1,5 +1,5 @@
 import { versionResponseSchema } from "@refrisson/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   AccountIcon,
@@ -60,18 +60,18 @@ const settingsSections: readonly {
   {
     value: "access",
     label: "Access",
-    description: "Passkeys, recovery codes, sessions, invites, and sign-out.",
+    description: "Passkeys, recovery codes, invites, sessions, and sign-out.",
   },
   {
     value: "providers",
     label: "Providers",
     description:
-      "Default model, model catalog favorites, provider credentials, model checks, and monthly usage.",
+      "Provider credentials, default model and catalog favorites, model checks, and monthly usage.",
   },
   {
     value: "data",
     label: "Data",
-    description: "Audit log, export and import, and permanent account deletion.",
+    description: "Export and import, audit log, and permanent account deletion.",
   },
 ];
 
@@ -114,6 +114,7 @@ function settingsSectionForHash(hash: string): SettingsSection | null {
 export function SettingsPage() {
   const { data: session, refetch } = authClient.useSession();
   const location = useLocation();
+  const scrollRef = useRef<HTMLDivElement>(null);
   const refreshSignal = useAppRefreshSignal();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
   const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
@@ -181,6 +182,11 @@ export function SettingsPage() {
     };
   }, [versionReloadKey]);
 
+  function handleSectionChange(value: SettingsSection) {
+    setSection(value);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }
+
   async function handleSignOut() {
     setSigningOut(true);
     setSignOutError(null);
@@ -200,17 +206,13 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="page-scroll">
+    <div className="page-scroll" ref={scrollRef}>
       <div className="page-column">
-        <div className="settings-nav">
-          <p className="page-intro">
-            Manage your profile, sign-in methods, provider credentials, invites, data, and install
-            options.
-          </p>
+        <div className="settings-tabs-sticky">
           <LiquidTabs
             aria-label="Settings sections"
             className="settings-section-tabs"
-            onValueChange={(value) => setSection(value as SettingsSection)}
+            onValueChange={(value) => handleSectionChange(value as SettingsSection)}
             options={settingsSections.map((entry) => ({
               value: entry.value,
               label: entry.label,
@@ -382,8 +384,8 @@ export function SettingsPage() {
             <div className="settings-section__panels">
               <SettingsPasskeysPanel />
               <SettingsRecoveryPanel />
-              <SettingsSessionsPanel />
               <SettingsInvitesPanel />
+              <SettingsSessionsPanel />
 
               <section className="panel" id="account" aria-labelledby="account-title">
                 <div className="panel__head">
@@ -426,8 +428,8 @@ export function SettingsPage() {
 
           {section === "providers" ? (
             <div className="settings-section__panels">
-              <SettingsModelPanel />
               <SettingsCredentialsPanel />
+              <SettingsModelPanel />
               <SettingsModelChecksPanel />
               <SettingsUsagePanel />
             </div>
@@ -435,8 +437,8 @@ export function SettingsPage() {
 
           {section === "data" ? (
             <div className="settings-section__panels">
-              <SettingsAuditPanel />
               <SettingsExportPanel />
+              <SettingsAuditPanel />
               <SettingsDeleteAccountPanel />
             </div>
           ) : null}

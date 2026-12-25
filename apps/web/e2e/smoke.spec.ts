@@ -255,6 +255,79 @@ test.describe("chat UI", () => {
     expect(layout?.valueRight ?? 0).toBeLessThan((layout?.panelRight ?? 0) - 8);
   });
 
+  test("orders settings panels with setup actions before inspection and destructive controls", async ({
+    page,
+  }) => {
+    await installMockApi(page, createMockApiState());
+    await page.goto("/settings");
+    const panelIds = () =>
+      page
+        .locator(".settings-section__panels > section")
+        .evaluateAll((panels) => panels.map((panel) => panel.id));
+
+    await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
+    expect(await panelIds()).toEqual([
+      "profile",
+      "appearance",
+      "notifications",
+      "install-guide",
+      "privacy",
+      "about",
+    ]);
+
+    await showSettingsSection(page, "Access");
+    expect(await panelIds()).toEqual(["passkeys", "recovery", "invites", "sessions", "account"]);
+
+    await showSettingsSection(page, "Providers");
+    expect(await panelIds()).toEqual([
+      "provider-credentials",
+      "default-model",
+      "model-catalog",
+      "model-checks",
+      "usage",
+    ]);
+
+    await showSettingsSection(page, "Data");
+    expect(await panelIds()).toEqual(["data-export", "audit-log", "delete-account"]);
+  });
+
+  test("keeps settings tabs visible and resets scroll when switching sections on mobile", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMockApi(page, createMockApiState());
+    await page.goto("/settings");
+    await expect(page.getByRole("heading", { name: "Profile" })).toBeVisible();
+
+    await page.locator(".page-scroll").evaluate((element) => {
+      element.scrollTop = 360;
+    });
+    await expect
+      .poll(() => page.locator(".page-scroll").evaluate((element) => element.scrollTop))
+      .toBe(360);
+
+    const geometry = await page.evaluate(() => {
+      const scroll = document.querySelector(".page-scroll")?.getBoundingClientRect();
+      const tabs = document.querySelector(".settings-tabs-sticky")?.getBoundingClientRect();
+      if (!scroll || !tabs) throw new Error("Missing settings scroll or tabs");
+      return {
+        scrollTop: scroll.top,
+        tabsTop: tabs.top,
+        tabsBottom: tabs.bottom,
+      };
+    });
+    expect(geometry.tabsTop).toBeLessThanOrEqual(geometry.scrollTop + 1);
+    expect(geometry.tabsBottom).toBeGreaterThan(geometry.scrollTop);
+
+    await page.locator(".settings-section-tabs").getByText("Access", { exact: true }).click();
+    await expect(
+      page.locator(".settings-section__head").getByRole("heading", { name: "Access", exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(() => page.locator(".page-scroll").evaluate((element) => element.scrollTop))
+      .toBe(0);
+  });
+
   test("opens a long conversation at the bottom and keeps manual jump controls", async ({
     page,
   }) => {
@@ -312,6 +385,88 @@ test.describe("chat UI", () => {
     await page.locator(".latest-jump").click();
     await expect.poll(distance).toBeLessThan(20);
     await expect(page.locator(".latest-jump")).toHaveCount(0);
+  });
+
+  test("restores the last conversation within 15 minutes and clears it on new chat", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState();
+    const conversation = addMockConversation(state, "Last chat", [
+      {
+        id: "message-last-user",
+        conversationId: "conversation-1",
+        role: "user",
+        content: "Remember the garden plan",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T10:00:00.000Z",
+        updatedAt: "2026-12-16T10:00:00.000Z",
+      },
+      {
+        id: "message-last-assistant",
+        conversationId: "conversation-1",
+        role: "assistant",
+        content: "Last answer stays available.",
+        status: "complete",
+        model: "opencode-go/deepseek-v4.1-flash",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T10:00:01.000Z",
+        updatedAt: "2026-12-16T10:00:01.000Z",
+      },
+    ]);
+    expect(conversation.id).toBe("conversation-1");
+    await installMockApi(page, state);
+
+    await page.goto("/?conversation=conversation-1");
+    await expect(page.locator(".message-row--assistant").last()).toContainText(
+      "Last answer stays available.",
+    );
+
+    await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    const stored = await page.evaluate(() => {
+      const raw = window.localStorage.getItem("refrisson.lastConversation");
+      return raw ? (JSON.parse(raw) as { id?: string; savedAt?: number }) : null;
+    });
+    expect(stored?.id).toBe("conversation-1");
+    expect(typeof stored?.savedAt).toBe("number");
+
+    await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
+    await expect(page).toHaveURL(/\/\?conversation=conversation-1$/);
+    await expect(page.locator(".message-row--assistant").last()).toContainText(
+      "Last answer stays available.",
+    );
+
+    await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
+    await page.evaluate(() => {
+      const raw = window.localStorage.getItem("refrisson.lastConversation");
+      if (!raw) throw new Error("Missing last conversation");
+      const value = JSON.parse(raw) as { id: string; savedAt: number };
+      value.savedAt = Date.now() - 16 * 60 * 1000;
+      window.localStorage.setItem("refrisson.lastConversation", JSON.stringify(value));
+    });
+    await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page).not.toHaveURL(/conversation=/);
+
+    await page.goto("/?conversation=conversation-1");
+    await expect(page.locator(".message-row--assistant").last()).toContainText(
+      "Last answer stays available.",
+    );
+    await page.getByRole("button", { name: "New chat" }).click();
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    expect(
+      await page.evaluate(() => window.localStorage.getItem("refrisson.lastConversation")),
+    ).toBeNull();
+    await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
+    await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
   });
 
   test("follows a long reply to the bottom and labels note tools", async ({ page }) => {
@@ -930,6 +1085,11 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("textbox", { name: "Proposed note title" })).toHaveValue(
       "Staging deploy",
     );
+    const createBodyDisclosure = page.locator(".note-capture .note-body-disclosure");
+    await expect(createBodyDisclosure).not.toHaveAttribute("open", "");
+    await expect(page.locator(".note-capture .note-preview")).toBeVisible();
+    await page.locator(".note-capture .note-disclosure__summary").click();
+    await expect(createBodyDisclosure).toHaveAttribute("open", "");
     await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
       "Clear the cache before deploying.",
     );
@@ -941,6 +1101,12 @@ test.describe("chat UI", () => {
     });
     await expect(page.getByRole("textbox", { name: "Proposed note title" })).toHaveValue(
       "Staging deploy",
+    );
+    await expect(createBodyDisclosure).not.toHaveAttribute("open", "");
+    await page.locator(".note-capture .note-disclosure__summary").click();
+    await expect(createBodyDisclosure).toHaveAttribute("open", "");
+    await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
+      "Clear the cache before deploying.",
     );
 
     await page
@@ -996,7 +1162,10 @@ test.describe("chat UI", () => {
       timeout: 10_000,
     });
     await expect(page.getByText("Update this memory?")).toBeVisible();
-    await expect(page.getByText("Current: The fence paint is sage green.")).toBeVisible();
+    const memoryDiff = page.locator(".memory-proposal .text-diff--words");
+    await expect(memoryDiff).toContainText("sage");
+    await expect(memoryDiff.locator("del")).toContainText("sage");
+    await expect(memoryDiff.locator("ins")).toContainText("forest");
     await expect(page.getByRole("textbox", { name: "Proposed memory text" })).toHaveValue(
       "The fence paint is forest green.",
     );
@@ -1059,7 +1228,16 @@ test.describe("chat UI", () => {
       timeout: 10_000,
     });
     await expect(page.getByText("Update this note?")).toBeVisible();
-    await expect(page.getByText("Current title: Garden plan")).toBeVisible();
+    const updateCard = page.locator(".note-capture").filter({ hasText: "Update this note?" });
+    await expect(updateCard.locator(".proposal-diff")).toContainText("Paint the fence.");
+    await expect(updateCard.locator(".text-diff__line--add")).toContainText(
+      "Paint the fence sage green.",
+    );
+    await expect(updateCard.locator(".text-diff--words")).toContainText("home");
+    await expect(updateCard.locator(".note-preview")).toHaveCount(0);
+    await expect(updateCard.locator(".note-body-disclosure")).not.toHaveAttribute("open", "");
+    await updateCard.locator(".note-disclosure__summary").click();
+    await expect(updateCard.locator(".note-body-disclosure")).toHaveAttribute("open", "");
     await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
       "Paint the fence sage green.",
     );
@@ -1394,6 +1572,59 @@ test.describe("chat UI", () => {
 
     await shelf.getByRole("button", { name: "Show 1 more source" }).click();
     await expect(shelf.getByText("Uncited extra result")).toBeVisible();
+  });
+
+  test("scrolls to the source when a citation indicator is clicked", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const state = createMockApiState({
+      replyText: [
+        "See the source [2].",
+        "",
+        ...Array.from(
+          { length: 24 },
+          (_, index) => `Paragraph ${index + 1} explains the details in more depth.`,
+        ),
+      ].join("\n\n"),
+      citations: [
+        {
+          id: "citation-other",
+          index: 1,
+          kind: "web",
+          title: "Other source",
+          meta: "other.example",
+          url: "https://other.example/result",
+        },
+        {
+          id: "citation-target",
+          index: 2,
+          kind: "web",
+          title: "Target source",
+          meta: "target.example",
+          snippet: "The source the answer cites.",
+          url: "https://target.example/result",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Web search" }).click();
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Show me the source.");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".assistant-answer")).toHaveAttribute("aria-busy", "false");
+
+    const thread = page.locator(".thread-scroll");
+    await thread.evaluate((element) => {
+      element.scrollTop = 0;
+      element.dispatchEvent(new Event("scroll"));
+    });
+    const shelf = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelf.locator(".source-row")).toBeHidden();
+    await page.getByRole("button", { name: /Open source 2:/ }).click();
+    const row = shelf.locator(".source-row--web").first();
+    await expect(row).toHaveClass(/is-active/);
+    await expect(row).toBeInViewport();
+    expect(await thread.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);
   });
 
   test("shows memory and note provenance and persists answer feedback", async ({ page }) => {
@@ -1761,16 +1992,36 @@ test.describe("chat UI", () => {
     await page
       .getByLabel("Note body")
       .fill("## Tasks\n\n- Paint the fence\n- Buy **sage green** paint");
+    const fieldOrder = (await page.locator(".note-editor__form").innerText()).toLowerCase();
+    const fieldLabels = [
+      "note title",
+      "tags",
+      "preview",
+      "note body",
+      "status",
+      "evidence",
+      "review by",
+    ];
+    const fieldPositions = fieldLabels.map((label) => fieldOrder.indexOf(label));
+    expect(fieldPositions.every((position) => position >= 0)).toBe(true);
+    expect(fieldPositions).toEqual([...fieldPositions].sort((left, right) => left - right));
+    const bodyDisclosure = page.locator(".note-body-disclosure");
+    const unsavedBar = page.getByRole("region", { name: "Unsaved note changes" });
+    await expect(bodyDisclosure).toHaveAttribute("open", "");
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(unsavedBar).toBeVisible();
+    await expect(unsavedBar).toContainText("Unsaved changes");
     await page.getByRole("button", { name: "Save note" }).click();
+    await expect(bodyDisclosure).not.toHaveAttribute("open", "");
+    await expect(unsavedBar).toBeHidden();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
     await expect(page.getByRole("combobox", { name: "Evidence" })).toContainText("Opinion");
     await expect
       .poll(() => state.notes.find((note) => note.title === "Garden plan")?.epistemic)
       .toBe("opinion");
-    await expect(
-      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
-    ).toBeVisible();
     await expect(page.locator(".note-preview strong")).toHaveText("sage green");
     const previewBeforeBody = await page.evaluate(() => {
       const preview = document.querySelector(".note-editor-pane .note-preview");
@@ -1822,9 +2073,24 @@ test.describe("chat UI", () => {
 
     await page.locator(".note-card").filter({ hasText: "Garden plan" }).click();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
+    const existingBodyDisclosure = page.locator(".note-body-disclosure");
+    await expect(existingBodyDisclosure).not.toHaveAttribute("open", "");
+    await expect(page.locator(".note-preview strong")).toBeVisible();
+    await expect(unsavedBar).toBeHidden();
+    await page.locator(".note-body-disclosure .note-disclosure__summary").click();
+    await expect(existingBodyDisclosure).toHaveAttribute("open", "");
+    await page.getByLabel("Note title", { exact: true }).fill("Garden draft");
+    await expect(unsavedBar).toBeVisible();
+    await unsavedBar.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
+    await expect(existingBodyDisclosure).not.toHaveAttribute("open", "");
+    await expect(unsavedBar).toBeHidden();
+    await page.locator(".note-body-disclosure .note-disclosure__summary").click();
     await page.getByLabel("Note title", { exact: true }).fill("Garden tasks");
     await page.getByLabel("Note body").fill("## Tasks\n\n- Paint the fence\n- Water the herbs");
-    await page.getByRole("button", { name: "Save note" }).click();
+    await expect(unsavedBar).toBeVisible();
+    await unsavedBar.getByRole("button", { name: "Save changes" }).click();
+    await expect(unsavedBar).toBeHidden();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden tasks");
     await page.getByRole("button", { name: "Close editor" }).click();
@@ -2539,6 +2805,8 @@ test.describe("chat UI", () => {
     expect(state.settings.defaultModel).toBe("claude-haiku-4-5");
 
     await page.goto("/");
+    await expect(page.locator(".message-row--assistant").last()).toContainText("Here is a plan.");
+    await page.getByRole("button", { name: "New chat" }).click();
     await expect(page.locator(".model-chip")).toHaveText("claude-haiku-4-5");
     await page.setViewportSize({ width: 1280, height: 900 });
     expect(
@@ -2593,6 +2861,41 @@ test.describe("chat UI", () => {
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
+  });
+
+  test("styles failed model checks with the danger color", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem("refrisson.theme", "light");
+    });
+    const state = createMockApiState({
+      modelCheckFailure: true,
+      credentials: [
+        {
+          id: "00000000-0000-4000-8000-000000000402",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T09:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    const panel = page.locator('section[aria-labelledby="model-checks-title"]');
+    await panel.getByRole("button", { name: "Run model checks" }).click();
+    await expect(panel.getByText("5 of 6 checks passed")).toBeVisible();
+    const failed = panel.locator(".model-check__badge--fail");
+    await expect(failed).toHaveText("Fail");
+    await expect(failed).toHaveCSS("color", "rgb(179, 38, 30)");
+    const passColor = await panel
+      .locator(".model-check__badge--pass")
+      .first()
+      .evaluate((element) => getComputedStyle(element).color);
+    const failColor = await failed.evaluate((element) => getComputedStyle(element).color);
+    expect(failColor).not.toBe(passColor);
   });
 
   test("shows chat context usage, model pricing, and compacts a conversation", async ({ page }) => {

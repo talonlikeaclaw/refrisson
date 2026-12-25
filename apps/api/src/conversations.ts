@@ -731,7 +731,8 @@ export function registerConversationRoutes(
     search: boolean,
     incognito: boolean,
   ): TurnToolRun | undefined {
-    if (search) {
+    if (incognito) {
+      if (!search) return undefined;
       return createWebTools({
         db: options.db,
         credentialConfig: options.credentialConfig,
@@ -740,7 +741,6 @@ export function registerConversationRoutes(
         fetchPage: options.fetchPage,
       });
     }
-    if (incognito) return undefined;
     const allocator = createCitationIndexAllocator();
     const memoryRun = createMemoryTools({
       vaultRoot: options.vaultRoot,
@@ -754,14 +754,27 @@ export function registerConversationRoutes(
       citationAllocator: allocator,
       proposalStore: { db: options.db, conversationId },
     });
+    const webRun = search
+      ? createWebTools({
+          db: options.db,
+          credentialConfig: options.credentialConfig,
+          searchConfig: options.searchConfig,
+          userId,
+          fetchPage: options.fetchPage,
+          citationAllocator: allocator,
+        })
+      : undefined;
     return {
-      tools: [...memoryRun.tools, ...noteRun.tools],
+      tools: [...memoryRun.tools, ...noteRun.tools, ...(webRun?.tools ?? [])],
       citations() {
-        return [...memoryRun.citations(), ...noteRun.citations()].sort(
-          (left, right) => left.index - right.index,
-        );
+        return [
+          ...memoryRun.citations(),
+          ...noteRun.citations(),
+          ...(webRun?.citations() ?? []),
+        ].sort((left, right) => left.index - right.index);
       },
       async prepareContext(query) {
+        if (search) return "";
         const blocks: string[] = [];
         const memoryContext = await memoryRun.prepareContext(query);
         if (memoryContext) blocks.push(memoryContext);
@@ -772,6 +785,7 @@ export function registerConversationRoutes(
       setCitationEmitter(emitter) {
         memoryRun.setCitationEmitter(emitter);
         noteRun.setCitationEmitter(emitter);
+        webRun?.setCitationEmitter(emitter);
       },
       setProposalEmitter(emitter) {
         memoryRun.setProposalEmitter(emitter);

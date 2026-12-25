@@ -58,6 +58,7 @@ import {
 import { SunlitCarafe } from "../components/SunlitCarafe";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import {
+  CHAT_SCROLL_TO_EVENT,
   contextUsagePercent,
   formatMessageTimestamp,
   formatModelLabel,
@@ -108,11 +109,14 @@ import {
 import { useOnlineStatus, waitForOnline } from "../lib/online";
 import {
   clearChatDraft,
+  clearLastConversation,
   readChatDraft,
   readComposerCollapsed,
   readFavoriteModels,
+  readLastConversationId,
   saveChatDraft,
   saveComposerCollapsed,
+  saveLastConversation,
 } from "../lib/preferences";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
 
@@ -252,6 +256,8 @@ export function ChatPage() {
   const targetMessageId = searchParams.get("message");
   const selectedIdRef = useRef<string | null>(selectedId);
   selectedIdRef.current = selectedId;
+  const restoreAttemptedRef = useRef(false);
+  const persistLastChatRef = useRef(false);
 
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<UiMessage[]>([]);
@@ -319,6 +325,12 @@ export function ChatPage() {
   const selectionLoading = loadingMessages || (selectionUnavailable && !loadFailed);
 
   const incognitoActive = incognitoMode || activeConversation?.incognito === true;
+  const restorableConversationId =
+    activeConversation &&
+    activeConversation.id === urlConversationId &&
+    !activeConversation.incognito
+      ? urlConversationId
+      : null;
   const draftTarget = incognitoActive ? undefined : selectedId;
   const latestModel =
     [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
@@ -406,6 +418,42 @@ export function ChatPage() {
     if (draftTarget === undefined) return;
     saveChatDraft(draftTarget, value);
   }
+
+  useEffect(() => {
+    const handleScrollRequest = (event: Event) => {
+      const element = (event as CustomEvent<{ element?: unknown }>).detail?.element;
+      if (!(element instanceof HTMLElement)) return;
+      stickToBottomRef.current = false;
+      setShowLatest(true);
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      element.scrollIntoView({
+        block: "start",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
+    };
+    window.addEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
+    return () => window.removeEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
+  }, []);
+
+  useEffect(() => {
+    if (restoreAttemptedRef.current) return;
+    restoreAttemptedRef.current = true;
+    if (urlConversationId || searchParams.get("message")) return;
+    if (ephemeralConversationId || incognitoMode) return;
+    const lastConversationId = readLastConversationId();
+    if (lastConversationId) {
+      setSearchParams({ conversation: lastConversationId }, { replace: true });
+    }
+  }, [ephemeralConversationId, incognitoMode, searchParams, setSearchParams, urlConversationId]);
+
+  useEffect(() => {
+    if (!restorableConversationId) return undefined;
+    persistLastChatRef.current = true;
+    saveLastConversation(restorableConversationId);
+    return () => {
+      if (persistLastChatRef.current) saveLastConversation(restorableConversationId);
+    };
+  }, [restorableConversationId]);
 
   useEffect(() => {
     setChatMeta({
@@ -560,6 +608,9 @@ export function ChatPage() {
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
           return;
+        }
+        if (cause instanceof ApiError && (cause.status === 404 || cause.status === 403)) {
+          clearLastConversation();
         }
         setLoadFailed(true);
         setError(chatErrorFromCause(cause, "Could not load this conversation."));
@@ -1376,6 +1427,8 @@ export function ChatPage() {
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
     resetThreadFollow();
+    persistLastChatRef.current = false;
+    clearLastConversation();
     setSearchParams({});
     setIncognitoMode(true);
   }
@@ -1509,6 +1562,8 @@ export function ChatPage() {
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
     resetThreadFollow();
+    persistLastChatRef.current = false;
+    clearLastConversation();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({});
   }
@@ -1578,6 +1633,8 @@ export function ChatPage() {
         setNewChatModel(null);
         setNewChatThinkingLevel(null);
         setInput(readChatDraft(null));
+        persistLastChatRef.current = false;
+        clearLastConversation();
         setSearchParams({});
       }
       setHistoryRefreshKey((current) => current + 1);

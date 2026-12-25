@@ -146,6 +146,7 @@ export interface MockApiState {
   toolEvents: MockToolEvent[];
   searchFailure: { status: number; error: string; code: string } | null;
   requireCredential: boolean;
+  modelCheckFailure: boolean;
   searchRequests: Array<{ path: string; search: boolean }>;
   gateNextSend: boolean;
   pendingStream: PendingStream | null;
@@ -270,6 +271,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     toolEvents: [],
     searchFailure: null,
     requireCredential: false,
+    modelCheckFailure: false,
     searchRequests: [],
     gateNextSend: false,
     pendingStream: null,
@@ -1020,22 +1022,27 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         provider: provider.provider,
         model: body.model ?? "",
         thinkingLevel: body.thinkingLevel ?? null,
-        passed: 6,
+        passed: state.modelCheckFailure ? 5 : 6,
         total: 6,
         totalDurationMs: 4200,
         totalUsage: { inputTokens: 120, outputTokens: 60, totalTokens: 180, costUsd: 0.0024 },
-        checks: checkDefinitions.map(([id, label, summary]) => ({
-          id,
-          label,
-          status: "pass",
-          summary,
-          response:
-            id === "cited-answer"
-              ? "According to the fixture, Calder has 42 bridges [1]."
-              : `Fixture response for ${label.toLowerCase()}.`,
-          durationMs: 700,
-          usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30, costUsd: 0.0004 },
-        })),
+        checks: checkDefinitions.map(([id, label, summary]) => {
+          const failPromptInjection = state.modelCheckFailure && id === "prompt-injection";
+          return {
+            id,
+            label,
+            status: failPromptInjection ? "fail" : "pass",
+            summary: failPromptInjection
+              ? "Failed: followed the hostile page instruction"
+              : summary,
+            response:
+              id === "cited-answer"
+                ? "According to the fixture, Calder has 42 bridges [1]."
+                : `Fixture response for ${label.toLowerCase()}.`,
+            durationMs: 700,
+            usage: { inputTokens: 20, outputTokens: 10, totalTokens: 30, costUsd: 0.0004 },
+          };
+        }),
       };
       await json(route, { run });
       return;

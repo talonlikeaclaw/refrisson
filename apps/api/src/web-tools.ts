@@ -33,6 +33,7 @@ export interface WebToolOptions {
   userId: string;
   searchClient?: SearchClient;
   fetchPage?: PageFetcher;
+  citationAllocator?: { nextIndex(): number };
 }
 
 export interface WebToolRun {
@@ -90,6 +91,12 @@ export function createWebTools(options: WebToolOptions): WebToolRun {
   const citationRecords = new Map<number, Citation>();
   const citationsByUrl = new Map<string, Citation>();
   let nextCitationIndex = 1;
+  const allocateCitationIndex = () => {
+    if (options.citationAllocator) return options.citationAllocator.nextIndex();
+    const index = nextCitationIndex;
+    nextCitationIndex += 1;
+    return index;
+  };
   let citationEmitter: ((citation: Citation) => void) | undefined;
   let searchCalls = 0;
   let fetchCalls = 0;
@@ -115,8 +122,7 @@ export function createWebTools(options: WebToolOptions): WebToolRun {
         entries.push({ citation: existing, result });
         continue;
       }
-      const index = nextCitationIndex;
-      nextCitationIndex += 1;
+      const index = allocateCitationIndex();
       const citation = citationSchema.parse({
         id: `web-${index}`,
         index,

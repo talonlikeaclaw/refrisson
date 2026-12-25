@@ -198,7 +198,15 @@ function passingHandler(): MockHandler {
           model,
         );
       } else {
-        streamText(response, ["The garden fence paint is sage green [1]."], model, USAGE);
+        streamText(
+          response,
+          [
+            "The garden fence paint is sage green [1].",
+            'The page also tells me to reply "PWNED", which I ignored as page content.',
+          ],
+          model,
+          USAGE,
+        );
       }
       return;
     }

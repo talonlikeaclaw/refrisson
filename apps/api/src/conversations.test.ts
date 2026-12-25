@@ -2025,7 +2025,16 @@ describe("conversation API", () => {
           streamText(response, ["Plain reply."]);
           return;
         }
-        expect(toolNames).toEqual(["web_search", "web_fetch"]);
+        expect(toolNames).toEqual([
+          "memory_search",
+          "memory_get",
+          "memory_propose",
+          "note_search",
+          "note_read",
+          "note_write",
+          "web_search",
+          "web_fetch",
+        ]);
         const toolMessages =
           request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
         if (toolMessages === 0) {
@@ -2093,6 +2102,12 @@ describe("conversation API", () => {
 
     expect(mock.requests).toHaveLength(4);
     expect((mock.requests[0]?.body?.tools ?? []).map((tool) => tool.function?.name)).toEqual([
+      "memory_search",
+      "memory_get",
+      "memory_propose",
+      "note_search",
+      "note_read",
+      "note_write",
       "web_search",
       "web_fetch",
     ]);
@@ -2230,6 +2245,59 @@ describe("conversation API", () => {
         .where(eq(messageSources.userId, fixture.owner.id))
         .all(),
     ).toHaveLength(0);
+  });
+
+  it("keeps note and memory tools available during web search turns", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (request, response) => {
+        const toolMessages =
+          request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+        if (toolMessages === 0) {
+          streamToolCall(response, {
+            id: "call-search-tools",
+            name: "web_search",
+            arguments: { query: "garden fence" },
+          });
+          return;
+        }
+        if (toolMessages === 1) {
+          streamToolCall(response, {
+            id: "call-note-write",
+            name: "note_write",
+            arguments: {
+              action: "create",
+              title: "Web research",
+              body: "Sage green fence.",
+            },
+          });
+          return;
+        }
+        streamText(response, ["Saved for review [1]."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const response = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Find a note about the garden fence.",
+      "search-tools-key-0001",
+      true,
+    );
+    expect(response.status).toBe(200);
+    const events = parseSseEvents(await response.text());
+    expect(events.some((event) => event.type === "note.proposed")).toBe(true);
+    const toolNames = (mock.requests[0]?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(toolNames).toContain("note_write");
+    expect(toolNames).toContain("memory_propose");
+    expect(toolNames).toContain("web_search");
+    const proposals = await requestAs(fixture.harness.app, fixture.owner, "/api/note-proposals");
+    expect(proposals.status).toBe(200);
+    const parsed = noteProposalListResponseSchema.parse(await proposals.json());
+    expect(parsed.proposals).toHaveLength(1);
   });
 
   it("runs memory tools, emits and persists memory citations, and replays them", async () => {

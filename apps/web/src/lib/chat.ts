@@ -13,6 +13,13 @@ import type {
   ThinkingLevel,
 } from "@refrisson/shared";
 
+export const CHAT_SCROLL_TO_EVENT = "refrisson:chat-scroll-to";
+
+export function requestChatScroll(element: Element | null | undefined): void {
+  if (!element) return;
+  window.dispatchEvent(new CustomEvent(CHAT_SCROLL_TO_EVENT, { detail: { element } }));
+}
+
 export const thinkingLevelValues: readonly ThinkingLevel[] = [
   "off",
   "minimal",

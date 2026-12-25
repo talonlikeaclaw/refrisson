@@ -7,6 +7,8 @@ const COMPOSER_KEY = "refrisson.composer";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 const DRAFT_KEY_PREFIX = "refrisson.draft.";
+const LAST_CONVERSATION_KEY = "refrisson.lastConversation";
+const LAST_CONVERSATION_TTL_MS = 15 * 60 * 1000;
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
 function readStorage(key: string): string | null {
@@ -51,6 +53,38 @@ export function saveChatDraft(conversationId: string | null, value: string): voi
 
 export function clearChatDraft(conversationId: string | null): void {
   removeStorage(draftStorageKey(conversationId));
+}
+
+export function readLastConversationId(now = Date.now()): string | null {
+  const raw = readStorage(LAST_CONVERSATION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new Error("Invalid last conversation");
+    }
+    const { id, savedAt } = parsed as { id?: unknown; savedAt?: unknown };
+    if (typeof id !== "string" || id.length === 0 || typeof savedAt !== "number") {
+      throw new Error("Invalid last conversation");
+    }
+    const age = now - savedAt;
+    if (!Number.isFinite(age) || age < 0 || age > LAST_CONVERSATION_TTL_MS) {
+      removeStorage(LAST_CONVERSATION_KEY);
+      return null;
+    }
+    return id;
+  } catch {
+    removeStorage(LAST_CONVERSATION_KEY);
+    return null;
+  }
+}
+
+export function saveLastConversation(id: string, now = Date.now()): void {
+  writeStorage(LAST_CONVERSATION_KEY, JSON.stringify({ id, savedAt: now }));
+}
+
+export function clearLastConversation(): void {
+  removeStorage(LAST_CONVERSATION_KEY);
 }
 
 export function isThemePreference(value: string | null): value is ThemePreference {
