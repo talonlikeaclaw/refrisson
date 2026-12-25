@@ -20,7 +20,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 - **Notes and capture.** Notes are Markdown files with tags, search, lifecycle states, review dates, contradiction checks, and a capture inbox. URL and text captures pass through extraction and optional model curation. Chat can save a curated draft with `Save to notes`.
 - **Provider control.** Each account stores its own AES-256-GCM credential with key rotation. Settings sets the account default provider and model, and Chat can switch one conversation to another model without changing that default. The model catalog shows context window, max output, and input/output prices per 1M tokens from the live OpenCode Go or OpenCode Zen provider API when available, falling back to the bundled Pi catalog; custom endpoints show unknown metadata. Chat shows estimated context usage for the active chat and supports automatic and manual compaction into a stored summary. Built-in Pi providers keep their native transport. `PROVIDER_BASE_URLS` can point a custom provider name at an OpenAI-compatible endpoint. Usage shows provider breakdowns and optional monthly caps.
 - **Account settings and context.** Settings groups panels into General, Access, Providers, and Data sections with section navigation and deep links. Sections cover profile name, IANA time zone, default model, appearance, reduced transparency, text size, credentials, passkeys, sessions, invites, usage, notification preferences, audit log, data export, and account deletion. Chat uses the account time zone for current date/time context and visible message timestamps. Account deletion removes account data and the vault after slide confirmation.
-- **Installable PWA.** The web app ships an offline app shell, standalone controls, safe-area layout, light and dark themes, reduced-motion and reduced-transparency support, and a strict Content Security Policy.
+- **Installable PWA.** The web app ships an offline app shell, manifest shortcuts for New chat, Notes, and Memory, browser-tab install onboarding, standalone controls, safe-area layout, light and dark themes, reduced-motion and reduced-transparency support, and a strict Content Security Policy.
 - **Self-hosted.** One Node process serves the API and built web app. SQLite runs in WAL mode on local disk, and the data directory holds the database and account vaults.
 
 ## How this is built
@@ -202,25 +202,27 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Documentation
 
-| Document                                       | What it covers                                                                         |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`docs/architecture.md`](docs/architecture.md) | Stack, data model, routes, chat flow, memory, notes, and security boundaries           |
-| [`docs/deployment.md`](docs/deployment.md)     | Container, HTTPS, first account, invites, credential rotation, and backups             |
-| [`docs/security.md`](docs/security.md)         | Threat model, trust boundaries, authorization, SSRF, prompt injection, and credentials |
-| [`docs/testing.md`](docs/testing.md)           | Test commands, coverage, evals, and device checks                                      |
-| [`docs/plan.md`](docs/plan.md)                 | Execution plan, task order, gates, and status tracking                                 |
-| [`docs/future.md`](docs/future.md)             | Candidate future versions, feature ideas, and security gates                           |
-| [`ROADMAP.md`](ROADMAP.md)                     | Milestones, scope bands, and exit criteria                                             |
-| [`PRODUCT.md`](PRODUCT.md)                     | Users, positioning, principles, and durable constraints                                |
-| [`DESIGN.md`](DESIGN.md)                       | Visual direction and design rules                                                      |
-| [`AGENTS.md`](AGENTS.md)                       | Repository rules and workflow for agents                                               |
-| [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md)           | Third-party libraries, tools, fonts, and Liquid Glass design credits                   |
-| [`docs/decisions/`](docs/decisions/)           | Architecture decision records                                                          |
-| [`evals/REPORT.md`](evals/REPORT.md)           | Deterministic eval runs and manual live-model checks                                   |
+| Document                                         | What it covers                                                                         |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| [`docs/architecture.md`](docs/architecture.md)   | Stack, data model, routes, chat flow, memory, notes, and security boundaries           |
+| [`docs/deployment.md`](docs/deployment.md)       | Container, HTTPS, first account, invites, credential rotation, and backups             |
+| [`docs/security.md`](docs/security.md)           | Threat model, trust boundaries, authorization, SSRF, prompt injection, and credentials |
+| [`docs/testing.md`](docs/testing.md)             | Test commands, coverage, evals, and device checks                                      |
+| [`docs/accessibility.md`](docs/accessibility.md) | Accessibility and state audit, findings, and state matrix                              |
+| [`docs/pwa-checklist.md`](docs/pwa-checklist.md) | PWA install, offline, shortcut, and real-device signoff checks                         |
+| [`docs/plan.md`](docs/plan.md)                   | Execution plan, task order, gates, and status tracking                                 |
+| [`docs/future.md`](docs/future.md)               | Candidate future versions, feature ideas, and security gates                           |
+| [`ROADMAP.md`](ROADMAP.md)                       | Milestones, scope bands, and exit criteria                                             |
+| [`PRODUCT.md`](PRODUCT.md)                       | Users, positioning, principles, and durable constraints                                |
+| [`DESIGN.md`](DESIGN.md)                         | Visual direction and design rules                                                      |
+| [`AGENTS.md`](AGENTS.md)                         | Repository rules and workflow for agents                                               |
+| [`ATTRIBUTIONS.md`](ATTRIBUTIONS.md)             | Third-party libraries, tools, fonts, and Liquid Glass design credits                   |
+| [`docs/decisions/`](docs/decisions/)             | Architecture decision records                                                          |
+| [`evals/REPORT.md`](evals/REPORT.md)             | Deterministic eval runs and manual live-model checks                                   |
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility and state polish, per-conversation draft persistence, offline draft typing, reconnect handling, the release audit in [`docs/accessibility.md`](docs/accessibility.md), install onboarding, PWA app shortcuts, and the install hint/shortcut checks in [`docs/pwa-checklist.md`](docs/pwa-checklist.md) are landed. Real-device signoff, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
+`0.1.0` release candidate. M0 spike S3 and real-device checks remain open; M5 release review and maintainer signoff remain open. M1 through M3 feature slices and M5 hardening are landed: chat, cited web search, memory, notes with lifecycle and review workflows, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup and restore commands with restore validation, the finalized 15-case release candidate eval suite, Settings model checks, accessibility and state polish, per-conversation draft persistence, offline draft typing, reconnect handling, the release audit in [`docs/accessibility.md`](docs/accessibility.md), install onboarding, PWA app shortcuts, and the install hint and shortcut checks in [`docs/pwa-checklist.md`](docs/pwa-checklist.md). Push notification delivery is deferred. Real-device signoff and the T5.9 release review are tracked in [`ROADMAP.md`](ROADMAP.md), [`docs/plan.md`](docs/plan.md), and [`docs/pwa-checklist.md`](docs/pwa-checklist.md). Current open product decisions are in [`PRODUCT.md`](PRODUCT.md); future ideas are in [`docs/future.md`](docs/future.md).
 
 CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke, critical-flow, accessibility, and PWA install tests, secret scanning, and a container build validation.
 

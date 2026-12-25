@@ -1,8 +1,10 @@
 # Architecture
 
-## Current state (M1 in progress)
+## Current state
 
-The repository is a pnpm workspace:
+The repository is the v0.1.0 release candidate in a pnpm workspace. M1 through M3 feature slices and M5 hardening are landed. Real-device signoff and release review remain open.
+
+The workspace contains:
 
 ```text
 apps/web/          Vite React PWA with auth screens and live chat UI
@@ -247,7 +249,7 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 
 ## Stack (from ADR 0001 and ADR 0006)
 
-- **Web:** Vite, React, TypeScript, React Router, CSS custom properties, Tailwind CSS v4 (Preflight and utilities), vendored Liquid Glass UI components with pinned UI SDK 0.1.0-beta.13, self-hosted Work Sans and JetBrains Mono, Better Auth React and passkey clients, `react-markdown`, `remark-gfm`, and `rehype-highlight`.
+- **Web:** Vite, React, TypeScript, React Router, CSS custom properties, Tailwind CSS v4 (Preflight and utilities), vendored Liquid Glass UI components with pinned UI SDK 0.1.0-beta.13, self-hosted Work Sans and JetBrains Mono, Better Auth React and passkey clients, `react-markdown`, `remark-gfm`, `rehype-highlight`, and `vite-plugin-pwa` (Workbox).
 - **API:** Node 24, Hono, Drizzle ORM, SQLite WAL on local disk, Better Auth 1.7.30 with the passkey plugin, and `@earendil-works/pi-coding-agent` 1.10.0 (ADR 0004).
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
 - **Tests:** Vitest and Playwright WebKit.
@@ -262,7 +264,7 @@ Stream responses set `X-User-Message-Id`, `X-Assistant-Message-Id`, and `X-Model
 5. The optional demo route emits `message.delta`, `citation`, `memory.proposed`, and `done` only. It is for tests and local UI review; the live chat UI uses the conversation routes.
 6. `pnpm seed` creates a demo account at `demo@refrisson.local` with sample conversations, memories, notes, and a capture inbox item. It prints a one-time recovery code for sign-in and resets the demo account on repeat runs. Production requires `ENABLE_DEMO=true`.
 
-## Target data model (M1)
+## Data model
 
 SQLite tables:
 
@@ -328,3 +330,6 @@ Operator backups use `pnpm backup -- <archive>` to write an AES-256-GCM encrypte
 - [`0003-auth-library-passkey-session-model.md`](decisions/0003-auth-library-passkey-session-model.md)
 - [`0004-pi-sdk-credentials-streaming.md`](decisions/0004-pi-sdk-credentials-streaming.md)
 - [`0005-first-account-setup-and-settings.md`](decisions/0005-first-account-setup-and-settings.md)
+- [`0006-liquid-glass-ui.md`](decisions/0006-liquid-glass-ui.md)
+- [`0007-installable-pwa-and-offline-shell.md`](decisions/0007-installable-pwa-and-offline-shell.md)
+- [`0008-deployment-origin-and-passkey-rp-id.md`](decisions/0008-deployment-origin-and-passkey-rp-id.md)

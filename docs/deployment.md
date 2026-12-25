@@ -1,6 +1,6 @@
-# Deployment runbook (M1 in progress)
+# Deployment runbook
 
-This runbook covers the container, SQLite data volume, first-account setup, invite-only Better Auth onboarding, provider credential configuration, provider defaults, and search provider settings. The auth screens, conversation API, live chat UI, settings credential/passkey/session/invite controls, search provider client, SSRF-safe fetcher, and Web search chat flow are live. Notes and push are not wired yet.
+This runbook covers the v0.1.0 release candidate: the container, SQLite data volume, first-account setup, invite-only Better Auth onboarding, provider credentials and defaults, search provider settings, backups and restores, PWA deployment, and updates. The app includes chat with cited web search, memory, notes, settings, audit log, account export and deletion, offline shell, install onboarding, and app shortcuts. Push notification delivery is deferred after v0.1.0.
 
 ## Build and run with Docker Compose
 
@@ -88,6 +88,15 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 - `GET /api/health` returns `{"status":"ok","service":"refrisson-api"}`.
 - `GET /api/version` returns the app name and `APP_VERSION`.
 - The Compose healthcheck calls `/api/health` every 30 seconds.
+
+## PWA and browser behavior
+
+- Serve the built web app and API from the same HTTPS origin. `APP_ORIGIN` must match that browser origin.
+- The build generates `/manifest.webmanifest`, `/sw.js`, and `/registerSW.js`. Keep them on the app origin; no extra operator setting is needed.
+- The service worker precaches the app shell only. It bypasses `/api/*` and does not cache API responses, auth data, or private account data.
+- The install hint appears only in browser tabs. Settings > General > Install guide shows the same install action when the browser offers `beforeinstallprompt`.
+- The manifest exposes New chat, Notes, and Memory shortcuts after install.
+- Real-device install, standalone, offline, passkey, and SSE checks remain an M5 exit gate in [`pwa-checklist.md`](pwa-checklist.md).
 
 ## Data files
 

@@ -4,23 +4,23 @@ This document assigns candidate ideas to versions after `0.1.0`. It is not a com
 
 ## Version map
 
-| Version | Theme                  | Main scope                                                                           | First gate                              |
-| ------- | ---------------------- | ------------------------------------------------------------------------------------ | --------------------------------------- |
-| v0.1.0  | Release finish         | Backup verification, draft persistence, and PWA app shortcuts                        | M5 checks                               |
-| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, and memory controls    | Security model and ADR                  |
-| v0.3    | Skills and evals       | User and agent-authored skills with review, permissions, and eval gates              | Skill permission and eval specification |
-| v0.4    | Projects and daily use | Projects, research, memory maintenance, multimodal capture, and operations hardening | Scope review with maintainer            |
-| v0.5    | Connected assistant    | Optional connectors, shared spaces, platform features, and localization              | Only if a real need appears             |
+| Version | Theme                  | Main scope                                                                           | First gate                                     |
+| ------- | ---------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| v0.1.0  | Release finish         | Restore-time backup validation, draft persistence, and PWA app shortcuts (landed)    | M5 checks; device signoff and T5.9 review open |
+| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, and memory controls    | Security model and ADR                         |
+| v0.3    | Skills and evals       | User and agent-authored skills with review, permissions, and eval gates              | Skill permission and eval specification        |
+| v0.4    | Projects and daily use | Projects, research, memory maintenance, multimodal capture, and operations hardening | Scope review with maintainer                   |
+| v0.5    | Connected assistant    | Optional connectors, shared spaces, platform features, and localization              | Only if a real need appears                    |
 
 Keep each release small. Keep V1 privacy and control rules intact.
 
-## v0.1.0 — Release finish
+## v0.1.0 — Release finish (landed)
 
-Add only low-risk items that close a real gap in the current release. Do not add new agent permissions, schema-heavy features, or public sharing.
+All v0.1.0 finish items are in the release candidate. Remaining release work is device verification and signoff, not new features.
 
-- **Backup verification.** Add a verification mode to `pnpm backup` that decrypts the archive and validates the database and manifest without restoring over live data. The restore drill remains the final proof.
-- **Draft persistence (landed in M5 T5.6).** Keep an unsent composer draft across reloads and offline periods. Send still requires a connection.
-- **PWA app shortcuts (landed in M5 T5.7).** Add manifest shortcuts for New chat, Notes, and Memory. Keep the install hint hidden in standalone mode.
+- **Backup validation (landed in M5 T5.1).** `pnpm restore` decrypts and validates the archive, manifest, tree layout, symlinks, and SQLite integrity before it writes target data. Wrong-key, tampered, and truncated archives fail without changing target data. The clean-host restore drill is in `docs/deployment.md`. There is no separate verify-only `pnpm backup` mode in v0.1.0.
+- **Draft persistence (landed in M5 T5.6).** Keep an unsent composer draft across reloads and offline periods. Send still requires a connection. Incognito drafts stay in memory only.
+- **PWA app shortcuts (landed in M5 T5.7).** Manifest shortcuts open New chat, Notes, and Memory. Keep the install hint hidden in standalone mode.
 
 ## v0.2 — Workspace and trust
 
@@ -113,7 +113,7 @@ Risk: a skill can become an indirect prompt-injection path. Treat agent-authored
 - **Memory maintenance.** Merge duplicate memories with review, resolve contradictions with the user, refresh stale memories, and create reviewed summaries.
 - **Correction log and weekly lint.** Record user corrections and review candidate memory or note changes. Keep changes as proposals until approval.
 - **Scheduled opt-in briefs and reminders.** Run read-only briefs on a schedule and show results in the app. Add push delivery only if a real need appears.
-- **Richer notes.** Add backlinks, a graph view, PDF and URL ingest, chunked retrieval, and improved review queues.
+- **Richer notes follow-up.** Note lifecycle states, review dates, the review queue, contradiction register, and capture inbox quarantine have landed. Add backlinks, a graph view, PDF ingest, chunked retrieval, and deeper review workflows.
 - **Voice and multimodal capture.** Add voice input, optional read-aloud, image input, OCR, and screenshot capture.
 - **Import paths.** Import Markdown folders, Obsidian notes, and common assistant exports into the inbox for review. Keep source files out of model context until promoted.
 - **Watched pages and feeds.** Let a user watch a page or RSS feed and send changes to the capture inbox. Run on an opt-in schedule with clear cost and egress limits.

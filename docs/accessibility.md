@@ -56,6 +56,6 @@ This audit is not a WCAG conformance claim. `PRODUCT.md` records no external acc
 
 ## Open items
 
-- Real-device checks for iOS Safari and Chromium, safe areas, rotation, and installed mode remain part of M5 T5.7 and are tracked in `docs/pwa-checklist.md`.
+- Real-device checks for iOS Safari and Chromium, safe areas, rotation, and installed mode remain open in the M5 T5.7 signoff table in `docs/pwa-checklist.md`.
 - The OS `prefers-reduced-transparency: reduce` media path is covered by CSS tokens and manual device review; the automated check uses the in-app solid-surface switch.
 - No automated screen-reader narration run is part of CI. Review with VoiceOver or NVDA remains manual.

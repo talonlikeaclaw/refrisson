@@ -10,14 +10,14 @@ web
 
 Confirmed: the default stack in `AGENTS.md` and `README.md`. The M0 bootstrap scaffold exists in `apps/web`, `apps/api`, and `packages/shared`. ADR 0001 records the tooling choices.
 
-- **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001), paired with Tailwind CSS v4 utilities and a vendored Liquid Glass UI component set (ADR 0006). Self-hosted Work Sans and JetBrains Mono provide the type. Supporting libraries for later slices: TanStack Query, React Markdown with a syntax highlighter, Motion, and `vite-plugin-pwa` (Workbox).
+- **Frontend:** Vite, React, TypeScript, React Router, and an installable PWA. CSS custom properties carry the design tokens (ADR 0001), paired with Tailwind CSS v4 utilities and a vendored Liquid Glass UI component set (ADR 0006). Self-hosted Work Sans and JetBrains Mono provide the type. React Markdown with `remark-gfm` and `rehype-highlight` renders answers, and `vite-plugin-pwa` (Workbox) builds the manifest and service worker.
 - **Backend:** Node 24, Hono, Drizzle ORM, SQLite in WAL mode on local disk, and the Pi SDK for sessions, tools, skills, and prompt templates.
 - **Auth:** Better Auth 1.7.30 with `@better-auth/passkey` 1.7.30, Drizzle SQLite tables, passkey sign-in, recovery codes, and HttpOnly cookie sessions. Do not write custom crypto.
 - **Contracts:** Zod schemas and shared TypeScript types in `packages/shared`.
-- **Testing:** Vitest for unit and integration tests, Playwright WebKit for browser smoke tests, and the eval harness in `evals/`.
+- **Testing:** Vitest for unit and integration tests, Playwright WebKit desktop and phone projects for smoke, critical-flow, accessibility, and PWA tests, and the eval harness in `evals/`.
 - **Deployment:** one app container that serves the built web app and the API, plus a data volume. HTTPS goes through a reverse proxy, a private overlay network, or a local TLS terminator. Public internet exposure is optional.
 
-Changes to the stack need an ADR and maintainer approval. Spikes S1–S3 verify the Pi SDK per-account credential, the auth library, and the PWA install, offline, and SSE behavior on real devices. Push delivery is deferred after v0.1.0.
+Changes to the stack need an ADR and maintainer approval. Spikes S1 and S2 are recorded in ADRs 0004 and 0003. Spike S3 verifies the Pi SDK per-account credential, the auth library, and the PWA install, offline, and SSE behavior on real devices; real-device verification remains open. Push delivery is deferred after v0.1.0.
 
 ## Users
 
@@ -67,7 +67,7 @@ A private, self-hosted assistant whose differentiator is control.
 - Quick web search with a toggle, inline numbered citations, source cards, and failure states.
 - Markdown memory with proposals, source links, status, confidence, review dates, conflict flags, edit, forget, audit, and export.
 - Memory proposals after chat and explicit "Remember this" actions.
-- Notes with search, tags, Markdown editor, URL/text capture, and "Save to notes" from chat. Notes can be chat citations.
+- Notes with search, tags, Markdown editor, lifecycle status (`active`, `stale`, `archived`), review dates, review queue, contradiction register, quarantined capture inbox, URL/text capture, and "Save to notes" from chat. Notes can be chat citations.
 - A separate encrypted provider credential for each account, with configurable provider and model. Display shows only the last four characters and timestamps.
 - Notification preferences stored in Settings. Push delivery is deferred after v0.1.0.
 - Settings: profile, timezone, appearance, reduced transparency, credentials, install guide, privacy, data export, account deletion, and audit log.
@@ -75,7 +75,7 @@ A private, self-hosted assistant whose differentiator is control.
 
 ### P1 — after the first trial
 
-- Richer notes: note lifecycle (`active`, `stale`, `archived`) with review dates, a note review queue for stale, duplicate, and conflicting notes, an open contradiction register, and inbox quarantine for raw captures promoted only after review.
+- Richer notes follow-up: backlinks, graph view, PDF ingest, chunked retrieval, and deeper review workflows. The note lifecycle, review queue, contradiction register, and capture inbox quarantine are already in the current build.
 
 ### P2 — later or never in V1
 
@@ -102,17 +102,25 @@ See `docs/future.md` for candidate future versions, feature ideas, and security 
 
 ### Open decisions
 
-These are explicitly undecided and recorded in the repository. Do not treat them as settled.
+These remain explicitly open or deployment-specific. Do not treat them as repository defaults.
 
-- Stable HTTPS hostname and passkey RP ID.
-- Provider authentication method and default provider/model (resolved in spike S1).
-- Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
-- Auth library selection: resolved to Better Auth in ADR 0003.
-- CSS approach: resolved to CSS custom properties in ADR 0001 plus Tailwind CSS v4 for vendored Liquid Glass UI components in ADR 0006.
-- Optional monthly usage cap per account: instance global cap is `MONTHLY_USAGE_CAP_TOKENS` and per-provider caps are `PROVIDER_MONTHLY_USAGE_CAP_TOKENS` (T3.3); per-account default and hard overrides remain open.
-- Whether a local OpenAI-compatible endpoint is included.
-- Instance name, icon, and theme intensity.
-- No external accessibility standard (such as a WCAG level) is recorded; the listed accessibility checks are the confirmed requirements.
+- Stable HTTPS hostname and passkey RP ID: each operator chooses the deployment origin and RP ID with `APP_ORIGIN` and `PASSKEY_RP_ID` (ADR 0008). A hostname change invalidates passkeys.
+- Shared-device sign-in: current accounts use separate passkeys and recovery codes in browser or installed copies. A household profile-switch flow is not designed.
+- Per-account usage cap overrides: global and per-provider UTC-month token caps use environment configuration. Per-account defaults and hard overrides remain open.
+- Instance name, icon, and theme intensity: `APP_NAME`, theme preferences, and solid-surface controls are configurable. Brand icon and theme intensity choices remain open; icons are provisional placeholders.
+- External accessibility standard: no WCAG level or other external standard is claimed. The checks in `docs/accessibility.md` are the release requirements.
+
+### Resolved decisions
+
+- Auth library: Better Auth (ADR 0003).
+- CSS and UI system: CSS custom properties plus Tailwind CSS v4 and vendored Liquid Glass components (ADRs 0001 and 0006).
+- Provider authentication and defaults: Pi runtime credentials, configurable default provider/model, and OpenAI-compatible custom endpoints (ADR 0004; `docs/deployment.md`).
+- Local OpenAI-compatible endpoint: supported through `PROVIDER_BASE_URLS` with a stored per-account credential.
+- Monthly usage caps: global and per-provider UTC-month token caps are supported (T3.3).
+- Installable PWA constraints: ADR 0007.
+- Deployment origin and passkey RP ID handling: ADR 0008.
+
+Real-device verification for current iOS Safari/WebKit and one Chromium browser remains open in `docs/pwa-checklist.md` as the M5 exit gate.
 
 ### V1 non-goals
 
@@ -127,7 +135,7 @@ Shared spaces, public signup, billing, shell or exec tools, browser automation, 
 
 ## Evidence on Hand
 
-The repository contains a Vite React PWA with passkey onboarding, sign-in, and a live chat screen; a Hono API with SQLite, provider credentials, and conversation routes; shared Zod contracts; unit and Playwright tests; CI; and container files. Chat streams replies through the signed-in account credential and stores conversations in SQLite. The app icons are provisional placeholders, not brand assets. There is no user research, testimonial, case study, benchmark, or real-device signoff yet. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
+The repository contains the v0.1.0 release candidate: a Vite React PWA with passkey onboarding, sign-in, live chat, memory, notes, settings, offline shell, install onboarding, and app shortcuts; a Hono API with SQLite, encrypted provider credentials, backups, and export and delete routes; shared Zod contracts; deterministic evals; unit, API, security, accessibility, PWA, and Playwright WebKit tests; CI; and container files. Chat streams replies through the signed-in account credential and stores conversations in SQLite. The app icons are provisional placeholders, not brand assets. There is no user research, testimonial, case study, benchmark, or real-device signoff yet. Do not fabricate customers, benchmarks, testimonials, or proof. The product name, audience priority, and stack confirmation come from the maintainer.
 
 ## Product Principles
 

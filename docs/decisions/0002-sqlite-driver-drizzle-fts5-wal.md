@@ -15,7 +15,7 @@
   - Synchronous queries block the event loop. Keep queries short and indexed. Do not run large scans in a request handler.
   - `node:sqlite` is not selected. `drizzle-orm` 0.45.x has no `node:sqlite` driver. Revisit this choice if Drizzle adds a stable `node:sqlite` driver and the project drops Node 24.
   - FTS5 content can be rebuilt. If an FTS5 table is corrupt or out of date, rebuild it from the source rows or vault files.
-  - Startup migrations need backups on deployed instances. The backup and restore drill belongs to M5.
+  - Startup migrations need backups on deployed instances. The backup and restore drill landed in M5 T5.1; see `docs/deployment.md`.
 - **Evidence:**
   - Spike test on 2026-12-16 with `better-sqlite3` 13.2.0, `drizzle-orm` 0.45.4, and SQLite 3.54.1.
   - Verified WAL mode on a file database, `foreign_keys`, `busy_timeout`, FTS5 table creation and `MATCH` query, and a Drizzle query.

@@ -2,7 +2,7 @@
 
 ## Current state
 
-**M1 is in progress.** M0 spike S3 and real-device checks remain open. The workspace, PWA shell with offline shell and standalone controls, unit and Playwright tests, CI with container build validation, SQLite schema/migrations, vault storage, invite-only Better Auth passkeys, recovery codes, sessions, session revoke, rate limits, encrypted provider credentials, the Pi provider adapter, conversation API/SSE streaming, auth and onboarding screens, live chat UI, Markdown memory with proposals, edit, delete, permanent forget, audit log, history, restore, search, cited web search via `web_search` and `web_fetch`, cited notes via `note_search` and `note_read`, and the SSRF-safe fetcher exist. Incognito conversations run in server memory with a persistent marker and no memory, note, or history reads or writes. Private Markdown notes with tags, search, delete, and a Notes editor are canonical in `notes/`. Automatic memory proposals with editable confirmation exist (T2.13/T2.14). Live-model eval runs remain; push delivery is deferred after v0.1.0. The deterministic eval baseline and recorded runs are in `evals/`.
+**M5 release candidate is in progress.** M0 spike S3 and real-device checks remain open. M1 through M3 feature slices and M5 hardening are landed. Release review and maintainer signoff remain open. The workspace, PWA shell with offline shell and standalone controls, unit and Playwright tests, CI with container build validation, SQLite schema/migrations, vault storage, invite-only Better Auth passkeys, recovery codes, sessions, session revoke, rate limits, encrypted provider credentials, the Pi provider adapter, conversation API/SSE streaming, auth and onboarding screens, live chat UI, Markdown memory with proposals, edit, delete, permanent forget, audit log, history, restore, search, cited web search via `web_search` and `web_fetch`, cited notes via `note_search` and `note_read`, and the SSRF-safe fetcher exist. Incognito conversations run in server memory with a persistent marker and no memory, note, or history reads or writes. Private Markdown notes with tags, search, delete, and a Notes editor are canonical in `notes/`. Automatic memory proposals with editable confirmation exist (T2.13/T2.14). Live-model eval runs remain; push delivery is deferred after v0.1.0. The deterministic eval baseline and recorded runs are in `evals/`.
 M2 T2.13 adds the `memory_propose` assistant tool: a model proposal during a non-search, non-incognito turn is stored as a pending proposal, streamed as a `memory.proposed` event, audited without proposal text, and listed at `GET /api/memory-proposals`, with no automatic memory write. M2 T2.14 shows that proposal in chat as an editable Save/Dismiss prompt (restored after reload from the pending list); accepting creates the memory from the confirmed text and marks the proposal accepted, dismissing marks it dismissed, both audited.
 M2 T2.10 records all M2 eval cases in `evals/REPORT.md`: baseline and result deterministic runs with 14 covered cases and no pending case, including the ambiguous-request ask-before-write rule. Live-model runs remain manual checks.
 A chat retrieval and UX follow-up adds bounded deterministic saved-context matching for non-search, non-incognito turns (shared citations plus a small saved-notes index) while keeping `memory_search`, `note_search`, `note_read`, and proposal-gated `note_write` tools for deeper reads and user-confirmed writes. It also fixes streaming auto-scroll with a ResizeObserver follow mode and Latest jump controls, labels note and memory tool activity, shows a stable composer scope line when web search or incognito is on, replaces the static empty-chat prompts with a compact tool guide, collapses mobile sources, moves secondary message actions into a mobile More actions disclosure, removes the sticky mobile note save bar, and adds an optional `epistemic` evidence label (`verified`, `assumption`, `opinion`) to notes across frontmatter, index, summary, and Notes UI. Incognito and search-enabled turns remain excluded. Live model tool-choice remains a manual check.
@@ -21,7 +21,8 @@ M5 T5.3 adds hostile HTML page fixtures for instruction override, role and rule 
 M5 T5.4 adds a desktop and phone Playwright WebKit critical-flow matrix. The shared critical-flow suite runs under `webkit-desktop` and a 390x844 touch `webkit-phone` project, covering auth/setup, chat stream/edit/regenerate/stop, web search citations, memory and notes save/management, incognito and history, settings and account safety, offline shell, CSP monitoring, and horizontal-overflow checks.
 M5 T5.5 finalizes the 15-case deterministic eval suite. `evals/run.mjs` requires every finalized case to be covered, rejects duplicate IDs and invalid test mappings, and runs the mapped security tests in the cross-account and prompt-injection cases. The release candidate run records 13 test files, 166 tests, 15 covered cases, and 0 pending cases in `evals/REPORT.md`.
 M5 T5.6 completes accessibility and state polish. Chat keeps per-conversation drafts across reloads and offline periods without storing incognito text, accepts offline typing while Send waits for a connection, and shows a reconnecting state that retries the same idempotent turn after a dropped stream. Failed tools show a failed count, status, and labelled error output. Glass group buttons, icon buttons, input clear controls, settings switches, the slider track, and date reel segments meet 44px touch targets, text inputs use at least 16px, and solid surfaces remove blur and ambient light. `apps/web/e2e/accessibility.spec.ts` runs on desktop and phone; the audit report and state matrix are in `docs/accessibility.md`.
-M5 T5.7 completes install onboarding and PWA shortcuts. The manifest declares New chat, Notes, and Memory shortcuts that open their routes. The install hint shows iOS instructions or the browser install prompt action in browser tabs, persists dismissal, hides in standalone mode or after `appinstalled`, and Settings exposes the same Chromium install action. `apps/web/e2e/pwa-install.spec.ts` runs on desktop and phone; the updated checklist and real-device signoff table are in `docs/pwa-checklist.md`. Real-device signoff, final docs, and release review remain open.
+M5 T5.7 completes install onboarding and PWA shortcuts. The manifest declares New chat, Notes, and Memory shortcuts that open their routes. The install hint shows iOS instructions or the browser install prompt action in browser tabs, persists dismissal, hides in standalone mode or after `appinstalled`, and Settings exposes the same Chromium install action. `apps/web/e2e/pwa-install.spec.ts` runs on desktop and phone; the updated checklist and real-device signoff table are in `docs/pwa-checklist.md`. Real-device signoff and release review remain open.
+M5 T5.8 reconciles the release documentation with the candidate. `PRODUCT.md` separates resolved and open decisions; ADRs 0007 and 0008 record the installable PWA and deployment origin constraints; `docs/architecture.md`, `docs/deployment.md`, `docs/security.md`, `docs/future.md`, `docs/plan.md`, `README.md`, and `AGENTS.md` match the release candidate; and the ADR index lists ADRs 0001-0008. Real-device signoff in `docs/pwa-checklist.md` and the T5.9 release review remain open.
 A model checks follow-up adds Settings > Providers > Model checks. `POST /api/model-checks` runs six isolated behavior checks against a configured provider and model with the caller's credential, grading product style, ambiguous requests, memory proposals, note updates, cited answers, and prompt injection. The panel warns that a run can use a noticeable number of tokens, shows each response and result, and records usage without reading or changing account conversations, memories, notes, or proposals.
 A demo seed follow-up adds `pnpm seed` for local UI review. It creates or resets a demo account with sample conversations, cited messages, memories, notes, and a capture inbox item, prints a one-time recovery code for sign-in, and stays disabled in production unless `ENABLE_DEMO=true`.
 
@@ -76,13 +77,13 @@ See [`docs/future.md`](docs/future.md) for the version map, feature details, and
 
 ### Version map
 
-| Version | Theme                  | Main scope                                                                                                           | Gate                                    |
-| ------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| v0.1.0  | Release finish         | Current M5 scope plus backup verification, draft persistence, and PWA app shortcuts                                  | M5 checks                               |
-| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, activity timeline, and memory and source controls      | Security model and ADR                  |
-| v0.3    | Skills and evals       | Skills, skill evals, permissions preview, skill packs, prompts, custom instructions, and eval history                | Skill permission and eval specification |
-| v0.4    | Projects and daily use | Projects, Deep Research, memory maintenance, multimodal capture, import paths, budgets, and operations hardening     | Scope review with maintainer            |
-| v0.5    | Connected assistant    | Connectors, shared spaces, optional push, native features, encrypted sync, admin, localization, and federation gates | Only if a real need appears             |
+| Version | Theme                  | Main scope                                                                                                           | Gate                                                        |
+| ------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| v0.1.0  | Release finish         | M5 release candidate with restore-time backup validation, draft persistence, and PWA app shortcuts                   | M5 checks; real-device signoff and T5.9 release review open |
+| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, activity timeline, and memory and source controls      | Security model and ADR                                      |
+| v0.3    | Skills and evals       | Skills, skill evals, permissions preview, skill packs, prompts, custom instructions, and eval history                | Skill permission and eval specification                     |
+| v0.4    | Projects and daily use | Projects, Deep Research, memory maintenance, multimodal capture, import paths, budgets, and operations hardening     | Scope review with maintainer                                |
+| v0.5    | Connected assistant    | Connectors, shared spaces, optional push, native features, encrypted sync, admin, localization, and federation gates | Only if a real need appears                                 |
 
 ## Milestones
 
@@ -199,7 +200,7 @@ Notification delivery stays in [`docs/future.md`](docs/future.md). Settings keep
 
 **Deliverables**
 
-- Backup and restore drill with backup verification, a documented backup tool, and a written runbook.
+- Backup and restore drill with restore-time archive validation, a documented backup tool, and a written runbook.
 - Security test suite for SSRF, CSRF, XSS, path traversal, prompt injection, cross-account access, key leakage, and rate limits.
 - Prompt-injection page tests confirm that untrusted content cannot call tools or change rules.
 - Full Playwright WebKit matrix for critical flows.
@@ -211,7 +212,7 @@ Notification delivery stays in [`docs/future.md`](docs/future.md). Settings keep
 
 **Exit criteria**
 
-- Restore from backup succeeds in a clean host and backup verification rejects corrupt or wrong-key archives without touching live data.
+- Restore from backup succeeds in a clean host and restore validation rejects corrupt or wrong-key archives without touching live data.
 - All required security tests and evals pass.
 - The accessibility and state review passes with no unresolved critical findings.
 - Unsent chat drafts survive a reload, and PWA app shortcuts open the right routes.
@@ -232,13 +233,14 @@ Notification delivery stays in [`docs/future.md`](docs/future.md). Settings keep
 | Real-device PWA check                                      | M0, M1, M5 close              |
 | Backup restore drill                                       | M5 close                      |
 
-## Deployment choices
+## Deployment choices and open decisions
 
 Keep these points configurable. Do not hardcode them for one deployment.
 
-- The stable HTTPS hostname and passkey RP ID.
-- The provider authentication method and default provider/model. Resolve the SDK wiring in spike S1.
-- Shared-device sign-in: separate installed copies, separate passkeys, or a recovery-code fallback.
-- Optional monthly usage cap per account: default and hard values.
-- Whether a local OpenAI-compatible endpoint is included.
-- Instance name, icon, and theme intensity.
+- The stable HTTPS hostname and passkey RP ID (ADR 0008). The operator sets `APP_ORIGIN` and `PASSKEY_RP_ID`. Keep the hostname stable because a change invalidates passkeys.
+- The provider authentication method and default provider/model (ADR 0004). Defaults use `DEFAULT_PROVIDER` and `DEFAULT_MODEL`.
+- Shared-device sign-in: current accounts use separate passkeys and recovery codes in browser or installed copies. A household profile-switch design remains open.
+- Monthly usage caps: global and per-provider caps exist through `MONTHLY_USAGE_CAP_TOKENS` and `PROVIDER_MONTHLY_USAGE_CAP_TOKENS`. Per-account default and hard overrides remain open.
+- Local OpenAI-compatible endpoints: supported through `PROVIDER_BASE_URLS` with a per-account stored credential.
+- Instance name, icon, and theme intensity: `APP_NAME`, theme preferences, and solid-surface controls are configurable. Brand icon and theme intensity choices remain open; icons are provisional.
+- External accessibility standard: no WCAG level is claimed. The accessibility checks are the release floor.

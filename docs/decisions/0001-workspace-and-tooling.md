@@ -16,5 +16,5 @@
 - **Consequences:**
   - The shared package must be built before typecheck, test, and dev startup. A later change can add a watch build if it becomes slow.
   - CSS tokens live in `apps/web/src/styles/tokens.css`. The DESIGN.md seed gets replaced by resolved tokens after the first surface finish pass.
-  - The API has no database or auth yet. The demo route is a bootstrap fixture and must not ship as production behavior.
+  - Bootstrap-only state (resolved): ADRs 0002-0004 added SQLite, auth, and Pi runtime credentials. The demo route is now for tests and local UI review and is disabled in production unless `ENABLE_DEMO=true`.
   - Placeholder icons are marked as provisional. They are not a logo.
