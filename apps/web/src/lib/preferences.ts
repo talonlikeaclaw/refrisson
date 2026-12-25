@@ -6,6 +6,7 @@ const SIDEBAR_KEY = "refrisson.sidebar";
 const COMPOSER_KEY = "refrisson.composer";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
+const DRAFT_KEY_PREFIX = "refrisson.draft.";
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
 function readStorage(key: string): string | null {
@@ -22,6 +23,34 @@ function writeStorage(key: string, value: string): void {
   } catch {
     // Storage can be unavailable in private mode. The in-memory UI state still works.
   }
+}
+
+function removeStorage(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable in private mode. The in-memory UI state still works.
+  }
+}
+
+function draftStorageKey(conversationId: string | null): string {
+  return `${DRAFT_KEY_PREFIX}${conversationId ?? "new"}`;
+}
+
+export function readChatDraft(conversationId: string | null): string {
+  return readStorage(draftStorageKey(conversationId)) ?? "";
+}
+
+export function saveChatDraft(conversationId: string | null, value: string): void {
+  if (value.length === 0) {
+    removeStorage(draftStorageKey(conversationId));
+    return;
+  }
+  writeStorage(draftStorageKey(conversationId), value);
+}
+
+export function clearChatDraft(conversationId: string | null): void {
+  removeStorage(draftStorageKey(conversationId));
 }
 
 export function isThemePreference(value: string | null): value is ThemePreference {

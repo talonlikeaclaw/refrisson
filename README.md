@@ -220,9 +220,9 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility, state polish, draft persistence, PWA app shortcuts, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility and state polish, per-conversation draft persistence, offline draft typing, reconnect handling, and the release audit in [`docs/accessibility.md`](docs/accessibility.md) are landed. PWA app shortcuts, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
 
-CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke and critical-flow matrix tests, secret scanning, and a container build validation.
+CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke, critical-flow, and accessibility tests, secret scanning, and a container build validation.
 
 ## License
 

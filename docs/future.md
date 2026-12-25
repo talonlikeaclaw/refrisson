@@ -19,7 +19,7 @@ Keep each release small. Keep V1 privacy and control rules intact.
 Add only low-risk items that close a real gap in the current release. Do not add new agent permissions, schema-heavy features, or public sharing.
 
 - **Backup verification.** Add a verification mode to `pnpm backup` that decrypts the archive and validates the database and manifest without restoring over live data. The restore drill remains the final proof.
-- **Draft persistence.** Keep an unsent composer draft across reloads and offline periods. Send still requires a connection.
+- **Draft persistence (landed in M5 T5.6).** Keep an unsent composer draft across reloads and offline periods. Send still requires a connection.
 - **PWA app shortcuts.** Add manifest shortcuts for New chat, Notes, and Memory. Keep the install hint hidden in standalone mode.
 
 ## v0.2 — Workspace and trust

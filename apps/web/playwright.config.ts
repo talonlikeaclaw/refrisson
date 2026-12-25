@@ -36,7 +36,7 @@ export default defineConfig({
     },
     {
       name: "webkit-phone",
-      testMatch: /critical-flows\.spec\.ts/,
+      testMatch: /(critical-flows|accessibility)\.spec\.ts/,
       use: {
         ...devices["iPhone 13"],
         viewport: { width: 390, height: 844 },

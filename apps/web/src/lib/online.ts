@@ -18,3 +18,21 @@ export function useOnlineStatus(): boolean {
 
   return online;
 }
+
+export function waitForOnline(signal?: AbortSignal, timeoutMs = 30_000): Promise<boolean> {
+  if (typeof navigator === "undefined" || navigator.onLine) return Promise.resolve(true);
+  if (signal?.aborted) return Promise.resolve(false);
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const finish = (value: boolean) => {
+    window.clearTimeout(timer);
+    window.removeEventListener("online", handleOnline);
+    signal?.removeEventListener("abort", handleAbort);
+    resolve(value);
+  };
+  const handleOnline = () => finish(true);
+  const handleAbort = () => finish(false);
+  const timer = window.setTimeout(() => finish(false), timeoutMs);
+  window.addEventListener("online", handleOnline);
+  signal?.addEventListener("abort", handleAbort, { once: true });
+  return promise;
+}

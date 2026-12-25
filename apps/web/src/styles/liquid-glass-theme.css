@@ -293,14 +293,25 @@
 }
 
 .liquid-button--icon-md {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
+}
+
+[data-reel="day"],
+[data-reel="month"] {
+  min-width: 44px;
 }
 
 .liquid-button__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.liquid-button-group button,
+.liquid-button-group [role="button"],
+.liquid-tabs [role="radio"] {
+  min-height: 44px;
 }
 
 .liquid-button-group--surface {
@@ -444,6 +455,7 @@
   display: inline-flex;
   align-items: center;
   gap: 12px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -520,8 +532,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -873,10 +885,22 @@
   padding: 2px 2px 0;
 }
 
+.settings-switch [role="switch"] {
+  min-height: 44px;
+}
+
+.settings-switch button[role="switch"] canvas {
+  transform: translateY(8px);
+}
+
 .settings-switch [role="switch"]:focus-visible {
   outline: 2px solid var(--color-link);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 42%, transparent);
+}
+
+.settings-slider-row [class*="touch-pan-y"] {
+  min-height: 44px;
 }
 
 .settings-switch label > span:first-child {

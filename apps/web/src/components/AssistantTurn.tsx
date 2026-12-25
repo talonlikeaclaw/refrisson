@@ -85,15 +85,19 @@ const toolActivityLabels: Record<string, string> = {
 };
 
 function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
-  if (tools.every((tool) => webToolNames.has(tool.toolName))) return "Web tools";
-  if (tools.every((tool) => memoryToolNames.has(tool.toolName))) return "Memory tools";
-  if (tools.every((tool) => noteToolNames.has(tool.toolName))) return "Note tools";
-  if (
-    tools.every((tool) => memoryToolNames.has(tool.toolName) || noteToolNames.has(tool.toolName))
-  ) {
-    return "Saved context tools";
-  }
-  return "Tools";
+  const failed = tools.filter((tool) => tool.status === "error").length;
+  const label = (() => {
+    if (tools.every((tool) => webToolNames.has(tool.toolName))) return "Web tools";
+    if (tools.every((tool) => memoryToolNames.has(tool.toolName))) return "Memory tools";
+    if (tools.every((tool) => noteToolNames.has(tool.toolName))) return "Note tools";
+    if (
+      tools.every((tool) => memoryToolNames.has(tool.toolName) || noteToolNames.has(tool.toolName))
+    ) {
+      return "Saved context tools";
+    }
+    return "Tools";
+  })();
+  return failed > 0 ? `${label} · ${failed} failed` : label;
 }
 
 function toolActivityLabel(tool: UiToolStep): string {
@@ -763,9 +767,21 @@ export function AssistantTurn({
                       {toolArgsSummary(tool.args) ? (
                         <span className="tool-step__args">{toolArgsSummary(tool.args)}</span>
                       ) : null}
-                      <span className="tool-step__status">{toolStatusLabel(tool.status)}</span>
+                      <span className="tool-step__status" role="status">
+                        {toolStatusLabel(tool.status)}
+                      </span>
                     </div>
-                    {tool.output ? <pre className="tool-step__output">{tool.output}</pre> : null}
+                    {tool.output ? (
+                      <section
+                        aria-label={tool.status === "error" ? "Failed tool output" : "Tool output"}
+                      >
+                        <pre className="tool-step__output">{tool.output}</pre>
+                      </section>
+                    ) : tool.status === "error" ? (
+                      <p className="tool-step__error" role="alert">
+                        Tool failed without details.
+                      </p>
+                    ) : null}
                   </li>
                 ))}
               </ol>

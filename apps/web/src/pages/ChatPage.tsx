@@ -105,10 +105,13 @@ import {
   listNotes,
   listPendingNoteProposals,
 } from "../lib/notesApi";
-import { useOnlineStatus } from "../lib/online";
+import { useOnlineStatus, waitForOnline } from "../lib/online";
 import {
+  clearChatDraft,
+  readChatDraft,
   readComposerCollapsed,
   readFavoriteModels,
+  saveChatDraft,
   saveComposerCollapsed,
 } from "../lib/preferences";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
@@ -133,6 +136,28 @@ interface TurnRequest {
 
 function isAbortError(cause: unknown): boolean {
   return cause instanceof DOMException && cause.name === "AbortError";
+}
+
+const RECONNECT_ATTEMPTS = 2;
+
+function isReconnectableError(cause: unknown): boolean {
+  if (cause instanceof ApiError) return cause.code === "IDEMPOTENCY_IN_PROGRESS";
+  return cause instanceof TypeError || !navigator.onLine;
+}
+
+function waitWithSignal(signal: AbortSignal, ms: number): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  const handleAbort = () => {
+    window.clearTimeout(timer);
+    resolve(false);
+  };
+  const timer = window.setTimeout(() => {
+    signal.removeEventListener("abort", handleAbort);
+    resolve(true);
+  }, ms);
+  signal.addEventListener("abort", handleAbort, { once: true });
+  return promise;
 }
 
 interface ChatError {
@@ -234,6 +259,7 @@ export function ChatPage() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [input, setInput] = useState("");
   const [status, setStatus] = useState<"idle" | "streaming">("idle");
+  const [reconnecting, setReconnecting] = useState(false);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [error, setError] = useState<ChatError | null>(null);
   const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
@@ -293,6 +319,7 @@ export function ChatPage() {
   const selectionLoading = loadingMessages || (selectionUnavailable && !loadFailed);
 
   const incognitoActive = incognitoMode || activeConversation?.incognito === true;
+  const draftTarget = incognitoActive ? undefined : selectedId;
   const latestModel =
     [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
       ?.model ?? null;
@@ -372,6 +399,12 @@ export function ChatPage() {
     stickToBottomRef.current = true;
     lastThreadScrollTopRef.current = 0;
     setShowLatest(false);
+  }
+
+  function setComposerDraft(value: string): void {
+    setInput(value);
+    if (draftTarget === undefined) return;
+    saveChatDraft(draftTarget, value);
   }
 
   useEffect(() => {
@@ -472,7 +505,7 @@ export function ChatPage() {
       streamConversationRef.current = null;
     }
 
-    if (selectedId === streamConversationRef.current) {
+    if (selectedId !== null && selectedId === streamConversationRef.current) {
       return;
     }
 
@@ -486,7 +519,8 @@ export function ChatPage() {
     setLoadFailed(false);
     setPendingSend(null);
     setMessageErrors({});
-    setInput("");
+    setReconnecting(false);
+    setInput(readChatDraft(selectedId));
     setMessages([]);
     setMessageCursor(null);
     setActiveConversation(null);
@@ -508,6 +542,10 @@ export function ChatPage() {
         setLoadFailed(false);
         setActiveConversation(conversation);
         setIncognitoMode(conversation.incognito);
+        if (conversation.incognito) {
+          clearChatDraft(selectedId);
+          setInput("");
+        }
         setMessages(await withPendingProposals(page.messages.map(toUiMessage), controller.signal));
         setMessageCursor(page.nextCursor);
       })
@@ -963,18 +1001,54 @@ export function ChatPage() {
     };
 
     try {
-      if (request.kind === "send") {
-        await sendMessage(request.conversationId, request.content ?? "", callbacks);
-      } else if (request.kind === "retry") {
-        await retryMessage(request.conversationId, request.messageId ?? "", callbacks);
-      } else {
-        await editMessage(
-          request.conversationId,
-          request.messageId ?? "",
-          request.content ?? "",
-          callbacks,
-        );
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          if (request.kind === "send") {
+            await sendMessage(request.conversationId, request.content ?? "", callbacks);
+          } else if (request.kind === "retry") {
+            await retryMessage(request.conversationId, request.messageId ?? "", callbacks);
+          } else {
+            await editMessage(
+              request.conversationId,
+              request.messageId ?? "",
+              request.content ?? "",
+              callbacks,
+            );
+          }
+          break;
+        } catch (cause) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (
+            isAbortError(cause) ||
+            !isReconnectableError(cause) ||
+            attempt >= RECONNECT_ATTEMPTS
+          ) {
+            throw cause;
+          }
+          setReconnecting(true);
+          const ready = navigator.onLine
+            ? await waitWithSignal(
+                controller.signal,
+                cause instanceof ApiError && cause.code === "IDEMPOTENCY_IN_PROGRESS" ? 900 : 600,
+              )
+            : await waitForOnline(controller.signal, 30_000);
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (!ready) throw cause;
+          setMessages((current) =>
+            current.map((message) =>
+              message.id === assistantId
+                ? { ...message, content: "", status: "streaming" }
+                : message,
+            ),
+          );
+          setReconnecting(false);
+        }
       }
+      setReconnecting(false);
       if (
         selectedIdRef.current === request.conversationId ||
         streamConversationRef.current === request.conversationId
@@ -1001,7 +1075,12 @@ export function ChatPage() {
               (message) => message.id !== request.userId && message.id !== assistantId,
             ),
           );
-          setInput((current) => (current.length > 0 ? current : (request.content ?? "")));
+          setInput((current) => {
+            if (current.length > 0) return current;
+            const restored = request.content ?? "";
+            if (!incognitoActive) saveChatDraft(request.conversationId, restored);
+            return restored;
+          });
           setPendingSend({
             conversationId: request.conversationId,
             content: request.content ?? "",
@@ -1018,6 +1097,7 @@ export function ChatPage() {
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
+        setReconnecting(false);
         setStreamingId(null);
         setStatus("idle");
       }
@@ -1066,7 +1146,7 @@ export function ChatPage() {
           return;
         }
         setStatus("idle");
-        setInput(text);
+        setComposerDraft(text);
         setError(chatErrorFromCause(cause, "Could not start a conversation."));
         return;
       }
@@ -1128,6 +1208,7 @@ export function ChatPage() {
     if (!text || status === "streaming" || !online || selectionLoading || selectionUnavailable) {
       return;
     }
+    if (draftTarget !== undefined) clearChatDraft(draftTarget);
     setInput("");
     void submitSend(text, undefined, undefined, searchEnabled);
   }
@@ -1135,6 +1216,7 @@ export function ChatPage() {
   function handleRetryFailedSend() {
     const pending = pendingSend;
     if (!pending || status === "streaming" || !online) return;
+    if (!incognitoActive) clearChatDraft(pending.conversationId);
     setInput("");
     void submitSend(
       pending.content,
@@ -1270,6 +1352,7 @@ export function ChatPage() {
     setActiveConversation(null);
     setMessages([]);
     setMessageCursor(null);
+    setInput(readChatDraft(null));
     resetThreadFollow();
   }
 
@@ -1417,7 +1500,7 @@ export function ChatPage() {
     setError(null);
     setPendingSend(null);
     setEditingId(null);
-    setInput("");
+    setInput(readChatDraft(null));
     setMessages([]);
     setMessageCursor(null);
     setActiveConversation(null);
@@ -1486,6 +1569,7 @@ export function ChatPage() {
   async function handleDelete(id: string) {
     try {
       await deleteConversation(id);
+      clearChatDraft(id);
       setConversations((current) => current.filter((item) => item.id !== id));
       if (selectedId === id) {
         setMessages([]);
@@ -1493,6 +1577,7 @@ export function ChatPage() {
         setActiveConversation(null);
         setNewChatModel(null);
         setNewChatThinkingLevel(null);
+        setInput(readChatDraft(null));
         setSearchParams({});
       }
       setHistoryRefreshKey((current) => current + 1);
@@ -1877,12 +1962,23 @@ export function ChatPage() {
           <InstallHint />
 
           <div className="sr-only" role="status" aria-live="polite">
-            {status === "streaming" ? "Assistant is replying." : ""}
+            {status === "streaming"
+              ? reconnecting
+                ? "Connection lost. Reconnecting."
+                : "Assistant is replying."
+              : ""}
           </div>
         </div>
       </div>
 
-      {error ? (
+      {reconnecting ? (
+        <div className="chat-error-wrap">
+          <div className="reconnect-banner" role="status" aria-live="polite">
+            <AlertIcon />
+            <p>Connection lost. Reconnecting…</p>
+          </div>
+        </div>
+      ) : error ? (
         <div className="chat-error-wrap">
           <div className="stream-error" role="alert">
             <div className="stream-error__copy">
@@ -1959,12 +2055,12 @@ export function ChatPage() {
               id="chat-message"
               className="composer__input"
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => setComposerDraft(event.target.value)}
               onKeyDown={handleComposerKeyDown}
-              placeholder="Ask anything"
+              placeholder={online ? "Ask anything" : "Draft while offline"}
               rows={1}
               maxLength={20000}
-              disabled={!online || selectionLoading}
+              disabled={selectionLoading || selectionUnavailable}
             />
             <LiquidButton
               className={`composer__toggle${
