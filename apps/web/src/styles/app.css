@@ -39,6 +39,22 @@
   z-index: 1;
 }
 
+/* iOS standalone web apps can resolve 100dvh one safe area short of the screen. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  @supports (-webkit-touch-callout: none) {
+    html,
+    body,
+    #root {
+      height: 100vh;
+    }
+
+    .app-frame {
+      height: 100%;
+      min-height: 100%;
+    }
+  }
+}
+
 /* Top bar */
 
 .topbar {
