@@ -20,7 +20,7 @@ import { ensureVaultRoot } from "./vault.js";
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 3000);
 const hostname = process.env.HOST ?? "0.0.0.0";
-const version = process.env.APP_VERSION ?? "0.1.0";
+const version = process.env.APP_VERSION ?? "0.1.0-rc.1";
 const webRoot = process.env.WEB_DIST ?? path.resolve(currentDir, "../../web/dist");
 const data = loadDataConfig();
 const authConfig = loadAuthConfig();
