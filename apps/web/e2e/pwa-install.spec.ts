@@ -1,0 +1,165 @@
+import { expect, type Page, test } from "@playwright/test";
+import { createMockApiState, installMockApi } from "./mockApi";
+
+const IPHONE_USER_AGENT =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+const CHROME_ANDROID_USER_AGENT =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+async function dispatchInstallPrompt(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true }) as Event & {
+      prompt: () => Promise<void>;
+      userChoice: Promise<{ outcome: "accepted"; platform: string }>;
+    };
+    event.prompt = () => {
+      (window as Window & { __installPromptCalled?: boolean }).__installPromptCalled = true;
+      return Promise.resolve();
+    };
+    event.userChoice = Promise.resolve({ outcome: "accepted", platform: "web" });
+    window.dispatchEvent(event);
+  });
+}
+
+test.describe("PWA install onboarding and shortcuts", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("manifest shortcuts open their routes", async ({ page }) => {
+    await installMockApi(page, createMockApiState());
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const shortcuts = await page.evaluate(async () => {
+      const response = await fetch("/manifest.webmanifest");
+      if (!response.ok) throw new Error(`manifest returned ${response.status}`);
+      const manifest = (await response.json()) as {
+        shortcuts?: Array<{
+          name: string;
+          url: string;
+          icons?: Array<{ src: string; sizes?: string; type?: string }>;
+        }>;
+      };
+      return manifest.shortcuts ?? [];
+    });
+
+    expect(shortcuts.map(({ name, url }) => ({ name, url }))).toEqual([
+      { name: "New chat", url: "/" },
+      { name: "Notes", url: "/notes" },
+      { name: "Memory", url: "/memory" },
+    ]);
+    for (const shortcut of shortcuts) {
+      expect(shortcut.icons).toEqual([
+        { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      ]);
+    }
+
+    await page.goto(shortcuts[0]?.url ?? "/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await page.goto(shortcuts[1]?.url ?? "/notes");
+    await expect(page.locator(".page-title")).toHaveText("Notes");
+    await page.goto(shortcuts[2]?.url ?? "/memory");
+    await expect(page.locator(".page-title")).toHaveText("Memory");
+  });
+
+  test("shows the iOS install hint, persists dismissal, and hides after appinstalled", async ({
+    page,
+  }) => {
+    await page.addInitScript((userAgent) => {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => userAgent,
+      });
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        get: () => 5,
+      });
+    }, IPHONE_USER_AGENT);
+    await installMockApi(page, createMockApiState());
+    await page.goto("/");
+
+    const hint = page.getByRole("complementary", { name: "Install Refrisson" });
+    await expect(hint).toBeVisible();
+    await expect(hint.getByText("Tap Share.")).toBeVisible();
+    await expect(hint.getByText("Tap Add to Home Screen.")).toBeVisible();
+    await hint.getByRole("button", { name: "Dismiss install hint" }).click();
+    await expect(hint).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("refrisson.installHintDismissed"))).toBe(
+      "1",
+    );
+
+    await page.reload();
+    await expect(hint).toHaveCount(0);
+
+    await page.evaluate(() => localStorage.removeItem("refrisson.installHintDismissed"));
+    await page.reload();
+    await expect(hint).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
+    await expect(hint).toHaveCount(0);
+  });
+
+  test("hides the install hint in standalone mode", async ({ page }) => {
+    await page.addInitScript((userAgent) => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => userAgent,
+      });
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        get: () => 5,
+      });
+    }, IPHONE_USER_AGENT);
+    await installMockApi(page, createMockApiState());
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Install Refrisson" })).toHaveCount(0);
+
+    await dispatchInstallPrompt(page);
+    await expect(page.getByRole("complementary", { name: "Install Refrisson" })).toHaveCount(0);
+  });
+
+  test("opens the browser install prompt from Chat and Settings", async ({ page }) => {
+    await page.addInitScript((userAgent) => {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => userAgent,
+      });
+    }, CHROME_ANDROID_USER_AGENT);
+    await installMockApi(page, createMockApiState());
+    await page.goto("/");
+    const hint = page.getByRole("complementary", { name: "Install Refrisson" });
+    await expect(hint).toHaveCount(0);
+
+    await dispatchInstallPrompt(page);
+    await expect(hint).toBeVisible();
+    await hint.getByRole("button", { name: "Install app" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as Window & { __installPromptCalled?: boolean }).__installPromptCalled,
+        ),
+      )
+      .toBe(true);
+    await expect(hint).toHaveCount(0);
+
+    await page.goto("/settings");
+    const installPanel = page.locator('section[aria-labelledby="install-title"]');
+    await expect(installPanel.getByRole("heading", { name: "Install guide" })).toBeVisible();
+    await expect(installPanel.getByRole("button", { name: "Install app" })).toHaveCount(0);
+
+    await page.evaluate(() => {
+      (window as Window & { __installPromptCalled?: boolean }).__installPromptCalled = false;
+    });
+    await dispatchInstallPrompt(page);
+    await expect(installPanel.getByRole("button", { name: "Install app" })).toBeVisible();
+    await installPanel.getByRole("button", { name: "Install app" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as Window & { __installPromptCalled?: boolean }).__installPromptCalled,
+        ),
+      )
+      .toBe(true);
+    await expect(installPanel.getByRole("button", { name: "Install app" })).toHaveCount(0);
+  });
+});

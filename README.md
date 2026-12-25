@@ -128,7 +128,7 @@ A memory delete writes history and keeps the row in the vault with a superseded 
 
 ### PWA and rendering
 
-- The app installs as a PWA with an offline shell, route fallback, standalone controls, safe-area insets, and a contextual install hint shown only in a browser tab.
+- The app installs as a PWA with an offline shell, route fallback, standalone controls, safe-area insets, manifest shortcuts for New chat, Notes, and Memory, and a contextual install hint shown only in a browser tab.
 - The visual system uses Liquid Glass controls over CSS tokens, with opaque fallbacks for solid surfaces and reduced transparency. Light, dark, reduced motion, and text-scale settings are supported.
 - The service worker caches the app shell only. It does not cache API responses, auth data, or provider credentials. Sign-out clears local app data and cache storage.
 - The API sets a strict Content Security Policy, secure headers, no-store caching on private responses, request body limits, schema validation, and origin checks on mutating routes.
@@ -220,9 +220,9 @@ For a temporary production-style check, run the app in a subshell so its environ
 
 ## Status
 
-`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility and state polish, per-conversation draft persistence, offline draft typing, reconnect handling, and the release audit in [`docs/accessibility.md`](docs/accessibility.md) are landed. PWA app shortcuts, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
+`0.1.0`. M0 spike S3 and real-device checks remain open. M1 through M3 are in progress. Chat, cited web search, memory, notes, credential lifecycle, usage tracking, account default and per-conversation model selection, baseline settings, account-aware chat context, export auditing, account deletion, encrypted backup/restore scripts, the finalized release candidate eval suite, and Settings model checks are landed. Push notification delivery is deferred. Accessibility and state polish, per-conversation draft persistence, offline draft typing, reconnect handling, the release audit in [`docs/accessibility.md`](docs/accessibility.md), install onboarding, PWA app shortcuts, and the install hint/shortcut checks in [`docs/pwa-checklist.md`](docs/pwa-checklist.md) are landed. Real-device signoff, backup verification, and remaining M5 work are tracked in [`ROADMAP.md`](ROADMAP.md) and [`docs/plan.md`](docs/plan.md). Future ideas are in [`docs/future.md`](docs/future.md).
 
-CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke, critical-flow, and accessibility tests, secret scanning, and a container build validation.
+CI runs lint, typecheck, unit and integration tests, build, Playwright WebKit smoke, critical-flow, accessibility, and PWA install tests, secret scanning, and a container build validation.
 
 ## License
 

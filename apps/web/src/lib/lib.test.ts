@@ -139,12 +139,43 @@ describe("shouldShowInstallHint", () => {
     ).toBe(false);
   });
 
-  it("hides on desktop", () => {
+  it("hides on desktop without an install prompt", () => {
     expect(
       shouldShowInstallHint({
         userAgent: "Mozilla Macintosh",
         standalone: false,
         dismissed: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("shows on desktop when the browser offers an install prompt", () => {
+    expect(
+      shouldShowInstallHint({
+        userAgent: "Mozilla Macintosh",
+        standalone: false,
+        dismissed: false,
+        installPromptAvailable: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("hides after installation and in standalone mode", () => {
+    expect(
+      shouldShowInstallHint({
+        userAgent: "Mozilla Macintosh",
+        standalone: false,
+        dismissed: false,
+        installPromptAvailable: true,
+        installed: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowInstallHint({
+        userAgent: "Mozilla Macintosh",
+        standalone: true,
+        dismissed: false,
+        installPromptAvailable: true,
       }),
     ).toBe(false);
   });

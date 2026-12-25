@@ -19,8 +19,14 @@ export function shouldShowInstallHint(input: {
   standalone: boolean;
   dismissed: boolean;
   maxTouchPoints?: number;
+  installPromptAvailable?: boolean;
+  installed?: boolean;
 }): boolean {
   return (
-    !input.standalone && !input.dismissed && isIosDevice(input.userAgent, input.maxTouchPoints ?? 0)
+    !input.standalone &&
+    !input.dismissed &&
+    !input.installed &&
+    (isIosDevice(input.userAgent, input.maxTouchPoints ?? 0) ||
+      input.installPromptAvailable === true)
   );
 }

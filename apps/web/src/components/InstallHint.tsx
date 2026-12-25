@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { isStandaloneDisplay, shouldShowInstallHint } from "../lib/pwa";
+import { promptInstall, useInstallPromptState } from "../lib/installPrompt";
+import { isIosDevice, isStandaloneDisplay, shouldShowInstallHint } from "../lib/pwa";
 import { CloseIcon } from "./Icons";
 import { LiquidCard } from "./LiquidControls";
 
@@ -15,12 +16,16 @@ function readDismissed(): boolean {
 
 export function InstallHint() {
   const [dismissed, setDismissed] = useState(readDismissed);
+  const installPrompt = useInstallPromptState();
+  const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
 
   const show = shouldShowInstallHint({
     userAgent: navigator.userAgent,
     standalone: isStandaloneDisplay(),
     dismissed,
     maxTouchPoints: navigator.maxTouchPoints,
+    installPromptAvailable: installPrompt.available,
+    installed: installPrompt.installed,
   });
 
   if (!show) {
@@ -51,13 +56,29 @@ export function InstallHint() {
           <span className="sr-only">Dismiss install hint</span>
         </button>
       </div>
-      <p>Add Refrisson to your Home Screen for a full-screen app and offline shell.</p>
-      <ol>
-        <li>Tap Share.</li>
-        <li>Tap Add to Home Screen.</li>
-        <li>Keep Open as Web App on.</li>
-        <li>Tap Add.</li>
-      </ol>
+      <p>
+        {ios
+          ? "Add Refrisson to your Home Screen for a full-screen app and offline shell."
+          : "Add Refrisson to your device for a full-screen app and offline shell."}
+      </p>
+      {ios ? (
+        <ol>
+          <li>Tap Share.</li>
+          <li>Tap Add to Home Screen.</li>
+          <li>Keep Open as Web App on.</li>
+          <li>Tap Add.</li>
+        </ol>
+      ) : (
+        <div className="install-hint__actions">
+          <button
+            type="button"
+            className="button button--primary"
+            onClick={() => void promptInstall()}
+          >
+            Install app
+          </button>
+        </div>
+      )}
     </LiquidCard>
   );
 }

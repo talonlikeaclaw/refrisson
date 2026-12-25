@@ -306,10 +306,10 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 
 ## Web and PWA
 
-- `vite-plugin-pwa` generates the manifest and Workbox service worker.
+- `vite-plugin-pwa` generates the manifest and Workbox service worker. The manifest declares shortcuts for New chat (`/`), Notes (`/notes`), and Memory (`/memory`), each with a 192px icon.
 - The service worker precaches the app shell only. It does not cache `/api/*` responses or auth data.
 - The API sends a strict Content Security Policy and security headers.
-- The install hint appears only in an iOS browser tab outside standalone mode.
+- The install hint shows in a browser tab outside standalone mode: iOS gets Share and Add to Home Screen steps, and Chromium gets an `Install app` action from the captured `beforeinstallprompt` event. The hint dismisses persistently and hides in standalone mode or after `appinstalled`. Settings > General > Install guide exposes the same install action when available.
 - Routes: `/` Chat, `/memory` Memory, `/notes` Notes, `/settings` Settings, `/settings/privacy` Privacy.
 - The live UI uses the conversation, memory, notes, auth, and settings APIs. Synthetic demo fixtures are used only in tests.
 

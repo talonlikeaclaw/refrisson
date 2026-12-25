@@ -27,6 +27,7 @@ import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
+import { promptInstall, useInstallPromptState } from "../lib/installPrompt";
 import {
   readReducedTransparency,
   readTextScale,
@@ -128,6 +129,7 @@ export function SettingsPage() {
     settingsSections.find((entry) => entry.value === section) ?? settingsSections[0];
   const standalone = isStandaloneDisplay();
   const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
+  const installPrompt = useInstallPromptState();
   const initial = (session?.user.name?.trim() || session?.user.email || "Refrisson")
     .slice(0, 1)
     .toUpperCase();
@@ -311,6 +313,17 @@ export function SettingsPage() {
                     inside the installed app.
                   </p>
                 )}
+                {!standalone && installPrompt.available ? (
+                  <div className="panel__actions">
+                    <button
+                      type="button"
+                      className="button button--primary"
+                      onClick={() => void promptInstall()}
+                    >
+                      Install app
+                    </button>
+                  </div>
+                ) : null}
                 <ol className="install-steps">
                   {ios ? (
                     <>
@@ -330,8 +343,8 @@ export function SettingsPage() {
                   )}
                 </ol>
                 <p className="form-hint">
-                  Installed apps open full screen, keep the offline app shell, and remember the
-                  standalone controls.
+                  Installed apps open full screen, keep the offline app shell, remember the
+                  standalone controls, and add shortcuts for New chat, Notes, and Memory.
                 </p>
               </section>
 

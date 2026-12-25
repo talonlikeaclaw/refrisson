@@ -36,6 +36,29 @@ export default defineConfig({
             purpose: "maskable",
           },
         ],
+        shortcuts: [
+          {
+            name: "New chat",
+            short_name: "Chat",
+            description: "Start a new conversation with Refrisson.",
+            url: "/",
+            icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "Notes",
+            short_name: "Notes",
+            description: "Open your private Markdown notes.",
+            url: "/notes",
+            icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "Memory",
+            short_name: "Memory",
+            description: "Browse your saved memories.",
+            url: "/memory",
+            icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
+          },
+        ],
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
