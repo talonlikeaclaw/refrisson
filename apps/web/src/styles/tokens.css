@@ -132,7 +132,8 @@
   --space-6: 32px;
 
   --content-width: 760px;
-  --dock-height: 64px;
+  --composer-width: 920px;
+  --dock-height: 46px;
 }
 
 @media (prefers-color-scheme: dark) {

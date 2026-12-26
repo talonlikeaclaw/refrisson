@@ -29,11 +29,14 @@ import {
   demoChatRequestSchema,
   demoConversation,
   demoConversationSchema,
+  detectMemoryConflict,
   idempotencyKeySchema,
   inviteCreatedResponseSchema,
   inviteCreateInputSchema,
   MEMORY_EXPORT_FORMAT,
   MEMORY_IMPORT_MAX_ENTRIES,
+  memoryConflictFingerprint,
+  memoryConflictPairId,
   memoryCreateInputSchema,
   memoryEntrySchema,
   memoryExportSchema,
@@ -964,6 +967,78 @@ describe("shared contracts", () => {
       conflict: 0,
       total: 0,
     });
+  });
+
+  it("requires a real contradiction and ignores a shared subject alone", () => {
+    const base = memoryEntrySchema.parse({
+      id: "memory-base",
+      scope: "private",
+      text: "Talon mentions a topic.",
+      sourceConversationId: null,
+      sourceMessageId: null,
+      status: "active",
+      confidence: 1,
+      reviewBy: "2027-01-01T00:00:00.000Z",
+      privacy: "private",
+      epistemic: null,
+      filePath: "MEMORY.md",
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    const sharedSubject = Array.from({ length: 60 }, (_, index) => {
+      const suffix = `${String.fromCharCode(97 + Math.floor(index / 26))}${String.fromCharCode(97 + (index % 26))}`;
+      return {
+        ...base,
+        id: `memory-talon-${index}`,
+        text: `Talon mentions topic${suffix} often.`,
+        createdAt: new Date(Date.UTC(2026, 11, 16, 10, index)).toISOString(),
+        updatedAt: new Date(Date.UTC(2026, 11, 16, 10, index)).toISOString(),
+      };
+    });
+    const sharedReview = buildMemoryReviewResponse(
+      sharedSubject,
+      new Date("2026-12-16T12:00:00.000Z"),
+    );
+    expect(sharedReview.counts.conflict).toBe(0);
+    expect(sharedReview.counts.duplicate).toBe(0);
+
+    expect(detectMemoryConflict("R Score 34.8", "R Score 34.35")).toContain(
+      "Different numeric value",
+    );
+    expect(detectMemoryConflict("Talon is my girlfriend.", "Talon is my wife.")).toContain(
+      "Mutually exclusive",
+    );
+    expect(
+      detectMemoryConflict("The garden shed is locked.", "The garden shed is not locked."),
+    ).toContain("Negation");
+    expect(
+      detectMemoryConflict("Talon's favorite color is blue.", "Talon's MacBook is silver."),
+    ).toBeNull();
+    expect(
+      detectMemoryConflict("Talon's favorite color is blue.", "Talon's favorite food is pizza."),
+    ).toBeNull();
+    expect(detectMemoryConflict("Talon owns a MacBook.", "Talon owns a Pixel.")).toBeNull();
+
+    const numericLeft = { ...base, id: "memory-score-left", text: "R Score 34.8" };
+    const numericRight = {
+      ...base,
+      id: "memory-score-right",
+      text: "R Score 34.35",
+      createdAt: "2026-12-16T10:01:00.000Z",
+    };
+    const flagged = buildMemoryReviewResponse(
+      [numericLeft, numericRight],
+      new Date("2026-12-16T12:00:00.000Z"),
+    );
+    expect(flagged.counts.conflict).toBe(1);
+    expect(flagged.reviews[0]?.reason).toContain("Different numeric value");
+    const pairId = memoryConflictPairId(numericLeft.id, numericRight.id);
+    const dismissed = buildMemoryReviewResponse(
+      [numericLeft, numericRight],
+      new Date("2026-12-16T12:00:00.000Z"),
+      new Map([[pairId, memoryConflictFingerprint(numericLeft.text, numericRight.text)]]),
+    );
+    expect(dismissed.counts.conflict).toBe(0);
   });
 
   it("validates citation URLs", () => {

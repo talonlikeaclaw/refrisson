@@ -15,7 +15,7 @@ A private, self-hosted assistant PWA for individuals, households, or small group
 ## Summary
 
 - **Private by account.** Invite-only accounts use passkey sign-in and one-time recovery codes. Every query for account data filters by user ID. Each account has its own vault and encrypted provider credentials.
-- **Cited chat.** Replies stream over SSE and render safe Markdown. Chat supports stop, retry, edit, regenerate, copy, feedback, semantic titles, history search, pin, archive, and incognito conversations. Answers show the memories, notes, and web pages they used as numbered sources.
+- **Cited chat.** Replies stream over SSE and render safe Markdown. Generation continues server-side if the PWA closes, and reopening the conversation reattaches to the active reply or loads the finished reply. Chat supports stop, retry, edit, regenerate, copy, feedback, semantic titles, history search, pin, archive, and incognito conversations. Answers show the memories, notes, and web pages they used as numbered sources.
 - **Inspectable memory.** Memories live in `MEMORY.md` as readable Markdown rows. The assistant proposes memories for confirmation. The memory manager supports search, filters, edit, delete, restore, permanent forget, review dates, conflict flags, canonical history, and export/import.
 - **Notes and capture.** Notes are Markdown files with tags, search, lifecycle states, review dates, contradiction checks, and a capture inbox. URL and text captures pass through extraction and optional model curation. Chat can save a curated draft with `Save to notes`.
 - **Provider control.** Each account stores its own AES-256-GCM credential with key rotation. Settings sets the account default provider and model, and Chat can switch one conversation to another model without changing that default. The model catalog shows context window, max output, and input/output prices per 1M tokens from the live OpenCode Go or OpenCode Zen provider API when available, falling back to the bundled Pi catalog; custom endpoints show unknown metadata. Chat shows estimated context usage for the active chat and supports automatic and manual compaction into a stored summary. Built-in Pi providers keep their native transport. `PROVIDER_BASE_URLS` can point a custom provider name at an OpenAI-compatible endpoint. Usage shows provider breakdowns and optional monthly caps.
@@ -84,7 +84,8 @@ A memory delete writes history and keeps the row in the vault with a superseded 
 
 ### Chat and search
 
-- Chat streams replies over SSE with readable Markdown, safe code blocks, link filtering, and no raw HTML. Actions cover copy, edit and resend, regenerate, Helpful, Not helpful, Remember this, and Save to notes.
+- Chat streams replies over SSE with readable Markdown, safe code blocks, link filtering, and no raw HTML. The server keeps generating and saves partial output when the app closes; reopening the conversation replays the active turn or shows the completed reply. Actions cover copy, edit and resend, regenerate, Helpful, Not helpful, Remember this, and Save to notes.
+- The chat surface uses a compact topbar, dock, toolbar, and 44px composer controls. The composer input widens up to 920px on desktop while the reading thread stays at 760px.
 - Each turn receives account context from the session user ID: profile name, IANA time zone, current local date and time, and UTC offset. History uses sent-at timestamps in the account time zone. Message footers show visible sent and replied times.
 - Web search is off by default. The composer toggle exposes native `web_search` and `web_fetch` tools and pauses vault context. Search results and fetched pages are untrusted data with bounded excerpts and persisted source cards.
 - Conversation history supports search, rename, pin, archive, restore, and delete. Semantic titles are generated after the first completed reply when the user has not renamed the thread.
@@ -93,9 +94,11 @@ A memory delete writes history and keeps the row in the vault with a superseded 
 
 ### Memory
 
-- `memory_propose` creates a pending proposal during a normal chat turn. The user can edit, accept, or dismiss it before it becomes saved memory. `Remember this` asks the server for a concise proposal from a selected reply.
+- `memory_propose` creates a pending proposal during a normal chat turn. It accepts single changes or a batch array, supports merge proposals for near-duplicates, checks pending proposals for duplicates and conflicts, and returns structured duplicate signals. The user can edit, accept, or dismiss proposals in chat or on the `/proposals` bulk review screen. `Remember this` asks the server for a concise proposal from a selected reply.
+- The assistant can list flagged memory conflicts with detector reasons, dismiss a false positive with a required audited reason, open one update or delete proposal for a conflict side, summarize memory hygiene, and rename the active chat with `rename_chat`. It must not delete a valid memory to clear a conflict.
 - The memory manager provides search, Active/Deleted/All filters, inline edit, soft delete, restore, permanent forget with confirmation, source links, and per-entry history.
-- The review queue flags stale entries, duplicates, and conflicts. It shows a weekly digest and supports Mark reviewed. Conflict detection never changes memory text or silently resolves a pair.
+- The review queue starts collapsed behind a chevron with header badge counts for due, conflicting, stale, and duplicate items, and remembers whether it is expanded. It flags stale entries, duplicates, and contradictions that require a real conflict signal rather than a shared subject, and supports Mark reviewed. Conflict detection never changes memory text or silently resolves a pair.
+- Search defaults to more results (10, capped at 25), and `memory_list` and `note_list` browse by scope, tag, status, or date. `note_read` returns the full body with a SHA-256 content hash.
 - Memory export and import work as JSON or Markdown. Full account export carries conversations, memories, notes, inbox items, feedback, audit events, and settings without credential material.
 
 <p align="center">

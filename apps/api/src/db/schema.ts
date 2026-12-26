@@ -288,6 +288,7 @@ export const memoryProposals = sqliteTable(
     }),
     action: text("action").notNull().default("create"),
     targetMemoryId: text("target_memory_id"),
+    secondaryMemoryId: text("secondary_memory_id"),
     previousText: text("previous_text"),
     text: text("text").notNull(),
     reason: text("reason"),
@@ -298,6 +299,28 @@ export const memoryProposals = sqliteTable(
   (table) => [
     index("memory_proposals_user_status_idx").on(table.userId, table.status, table.createdAt),
     index("memory_proposals_conversation_idx").on(table.conversationId),
+  ],
+);
+
+export const memoryConflictDismissals = sqliteTable(
+  "memory_conflict_dismissals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    leftMemoryId: text("left_memory_id").notNull(),
+    rightMemoryId: text("right_memory_id").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    reason: text("reason").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("memory_conflict_dismissals_user_pair_idx").on(
+      table.userId,
+      table.leftMemoryId,
+      table.rightMemoryId,
+    ),
   ],
 );
 

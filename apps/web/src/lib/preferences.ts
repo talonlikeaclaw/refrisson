@@ -4,6 +4,7 @@ const THEME_KEY = "refrisson.theme";
 const TRANSPARENCY_KEY = "refrisson.transparency";
 const SIDEBAR_KEY = "refrisson.sidebar";
 const COMPOSER_KEY = "refrisson.composer";
+const MEMORY_REVIEW_OPEN_KEY = "refrisson.memoryReviewOpen";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 const DRAFT_KEY_PREFIX = "refrisson.draft.";
@@ -172,6 +173,14 @@ export function readComposerCollapsed(): boolean {
 
 export function saveComposerCollapsed(collapsed: boolean): void {
   writeStorage(COMPOSER_KEY, collapsed ? "collapsed" : "expanded");
+}
+
+export function readMemoryReviewOpen(): boolean {
+  return readStorage(MEMORY_REVIEW_OPEN_KEY) === "open";
+}
+
+export function saveMemoryReviewOpen(open: boolean): void {
+  writeStorage(MEMORY_REVIEW_OPEN_KEY, open ? "open" : "closed");
 }
 
 export function readFavoriteModels(): string[] {

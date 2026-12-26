@@ -1,4 +1,5 @@
 import type {
+  ChatStreamEvent,
   Conversation,
   MemoryEntry,
   MemoryProposal,
@@ -76,6 +77,7 @@ import {
 import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
 import {
   ApiError,
+  attachConversationStream,
   compactConversation,
   createConversation,
   createIdempotencyKey,
@@ -594,8 +596,19 @@ export function ChatPage() {
           clearChatDraft(selectedId);
           setInput("");
         }
-        setMessages(await withPendingProposals(page.messages.map(toUiMessage), controller.signal));
+        const loaded = await withPendingProposals(
+          page.messages.map(toUiMessage),
+          controller.signal,
+        );
+        if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
+        setMessages(loaded);
         setMessageCursor(page.nextCursor);
+        const activeReply = [...loaded]
+          .reverse()
+          .find((message) => message.role === "assistant" && message.status === "streaming");
+        if (activeReply) {
+          void attachToActiveStream(selectedId, activeReply.id);
+        }
       })
       .catch((cause: unknown) => {
         if (
@@ -875,6 +888,243 @@ export function ChatPage() {
 
   reloadMessagesRef.current = reloadMessages;
 
+  function handleStreamEvent(
+    event: ChatStreamEvent,
+    assistantId: string,
+    conversationId: string,
+  ): void {
+    if (event.type === "message.delta") {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? { ...message, content: message.content + event.delta, status: "streaming" }
+            : message,
+        ),
+      );
+    } else if (event.type === "citation") {
+      setMessages((current) =>
+        current.map((message) => {
+          if (message.id !== assistantId) return message;
+          const existingIndex = message.citations.findIndex(
+            (citation) => citation.id === event.citation.id,
+          );
+          if (existingIndex < 0) {
+            return { ...message, citations: [...message.citations, event.citation] };
+          }
+          return {
+            ...message,
+            citations: message.citations.map((citation) =>
+              citation.id === event.citation.id ? event.citation : citation,
+            ),
+          };
+        }),
+      );
+    } else if (event.type === "tool.start") {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? {
+                ...message,
+                tools: [
+                  ...message.tools,
+                  {
+                    toolCallId: event.toolCallId,
+                    toolName: event.toolName,
+                    args: event.args,
+                    status: "running",
+                    output: "",
+                  },
+                ],
+              }
+            : message,
+        ),
+      );
+    } else if (event.type === "tool.result") {
+      setMessages((current) =>
+        current.map((message) => {
+          if (message.id !== assistantId) return message;
+          const status = event.isError ? ("error" as const) : ("done" as const);
+          const existing = message.tools.some((tool) => tool.toolCallId === event.toolCallId);
+          if (!existing) {
+            return {
+              ...message,
+              tools: [
+                ...message.tools,
+                {
+                  toolCallId: event.toolCallId,
+                  toolName: event.toolName,
+                  args: null,
+                  status,
+                  output: event.output,
+                },
+              ],
+            };
+          }
+          return {
+            ...message,
+            tools: message.tools.map((tool) =>
+              tool.toolCallId === event.toolCallId
+                ? { ...tool, status, output: event.output }
+                : tool,
+            ),
+          };
+        }),
+      );
+    } else if (event.type === "memory.proposed") {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId && !message.proposals.some((p) => p.id === event.proposal.id)
+            ? { ...message, proposals: [...message.proposals, event.proposal] }
+            : message,
+        ),
+      );
+    } else if (event.type === "note.proposed") {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId &&
+          !message.noteProposals.some((p) => p.id === event.proposal.id)
+            ? { ...message, noteProposals: [...message.noteProposals, event.proposal] }
+            : message,
+        ),
+      );
+    } else if (event.type === "conversation.renamed") {
+      setActiveConversation((current) =>
+        current && current.id === conversationId ? { ...current, title: event.title } : current,
+      );
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) =>
+            conversation.id === conversationId
+              ? { ...conversation, title: event.title }
+              : conversation,
+          ),
+        ),
+      );
+      setHistoryRefreshKey((current) => current + 1);
+    } else if (event.type === "error") {
+      setMessageErrors((current) => ({ ...current, [assistantId]: event.message }));
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId ? { ...message, status: "error" } : message,
+        ),
+      );
+    } else if (event.type === "done") {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? {
+                ...message,
+                status: message.status === "error" ? "error" : "complete",
+                updatedAt: new Date().toISOString(),
+              }
+            : message,
+        ),
+      );
+    }
+  }
+
+  async function attachToActiveStream(conversationId: string, assistantId: string) {
+    if (selectedIdRef.current !== conversationId) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    streamConversationRef.current = conversationId;
+    setStatus("streaming");
+    resetThreadFollow();
+    setStreamingId(assistantId);
+    setError(null);
+    setMessageErrors((current) => {
+      const next = { ...current };
+      delete next[assistantId];
+      return next;
+    });
+
+    const resetStreamingMessage = () => {
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? {
+                ...message,
+                content: "",
+                status: "streaming",
+                citations: [],
+                tools: [],
+                proposals: [],
+                noteProposals: [],
+              }
+            : message,
+        ),
+      );
+    };
+
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        resetStreamingMessage();
+        try {
+          await attachConversationStream(conversationId, {
+            signal: controller.signal,
+            onEvent: (event) => handleStreamEvent(event, assistantId, conversationId),
+          });
+          if (
+            selectedIdRef.current === conversationId ||
+            streamConversationRef.current === conversationId
+          ) {
+            await reloadMessages(conversationId);
+          }
+          break;
+        } catch (cause) {
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (
+            isAbortError(cause) ||
+            !isReconnectableError(cause) ||
+            attempt >= RECONNECT_ATTEMPTS
+          ) {
+            throw cause;
+          }
+          setReconnecting(true);
+          const ready = navigator.onLine
+            ? await waitWithSignal(controller.signal, 600)
+            : await waitForOnline(controller.signal, 30_000);
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (!ready) throw cause;
+          setReconnecting(false);
+        }
+      }
+      setReconnecting(false);
+    } catch (cause) {
+      if (isAbortError(cause)) {
+        if (
+          selectedIdRef.current === conversationId ||
+          streamConversationRef.current === conversationId
+        ) {
+          await reloadMessages(conversationId);
+        }
+      } else if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+      } else {
+        if (
+          selectedIdRef.current === conversationId ||
+          streamConversationRef.current === conversationId
+        ) {
+          await reloadMessages(conversationId);
+          setError(
+            chatErrorFromCause(cause, "Could not restore this reply. Refresh to try again."),
+          );
+        }
+      }
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setReconnecting(false);
+        setStreamingId(null);
+        setStatus("idle");
+      }
+    }
+  }
+
   async function runTurn(request: TurnRequest) {
     const controller = new AbortController();
     abortRef.current = controller;
@@ -932,123 +1182,7 @@ export function ChatPage() {
           );
         }
       },
-      onEvent: (event) => {
-        if (event.type === "message.delta") {
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId
-                ? { ...message, content: message.content + event.delta, status: "streaming" }
-                : message,
-            ),
-          );
-        } else if (event.type === "citation") {
-          setMessages((current) =>
-            current.map((message) => {
-              if (message.id !== assistantId) return message;
-              const existingIndex = message.citations.findIndex(
-                (citation) => citation.id === event.citation.id,
-              );
-              if (existingIndex < 0) {
-                return { ...message, citations: [...message.citations, event.citation] };
-              }
-              return {
-                ...message,
-                citations: message.citations.map((citation) =>
-                  citation.id === event.citation.id ? event.citation : citation,
-                ),
-              };
-            }),
-          );
-        } else if (event.type === "tool.start") {
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId
-                ? {
-                    ...message,
-                    tools: [
-                      ...message.tools,
-                      {
-                        toolCallId: event.toolCallId,
-                        toolName: event.toolName,
-                        args: event.args,
-                        status: "running",
-                        output: "",
-                      },
-                    ],
-                  }
-                : message,
-            ),
-          );
-        } else if (event.type === "tool.result") {
-          setMessages((current) =>
-            current.map((message) => {
-              if (message.id !== assistantId) return message;
-              const status = event.isError ? ("error" as const) : ("done" as const);
-              const existing = message.tools.some((tool) => tool.toolCallId === event.toolCallId);
-              if (!existing) {
-                return {
-                  ...message,
-                  tools: [
-                    ...message.tools,
-                    {
-                      toolCallId: event.toolCallId,
-                      toolName: event.toolName,
-                      args: null,
-                      status,
-                      output: event.output,
-                    },
-                  ],
-                };
-              }
-              return {
-                ...message,
-                tools: message.tools.map((tool) =>
-                  tool.toolCallId === event.toolCallId
-                    ? { ...tool, status, output: event.output }
-                    : tool,
-                ),
-              };
-            }),
-          );
-        } else if (event.type === "memory.proposed") {
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId &&
-              !message.proposals.some((p) => p.id === event.proposal.id)
-                ? { ...message, proposals: [...message.proposals, event.proposal] }
-                : message,
-            ),
-          );
-        } else if (event.type === "note.proposed") {
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId &&
-              !message.noteProposals.some((p) => p.id === event.proposal.id)
-                ? { ...message, noteProposals: [...message.noteProposals, event.proposal] }
-                : message,
-            ),
-          );
-        } else if (event.type === "error") {
-          setMessageErrors((current) => ({ ...current, [assistantId]: event.message }));
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId ? { ...message, status: "error" } : message,
-            ),
-          );
-        } else if (event.type === "done") {
-          setMessages((current) =>
-            current.map((message) =>
-              message.id === assistantId
-                ? {
-                    ...message,
-                    status: message.status === "error" ? "error" : "complete",
-                    updatedAt: new Date().toISOString(),
-                  }
-                : message,
-            ),
-          );
-        }
-      },
+      onEvent: (event) => handleStreamEvent(event, assistantId, request.conversationId),
     };
 
     try {
@@ -1279,13 +1413,14 @@ export function ChatPage() {
 
   async function handleStop() {
     if (status !== "streaming") return;
-    if (!selectedId) {
+    const conversationId = selectedId ?? streamConversationRef.current;
+    if (!conversationId) {
       abortRef.current?.abort();
       setStatus("idle");
       return;
     }
     try {
-      const result = await stopConversation(selectedId);
+      const result = await stopConversation(conversationId);
       if (!result.stopped) {
         abortRef.current?.abort();
       }
@@ -1815,7 +1950,7 @@ export function ChatPage() {
     <section className={`chat-page${emptyChat ? " chat-page--empty" : ""}`} aria-label="Chat">
       <div className="chat-toolbar">
         <div className="chat-toolbar__inner">
-          <LiquidButtonGroup aria-label="Chat actions" size="lg" tone="clear" tint={0.52} blur={5}>
+          <LiquidButtonGroup aria-label="Chat actions" size="md" tone="clear" tint={0.52} blur={5}>
             <LiquidButtonGroupItem onClick={() => setHistoryOpen(true)}>
               <HistoryIcon />
               <span>History</span>
@@ -2128,7 +2263,7 @@ export function ChatPage() {
               aria-controls="composer-extra"
               icon={<ChevronIcon />}
               iconOnly
-              size="lg"
+              size="md"
               title={
                 composerCollapsed
                   ? searchEnabled || incognitoActive
@@ -2149,7 +2284,7 @@ export function ChatPage() {
                 icon={<StopIcon />}
                 iconOnly
                 onClick={() => void handleStop()}
-                size="lg"
+                size="md"
                 type="button"
               />
             ) : (
@@ -2158,14 +2293,14 @@ export function ChatPage() {
                 disabled={input.trim().length === 0 || composerDisabled}
                 icon={<SendIcon />}
                 iconOnly
-                size="lg"
+                size="md"
                 type="submit"
               />
             )}
           </div>
           <div className="composer__extra" id="composer-extra">
             <div className="composer__tools">
-              <LiquidButtonGroup aria-label="Chat tools" size="lg" tone="surface">
+              <LiquidButtonGroup aria-label="Chat tools" size="md" tone="surface">
                 <LiquidButtonGroupItem
                   aria-label="Web search"
                   aria-pressed={searchEnabled}

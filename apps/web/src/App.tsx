@@ -9,6 +9,7 @@ import {
   NotesPage,
   OnboardingPage,
   PrivacyPage,
+  ProposalsPage,
   SettingsPage,
   SetupPage,
   SignInPage,
@@ -76,6 +77,7 @@ export function App() {
               <Route index element={<ChatPage />} />
               <Route path="memory" element={<MemoryPage />} />
               <Route path="notes" element={<NotesPage />} />
+              <Route path="proposals" element={<ProposalsPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="settings/privacy" element={<PrivacyPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

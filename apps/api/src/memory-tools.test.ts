@@ -164,7 +164,7 @@ describe("memory tools", () => {
 
   it("caps search results and enforces validation, abort, and call limits", async () => {
     const fixture = await createTwoAccountFixture();
-    for (let index = 1; index <= 6; index += 1) {
+    for (let index = 1; index <= MEMORY_SEARCH_MAX_LIMIT + 1; index += 1) {
       await postMemory(fixture, fixture.owner, `Paint sample number ${index}.`);
     }
     const run = createMemoryTools({
@@ -178,8 +178,8 @@ describe("memory tools", () => {
     });
     expect(capped.isError).toBe(false);
     expect(run.citations()).toHaveLength(MEMORY_SEARCH_MAX_LIMIT);
-    expect(resultText(capped)).toContain("[5]");
-    expect(resultText(capped)).not.toContain("[6]");
+    expect(resultText(capped)).toContain(`[${MEMORY_SEARCH_MAX_LIMIT}]`);
+    expect(resultText(capped)).not.toContain(`[${MEMORY_SEARCH_MAX_LIMIT + 1}]`);
 
     const invalid = await invokeTool(run, MEMORY_SEARCH_TOOL_NAME, { query: "   !!!   " });
     expect(invalid.isError).toBe(true);

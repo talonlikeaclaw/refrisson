@@ -292,7 +292,7 @@ describe("note tools", () => {
 
   it("caps search results and enforces validation, abort, and call limits", async () => {
     const fixture = await createTwoAccountFixture();
-    for (let index = 1; index <= 6; index += 1) {
+    for (let index = 1; index <= NOTE_SEARCH_MAX_LIMIT + 1; index += 1) {
       await postNote(fixture, fixture.owner, {
         title: `Paint sample ${index}`,
         body: `Paint sample number ${index}.`,
@@ -309,8 +309,8 @@ describe("note tools", () => {
     });
     expect(capped.isError).toBe(false);
     expect(run.citations()).toHaveLength(NOTE_SEARCH_MAX_LIMIT);
-    expect(resultText(capped)).toContain("[5]");
-    expect(resultText(capped)).not.toContain("[6]");
+    expect(resultText(capped)).toContain(`[${NOTE_SEARCH_MAX_LIMIT}]`);
+    expect(resultText(capped)).not.toContain(`[${NOTE_SEARCH_MAX_LIMIT + 1}]`);
 
     const invalid = await invokeTool(run, NOTE_SEARCH_TOOL_NAME, { query: "   !!!   " });
     expect(invalid.isError).toBe(true);

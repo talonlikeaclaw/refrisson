@@ -299,6 +299,21 @@ export async function editMessage(
   await consumeStream(response, options);
 }
 
+export async function attachConversationStream(
+  conversationId: string,
+  options: StreamRequestOptions,
+): Promise<boolean> {
+  const response = await fetch(`/api/conversations/${encodeURIComponent(conversationId)}/stream`, {
+    method: "GET",
+    credentials: "same-origin",
+    headers: { Accept: "text/event-stream" },
+    signal: options.signal,
+  });
+  if (response.status === 204) return false;
+  await consumeStream(response, options);
+  return true;
+}
+
 export async function stopConversation(
   conversationId: string,
 ): Promise<{ ok: true; stopped: boolean }> {

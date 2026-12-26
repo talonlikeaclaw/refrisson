@@ -440,6 +440,7 @@ export const memoryReviewSchema = z.object({
   kind: memoryReviewKindSchema,
   memories: z.array(memoryEntrySchema).min(1).max(2),
   summary: z.string().trim().min(1).max(300),
+  reason: z.string().trim().min(1).max(300).optional(),
 });
 export type MemoryReview = z.infer<typeof memoryReviewSchema>;
 
@@ -503,46 +504,226 @@ export const memoryImportResponseSchema = z.object({
 export type MemoryImportResponse = z.infer<typeof memoryImportResponseSchema>;
 
 const MEMORY_REVIEW_LEADING_ARTICLES: Record<string, true> = { the: true, a: true, an: true };
-const MEMORY_REVIEW_NEGATIONS: Record<string, true> = { not: true, never: true, no: true };
+const MEMORY_REVIEW_NEGATIONS: Record<string, true> = {
+  not: true,
+  never: true,
+  no: true,
+  cannot: true,
+};
+const MEMORY_REVIEW_AUXILIARIES: Record<string, true> = {
+  do: true,
+  does: true,
+  did: true,
+  dont: true,
+  doesnt: true,
+  didnt: true,
+  isnt: true,
+  arent: true,
+  wasnt: true,
+  werent: true,
+  wont: true,
+  cant: true,
+  cannot: true,
+  hasnt: true,
+  havent: true,
+  hadnt: true,
+};
+const MEMORY_REVIEW_ATTRIBUTE_WORDS: Record<string, true> = {
+  color: true,
+  colour: true,
+  food: true,
+  drink: true,
+  car: true,
+  laptop: true,
+  computer: true,
+  phone: true,
+  model: true,
+  brand: true,
+  hardware: true,
+  device: true,
+  city: true,
+  country: true,
+  town: true,
+  job: true,
+  role: true,
+  title: true,
+  hobby: true,
+  sport: true,
+  team: true,
+  pet: true,
+  name: true,
+  birthday: true,
+  age: true,
+  score: true,
+  size: true,
+  weight: true,
+  height: true,
+  language: true,
+  currency: true,
+  address: true,
+  email: true,
+  version: true,
+  platform: true,
+  framework: true,
+  tool: true,
+  editor: true,
+  os: true,
+  cuisine: true,
+  movie: true,
+  book: true,
+  song: true,
+  artist: true,
+  employer: true,
+  school: true,
+  major: true,
+  paint: true,
+  macbook: true,
+  thinkpad: true,
+  iphone: true,
+  android: true,
+  linux: true,
+  windows: true,
+  macos: true,
+};
+const MEMORY_REVIEW_EXCLUSIVE_GROUPS: readonly (readonly string[])[] = [
+  ["girlfriend", "boyfriend", "partner", "wife", "husband", "spouse", "fiance", "fiancee"],
+  ["married", "single", "divorced", "widowed", "engaged"],
+];
 const MEMORY_REVIEW_KIND_ORDER: Record<MemoryReviewKind, number> = {
   conflict: 0,
   duplicate: 1,
   stale: 2,
 };
 
-function memoryReviewTokens(text: string): string[] {
-  const raw = text
+function normalizeConflictText(text: string): string {
+  return text
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-  if (!raw) return [];
-  const tokens = raw.split(/\s+/);
-  let start = 0;
-  while (start < tokens.length && MEMORY_REVIEW_LEADING_ARTICLES[tokens[start] ?? ""]) {
-    start += 1;
-  }
-  return tokens.slice(start);
+    .replace(/\bcan['’]t\b/g, "cannot")
+    .replace(/\bwon['’]t\b/g, "will not")
+    .replace(/n['’]t\b/g, " not")
+    .replace(/['’]s\b/g, "");
 }
 
-function tokensConflict(left: readonly string[], right: readonly string[]): boolean {
+function memoryReviewTokens(text: string): string[] {
+  const normalized = normalizeConflictText(text);
+  const matches = normalized.match(/\d+(?:\.\d+)?|[\p{L}]+/gu) ?? [];
+  let start = 0;
+  while (start < matches.length && MEMORY_REVIEW_LEADING_ARTICLES[matches[start] ?? ""]) {
+    start += 1;
+  }
+  return matches.slice(start);
+}
+
+function isNumericToken(token: string): boolean {
+  return /^\d+(?:\.\d+)?$/.test(token);
+}
+
+function singularizeToken(token: string): string {
+  return token.length > 3 && token.endsWith("s") && !token.endsWith("ss")
+    ? token.slice(0, -1)
+    : token;
+}
+
+function stripNegationTokens(tokens: readonly string[]): string[] {
+  return tokens
+    .filter((token) => !MEMORY_REVIEW_NEGATIONS[token] && !MEMORY_REVIEW_AUXILIARIES[token])
+    .map(singularizeToken);
+}
+
+function negationConflictReason(left: readonly string[], right: readonly string[]): string | null {
+  const leftNegated = left.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+  const rightNegated = right.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+  if (leftNegated === rightNegated) return null;
+  const leftBase = stripNegationTokens(left);
+  const rightBase = stripNegationTokens(right);
+  if (leftBase.length < 2) return null;
+  if (leftBase.join(" ") !== rightBase.join(" ")) return null;
+  return "Negation differs for the same statement.";
+}
+
+function numericConflictReason(left: readonly string[], right: readonly string[]): string | null {
+  const leftNumbers = left.filter(isNumericToken);
+  const rightNumbers = right.filter(isNumericToken);
+  if (leftNumbers.length === 0 || rightNumbers.length === 0) return null;
+  const leftRest = left.filter((token) => !isNumericToken(token)).join(" ");
+  const rightRest = right.filter((token) => !isNumericToken(token)).join(" ");
+  if (leftRest.length === 0 || leftRest !== rightRest) return null;
+  if (leftNumbers.join(",") === rightNumbers.join(",")) return null;
+  return `Different numeric value for the same field: ${leftNumbers.join(", ")} vs ${rightNumbers.join(", ")}.`;
+}
+
+function exclusiveConflictReason(left: readonly string[], right: readonly string[]): string | null {
+  for (const group of MEMORY_REVIEW_EXCLUSIVE_GROUPS) {
+    const leftValue = left.find((token) => group.includes(token));
+    const rightValue = right.find((token) => group.includes(token));
+    if (!leftValue || !rightValue || leftValue === rightValue) continue;
+    const shared = left.filter(
+      (token) => token !== leftValue && !group.includes(token) && right.includes(token),
+    );
+    if (shared.length >= 1) {
+      return `Mutually exclusive values: ${leftValue} vs ${rightValue}.`;
+    }
+  }
+  return null;
+}
+
+function sameFieldConflictReason(left: readonly string[], right: readonly string[]): string | null {
+  if (left.length === 0 || right.length === 0) return null;
   let prefix = 0;
   while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) {
     prefix += 1;
   }
-  if (prefix >= 2 && prefix < left.length && prefix < right.length) return true;
+  let suffix = 0;
+  while (
+    suffix < left.length - prefix &&
+    suffix < right.length - prefix &&
+    left[left.length - 1 - suffix] === right[right.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const leftSpan = left.slice(prefix, left.length - suffix);
+  const rightSpan = right.slice(prefix, right.length - suffix);
+  if (leftSpan.length === 0 || rightSpan.length === 0) return null;
+  const shared = [...left.slice(0, prefix), ...left.slice(left.length - suffix)];
+  if (shared.length < 3) return null;
+  if (prefix < 3 && !(prefix >= 2 && suffix >= 1) && !(prefix >= 1 && suffix >= 2)) return null;
+  if (!shared.some((token) => MEMORY_REVIEW_ATTRIBUTE_WORDS[token])) return null;
+  const spanTokens = [...leftSpan, ...rightSpan];
+  if (spanTokens.some((token) => MEMORY_REVIEW_ATTRIBUTE_WORDS[token])) return null;
+  if (spanTokens.some(isNumericToken)) return null;
+  if (leftSpan.length > 4 || rightSpan.length > 4) return null;
+  return `Different value for the same field: "${leftSpan.join(" ")}" vs "${rightSpan.join(" ")}".`;
+}
 
-  const leftNegated = left.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
-  const rightNegated = right.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
-  if (leftNegated === rightNegated) return false;
-  const stripNegation = (tokens: readonly string[]) =>
-    tokens.filter(
-      (token) =>
-        !MEMORY_REVIEW_NEGATIONS[token] && token !== "do" && token !== "does" && token !== "did",
-    );
-  const leftBase = stripNegation(left);
-  const rightBase = stripNegation(right);
-  return leftBase.length >= 2 && leftBase.join(" ") === rightBase.join(" ");
+export function memoryStatementKey(text: string): string {
+  return memoryReviewTokens(text).join(" ");
+}
+
+export function detectMemoryConflict(leftText: string, rightText: string): string | null {
+  const left = memoryReviewTokens(leftText);
+  const right = memoryReviewTokens(rightText);
+  if (left.length === 0 || right.length === 0) return null;
+  if (left.join(" ") === right.join(" ")) return null;
+  return (
+    negationConflictReason(left, right) ??
+    numericConflictReason(left, right) ??
+    exclusiveConflictReason(left, right) ??
+    sameFieldConflictReason(left, right)
+  );
+}
+
+export function memoryConflictPairId(leftId: string, rightId: string): string {
+  return [leftId, rightId].sort().join(":");
+}
+
+export function memoryConflictFingerprint(leftText: string, rightText: string): string {
+  const data = [leftText, rightText].sort().join("\n");
+  let hash = 5381;
+  for (let index = 0; index < data.length; index += 1) {
+    hash = ((hash << 5) + hash + data.charCodeAt(index)) >>> 0;
+  }
+  return `${hash.toString(16).padStart(8, "0")}:${data.length.toString(16)}`;
 }
 
 function memoryReviewWeekOf(date: Date): string {
@@ -555,6 +736,7 @@ function memoryReviewWeekOf(date: Date): string {
 export function buildMemoryReviewResponse(
   entries: readonly MemoryEntry[],
   now: Date,
+  dismissedConflicts: ReadonlyMap<string, string> = new Map(),
 ): MemoryReviewResponse {
   const active = entries
     .filter((entry) => entry.status === "active")
@@ -587,21 +769,26 @@ export function buildMemoryReviewResponse(
       if (!right) continue;
       const rightTokens = tokenCache.get(right.id) ?? [];
       if (rightTokens.length === 0) continue;
-      const pairId = [left.id, right.id].sort().join(":");
+      const pairId = memoryConflictPairId(left.id, right.id);
       if (leftTokens.join(" ") === rightTokens.join(" ")) {
         reviews.push({
           id: `duplicate:${pairId}`,
           kind: "duplicate",
           memories: [left, right],
           summary: "This statement is saved more than once. Edit or delete one of the memories.",
+          reason: "Normalized statements are identical.",
         });
-      } else if (tokensConflict(leftTokens, rightTokens)) {
+      } else {
+        const reason = detectMemoryConflict(left.text, right.text);
+        if (!reason) continue;
+        const fingerprint = memoryConflictFingerprint(left.text, right.text);
+        if (dismissedConflicts.get(pairId) === fingerprint) continue;
         reviews.push({
           id: `conflict:${pairId}`,
           kind: "conflict",
           memories: [left, right],
-          summary:
-            "These memories share a subject but differ. Edit or delete one to resolve the conflict.",
+          summary: "These memories contradict each other. Edit, dismiss, or delete one to resolve.",
+          reason,
         });
       }
     }
@@ -806,6 +993,7 @@ export const noteReviewSchema = z.object({
   kind: noteReviewKindSchema,
   notes: z.array(noteSummarySchema).min(1).max(2),
   summary: z.string().trim().min(1).max(300),
+  reason: z.string().trim().min(1).max(300).optional(),
 });
 export type NoteReview = z.infer<typeof noteReviewSchema>;
 
@@ -867,7 +1055,6 @@ export function buildNoteReviewResponse(
         left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
     );
   const summaries = new Map(live.map((note) => [note.id, noteSummaryFrom(note)]));
-  const titleTokens = new Map(live.map((note) => [note.id, memoryReviewTokens(note.title)]));
   const bodyTokens = new Map(live.map((note) => [note.id, memoryReviewTokens(note.body)]));
   const reviews: NoteReview[] = [];
 
@@ -891,20 +1078,17 @@ export function buildNoteReviewResponse(
   for (let leftIndex = 0; leftIndex < live.length; leftIndex += 1) {
     const left = live[leftIndex];
     if (!left) continue;
-    const leftTitle = titleTokens.get(left.id) ?? [];
     const leftBody = bodyTokens.get(left.id) ?? [];
     for (let rightIndex = leftIndex + 1; rightIndex < live.length; rightIndex += 1) {
       const right = live[rightIndex];
       if (!right) continue;
-      const rightTitle = titleTokens.get(right.id) ?? [];
       const rightBody = bodyTokens.get(right.id) ?? [];
       const pairId = noteConflictPairId(left.id, right.id);
-      const leftTitleText = leftTitle.join(" ");
-      const rightTitleText = rightTitle.join(" ");
       const leftBodyText = leftBody.join(" ");
       const rightBodyText = rightBody.join(" ");
       const duplicate =
-        (leftTitleText === rightTitleText && leftBodyText === rightBodyText) ||
+        (memoryReviewTokens(left.title).join(" ") === memoryReviewTokens(right.title).join(" ") &&
+          leftBodyText === rightBodyText) ||
         (leftBodyText.length > 0 && leftBodyText === rightBodyText);
       const leftSummary = summaries.get(left.id);
       const rightSummary = summaries.get(right.id);
@@ -915,13 +1099,19 @@ export function buildNoteReviewResponse(
           kind: "duplicate",
           notes: [leftSummary, rightSummary],
           summary: "These notes have the same content. Edit or delete one of them.",
+          reason: "Normalized note bodies are identical.",
         });
-      } else if (tokensConflict(leftTitle, rightTitle) && !resolvedConflictPairs.has(pairId)) {
+      } else if (!resolvedConflictPairs.has(pairId)) {
+        const reason =
+          detectMemoryConflict(left.title, right.title) ??
+          detectMemoryConflict(left.body, right.body);
+        if (!reason) continue;
         reviews.push({
           id: `conflict:${pairId}`,
           kind: "conflict",
           notes: [leftSummary, rightSummary],
-          summary: "These notes share a subject but differ. Resolve the contradiction.",
+          summary: "These notes contradict each other. Resolve the contradiction.",
+          reason,
         });
       }
     }
@@ -1139,7 +1329,7 @@ export const citationSchema = z.object({
 });
 export type Citation = z.infer<typeof citationSchema>;
 
-export const proposalActionSchema = z.enum(["create", "update", "delete"]);
+export const proposalActionSchema = z.enum(["create", "update", "delete", "merge"]);
 export type ProposalAction = z.infer<typeof proposalActionSchema>;
 
 export const memoryProposalSchema = z.object({
@@ -1148,6 +1338,7 @@ export const memoryProposalSchema = z.object({
   text: z.string().min(1),
   previousText: z.string().optional(),
   targetMemoryId: z.string().min(1).optional(),
+  secondaryMemoryId: z.string().min(1).optional(),
   reason: z.string().optional(),
   sourceMessageId: z.string().optional(),
 });
@@ -1264,6 +1455,10 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),
   z.object({ type: z.literal("note.proposed"), proposal: noteProposalSchema }),
+  z.object({
+    type: z.literal("conversation.renamed"),
+    title: z.string().trim().min(1).max(200),
+  }),
   z.object({ type: z.literal("done") }),
   z.object({ type: z.literal("error"), message: z.string().min(1) }),
 ]);

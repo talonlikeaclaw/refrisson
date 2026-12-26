@@ -22,6 +22,12 @@ const requiredIds = [
   "semantic-conversation-title",
   "memory-propose-pending",
   "note-write-proposal",
+  "memory-conflict-tools",
+  "proposal-batch-pending-merge",
+  "memory-review-summary-tool",
+  "search-browse-note-hash-tools",
+  "rename-chat-tool",
+  "pwa-stream-lifecycle",
 ];
 
 const cases = JSON.parse(readFileSync(path.join(here, "cases", "minimum.json"), "utf8"));

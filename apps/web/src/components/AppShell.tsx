@@ -42,6 +42,8 @@ function pageTitle(pathname: string, chatMeta: ChatMeta): string {
       return "Memory";
     case "/notes":
       return "Notes";
+    case "/proposals":
+      return "Proposals";
     case "/settings":
       return "Settings";
     case "/settings/privacy":

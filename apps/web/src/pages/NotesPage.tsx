@@ -37,7 +37,7 @@ import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
 import { NotePreview } from "../components/NotePreview";
 import { useAppRefreshSignal } from "../lib/appRefresh";
-import { formatMemoryDate, parseNoteTags } from "../lib/chat";
+import { formatMemoryDate, formatReviewWeek, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import {
   createNote,
@@ -1025,7 +1025,10 @@ export function NotesPage() {
                       {reviewData ? (
                         <p className="memory-review__digest">
                           <span>
-                            Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                            Week of{" "}
+                            <time dateTime={reviewData.weekOf}>
+                              {formatReviewWeek(reviewData.weekOf)}
+                            </time>
                           </span>
                           <span>
                             <GlassCounter value={reviewData.counts.stale} /> stale

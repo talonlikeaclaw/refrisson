@@ -452,15 +452,36 @@ function sse(
   const body = events
     .map((event) => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`)
     .join("");
-  return route.fulfill({
-    status: 200,
-    headers: {
-      "content-type": "text/event-stream",
-      "cache-control": "no-store",
-      ...headers,
-    },
-    body,
-  });
+  return route
+    .fulfill({
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store",
+        ...headers,
+      },
+      body,
+    })
+    .catch(() => undefined);
+}
+
+export function completeMockPendingStream(state: MockApiState): void {
+  const pending = state.pendingStream;
+  if (!pending) return;
+  state.pendingStream = null;
+  const list = state.messages[pending.conversationId] ?? [];
+  const target = list.find((message) => message.id === pending.assistantId);
+  if (target) {
+    target.content = state.replyText;
+    target.status = "complete";
+    target.updatedAt = tick(state);
+  }
+  const conversation = state.conversations.find((item) => item.id === pending.conversationId);
+  if (conversation) {
+    conversation.updatedAt = tick(state);
+    refreshMockContext(state, conversation);
+  }
+  pending.release();
 }
 
 function deltaEvents(content: string): Array<Record<string, unknown>> {
@@ -2397,6 +2418,47 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       target.feedback = body.feedback;
       target.updatedAt = tick(state);
       await json(route, { messageId: target.id, feedback: target.feedback });
+      return;
+    }
+
+    const streamMatch = /^\/api\/conversations\/([^/]+)\/stream$/.exec(path);
+    if (streamMatch && method === "GET") {
+      const id = decodeURIComponent(streamMatch[1] ?? "");
+      const list = state.messages[id] ?? [];
+      const streaming = [...list]
+        .reverse()
+        .find((message) => message.role === "assistant" && message.status === "streaming");
+      if (!streaming) {
+        await route.fulfill({ status: 204, body: "" });
+        return;
+      }
+      const deadline = Date.now() + 10_000;
+      while (streaming.status === "streaming" && Date.now() < deadline) {
+        const delay = Promise.withResolvers<void>();
+        setTimeout(delay.resolve, 20);
+        await delay.promise;
+      }
+      const final = list.find((message) => message.id === streaming.id);
+      if (!final || final.status === "streaming") {
+        await route.fulfill({ status: 204, body: "" });
+        return;
+      }
+      const headers: Record<string, string> = {
+        "x-assistant-message-id": final.id,
+        ...(final.model ? { "x-model": final.model } : {}),
+      };
+      if (final.status === "error") {
+        await sse(route, [{ type: "error", message: "The reply failed." }], headers);
+        return;
+      }
+      await sse(
+        route,
+        [
+          ...(final.content ? [{ type: "message.delta", delta: final.content }] : []),
+          { type: "done" },
+        ],
+        headers,
+      );
       return;
     }
 

@@ -33,6 +33,7 @@ import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
+import { createChatTools } from "./chat-tools.js";
 import type { CredentialConfig, SearchConfig, UsageConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
@@ -68,6 +69,7 @@ type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"
   setProposalEmitter?: (emitter: ((proposal: MemoryProposal) => void) | undefined) => void;
   setProposalSource?: (messageId: string | null) => void;
   setNoteProposalEmitter?: (emitter: ((proposal: NoteProposal) => void) | undefined) => void;
+  setRenamedEmitter?: (emitter: ((title: string) => void) | undefined) => void;
 };
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
@@ -128,6 +130,27 @@ type OwnedConversation =
   | { kind: "persistent"; row: ConversationRow }
   | { kind: "ephemeral"; record: EphemeralConversation };
 
+interface LiveTurn extends ActiveTurn {
+  events: ChatStreamEvent[];
+  subscribers: Set<(event: ChatStreamEvent) => void>;
+  finished: boolean;
+  subscribe: (listener: (event: ChatStreamEvent) => void) => () => void;
+}
+
+interface TurnRunInput {
+  session: AssistantSession;
+  userId: string;
+  conversationId: string;
+  userMessageId: string;
+  assistantMessageId: string;
+  requestId: string;
+  prompt: string;
+  sentAt: Date;
+  model: string;
+  toolRun?: TurnToolRun;
+  ephemeral?: EphemeralConversation;
+}
+
 const HISTORY_MAX_MESSAGES = 40;
 const HISTORY_MAX_CHARS = 60_000;
 const MEMORY_PROPOSAL_MAX_CHARS = 500;
@@ -137,6 +160,7 @@ const COMPACTION_MAX_INPUT_CHARS = 120_000;
 const COMPACTION_MAX_SUMMARY_CHARS = 8_000;
 const AUTO_COMPACT_MESSAGE_THRESHOLD = 30;
 const AUTO_COMPACT_CHAR_THRESHOLD = 48_000;
+const PARTIAL_STREAM_FLUSH_MS = 100;
 
 const conversationIdSchema = z.uuid();
 const messageIdSchema = z.uuid();
@@ -470,6 +494,11 @@ export function registerConversationRoutes(
   const turns = options.turns ?? createTurnRegistry();
   const ephemeralConversations = new Map<string, EphemeralConversation>();
   const ephemeralRequests = new Map<string, EphemeralRequest>();
+  const liveTurns = new Map<string, LiveTurn>();
+
+  function liveTurnKey(userId: string, conversationId: string): string {
+    return `${userId}:${conversationId}`;
+  }
 
   function ephemeralRequestKey(userId: string, scope: RequestScope, key: string): string {
     return `${userId}:${scope}:${key}`;
@@ -747,12 +776,19 @@ export function registerConversationRoutes(
       userId,
       citationAllocator: allocator,
       proposalStore: { db: options.db, conversationId },
+      now,
     });
     const noteRun = createNoteTools({
       vaultRoot: options.vaultRoot,
       userId,
       citationAllocator: allocator,
       proposalStore: { db: options.db, conversationId },
+    });
+    const chatRun = createChatTools({
+      db: options.db,
+      userId,
+      conversationId,
+      now,
     });
     const webRun = search
       ? createWebTools({
@@ -765,7 +801,7 @@ export function registerConversationRoutes(
         })
       : undefined;
     return {
-      tools: [...memoryRun.tools, ...noteRun.tools, ...(webRun?.tools ?? [])],
+      tools: [...memoryRun.tools, ...noteRun.tools, ...(webRun?.tools ?? []), ...chatRun.tools],
       citations() {
         return [
           ...memoryRun.citations(),
@@ -796,6 +832,9 @@ export function registerConversationRoutes(
       },
       setNoteProposalEmitter(emitter) {
         noteRun.setProposalEmitter(emitter);
+      },
+      setRenamedEmitter(emitter) {
+        chatRun.setRenamedEmitter(emitter);
       },
     };
   }
@@ -1218,150 +1257,281 @@ export function registerConversationRoutes(
     record.updatedAt = timestamp;
   }
 
-  function streamTurn(
-    c: Context,
-    input: {
-      session: AssistantSession;
-      userId: string;
-      conversationId: string;
-      userMessageId: string;
-      assistantMessageId: string;
-      requestId: string;
-      prompt: string;
-      sentAt: Date;
-      model: string;
-      toolRun?: TurnToolRun;
-      ephemeral?: EphemeralConversation;
-    },
-  ): Response {
+  function attachLiveTurn(c: Context, live: LiveTurn): Response {
+    return streamSSE(c, async (stream) => {
+      if (live.finished) {
+        for (const event of live.events) {
+          await stream.writeSSE(ssePayload(event));
+        }
+        return;
+      }
+      let closed = false;
+      let unsubscribe = () => {};
+      const aborted = Promise.withResolvers<void>();
+      let writeChain: Promise<void> = Promise.resolve();
+      const enqueue = (event: ChatStreamEvent): void => {
+        if (closed) return;
+        writeChain = writeChain
+          .then(async () => {
+            if (closed) return;
+            try {
+              await stream.writeSSE(ssePayload(event));
+            } catch {
+              closed = true;
+              unsubscribe();
+            }
+          })
+          .catch(() => undefined);
+      };
+      stream.onAbort(() => {
+        closed = true;
+        unsubscribe();
+        aborted.resolve();
+      });
+      const replay = [...live.events];
+      unsubscribe = live.subscribe(enqueue);
+      for (const event of replay) enqueue(event);
+      await Promise.race([live.done, aborted.promise]);
+      unsubscribe();
+      if (closed) return;
+      await writeChain;
+    });
+  }
+
+  async function runLiveTurn(
+    live: LiveTurn,
+    input: TurnRunInput,
+    isStopped: () => boolean,
+    resolveDone: () => void,
+  ): Promise<void> {
+    let content = "";
+    let sawError = false;
+    let errorMessage: string | null = null;
+    let status: MessageStatus = "error";
+    let runUsage: AssistantRunUsage | null = null;
+    let partialTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastPartialAt = 0;
+    let lastPersistedContent = "";
+
+    const publish = (event: ChatStreamEvent): void => {
+      live.events.push(event);
+      for (const subscriber of live.subscribers) {
+        try {
+          subscriber(event);
+        } catch {
+          // A dropped subscriber must not stop generation.
+        }
+      }
+    };
+
+    const clearPartialTimer = (): void => {
+      if (!partialTimer) return;
+      clearTimeout(partialTimer);
+      partialTimer = null;
+    };
+
+    const writePartial = (): void => {
+      if (content.length === 0 || content === lastPersistedContent) return;
+      lastPersistedContent = content;
+      const timestamp = now();
+      if (input.ephemeral) {
+        const assistant = input.ephemeral.messages.find(
+          (message) => message.id === input.assistantMessageId,
+        );
+        if (assistant) {
+          assistant.content = content;
+          assistant.updatedAt = timestamp;
+        }
+        for (const request of ephemeralRequests.values()) {
+          if (request.id !== input.requestId) continue;
+          request.responseContent = content;
+          request.updatedAt = timestamp;
+        }
+        return;
+      }
+      try {
+        options.db.transaction((tx) => {
+          tx.update(messages)
+            .set({ content, updatedAt: timestamp })
+            .where(
+              and(eq(messages.id, input.assistantMessageId), eq(messages.userId, input.userId)),
+            )
+            .run();
+          tx.update(messageRequests)
+            .set({ responseContent: content, updatedAt: timestamp })
+            .where(
+              and(
+                eq(messageRequests.id, input.requestId),
+                eq(messageRequests.userId, input.userId),
+              ),
+            )
+            .run();
+        });
+      } catch {
+        // The conversation may have been deleted while the stream was active.
+      }
+    };
+
+    const schedulePartial = (): void => {
+      const current = Date.now();
+      if (lastPersistedContent.length === 0 || current - lastPartialAt >= PARTIAL_STREAM_FLUSH_MS) {
+        clearPartialTimer();
+        lastPartialAt = current;
+        writePartial();
+        return;
+      }
+      if (partialTimer) return;
+      partialTimer = setTimeout(
+        () => {
+          partialTimer = null;
+          lastPartialAt = Date.now();
+          writePartial();
+        },
+        Math.max(1, PARTIAL_STREAM_FLUSH_MS - (current - lastPartialAt)),
+      );
+      partialTimer.unref?.();
+    };
+
+    const queueWrite = (event: ChatStreamEvent): void => {
+      const parsed = chatStreamEventSchema.parse(event);
+      if (parsed.type === "done") return;
+      if (parsed.type === "message.delta") {
+        content += parsed.delta;
+        schedulePartial();
+      }
+      if (parsed.type === "error") {
+        if (isStopped()) return;
+        sawError = true;
+        errorMessage = parsed.message;
+      }
+      publish(parsed);
+    };
+
+    input.toolRun?.setCitationEmitter((citation) => {
+      queueWrite({ type: "citation", citation });
+    });
+    input.toolRun?.setProposalEmitter?.((proposal) => {
+      queueWrite({ type: "memory.proposed", proposal });
+    });
+    input.toolRun?.setNoteProposalEmitter?.((proposal) => {
+      queueWrite({ type: "note.proposed", proposal });
+    });
+    input.toolRun?.setRenamedEmitter?.((title) => {
+      queueWrite({ type: "conversation.renamed", title });
+    });
+    input.toolRun?.setProposalSource?.(input.assistantMessageId);
+
+    try {
+      let prompt = input.prompt;
+      if (input.toolRun?.prepareContext) {
+        try {
+          const context = await input.toolRun.prepareContext(input.prompt);
+          if (context.trim()) prompt = `${input.prompt}\n\n${context}`;
+        } catch {
+          // Saved-context lookup is best-effort; the original prompt still runs.
+        }
+      }
+      try {
+        runUsage = await input.session.run(prompt, queueWrite, input.sentAt);
+      } catch {
+        if (!sawError && !isStopped()) {
+          sawError = true;
+          errorMessage = "Assistant reply failed";
+          queueWrite({ type: "error", message: errorMessage });
+        }
+      }
+      status = sawError ? "error" : isStopped() ? "stopped" : "complete";
+    } catch {
+      if (!sawError && !isStopped()) {
+        sawError = true;
+        errorMessage = "Assistant reply failed";
+        queueWrite({ type: "error", message: errorMessage });
+      }
+      status = sawError ? "error" : isStopped() ? "stopped" : "complete";
+    } finally {
+      clearPartialTimer();
+      try {
+        const citations = input.toolRun?.citations() ?? [];
+        if (input.ephemeral) {
+          persistEphemeralTurn(
+            input.ephemeral,
+            input.requestId,
+            input.assistantMessageId,
+            status,
+            content,
+            errorMessage,
+            citations,
+            runUsage,
+          );
+        } else {
+          persistTurn(
+            input.requestId,
+            input.userId,
+            input.conversationId,
+            input.assistantMessageId,
+            status,
+            content,
+            errorMessage,
+            citations,
+            runUsage,
+          );
+        }
+      } catch {
+        // The conversation may have been deleted while the stream was active.
+      }
+      if (!input.ephemeral && status === "complete") {
+        try {
+          await maybeGenerateConversationTitle(input);
+        } catch {
+          // Title generation is best-effort and never blocks completion.
+        }
+      }
+      input.toolRun?.setCitationEmitter(undefined);
+      input.toolRun?.setProposalEmitter?.(undefined);
+      input.toolRun?.setNoteProposalEmitter?.(undefined);
+      input.toolRun?.setRenamedEmitter?.(undefined);
+      input.toolRun?.setProposalSource?.(null);
+      turns.delete(input.userId, input.conversationId, live);
+      const key = liveTurnKey(input.userId, input.conversationId);
+      if (liveTurns.get(key) === live) liveTurns.delete(key);
+      try {
+        await disposeSession(input.session);
+      } catch {
+        // Session cleanup must not block turn completion.
+      }
+      live.finished = true;
+      if (status !== "error") publish({ type: "done" });
+      resolveDone();
+    }
+  }
+
+  function streamTurn(c: Context, input: TurnRunInput): Response {
     let stopped = false;
     const { promise: done, resolve: resolveDone } = Promise.withResolvers<void>();
-    const activeTurn: ActiveTurn = {
+    const subscribers = new Set<(event: ChatStreamEvent) => void>();
+    const live: LiveTurn = {
       assistantMessageId: input.assistantMessageId,
       stop: async () => {
         stopped = true;
         await input.session.abort();
       },
       done,
+      events: [],
+      subscribers,
+      finished: false,
+      subscribe(listener) {
+        subscribers.add(listener);
+        return () => subscribers.delete(listener);
+      },
     };
-    turns.set(input.userId, input.conversationId, activeTurn);
+    turns.set(input.userId, input.conversationId, live);
+    liveTurns.set(liveTurnKey(input.userId, input.conversationId), live);
     c.header("X-User-Message-Id", input.userMessageId);
     c.header("X-Assistant-Message-Id", input.assistantMessageId);
     c.header("X-Model", input.model);
-
-    try {
-      return streamSSE(c, async (stream) => {
-        let clientDisconnected = false;
-        let content = "";
-        let sawError = false;
-        let errorMessage: string | null = null;
-        let writeChain: Promise<void> = Promise.resolve();
-
-        const queueWrite = (event: ChatStreamEvent): void => {
-          const parsed = chatStreamEventSchema.parse(event);
-          if (parsed.type === "message.delta") content += parsed.delta;
-          if (parsed.type === "error") {
-            sawError = true;
-            errorMessage = parsed.message;
-          }
-          writeChain = writeChain.then(async () => {
-            if (clientDisconnected) return;
-            try {
-              await stream.writeSSE({ event: parsed.type, data: JSON.stringify(parsed) });
-            } catch {
-              clientDisconnected = true;
-              stopped = true;
-              await input.session.abort().catch(() => undefined);
-            }
-          });
-        };
-
-        stream.onAbort(() => {
-          clientDisconnected = true;
-          stopped = true;
-          void input.session.abort().catch(() => undefined);
-        });
-
-        let status: MessageStatus = "error";
-        let runUsage: AssistantRunUsage | null = null;
-        input.toolRun?.setCitationEmitter((citation) => {
-          queueWrite({ type: "citation", citation });
-        });
-        input.toolRun?.setProposalEmitter?.((proposal) => {
-          queueWrite({ type: "memory.proposed", proposal });
-        });
-        input.toolRun?.setNoteProposalEmitter?.((proposal) => {
-          queueWrite({ type: "note.proposed", proposal });
-        });
-        input.toolRun?.setProposalSource?.(input.assistantMessageId);
-        try {
-          let prompt = input.prompt;
-          if (input.toolRun?.prepareContext) {
-            try {
-              const context = await input.toolRun.prepareContext(input.prompt);
-              if (context.trim()) prompt = `${input.prompt}\n\n${context}`;
-            } catch {
-              // Saved-context lookup is best-effort; the original prompt still runs.
-            }
-          }
-          try {
-            runUsage = await input.session.run(prompt, queueWrite, input.sentAt);
-          } catch {
-            if (!sawError) {
-              sawError = true;
-              errorMessage = "Assistant reply failed";
-              queueWrite({ type: "error", message: errorMessage });
-            }
-          }
-          await writeChain;
-          status = sawError ? "error" : stopped ? "stopped" : "complete";
-        } finally {
-          try {
-            const citations = input.toolRun?.citations() ?? [];
-            if (input.ephemeral) {
-              persistEphemeralTurn(
-                input.ephemeral,
-                input.requestId,
-                input.assistantMessageId,
-                status,
-                content,
-                errorMessage,
-                citations,
-                runUsage,
-              );
-            } else {
-              persistTurn(
-                input.requestId,
-                input.userId,
-                input.conversationId,
-                input.assistantMessageId,
-                status,
-                content,
-                errorMessage,
-                citations,
-                runUsage,
-              );
-            }
-          } catch {
-            // The conversation may have been deleted while the stream was active.
-          }
-          if (!input.ephemeral && status === "complete") {
-            await maybeGenerateConversationTitle(input);
-          }
-          input.toolRun?.setCitationEmitter(undefined);
-          input.toolRun?.setProposalEmitter?.(undefined);
-          input.toolRun?.setNoteProposalEmitter?.(undefined);
-          input.toolRun?.setProposalSource?.(null);
-          turns.delete(input.userId, input.conversationId, activeTurn);
-          await disposeSession(input.session);
-          resolveDone();
-        }
-      });
-    } catch (error) {
-      turns.delete(input.userId, input.conversationId, activeTurn);
-      void disposeSession(input.session).finally(resolveDone);
-      throw error;
-    }
+    c.header("Cache-Control", "no-store");
+    void runLiveTurn(live, input, () => stopped, resolveDone).catch(() => undefined);
+    return attachLiveTurn(c, live);
   }
 
   app.get("/api/conversations", async (c) => {
@@ -2627,6 +2797,21 @@ export function registerConversationRoutes(
       if (error instanceof ProviderCallError) return sessionErrorResponse(c, error);
       return c.json({ error: "Could not compact this conversation." }, 502);
     }
+  });
+
+  app.get("/api/conversations/:id/stream", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const parsedId = conversationIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
+    const owned = findOwnedConversation(c, userId, parsedId.data);
+    if ("error" in owned) return owned.error;
+    const live = liveTurns.get(liveTurnKey(userId, parsedId.data));
+    if (!live) {
+      return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
+    }
+    c.header("Cache-Control", "no-store");
+    return attachLiveTurn(c, live);
   });
 
   app.post("/api/conversations/:id/stop", async (c) => {

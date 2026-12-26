@@ -93,12 +93,48 @@
     "id": "memory-propose-pending",
     "status": "covered",
     "tests": ["src/conversations.test.ts", "src/memory-tools.test.ts", "src/memory.test.ts"],
-    "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito and search-enabled turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
+    "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
   },
   {
     "id": "note-write-proposal",
     "status": "covered",
     "tests": ["src/note-tools.test.ts", "src/notes.test.ts", "src/conversations.test.ts"],
     "note": "Covers the note_write assistant tool storing a pending proposal (note.proposed SSE event, source message link, text-free audit event), no automatic note write, invalid title/body/tags and per-turn call-limit tool errors, caller-only pending listing at GET /api/note-proposals, accept creating the note from confirmed (possibly edited) text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable Save-note prompt with reload restore. Search-first prompting is asserted on the wire prompt; live model tool-choice remains a manual run."
+  },
+  {
+    "id": "memory-conflict-tools",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts"],
+    "note": "Covers memory_conflicts_list with IDs, texts, and detector reasons, memory_conflict_dismiss with a required reason recorded in audit, memory_conflict_resolve opening update and delete proposals without mutating memory, the rule against deleting a valid memory to clear a conflict, tool permission (absent without a proposal store), review dismissal hiding, and cross-account isolation. Shared detector tests also cover the 60-memory shared-subject fixture and real numeric and exclusive-value conflicts."
+  },
+  {
+    "id": "proposal-batch-pending-merge",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts"],
+    "note": "Covers batch memory_propose with 22 items beyond the old 20 cap, pending_proposals_list returning IDs, actions, targets, and text across memory and notes, pending-proposal duplicate and conflict signals, structured duplicate signal text, merge proposals stored and accepted as one review item with audit, and cross-account proposal isolation."
+  },
+  {
+    "id": "memory-review-summary-tool",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts"],
+    "note": "Covers memory_review_summary counts plus duplicate and conflict pairs with detector reasons, scoped to the signed-in account."
+  },
+  {
+    "id": "search-browse-note-hash-tools",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts"],
+    "note": "Covers memory_list and note_list filters by scope, tag, status, and date with paging, account isolation, raised memory_search and note_search default limits, full note_read bodies with SHA-256 content hashes, and one citation sequence shared across memory, note, and web sources."
+  },
+  {
+    "id": "rename-chat-tool",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts", "src/conversations.test.ts"],
+    "note": "Covers rename_chat validation, title update, conversation.renamed SSE event, audit recording, absence from incognito turns, and cross-account isolation."
+  },
+  {
+    "id": "pwa-stream-lifecycle",
+    "status": "covered",
+    "tests": ["src/conversations.test.ts"],
+    "note": "Covers server-side generation continuing after client disconnect, partial output persistence with streaming status, owner-only stream reattachment with buffered event replay, 204 when no turn is active, explicit stop persisting stopped status, and startup interruption recovery. WebKit smoke closes the PWA mid-stream, reopens the conversation, reattaches, and confirms the finished reply without a stopped state."
   }
 ]

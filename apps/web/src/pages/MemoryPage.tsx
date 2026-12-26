@@ -12,6 +12,7 @@ import { Link } from "react-router-dom";
 import {
   AlertIcon,
   CheckIcon,
+  ChevronIcon,
   ExternalLinkIcon,
   HistoryIcon,
   MemoryIcon,
@@ -29,7 +30,7 @@ import {
 } from "../components/liquid-glass/glass-popover";
 import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { useAppRefreshSignal } from "../lib/appRefresh";
-import { formatDateTime, formatMemoryDate } from "../lib/chat";
+import { formatDateTime, formatMemoryDate, formatReviewWeek } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import {
   deleteMemory,
@@ -41,6 +42,7 @@ import {
   reviewMemory,
   updateMemory,
 } from "../lib/memoryApi";
+import { readMemoryReviewOpen, saveMemoryReviewOpen } from "../lib/preferences";
 
 type StatusFilter = MemoryStatus | "all";
 
@@ -111,6 +113,7 @@ export function MemoryPage() {
   const [reviewData, setReviewData] = useState<MemoryReviewResponse | null>(null);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
+  const [reviewOpen, setReviewOpen] = useState(readMemoryReviewOpen);
 
   useEffect(() => {
     if (!editingId) return undefined;
@@ -355,12 +358,22 @@ export function MemoryPage() {
       ? "Deleted memories stay here for restore."
       : "Open a chat reply and select Remember this to save a fact here.";
   const reviewFlags = new Map<string, Set<MemoryReviewKind>>();
+  const reviewCounts = { stale: 0, duplicate: 0, conflict: 0, total: 0 };
   for (const review of reviewData?.reviews ?? []) {
+    reviewCounts[review.kind] += 1;
+    reviewCounts.total += 1;
     for (const memory of review.memories) {
       const kinds = reviewFlags.get(memory.id) ?? new Set<MemoryReviewKind>();
       kinds.add(review.kind);
       reviewFlags.set(memory.id, kinds);
     }
+  }
+  function toggleReviewOpen() {
+    setReviewOpen((current) => {
+      const next = !current;
+      saveMemoryReviewOpen(next);
+      return next;
+    });
   }
 
   return (
@@ -403,6 +416,9 @@ export function MemoryPage() {
             size="lg"
             value={statusFilter}
           />
+          <Link className="button button--quiet button--compact" to="/proposals">
+            <span>Review pending proposals</span>
+          </Link>
           {actionError ? (
             <p className="memory-feedback memory-feedback--error" role="alert">
               <AlertIcon />
@@ -413,7 +429,7 @@ export function MemoryPage() {
 
         {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
           <section className="panel memory-review" aria-labelledby="memory-review-title">
-            <div className="panel__head">
+            <div className="panel__head memory-review__head">
               <span className="panel__icon" aria-hidden="true">
                 <HistoryIcon />
               </span>
@@ -422,72 +438,97 @@ export function MemoryPage() {
                 {reviewData ? (
                   <p className="memory-review__digest">
                     <span>
-                      Week of <time dateTime={reviewData.weekOf}>{reviewData.weekOf}</time>
+                      Week of{" "}
+                      <time dateTime={reviewData.weekOf}>
+                        {formatReviewWeek(reviewData.weekOf)}
+                      </time>
                     </span>
                     <span>
-                      <GlassCounter value={reviewData.counts.stale} /> stale
+                      <GlassCounter value={reviewCounts.total} /> due
                     </span>
                     <span>
-                      <GlassCounter value={reviewData.counts.duplicate} /> duplicate
+                      <GlassCounter value={reviewCounts.conflict} /> conflicting
                     </span>
                     <span>
-                      <GlassCounter value={reviewData.counts.conflict} /> conflict
+                      <GlassCounter value={reviewCounts.stale} /> stale
+                    </span>
+                    <span>
+                      <GlassCounter value={reviewCounts.duplicate} /> duplicate
                     </span>
                   </p>
                 ) : null}
               </div>
+              <button
+                type="button"
+                className="memory-review__toggle"
+                aria-expanded={reviewOpen}
+                aria-controls="memory-review-body"
+                aria-label={reviewOpen ? "Collapse memory review" : "Expand memory review"}
+                onClick={toggleReviewOpen}
+              >
+                <ChevronIcon className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`} />
+              </button>
             </div>
-            {reviewsError ? (
-              <div className="memory-review__error" role="alert">
-                <p>
-                  <AlertIcon />
-                  <span>{reviewsError}</span>
-                </p>
-                <button
-                  type="button"
-                  className="button button--quiet button--compact"
-                  onClick={refreshReviews}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : reviewData ? (
-              <ul className="memory-review-list">
-                {reviewData.reviews.map((review) => {
-                  const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
-                  return (
-                    <li
-                      key={review.id}
-                      className={`memory-review-item memory-review-item--${review.kind}`}
+            {reviewsError || reviewOpen ? (
+              <div id="memory-review-body" className="memory-review__body">
+                {reviewsError ? (
+                  <div className="memory-review__error" role="alert">
+                    <p>
+                      <AlertIcon />
+                      <span>{reviewsError}</span>
+                    </p>
+                    <button
+                      type="button"
+                      className="button button--quiet button--compact"
+                      onClick={refreshReviews}
                     >
-                      <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
-                      <p className="memory-review-item__summary">{review.summary}</p>
-                      <div className="memory-review-item__memories">
-                        {review.memories.map((memory) => (
-                          <p key={memory.id} className="memory-review-item__text">
-                            {memory.text}
-                          </p>
-                        ))}
-                      </div>
-                      {staleMemory ? (
-                        <div className="memory-actions">
-                          <button
-                            type="button"
-                            className="button button--primary button--compact"
-                            onClick={() => void handleReview(staleMemory)}
-                            disabled={workingId === staleMemory.id}
-                          >
-                            <CheckIcon />
-                            <span>
-                              {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
-                            </span>
-                          </button>
-                        </div>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ul>
+                      Try again
+                    </button>
+                  </div>
+                ) : reviewData ? (
+                  <ul className="memory-review-list">
+                    {reviewData.reviews.map((review) => {
+                      const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
+                      return (
+                        <li
+                          key={review.id}
+                          className={`memory-review-item memory-review-item--${review.kind}`}
+                        >
+                          <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
+                          <p className="memory-review-item__summary">{review.summary}</p>
+                          {review.reason ? (
+                            <p className="memory-review-item__reason">
+                              Detector reason: {review.reason}
+                            </p>
+                          ) : null}
+                          <div className="memory-review-item__memories">
+                            {review.memories.map((memory) => (
+                              <p key={memory.id} className="memory-review-item__text">
+                                {memory.text}
+                              </p>
+                            ))}
+                          </div>
+                          {staleMemory ? (
+                            <div className="memory-actions">
+                              <button
+                                type="button"
+                                className="button button--primary button--compact"
+                                onClick={() => void handleReview(staleMemory)}
+                                disabled={workingId === staleMemory.id}
+                              >
+                                <CheckIcon />
+                                <span>
+                                  {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
+                                </span>
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </div>
             ) : null}
           </section>
         ) : null}

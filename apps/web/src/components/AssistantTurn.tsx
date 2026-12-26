@@ -62,16 +62,39 @@ const kindLabels: Record<Citation["kind"], string> = {
   note: "Note",
 };
 
-const webToolNames = new Set(["web_search", "web_fetch"]);
-const memoryToolNames = new Set(["memory_search", "memory_get", "memory_propose"]);
-const noteToolNames = new Set(["note_search", "note_read", "note_write"]);
+const webToolNames: Record<string, true> = { web_search: true, web_fetch: true };
+const memoryToolNames: Record<string, true> = {
+  memory_search: true,
+  memory_get: true,
+  memory_list: true,
+  memory_propose: true,
+  pending_proposals_list: true,
+  memory_conflicts_list: true,
+  memory_conflict_dismiss: true,
+  memory_conflict_resolve: true,
+  memory_review_summary: true,
+};
+const noteToolNames: Record<string, true> = {
+  note_search: true,
+  note_read: true,
+  note_list: true,
+  note_write: true,
+};
 const toolLabels: Record<string, string> = {
   memory_search: "Search memory",
   memory_get: "Read memory",
+  memory_list: "Browse memories",
   memory_propose: "Propose memory",
+  pending_proposals_list: "List pending proposals",
+  memory_conflicts_list: "List memory conflicts",
+  memory_conflict_dismiss: "Dismiss memory conflict",
+  memory_conflict_resolve: "Propose conflict resolution",
+  memory_review_summary: "Summarize memory review",
   note_search: "Search notes",
   note_read: "Read note",
+  note_list: "List notes",
   note_write: "Propose note",
+  rename_chat: "Rename chat",
   web_search: "Web search",
   web_fetch: "Read page",
 };
@@ -79,10 +102,18 @@ const toolLabels: Record<string, string> = {
 const toolActivityLabels: Record<string, string> = {
   memory_search: "Searching saved memories",
   memory_get: "Reading a saved memory",
+  memory_list: "Browsing saved memories",
   memory_propose: "Drafting a memory proposal",
+  pending_proposals_list: "Checking pending proposals",
+  memory_conflicts_list: "Reviewing memory conflicts",
+  memory_conflict_dismiss: "Dismissing a memory conflict",
+  memory_conflict_resolve: "Drafting a conflict resolution",
+  memory_review_summary: "Summarizing memory review",
   note_search: "Searching saved notes",
   note_read: "Reading a saved note",
+  note_list: "Listing notes",
   note_write: "Drafting a note proposal",
+  rename_chat: "Renaming the chat",
   web_search: "Searching the web",
   web_fetch: "Reading a web page",
 };
@@ -90,12 +121,10 @@ const toolActivityLabels: Record<string, string> = {
 function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
   const failed = tools.filter((tool) => tool.status === "error").length;
   const label = (() => {
-    if (tools.every((tool) => webToolNames.has(tool.toolName))) return "Web tools";
-    if (tools.every((tool) => memoryToolNames.has(tool.toolName))) return "Memory tools";
-    if (tools.every((tool) => noteToolNames.has(tool.toolName))) return "Note tools";
-    if (
-      tools.every((tool) => memoryToolNames.has(tool.toolName) || noteToolNames.has(tool.toolName))
-    ) {
+    if (tools.every((tool) => webToolNames[tool.toolName])) return "Web tools";
+    if (tools.every((tool) => memoryToolNames[tool.toolName])) return "Memory tools";
+    if (tools.every((tool) => noteToolNames[tool.toolName])) return "Note tools";
+    if (tools.every((tool) => memoryToolNames[tool.toolName] || noteToolNames[tool.toolName])) {
       return "Saved context tools";
     }
     return "Tools";
@@ -211,25 +240,28 @@ function AutoProposalCard({
 
   const isDelete = proposal.action === "delete";
   const isUpdate = proposal.action === "update";
+  const isMerge = proposal.action === "merge";
   const actionLabel = isDelete
     ? "Delete this memory?"
-    : isUpdate
-      ? "Update this memory?"
-      : "Save this as a memory?";
+    : isMerge
+      ? "Merge these memories?"
+      : isUpdate
+        ? "Update this memory?"
+        : "Save this as a memory?";
   return (
     <div className="memory-proposal memory-proposal--auto" data-proposal-id={proposal.id}>
       <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      {isUpdate && proposal.previousText ? (
+      {(isUpdate || isMerge) && proposal.previousText ? (
         proposal.previousText.trim() === text.trim() ? (
           <p className="memory-proposal__reason">No changes yet.</p>
         ) : (
           <div className="proposal-diff">
-            <span className="memory-proposal__label">Changes</span>
+            <span className="memory-proposal__label">{isMerge ? "Merged result" : "Changes"}</span>
             <TextDiff
               before={proposal.previousText}
               after={text.trim()}
-              label="Memory changes"
+              label={isMerge ? "Merged memory changes" : "Memory changes"}
               mode="words"
             />
           </div>
@@ -272,12 +304,16 @@ function AutoProposalCard({
           {busy === "save"
             ? isDelete
               ? "Deleting…"
-              : "Saving…"
+              : isMerge
+                ? "Merging…"
+                : "Saving…"
             : isDelete
               ? "Delete memory"
-              : isUpdate
-                ? "Update memory"
-                : "Save memory"}
+              : isMerge
+                ? "Merge memories"
+                : isUpdate
+                  ? "Update memory"
+                  : "Save memory"}
         </button>
       </div>
     </div>

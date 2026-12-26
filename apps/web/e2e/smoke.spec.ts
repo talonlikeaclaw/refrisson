@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import {
   addMockConversation,
+  completeMockPendingStream,
   createMockApiState,
   installMockApi,
   type MockMessage,
@@ -591,6 +592,47 @@ test.describe("chat UI", () => {
     await expect(page.getByText("Off for this chat.")).toBeVisible();
     expect(Math.abs((await composerHeight()) - initialHeight)).toBeLessThanOrEqual(1);
     expect(Math.abs((await guideHeight()) - initialGuideHeight)).toBeLessThanOrEqual(1);
+  });
+
+  test("keeps chat chrome compact and gives the composer more width", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await installMockApi(page, createMockApiState());
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const mobile = await page.evaluate(() => {
+      const box = (selector: string) => {
+        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        return rect ? { width: rect.width, height: rect.height } : null;
+      };
+      return {
+        topbar: box(".topbar"),
+        dock: box(".bottom-dock"),
+        toolbarButton: box(".chat-toolbar button"),
+        send: box(".composer__row .liquid-button--primary, .composer__row .liquid-button--icon"),
+        toggle: box(".composer__toggle"),
+        input: box(".composer__input"),
+      };
+    });
+    expect(mobile.topbar?.height ?? Infinity).toBeLessThanOrEqual(52);
+    expect(mobile.dock?.height ?? Infinity).toBeLessThanOrEqual(58);
+    expect(mobile.toolbarButton?.height ?? Infinity).toBeLessThanOrEqual(48);
+    expect(mobile.send?.width ?? Infinity).toBeLessThanOrEqual(46);
+    expect(mobile.send?.height ?? Infinity).toBeLessThanOrEqual(46);
+    expect(mobile.toggle?.width ?? Infinity).toBeLessThanOrEqual(46);
+    expect(mobile.toggle?.height ?? Infinity).toBeLessThanOrEqual(46);
+    expect(mobile.input?.width ?? 0).toBeGreaterThanOrEqual(245);
+
+    await page.setViewportSize({ width: 1188, height: 800 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    const desktop = await page.evaluate(() => {
+      const composer = document.querySelector(".composer")?.getBoundingClientRect();
+      const input = document.querySelector(".composer__input")?.getBoundingClientRect();
+      return { composerWidth: composer?.width ?? 0, inputWidth: input?.width ?? 0 };
+    });
+    expect(desktop.composerWidth).toBeGreaterThanOrEqual(840);
+    expect(desktop.inputWidth).toBeGreaterThanOrEqual(760);
   });
 
   test("keeps the composer input anchored when its tools open or a message wraps", async ({
@@ -1463,17 +1505,28 @@ test.describe("chat UI", () => {
     await page.goto("/memory");
     const reviewPanel = page.locator(".memory-review");
     await expect(reviewPanel.getByRole("heading", { name: "Memory review" })).toBeVisible();
-    await expect(reviewPanel.getByText("Week of 2026-12-14")).toBeVisible();
+    await expect(reviewPanel.locator("time")).toHaveAttribute("dateTime", "2026-12-14");
+    await expect(reviewPanel).not.toContainText("2026-12-210");
     const digest = reviewPanel.locator(".memory-review__digest");
+    await expect(digest).toContainText("3 due");
     await expect(digest).toContainText("1 stale");
     await expect(digest).toContainText("1 duplicate");
-    await expect(digest).toContainText("1 conflict");
+    await expect(digest).toContainText("1 conflicting");
+    await expect(reviewPanel.getByText("Stale", { exact: true })).toHaveCount(0);
+    const expandReview = reviewPanel.getByRole("button", { name: "Expand memory review" });
+    await expect(expandReview).toHaveAttribute("aria-expanded", "false");
+    await expandReview.click();
     await expect(reviewPanel.getByText("Stale", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("Duplicate", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("Conflict", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("The boiler service is due in March.")).toBeVisible();
     await expect(reviewPanel.getByText("The shed door paint is sage green.")).toBeVisible();
     await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toBeVisible();
+    await page.reload();
+    await expect(
+      reviewPanel.getByRole("button", { name: "Collapse memory review" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await expect(reviewPanel.getByText("The boiler service is due in March.")).toBeVisible();
 
     const conflictCard = page
       .locator(".memory-card")
@@ -1499,6 +1552,60 @@ test.describe("chat UI", () => {
     await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toHaveCount(0);
     await expect(reviewPanel.getByText("The shed door paint is sage green.")).toHaveCount(0);
     await expect(digest).toContainText("1 duplicate");
+  });
+
+  test("reviews pending memory and note proposals in one bulk screen", async ({ page }) => {
+    const state = createMockApiState({
+      pendingProposals: [
+        {
+          id: "proposal-memory-1",
+          action: "create",
+          text: "The fence paint is sage green.",
+          reason: "User confirmed the colour",
+          status: "pending",
+          createdAt: "2026-12-16T09:00:00.000Z",
+        },
+      ],
+      pendingNoteProposals: [
+        {
+          id: "proposal-note-1",
+          action: "create",
+          title: "Garden plan",
+          body: "Paint the fence.",
+          tags: ["garden"],
+          reason: "User asked to save a note",
+          status: "pending",
+          createdAt: "2026-12-16T09:01:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/proposals");
+    await expect(page.getByRole("heading", { name: "Memory proposals (1)" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Confirm selected" })).toBeEnabled();
+
+    const memoryText = page.getByLabel("Proposed text");
+    await memoryText.fill("The fence paint is forest green.");
+    await page.getByRole("checkbox").nth(1).uncheck();
+    await page.getByRole("button", { name: "Confirm selected" }).click();
+    await expect(
+      notifications(page).getByText("Confirmed 1 proposal.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Memory proposals (1)" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
+    expect(
+      state.memories.some((memory) => memory.text === "The fence paint is forest green."),
+    ).toBe(true);
+    expect(state.notes).toHaveLength(0);
+
+    await page.getByRole("button", { name: "Dismiss selected" }).click();
+    await expect(
+      notifications(page).getByText("Dismissed 1 proposal.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No pending proposals" })).toBeVisible();
+    expect(state.notes).toHaveLength(0);
   });
 
   test("shows cited sources with ribbon provenance, collapsed by default", async ({ page }) => {
@@ -1885,6 +1992,37 @@ test.describe("chat UI", () => {
     await expect(page.getByText("Partial answer")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText("Stopped")).toBeVisible();
     await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+  });
+
+  test("resumes a reply after the app closes mid-stream", async ({ page, context }) => {
+    const state = createMockApiState({
+      gateNextSend: true,
+      replyText: "The fence paint is finished.",
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("Slow question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".user-bubble").getByText("Slow question")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await expect(page).toHaveURL(/conversation=/);
+    await expect.poll(() => state.pendingStream?.conversationId ?? null).not.toBeNull();
+
+    const conversationUrl = page.url();
+    await page.close();
+
+    const reopened = await context.newPage();
+    await installMockApi(reopened, state);
+    await reopened.goto(conversationUrl);
+    await expect(reopened.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    completeMockPendingStream(state);
+
+    await expect(reopened.getByText("The fence paint is finished.")).toBeVisible();
+    await expect(reopened.getByText("Reply stopped.")).toHaveCount(0);
+    await expect(reopened.getByText("Stopped", { exact: true })).toHaveCount(0);
+    await expect(reopened.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
   });
 
   test("manages conversation history with search, rename, pin, archive, restore, and delete", async ({

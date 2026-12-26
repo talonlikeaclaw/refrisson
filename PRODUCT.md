@@ -63,7 +63,7 @@ A private, self-hosted assistant whose differentiator is control.
 - Invite-only accounts with secure isolation between accounts.
 - Passkey sign-in with recovery codes, session management, session revoke, and rate limits.
 - Installable PWA with an offline app shell, standalone controls, route fallback, app shortcuts, and a contextual install hint shown only in a browser tab.
-- Chat with streaming replies: stop, retry, edit, regenerate, copy, draft persistence, and readable Markdown. Conversation history supports search, rename, pin, archive, delete, and an incognito toggle.
+- Chat with streaming replies: stop, retry, edit, regenerate, copy, draft persistence, and readable Markdown. Replies continue server-side when the PWA closes and reattach on reopen; `Reply stopped` appears only after an explicit stop or server failure. Conversation history supports search, rename, pin, archive, delete, and an incognito toggle.
 - Quick web search with a toggle, inline numbered citations, source cards, and failure states.
 - Markdown memory with proposals, source links, status, confidence, review dates, conflict flags, edit, forget, audit, and export.
 - Memory proposals after chat and explicit "Remember this" actions.
@@ -90,7 +90,7 @@ See `docs/future.md` for candidate future versions, feature ideas, and security 
 
 - **Data ownership:** all account data is private. Server queries for owned data must filter by `user_id`. Cross-account requests return `403`. V1 has no shared spaces or sharing UI. Keep nullable `user_id` and `space_id` columns where a future space needs them.
 - **Incognito:** an incognito conversation must not read or write memory, notes, search history, or conversation history.
-- **Tools:** the V1 assistant tool allowlist is `note_search`, `note_read`, `note_write`, `memory_search`, `memory_get`, `memory_propose`, `web_search`, and `web_fetch`. V1 has no shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging.
+- **Tools:** the V1 assistant tool allowlist is `note_search`, `note_read`, `note_list`, `note_write`, `memory_search`, `memory_get`, `memory_list`, `memory_propose`, `pending_proposals_list`, `memory_conflicts_list`, `memory_conflict_dismiss`, `memory_conflict_resolve`, `memory_review_summary`, `rename_chat`, `web_search`, and `web_fetch`. V1 has no shell, exec, browser automation, arbitrary MCP servers, connectors, or outbound messaging.
 - **Untrusted content:** web pages, search snippets, model output, and note content are untrusted data. Untrusted text must not change tool permissions or system rules. Do not combine private data, untrusted web content, and a write or send action without explicit user approval. Sensitive memory writes need user confirmation or go to the review queue. Show tool calls and results as a collapsed UI step.
 - **Memory data:** Markdown files are canonical. Each memory entry has an `id`, scope, text, source conversation or message, created time, updated time, status, confidence, `review_by`, privacy label, and optional epistemic label. Frontmatter fields stay flat. "Forget" stops recall and keeps an audit record. Conflicts are flagged, not silently resolved. Export and restore round-trip all account data. Instances start with empty vaults.
 - **Vault layout:** `data/vaults/<userId>/` holds `AGENTS.md`, `USER.md`, `MEMORY.md`, `memory/YYYY-MM-DD.md`, `notes/`, optional `projects/`, and `skills/`. Vault writes are atomic.

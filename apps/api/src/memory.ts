@@ -29,7 +29,14 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
-import { auditEvents, conversations, memoryIndex, memoryProposals, messages } from "./db/schema.js";
+import {
+  auditEvents,
+  conversations,
+  memoryConflictDismissals,
+  memoryIndex,
+  memoryProposals,
+  messages,
+} from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
 import { ensureAccountVault, writeVaultFile } from "./vault.js";
 
@@ -531,6 +538,53 @@ export async function rebuildMemoryIndex(
   return entries;
 }
 
+export function readMemoryConflictDismissals(db: AppDatabase, userId: string): Map<string, string> {
+  const rows = db
+    .select()
+    .from(memoryConflictDismissals)
+    .where(eq(memoryConflictDismissals.userId, userId))
+    .all();
+  return new Map(rows.map((row) => [`${row.leftMemoryId}:${row.rightMemoryId}`, row.fingerprint]));
+}
+
+export function recordMemoryConflictDismissal(
+  db: AppDatabase,
+  userId: string,
+  input: {
+    leftMemoryId: string;
+    rightMemoryId: string;
+    fingerprint: string;
+    reason: string;
+  },
+  now: Date = new Date(),
+): void {
+  const [leftMemoryId, rightMemoryId] = [input.leftMemoryId, input.rightMemoryId].sort();
+  if (!leftMemoryId || !rightMemoryId) throw new MemoryFileError("Conflict pair is invalid");
+  db.insert(memoryConflictDismissals)
+    .values({
+      id: randomUUID(),
+      userId,
+      leftMemoryId,
+      rightMemoryId,
+      fingerprint: input.fingerprint,
+      reason: input.reason,
+      createdAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [
+        memoryConflictDismissals.userId,
+        memoryConflictDismissals.leftMemoryId,
+        memoryConflictDismissals.rightMemoryId,
+      ],
+      set: {
+        fingerprint: input.fingerprint,
+        reason: input.reason,
+        createdAt: now,
+      },
+    })
+    .run();
+}
+
 export interface MemoryRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
@@ -629,6 +683,7 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       text: row.text,
       ...(row.previousText ? { previousText: row.previousText } : {}),
       ...(row.targetMemoryId ? { targetMemoryId: row.targetMemoryId } : {}),
+      ...(row.secondaryMemoryId ? { secondaryMemoryId: row.secondaryMemoryId } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
       ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
       status: memoryProposalStatusSchema.parse(row.status),
@@ -737,7 +792,14 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
         ...entry,
         ...resolveIndexSource(options.db, userId, entry),
       }));
-      return c.json(buildMemoryReviewResponse(resolved, now()), 200);
+      return c.json(
+        buildMemoryReviewResponse(
+          resolved,
+          now(),
+          readMemoryConflictDismissals(options.db, userId),
+        ),
+        200,
+      );
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -861,6 +923,60 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
               sourceMessageId: row.sourceMessageId,
             })
           ).entry;
+        } else if (action === "merge") {
+          if (!row.targetMemoryId || !row.secondaryMemoryId) {
+            return c.json({ error: "Memory not found" }, 404);
+          }
+          const entries = await readMemories(options.vaultRoot, userId);
+          const primary = entries.find((item) => item.id === row.targetMemoryId);
+          const secondary = entries.find((item) => item.id === row.secondaryMemoryId);
+          if (!primary || !secondary || primary.id === secondary.id) {
+            return c.json({ error: "Memory not found" }, 404);
+          }
+          if (primary.status !== "active" || secondary.status !== "active") {
+            return c.json(
+              { error: "Restore this memory before merging", code: "MEMORY_NOT_ACTIVE" },
+              409,
+            );
+          }
+          const text = parsed.data.text ?? row.text;
+          const at = now().toISOString();
+          const kept = memoryEntrySchema.parse({
+            ...primary,
+            text,
+            updatedAt: at,
+          });
+          const removed = memoryEntrySchema.parse({
+            ...secondary,
+            status: "superseded",
+            updatedAt: at,
+          });
+          if (text !== primary.text) {
+            await appendMemoryHistory(options.vaultRoot, userId, {
+              action: "edited",
+              at,
+              snapshot: primary,
+            });
+          }
+          await appendMemoryHistory(options.vaultRoot, userId, {
+            action: "deleted",
+            at,
+            snapshot: secondary,
+          });
+          const nextEntries = entries.map((item) => {
+            if (item.id === kept.id) return kept;
+            if (item.id === removed.id) return removed;
+            return item;
+          });
+          await writeVaultFile(
+            options.vaultRoot,
+            userId,
+            MEMORY_FILE_PATH,
+            serializeMemoryFile(nextEntries),
+          );
+          syncMemoryIndex(options.db, userId, nextEntries);
+          writeAuditEvent(userId, "memory.merged", kept.id);
+          entry = kept;
         } else {
           if (!row.targetMemoryId) {
             return c.json({ error: "Memory not found" }, 404);

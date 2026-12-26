@@ -232,6 +232,19 @@ export function formatMemoryDate(value: string): string {
   }).format(date);
 }
 
+export function formatReviewWeek(weekOf: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(weekOf);
+  if (!match) return weekOf;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return weekOf;
+  return new Intl.DateTimeFormat(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
 export function parseNoteTags(value: string): string[] {
   return [
     ...new Set(
