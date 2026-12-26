@@ -2271,7 +2271,7 @@
 .composer-wrap {
   flex: none;
   grid-area: 3 / 1;
-  padding: 6px 16px 6px;
+  padding: 8px 16px 6px;
 }
 
 .composer {
@@ -5692,7 +5692,7 @@ ol.install-steps {
   }
 
   .chat-page .composer-wrap {
-    padding: 4px 10px 6px;
+    padding: 8px 10px 6px;
   }
 
   .composer__extra {
@@ -6152,7 +6152,7 @@ ol.install-steps {
   }
 
   .composer-wrap {
-    padding: 6px max(20px, calc((100% - var(--composer-width)) / 2)) 10px;
+    padding: 8px max(20px, calc((100% - var(--composer-width)) / 2)) 10px;
   }
 
   .page-scroll {
