@@ -24,6 +24,8 @@ All v0.1.0 finish items are in the release candidate. Remaining release work is 
 
 ## v0.2 — Workspace and trust
 
+Implementation checkpoints, the ADR decision gate, and peer research are in [plans/v0.2-workspace-trust.md](plans/v0.2-workspace-trust.md). The peer review covers Khoj, Open WebUI, Mem0, Letta, AnythingLLM, LibreChat, and Zep. Keep explicit user control, non-destructive memory history, account-private workspace scoping, and sandboxed artifact panels. Do not copy shared groups, automatic memory extraction, or third-party artifact runtimes.
+
 ### Sandboxed agent workspace
 
 Give each account a separate workspace for agentic work. The workspace must not give an agent access to other accounts, server secrets, or the host filesystem.
