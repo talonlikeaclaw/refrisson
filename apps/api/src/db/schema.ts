@@ -23,6 +23,7 @@ export const userSettings = sqliteTable("user_settings", {
   defaultProvider: text("default_provider"),
   defaultModel: text("default_model"),
   thinkingLevel: text("thinking_level"),
+  roleModelsJson: text("role_models_json"),
   notificationsEnabled: integer("notifications_enabled", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -60,6 +61,7 @@ export const conversations = sqliteTable(
     spaceId: text("space_id"),
     title: text("title"),
     incognito: integer("incognito", { mode: "boolean" }).notNull().default(false),
+    mode: text("mode").notNull().default("act"),
     provider: text("provider"),
     model: text("model"),
     thinkingLevel: text("thinking_level"),
@@ -90,6 +92,8 @@ export const messages = sqliteTable(
     content: text("content").notNull().default(""),
     status: text("status").notNull().default("complete"),
     model: text("model"),
+    mode: text("mode"),
+    thinkingLevel: text("thinking_level"),
     feedback: text("feedback"),
     sequence: integer("sequence").notNull().default(0),
     ...timestamps,

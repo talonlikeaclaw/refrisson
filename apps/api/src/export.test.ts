@@ -64,7 +64,7 @@ async function seedConversation(
 ): Promise<string> {
   const response = await requestAs(app(fixture), account, "/api/conversations", {
     method: "POST",
-    body: { title, provider: "opencode-go", model: "deepseek-v4-pro" },
+    body: { title, mode: "plan", provider: "opencode-go", model: "deepseek-v4-pro" },
   });
   expect(response.status).toBe(201);
   const conversation = (await response.json()) as { id: string };
@@ -93,6 +93,7 @@ async function seedConversation(
       content: "The fence paint is sage green.",
       status: "complete",
       model: null,
+      thinkingLevel: "high",
       feedback: "helpful",
       sequence: 2,
       createdAt: timestamp,
@@ -251,11 +252,13 @@ describe("memory and account export/import", () => {
     expect(archive.conversations).toHaveLength(1);
     expect(archive.conversations[0]?.title).toBe("Fence paint");
     expect(archive.conversations[0]).toMatchObject({
+      mode: "plan",
       provider: "opencode-go",
       model: "deepseek-v4-pro",
     });
     expect(archive.conversations[0]?.messages).toHaveLength(2);
     expect(archive.conversations[0]?.messages[1]?.feedback).toBe("helpful");
+    expect(archive.conversations[0]?.messages[1]?.thinkingLevel).toBe("high");
 
     const importResponse = await requestAs(app(fixture), fixture.other, "/api/account/import", {
       method: "POST",
@@ -292,6 +295,7 @@ describe("memory and account export/import", () => {
       .all();
     expect(restoredConversations).toHaveLength(1);
     expect(restoredConversations[0]).toMatchObject({
+      mode: "plan",
       provider: "opencode-go",
       model: "deepseek-v4-pro",
     });
@@ -304,6 +308,7 @@ describe("memory and account export/import", () => {
     expect(restoredMessages).toHaveLength(1);
     expect(restoredMessages[0]?.content).toBe("The fence paint is sage green.");
     expect(restoredMessages[0]?.feedback).toBe("helpful");
+    expect(restoredMessages[0]?.thinkingLevel).toBe("high");
     expect(restoredMessages[0]?.conversationId).not.toBe(conversationId);
 
     const again = await requestAs(app(fixture), fixture.other, "/api/account/import", {

@@ -44,6 +44,12 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     });
   });
 
@@ -76,6 +82,12 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     });
 
     const session = await authRequest(harness.app, "/get-session", { cookie: account.cookie });
@@ -100,6 +112,12 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     });
 
     const timezoneOnly = await requestAs(harness.app, account, "/api/settings", {
@@ -220,6 +238,12 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     });
 
     const rows = harness.db.db.select().from(userSettings).all();
@@ -279,5 +303,101 @@ describe("settings API", () => {
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4-pro",
     });
+  });
+
+  it("saves per-role model settings, merges partial updates, and isolates accounts", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { harness, owner, other } = fixture;
+
+    const saved = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: {
+        roleModels: {
+          planning: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: "high" },
+          support: { thinkingLevel: "low" },
+        },
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await saved.json()).settings.roleModels).toEqual({
+      chat: { provider: null, model: null, thinkingLevel: null },
+      planning: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: "high" },
+      skills: { provider: null, model: null, thinkingLevel: null },
+      support: { provider: null, model: null, thinkingLevel: "low" },
+    });
+
+    const merged = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: {
+        roleModels: {
+          planning: { thinkingLevel: null },
+          skills: { provider: "opencode-go", model: "deepseek-v4-pro" },
+        },
+      },
+    });
+    expect(merged.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await merged.json()).settings.roleModels).toEqual({
+      chat: { provider: null, model: null, thinkingLevel: null },
+      planning: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: null },
+      skills: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: null },
+      support: { provider: null, model: null, thinkingLevel: "low" },
+    });
+
+    const cleared = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: { roleModels: { planning: { provider: null, model: null } } },
+    });
+    expect(cleared.status).toBe(200);
+    expect(
+      accountSettingsResponseSchema.parse(await cleared.json()).settings.roleModels,
+    ).toMatchObject({
+      planning: { provider: null, model: null, thinkingLevel: null },
+    });
+
+    expect((await readSettings(harness, owner)).roleModels.support).toEqual({
+      provider: null,
+      model: null,
+      thinkingLevel: "low",
+    });
+    expect((await readSettings(harness, other)).roleModels).toEqual({
+      chat: { provider: null, model: null, thinkingLevel: null },
+      planning: { provider: null, model: null, thinkingLevel: null },
+      skills: { provider: null, model: null, thinkingLevel: null },
+      support: { provider: null, model: null, thinkingLevel: null },
+    });
+    expect(
+      (
+        await requestAs(harness.app, owner, "/api/settings", {
+          method: "PATCH",
+          body: { roleModels: { planning: { thinkingLevel: "low" } } },
+        })
+      ).status,
+    ).toBe(200);
+    expect((await readSettings(harness, other)).roleModels.planning.thinkingLevel).toBeNull();
+
+    for (const [body, code] of [
+      [{ roleModels: {} }, undefined],
+      [
+        { roleModels: { unknown: { provider: "opencode-go", model: "deepseek-v4-pro" } } },
+        undefined,
+      ],
+      [{ roleModels: { planning: { provider: "opencode-go" } } }, undefined],
+      [{ roleModels: { planning: { thinkingLevel: "extreme" } } }, undefined],
+      [
+        { roleModels: { planning: { provider: "opencode-go", model: "missing-model" } } },
+        "MODEL_NOT_FOUND",
+      ],
+      [
+        { roleModels: { planning: { provider: "missing-provider", model: "deepseek-v4-pro" } } },
+        "INVALID_CONFIGURATION",
+      ],
+    ] as const) {
+      const response = await requestAs(harness.app, owner, "/api/settings", {
+        method: "PATCH",
+        body,
+      });
+      expect(response.status).toBe(400);
+      if (code) expect(await response.json()).toMatchObject({ code });
+    }
   });
 });

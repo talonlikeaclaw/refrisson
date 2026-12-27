@@ -614,6 +614,7 @@ describe("conversation API", () => {
       incognito: true,
     });
     expect(incognito.incognito).toBe(true);
+    expect(incognito.mode).toBe("private");
     const overridden = await requestAs(
       fixture.harness.app,
       fixture.owner,
@@ -688,6 +689,7 @@ describe("conversation API", () => {
       role: "assistant",
       content: "Private answer",
       sequence: 2,
+      mode: "private",
     });
 
     expect(
@@ -3864,5 +3866,308 @@ describe("conversation API", () => {
     expect(request?.status).toBe("error");
     expect(request?.errorMessage).toContain("interrupted");
     expect(recoverInterruptedTurns(fixture.harness.db.db, () => timestamp)).toBe(0);
+  });
+
+  it("applies Chat, Plan, Act, and Private mode tool boundaries to sends, retries, and edits", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (_request, response) => {
+        streamText(response, ["Answer text."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+
+    const planConversation = await createConversation(fixture, fixture.owner, {
+      title: "Plan mode",
+      mode: "plan",
+    });
+    expect(planConversation.mode).toBe("plan");
+    const planResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      planConversation.id,
+      "Plan the garden fence.",
+      "mode-plan-key-0001",
+      true,
+    );
+    expect(planResponse.status).toBe(200);
+    await planResponse.text();
+    const planTools = (mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(planTools).toContain("memory_search");
+    expect(planTools).toContain("note_search");
+    expect(planTools).toContain("web_search");
+    expect(planTools).toContain("web_fetch");
+    expect(planTools).not.toContain("memory_propose");
+    expect(planTools).not.toContain("note_write");
+    expect(planTools).not.toContain("rename_chat");
+    expect(planTools).not.toContain("memory_conflict_dismiss");
+
+    const chatUpdate = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${planConversation.id}`,
+      { method: "PATCH", body: { mode: "chat" } },
+    );
+    expect(chatUpdate.status).toBe(200);
+    expect(conversationSchema.parse(await chatUpdate.json()).mode).toBe("chat");
+    const chatResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      planConversation.id,
+      "Just answer directly.",
+      "mode-chat-key-0001",
+      true,
+    );
+    expect(chatResponse.status).toBe(200);
+    await chatResponse.text();
+    expect(mock.requests.at(-1)?.body?.tools ?? []).toEqual([]);
+    const chatMessagesResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${planConversation.id}/messages`,
+    );
+    expect(chatMessagesResponse.status).toBe(200);
+    const chatMessages = conversationMessageListResponseSchema.parse(
+      await chatMessagesResponse.json(),
+    );
+    expect(
+      chatMessages.messages.filter((message) => message.role === "assistant").at(-1)?.mode,
+    ).toBe("chat");
+
+    const forbiddenUpdate = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/conversations/${planConversation.id}`,
+      { method: "PATCH", body: { mode: "act" } },
+    );
+    expect(forbiddenUpdate.status).toBe(403);
+
+    const actConversation = await createConversation(fixture, fixture.owner, {
+      title: "Act mode",
+      thinkingLevel: "off",
+    });
+    expect(actConversation.mode).toBe("act");
+    const actResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      actConversation.id,
+      "Act on this.",
+      "mode-act-key-0001",
+      false,
+    );
+    expect(actResponse.status).toBe(200);
+    await actResponse.text();
+    const actTools = (mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(actTools).toContain("memory_propose");
+    expect(actTools).toContain("note_write");
+    expect(actTools).toContain("rename_chat");
+
+    const messagesResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}/messages`,
+    );
+    expect(messagesResponse.status).toBe(200);
+    const listed = conversationMessageListResponseSchema.parse(await messagesResponse.json());
+    const userMessage = listed.messages.find((message) => message.role === "user");
+    const assistantMessage = listed.messages.find((message) => message.role === "assistant");
+    expect(userMessage).toBeDefined();
+    expect(assistantMessage?.thinkingLevel).not.toBeNull();
+    expect(assistantMessage?.mode).toBe("act");
+
+    const switchChat = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}`,
+      { method: "PATCH", body: { mode: "chat" } },
+    );
+    expect(switchChat.status).toBe(200);
+    const retryResponse = await retryMessage(
+      fixture,
+      fixture.owner,
+      actConversation.id,
+      assistantMessage?.id ?? "",
+    );
+    expect(retryResponse.status).toBe(200);
+    await retryResponse.text();
+    expect(mock.requests.at(-1)?.body?.tools ?? []).toEqual([]);
+    const retryMessagesResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}/messages`,
+    );
+    expect(retryMessagesResponse.status).toBe(200);
+    const retryMessages = conversationMessageListResponseSchema.parse(
+      await retryMessagesResponse.json(),
+    );
+    expect(
+      retryMessages.messages.find((message) => message.id === assistantMessage?.id)?.mode,
+    ).toBe("chat");
+
+    const switchPlan = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}`,
+      { method: "PATCH", body: { mode: "plan" } },
+    );
+    expect(switchPlan.status).toBe(200);
+    const editResponse = await editMessage(
+      fixture,
+      fixture.owner,
+      actConversation.id,
+      userMessage?.id ?? "",
+      "Plan it instead.",
+    );
+    expect(editResponse.status).toBe(200);
+    await editResponse.text();
+    const editTools = (mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(editTools).toContain("memory_search");
+    expect(editTools).not.toContain("memory_propose");
+    expect(editTools).not.toContain("note_write");
+    expect(editTools).not.toContain("rename_chat");
+    const editMessagesResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}/messages`,
+    );
+    expect(editMessagesResponse.status).toBe(200);
+    const editMessages = conversationMessageListResponseSchema.parse(
+      await editMessagesResponse.json(),
+    );
+    expect(
+      editMessages.messages.filter((message) => message.role === "assistant").at(-1)?.mode,
+    ).toBe("plan");
+
+    const invalidNormalPrivate = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${actConversation.id}`,
+      { method: "PATCH", body: { mode: "private" } },
+    );
+    expect(invalidNormalPrivate.status).toBe(400);
+    const invalidCreatePrivate = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: { title: "Private without incognito", mode: "private" } },
+    );
+    expect(invalidCreatePrivate.status).toBe(400);
+    const invalidIncognitoMode = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: { title: "Bad incognito", incognito: true, mode: "act" } },
+    );
+    expect(invalidIncognitoMode.status).toBe(400);
+
+    const privateConversation = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: { title: "Private boundary", incognito: true } },
+    );
+    expect(privateConversation.status).toBe(201);
+    const privateRecord = conversationSchema.parse(await privateConversation.json());
+    expect(privateRecord.mode).toBe("private");
+    const privateSearch = await sendMessage(
+      fixture,
+      fixture.owner,
+      privateRecord.id,
+      "Use the web privately.",
+      "mode-private-search-key-0001",
+      true,
+    );
+    expect(privateSearch.status).toBe(200);
+    await privateSearch.text();
+    const privateTools = (mock.requests.at(-1)?.body?.tools ?? []).map(
+      (tool) => tool.function?.name,
+    );
+    expect(privateTools.sort()).toEqual(["web_fetch", "web_search"]);
+    const privateMessages = await listMessages(fixture, fixture.owner, privateRecord.id);
+    expect(privateMessages.messages.find((message) => message.role === "assistant")?.mode).toBe(
+      "private",
+    );
+    const invalidIncognitoPatch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${privateRecord.id}`,
+      { method: "PATCH", body: { mode: "plan" } },
+    );
+    expect(invalidIncognitoPatch.status).toBe(400);
+    await search.mock.close();
+  });
+
+  it("resolves role models by mode and keeps support sessions tool-free", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Role reply."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+
+    const roleUpdate = await requestAs(fixture.harness.app, fixture.owner, "/api/settings", {
+      method: "PATCH",
+      body: {
+        roleModels: {
+          planning: { provider, model: "deepseek-v4-pro", thinkingLevel: "low" },
+          support: { provider, model: "deepseek-v4-pro", thinkingLevel: "high" },
+        },
+      },
+    });
+    expect(roleUpdate.status).toBe(200);
+
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Role models",
+    });
+    const actResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Hello there.",
+      "role-chat-key-0001",
+      false,
+    );
+    expect(actResponse.status).toBe(200);
+    await actResponse.text();
+    expect(mock.requests.at(-1)?.body?.model).toBe(model);
+
+    const planUpdate = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { mode: "plan" } },
+    );
+    expect(planUpdate.status).toBe(200);
+    const planResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Plan the work.",
+      "role-plan-key-0001",
+      false,
+    );
+    expect(planResponse.status).toBe(200);
+    await planResponse.text();
+    expect(mock.requests.at(-1)?.body?.model).toBe("deepseek-v4-pro");
+
+    const messagesResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+    );
+    const listed = conversationMessageListResponseSchema.parse(await messagesResponse.json());
+    const assistant = listed.messages.filter((message) => message.role === "assistant").at(-1);
+    expect(assistant).toBeDefined();
+    expect(assistant?.thinkingLevel).not.toBeNull();
+    expect(assistant?.mode).toBe("plan");
+
+    const proposal = await proposeMemory(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      assistant?.id ?? "",
+    );
+    expect(proposal.status).toBe(200);
+    expect(mock.requests.at(-1)?.body?.model).toBe("deepseek-v4-pro");
+    expect(mock.requests.at(-1)?.body?.tools ?? []).toEqual([]);
   });
 });

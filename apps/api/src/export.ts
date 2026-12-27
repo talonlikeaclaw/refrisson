@@ -7,6 +7,7 @@ import {
   accountExportSchema,
   accountImportInputSchema,
   accountImportResponseSchema,
+  conversationModeSchema,
   MEMORY_EXPORT_FORMAT,
   MEMORY_IMPORT_MAX_ENTRIES,
   type MemoryEntry,
@@ -18,6 +19,7 @@ import {
   type Note,
   type NoteInboxItem,
   noteSchema,
+  thinkingLevelSchema,
 } from "@refrisson/shared";
 import { and, asc, eq, or } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -228,6 +230,8 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
     for (const conversation of archive.conversations) {
       const conversationId = randomUUID();
       const createdAt = new Date(conversation.createdAt);
+      const conversationMode =
+        conversation.mode === "private" ? "chat" : (conversation.mode ?? "act");
       options.db
         .insert(conversations)
         .values({
@@ -236,6 +240,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           spaceId: null,
           title: conversation.title,
           incognito: false,
+          mode: conversationMode,
           provider: conversation.provider ?? null,
           model: conversation.model ?? null,
           thinkingLevel: conversation.thinkingLevel ?? null,
@@ -246,6 +251,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         })
         .run();
       conversation.messages.forEach((message, index) => {
+        const messageMode = message.mode === "private" ? null : (message.mode ?? null);
         options.db
           .insert(messages)
           .values({
@@ -257,6 +263,8 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
             content: message.content,
             status: "complete",
             model: null,
+            mode: messageMode,
+            thinkingLevel: message.thinkingLevel ?? null,
             feedback: message.feedback,
             sequence: index + 1,
             createdAt: new Date(message.createdAt),
@@ -291,24 +299,31 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           ?.content.trim()
           .slice(0, 60) ||
         "Conversation";
+      const storedMode = conversationModeSchema.safeParse(row.mode).data;
       return {
         title,
         pinnedAt: row.pinnedAt ? toIso(row.pinnedAt) : null,
         archivedAt: row.archivedAt ? toIso(row.archivedAt) : null,
+        mode: storedMode && storedMode !== "private" ? storedMode : "chat",
         provider: row.provider,
         model: row.model,
         thinkingLevel: row.thinkingLevel,
         createdAt: toIso(row.createdAt),
         updatedAt: toIso(row.updatedAt),
-        messages: messageRows.map((message) => ({
-          role: message.role as "user" | "assistant",
-          content: message.content,
-          feedback:
-            message.feedback === "helpful" || message.feedback === "not_helpful"
-              ? message.feedback
-              : null,
-          createdAt: toIso(message.createdAt),
-        })),
+        messages: messageRows.map((message) => {
+          const messageMode = conversationModeSchema.safeParse(message.mode).data;
+          return {
+            role: message.role as "user" | "assistant",
+            content: message.content,
+            feedback:
+              message.feedback === "helpful" || message.feedback === "not_helpful"
+                ? message.feedback
+                : null,
+            mode: messageMode && messageMode !== "private" ? messageMode : null,
+            thinkingLevel: thinkingLevelSchema.safeParse(message.thinkingLevel).data ?? null,
+            createdAt: toIso(message.createdAt),
+          };
+        }),
       };
     });
     const auditRows = options.db

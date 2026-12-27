@@ -33,7 +33,7 @@ Give each account a separate workspace for agentic work. The workspace must not 
 - Workspace directory with file list, read, write, create, move, and delete tools.
 - Isolated execution for commands, with CPU, memory, time, process, and disk limits.
 - Network access denied by default. Add an explicit allowlist only after review.
-- Modes: Ask (no tools), Plan (read-only), and Act (approved writes and commands).
+- Modes: Chat (no tools), Plan (read-only), Act (approved writes and commands), and Private for incognito chats (web tools only, no saved context).
 - User approval for writes, command execution, and outbound network use.
 - Snapshot and restore for workspace files before destructive actions.
 - Audit rows for tool calls, approvals, denials, and workspace changes.
@@ -58,7 +58,7 @@ Risk: script execution, credential exfiltration, frame escape, and third-party c
 
 ### Prompt modes and role models
 
-- Add Ask, Plan, and Act modes to the composer.
+- Add Chat, Plan, and Act modes to the composer, with a single Private mode for incognito chats.
 - Show the active mode and the tools it permits.
 - Allow a per-role model and thinking level for chat, planning, skill work, and support tasks.
 - Record the model and thinking level used for each assistant message.

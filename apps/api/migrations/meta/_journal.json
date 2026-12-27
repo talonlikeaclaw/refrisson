@@ -106,6 +106,27 @@
       "when": 1798249942226,
       "tag": "0014_rc2_conflicts_and_merge",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1798393087022,
+      "tag": "0015_amazing_taskmaster",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798405393800,
+      "tag": "0016_message_mode",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798406598217,
+      "tag": "0017_chat_mode",
+      "breakpoints": true
     }
   ]
 }

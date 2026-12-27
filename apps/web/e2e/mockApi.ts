@@ -170,6 +170,12 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4.1-flash",
       thinkingLevel: null,
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     },
     credentials: [],
     passkeys: [
@@ -378,7 +384,22 @@ function conversationModel(state: MockApiState, conversation: MockConversation):
   if (conversation.provider && conversation.model) {
     return `${conversation.provider}/${conversation.model}`;
   }
+  const role = conversation.mode === "plan" ? "planning" : "chat";
+  const roleModel = state.settings.roleModels[role];
+  if (roleModel.provider && roleModel.model) {
+    return `${roleModel.provider}/${roleModel.model}`;
+  }
   return `${state.settings.defaultProvider}/${state.settings.defaultModel}`;
+}
+
+function conversationThinkingLevel(
+  state: MockApiState,
+  conversation: MockConversation,
+): Conversation["thinkingLevel"] {
+  if (conversation.thinkingLevel) return conversation.thinkingLevel;
+  const role = conversation.mode === "plan" ? "planning" : "chat";
+  const roleModel = state.settings.roleModels[role];
+  return roleModel.thinkingLevel ?? state.settings.thinkingLevel;
 }
 
 function contextWindowFor(state: MockApiState, conversation: MockConversation): number {
@@ -420,6 +441,7 @@ export function addMockConversation(
     id: `conversation-${state.conversations.length + 1}`,
     title,
     incognito: false,
+    mode: "act",
     provider: null,
     model: null,
     thinkingLevel: null,
@@ -889,7 +911,114 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           defaultProvider?: unknown;
           defaultModel?: unknown;
           thinkingLevel?: unknown;
+          roleModels?: unknown;
         };
+        const validThinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+        const roleNames = ["chat", "planning", "skills", "support"] as const;
+        let nextRoleModels: AccountSettings["roleModels"] | null = null;
+        if (body.roleModels !== undefined) {
+          if (
+            typeof body.roleModels !== "object" ||
+            body.roleModels === null ||
+            Array.isArray(body.roleModels)
+          ) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          const incoming = body.roleModels as Record<string, unknown>;
+          const keys = Object.keys(incoming);
+          if (
+            keys.length === 0 ||
+            keys.some((key) => !roleNames.includes(key as (typeof roleNames)[number]))
+          ) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          const merged: AccountSettings["roleModels"] = {
+            chat: { ...state.settings.roleModels.chat },
+            planning: { ...state.settings.roleModels.planning },
+            skills: { ...state.settings.roleModels.skills },
+            support: { ...state.settings.roleModels.support },
+          };
+          for (const role of roleNames) {
+            if (incoming[role] === undefined) continue;
+            const update = incoming[role];
+            if (typeof update !== "object" || update === null || Array.isArray(update)) {
+              await json(route, { error: "Invalid request" }, 400);
+              return;
+            }
+            const entry = update as Record<string, unknown>;
+            if (
+              entry.provider === undefined &&
+              entry.model === undefined &&
+              entry.thinkingLevel === undefined
+            ) {
+              await json(route, { error: "Invalid request" }, 400);
+              return;
+            }
+            if ((entry.provider === undefined) !== (entry.model === undefined)) {
+              await json(route, { error: "Invalid request" }, 400);
+              return;
+            }
+            if (entry.provider !== undefined && entry.model !== undefined) {
+              const providerValue = entry.provider;
+              const modelValue = entry.model;
+              const cleared = providerValue === null && modelValue === null;
+              const set = typeof providerValue === "string" && typeof modelValue === "string";
+              if (!cleared && !set) {
+                await json(route, { error: "Invalid request" }, 400);
+                return;
+              }
+              if (set) {
+                const provider = mockModelCatalog(state).providers.find(
+                  (candidate) => candidate.provider === providerValue,
+                );
+                if (!provider) {
+                  await json(
+                    route,
+                    {
+                      error: `Provider ${providerValue} is not available`,
+                      code: "PROVIDER_NOT_FOUND",
+                    },
+                    400,
+                  );
+                  return;
+                }
+                if (!provider.models.some((model) => model.id === modelValue)) {
+                  await json(
+                    route,
+                    {
+                      error: `Model ${providerValue}/${modelValue} is not available`,
+                      code: "MODEL_NOT_FOUND",
+                    },
+                    400,
+                  );
+                  return;
+                }
+              }
+              merged[role] = {
+                ...merged[role],
+                provider: providerValue as string | null,
+                model: modelValue as string | null,
+              };
+            }
+            if (entry.thinkingLevel !== undefined) {
+              const level = entry.thinkingLevel;
+              if (
+                level !== null &&
+                (typeof level !== "string" || !validThinkingLevels.includes(level))
+              ) {
+                await json(route, { error: "Invalid request" }, 400);
+                return;
+              }
+              merged[role] = {
+                ...merged[role],
+                thinkingLevel: level as AccountSettings["thinkingLevel"],
+              };
+            }
+          }
+          nextRoleModels = merged;
+        }
         if (body.thinkingLevel !== undefined) {
           const valid =
             body.thinkingLevel === null ||
@@ -963,6 +1092,9 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
             defaultProvider: body.defaultProvider,
             defaultModel: body.defaultModel,
           };
+        }
+        if (nextRoleModels) {
+          state.settings = { ...state.settings, roleModels: nextRoleModels };
         }
         await json(route, { settings: state.settings });
         return;
@@ -1729,15 +1861,35 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const body = (request.postDataJSON() ?? {}) as {
           title?: string | null;
           incognito?: boolean;
+          mode?: Conversation["mode"];
           provider?: string | null;
           model?: string | null;
           thinkingLevel?: Conversation["thinkingLevel"];
         };
+        const incognito = body.incognito ?? false;
+        const mode = body.mode ?? (incognito ? "private" : "act");
+        if (!["chat", "plan", "act", "private"].includes(mode)) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        if (incognito && mode !== "private") {
+          await json(route, { error: "Incognito conversations use private mode" }, 400);
+          return;
+        }
+        if (!incognito && mode === "private") {
+          await json(
+            route,
+            { error: "Private mode is only available in incognito conversations" },
+            400,
+          );
+          return;
+        }
         const timestamp = tick(state);
         const conversation: MockConversation = {
           id: `conversation-${state.conversations.length + 1}`,
           title: body.title ?? null,
-          incognito: body.incognito ?? false,
+          incognito,
+          mode,
           provider: body.provider ?? null,
           model: body.model ?? null,
           thinkingLevel: body.thinkingLevel ?? null,
@@ -1802,12 +1954,32 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           title?: string | null;
           pinned?: boolean;
           archived?: boolean;
+          mode?: Conversation["mode"];
           provider?: string | null;
           model?: string | null;
           thinkingLevel?: Conversation["thinkingLevel"];
         };
+        if (body.mode !== undefined && !["chat", "plan", "act", "private"].includes(body.mode)) {
+          await json(route, { error: "Invalid request" }, 400);
+          return;
+        }
+        if (body.mode !== undefined) {
+          if (conversation.incognito && body.mode !== "private") {
+            await json(route, { error: "Incognito conversations use private mode" }, 400);
+            return;
+          }
+          if (!conversation.incognito && body.mode === "private") {
+            await json(
+              route,
+              { error: "Private mode is only available in incognito conversations" },
+              400,
+            );
+            return;
+          }
+        }
         const timestamp = tick(state);
         if (body.title !== undefined) conversation.title = body.title;
+        if (body.mode !== undefined) conversation.mode = body.mode;
         if (body.provider !== undefined && body.model !== undefined) {
           conversation.provider = body.provider;
           conversation.model = body.model;
@@ -1889,6 +2061,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           content,
           status: "complete",
           model: null,
+          mode: null,
+          thinkingLevel: null,
           sequence,
           citations: [],
           feedback: null,
@@ -1903,6 +2077,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           content: "",
           status: "streaming",
           model: replyModel,
+          mode: conversation.mode,
+          thinkingLevel: conversationThinkingLevel(state, conversation),
           sequence: sequence + 1,
           citations: activeCitations,
           feedback: null,
@@ -2286,6 +2462,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       target.content = reply;
       target.status = "complete";
       target.model = replyModel;
+      target.mode = conversation.mode;
+      target.thinkingLevel = conversationThinkingLevel(state, conversation);
       target.citations = activeCitations;
       target.feedback = null;
       target.updatedAt = tick(state);
@@ -2366,6 +2544,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         content: state.editReplyText,
         status: "complete",
         model: replyModel,
+        mode: conversation.mode,
+        thinkingLevel: conversationThinkingLevel(state, conversation),
         sequence: target.sequence + 1,
         citations: activeCitations,
         feedback: null,

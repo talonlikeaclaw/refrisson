@@ -825,14 +825,6 @@
   color: var(--color-muted);
 }
 
-.composer-tool .search-toggle__state {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
-  color: var(--color-muted);
-}
-
 .composer-tool.is-active {
   color: var(--color-ink);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
@@ -842,8 +834,7 @@
   background: color-mix(in srgb, var(--color-aqua) 18%, transparent);
 }
 
-.composer-tool--search.is-active svg,
-.composer-tool--search.is-active .search-toggle__state {
+.composer-tool--search.is-active svg {
   color: var(--source-memory-ink);
 }
 
@@ -851,8 +842,7 @@
   background: color-mix(in srgb, var(--source-note) 16%, transparent);
 }
 
-.composer-tool--incognito.is-active svg,
-.composer-tool--incognito.is-active .search-toggle__state {
+.composer-tool--incognito.is-active svg {
   color: var(--source-note-ink);
 }
 
@@ -869,12 +859,6 @@
   .composer__tools .liquid-button-group button {
     gap: 6px;
     padding-inline: 10px;
-  }
-}
-
-@media (max-width: 479px) {
-  .composer-tool .search-toggle__state {
-    display: none;
   }
 }
 

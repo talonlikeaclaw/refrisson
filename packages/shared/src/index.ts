@@ -112,6 +112,128 @@ export const thinkingLevelSchema = z.enum([
 ]);
 export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>;
 
+export const conversationModeSchema = z.enum(["chat", "plan", "act", "private"]);
+export type ConversationMode = z.infer<typeof conversationModeSchema>;
+
+export const ASSISTANT_TOOL_NAMES = [
+  "note_search",
+  "note_read",
+  "note_list",
+  "note_write",
+  "memory_search",
+  "memory_get",
+  "memory_list",
+  "memory_propose",
+  "pending_proposals_list",
+  "memory_conflicts_list",
+  "memory_conflict_dismiss",
+  "memory_conflict_resolve",
+  "memory_review_summary",
+  "rename_chat",
+  "web_search",
+  "web_fetch",
+] as const;
+
+export type AssistantToolName = (typeof ASSISTANT_TOOL_NAMES)[number];
+
+export const assistantToolNameSchema = z.enum(ASSISTANT_TOOL_NAMES);
+
+export const PRIVATE_MODE_TOOL_NAMES: readonly AssistantToolName[] = ["web_search", "web_fetch"];
+
+export const PLAN_MODE_TOOL_NAMES: readonly AssistantToolName[] = [
+  "note_search",
+  "note_read",
+  "note_list",
+  "memory_search",
+  "memory_get",
+  "memory_list",
+  "pending_proposals_list",
+  "memory_conflicts_list",
+  "memory_review_summary",
+  "web_search",
+  "web_fetch",
+];
+
+export const MODE_TOOL_ALLOWLIST: Record<ConversationMode, readonly AssistantToolName[]> = {
+  chat: [],
+  plan: PLAN_MODE_TOOL_NAMES,
+  act: ASSISTANT_TOOL_NAMES,
+  private: PRIVATE_MODE_TOOL_NAMES,
+};
+
+export function isToolAllowedInMode(mode: ConversationMode, toolName: string): boolean {
+  return MODE_TOOL_ALLOWLIST[mode].includes(toolName as AssistantToolName);
+}
+
+export const modelRoleSchema = z.enum(["chat", "planning", "skills", "support"]);
+export type ModelRole = z.infer<typeof modelRoleSchema>;
+
+export const MODEL_ROLES: readonly ModelRole[] = ["chat", "planning", "skills", "support"];
+
+function hasValidRoleModelPair(value: {
+  provider?: string | null;
+  model?: string | null;
+}): boolean {
+  if (value.provider === undefined && value.model === undefined) return true;
+  if ((value.provider === undefined) !== (value.model === undefined)) return false;
+  return (value.provider === null) === (value.model === null);
+}
+
+export const roleModelSelectionSchema = z
+  .object({
+    provider: providerNameSchema.nullable(),
+    model: modelNameSchema.nullable(),
+    thinkingLevel: thinkingLevelSchema.nullable(),
+  })
+  .refine(hasValidRoleModelPair, {
+    message: "Provider and model must be cleared or set together",
+  });
+export type RoleModelSelection = z.infer<typeof roleModelSelectionSchema>;
+
+const emptyRoleModelSelection: RoleModelSelection = {
+  provider: null,
+  model: null,
+  thinkingLevel: null,
+};
+
+export const roleModelSettingsSchema = z.object({
+  chat: roleModelSelectionSchema.default(emptyRoleModelSelection),
+  planning: roleModelSelectionSchema.default(emptyRoleModelSelection),
+  skills: roleModelSelectionSchema.default(emptyRoleModelSelection),
+  support: roleModelSelectionSchema.default(emptyRoleModelSelection),
+});
+export type RoleModelSettings = z.infer<typeof roleModelSettingsSchema>;
+
+export const roleModelUpdateInputSchema = z
+  .object({
+    provider: providerNameSchema.nullable().optional(),
+    model: modelNameSchema.nullable().optional(),
+    thinkingLevel: thinkingLevelSchema.nullable().optional(),
+  })
+  .refine(hasValidRoleModelPair, {
+    message: "Provider and model must be cleared or set together",
+  })
+  .refine(
+    (value) =>
+      value.provider !== undefined ||
+      value.model !== undefined ||
+      value.thinkingLevel !== undefined,
+    { message: "At least one role model setting is required" },
+  );
+export type RoleModelUpdateInput = z.infer<typeof roleModelUpdateInputSchema>;
+
+export const roleModelSettingsUpdateInputSchema = z
+  .object({
+    chat: roleModelUpdateInputSchema.optional(),
+    planning: roleModelUpdateInputSchema.optional(),
+    skills: roleModelUpdateInputSchema.optional(),
+    support: roleModelUpdateInputSchema.optional(),
+  })
+  .refine((value) => MODEL_ROLES.some((role) => value[role] !== undefined), {
+    message: "At least one role is required",
+  });
+export type RoleModelSettingsUpdateInput = z.infer<typeof roleModelSettingsUpdateInputSchema>;
+
 export const modelCostSchema = z.object({
   input: z.number().nonnegative(),
   output: z.number().nonnegative(),
@@ -206,6 +328,12 @@ export const accountSettingsSchema = z.object({
   defaultProvider: providerNameSchema,
   defaultModel: modelNameSchema,
   thinkingLevel: thinkingLevelSchema.nullable().default(null),
+  roleModels: roleModelSettingsSchema.default({
+    chat: emptyRoleModelSelection,
+    planning: emptyRoleModelSelection,
+    skills: emptyRoleModelSelection,
+    support: emptyRoleModelSelection,
+  }),
 });
 export type AccountSettings = z.infer<typeof accountSettingsSchema>;
 
@@ -228,6 +356,7 @@ export const accountSettingsUpdateInputSchema = z
     defaultProvider: providerNameSchema.optional(),
     defaultModel: modelNameSchema.optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
+    roleModels: roleModelSettingsUpdateInputSchema.optional(),
   })
   .refine(
     (value) =>
@@ -236,7 +365,8 @@ export const accountSettingsUpdateInputSchema = z
       value.notifications !== undefined ||
       value.defaultProvider !== undefined ||
       value.defaultModel !== undefined ||
-      value.thinkingLevel !== undefined,
+      value.thinkingLevel !== undefined ||
+      value.roleModels !== undefined,
     { message: "At least one setting is required" },
   )
   .refine((value) => (value.defaultProvider === undefined) === (value.defaultModel === undefined), {
@@ -1219,6 +1349,8 @@ export const accountExportMessageSchema = z.object({
   role: z.enum(["user", "assistant"]),
   content: z.string().max(200_000),
   feedback: z.enum(["helpful", "not_helpful"]).nullable(),
+  mode: conversationModeSchema.nullable().optional(),
+  thinkingLevel: thinkingLevelSchema.nullable().optional(),
   createdAt: z.iso.datetime(),
 });
 export type AccountExportMessage = z.infer<typeof accountExportMessageSchema>;
@@ -1227,6 +1359,7 @@ export const accountExportConversationSchema = z.object({
   title: z.string().trim().min(1).max(500),
   pinnedAt: z.iso.datetime().nullable(),
   archivedAt: z.iso.datetime().nullable(),
+  mode: conversationModeSchema.optional(),
   provider: providerNameSchema.nullable().optional(),
   model: modelNameSchema.nullable().optional(),
   thinkingLevel: thinkingLevelSchema.nullable().optional(),
@@ -1479,6 +1612,7 @@ export const conversationSchema = z.object({
   id: z.string().min(1),
   title: z.string().nullable(),
   incognito: z.boolean(),
+  mode: conversationModeSchema.default("act"),
   pinnedAt: z.iso.datetime().nullable(),
   archivedAt: z.iso.datetime().nullable(),
   provider: providerNameSchema.nullable(),
@@ -1509,6 +1643,7 @@ export const conversationCreateInputSchema = z
   .object({
     title: conversationTitleSchema.nullable().optional(),
     incognito: z.boolean().default(false),
+    mode: conversationModeSchema.optional(),
     provider: providerNameSchema.nullable().optional(),
     model: modelNameSchema.nullable().optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
@@ -1521,6 +1656,7 @@ export const conversationUpdateInputSchema = z
     title: conversationTitleSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     archived: z.boolean().optional(),
+    mode: conversationModeSchema.optional(),
     provider: providerNameSchema.nullable().optional(),
     model: modelNameSchema.nullable().optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
@@ -1530,6 +1666,7 @@ export const conversationUpdateInputSchema = z
       value.title !== undefined ||
       value.pinned !== undefined ||
       value.archived !== undefined ||
+      value.mode !== undefined ||
       value.provider !== undefined ||
       value.model !== undefined ||
       value.thinkingLevel !== undefined,
@@ -1580,6 +1717,8 @@ export const conversationMessageSchema = z.object({
   content: z.string(),
   status: messageStatusSchema,
   model: z.string().nullable(),
+  mode: conversationModeSchema.nullable().optional(),
+  thinkingLevel: thinkingLevelSchema.nullable().default(null),
   sequence: z.number().int().min(0),
   citations: z.array(citationSchema).default([]),
   feedback: messageFeedbackSchema.nullable().default(null),

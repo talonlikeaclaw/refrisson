@@ -41,7 +41,7 @@ async function slideToConfirm(page: Page, name: string): Promise<void> {
 }
 
 async function openChatTools(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Show chat tools" }).click();
+  await page.getByRole("button", { name: "Show chat settings" }).click();
 }
 
 async function openHistoryActions(page: Page, title: string): Promise<void> {
@@ -349,6 +349,7 @@ test.describe("critical flows", () => {
         content: "Kitchen question",
         status: "complete",
         model: null,
+        thinkingLevel: null,
         sequence: 1,
         citations: [],
         feedback: null,
@@ -362,6 +363,7 @@ test.describe("critical flows", () => {
         content: "Kitchen answer",
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
+        thinkingLevel: null,
         sequence: 2,
         citations: [],
         feedback: null,

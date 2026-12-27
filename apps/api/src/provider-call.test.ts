@@ -935,4 +935,29 @@ describe("provider call path", () => {
     await ownerSession.dispose();
     await otherSession.dispose();
   });
+
+  it("rejects tools that are not allowed in the conversation mode", async () => {
+    const fixture = await createTwoAccountFixture();
+    const writeTool = defineTool({
+      name: "note_write",
+      label: "Write note",
+      description: "Propose a note change.",
+      parameters: Type.Object({}),
+      async execute() {
+        return { content: [{ type: "text", text: "ok" }], details: {} };
+      },
+    });
+    for (const mode of ["chat", "plan", "private"] as const) {
+      await expect(
+        createAssistantSession({
+          db: fixture.harness.db.db,
+          credentialConfig: fixture.harness.credentialConfig,
+          vaultRoot: fixture.harness.vaultRoot,
+          userId: fixture.owner.id,
+          tools: [writeTool],
+          mode,
+        }),
+      ).rejects.toMatchObject({ code: "TOOL_NOT_ALLOWED" });
+    }
+  });
 });

@@ -11,7 +11,10 @@ import type {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  conversationModeLabels,
   formatMessageTimestamp,
+  formatModelLabel,
+  formatThinkingLevel,
   memoryProposalText,
   noteDraftFromMessage,
   parseNoteTags,
@@ -589,6 +592,13 @@ export function AssistantTurn({
 }: AssistantTurnProps) {
   const citations = message.citations;
   const runningTool = message.tools.find((tool) => tool.status === "running") ?? null;
+  const footerMeta = [
+    message.mode ? `${conversationModeLabels[message.mode]} mode` : null,
+    message.model ? formatModelLabel(message.model) : null,
+    message.thinkingLevel ? `Thinking: ${formatThinkingLevel(message.thinkingLevel)}` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ");
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
   const [citationScroll, setCitationScroll] = useState<{ id: string; nonce: number } | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
@@ -1146,6 +1156,7 @@ export function AssistantTurn({
               {formatMessageTimestamp(message.updatedAt, timeZone)}
             </time>
           ) : null}
+          {!streaming && footerMeta ? <span className="message-meta">{footerMeta}</span> : null}
           {showActions ? (
             <fieldset className="message-actions">
               <legend className="sr-only">Message actions</legend>

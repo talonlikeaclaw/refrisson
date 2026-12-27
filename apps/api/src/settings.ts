@@ -3,6 +3,9 @@ import {
   accountSettingsResponseSchema,
   accountSettingsUpdateInputSchema,
   DEFAULT_NOTIFICATION_PREFERENCES,
+  MODEL_ROLES,
+  type RoleModelSelection,
+  type RoleModelSettings,
   thinkingLevelSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
@@ -11,6 +14,7 @@ import type { AppAuth } from "./auth.js";
 import type { CredentialConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import { userSettings, users } from "./db/schema.js";
+import { storedRoleModelSettings } from "./model-defaults.js";
 import { validateModelSelection } from "./models.js";
 import { ProviderCallError } from "./provider-call.js";
 import type { ProviderCatalog } from "./provider-catalog.js";
@@ -54,7 +58,27 @@ function settingsFromRow(
     defaultProvider: hasSavedModel ? row?.defaultProvider : config.defaultProvider,
     defaultModel: hasSavedModel ? row?.defaultModel : config.defaultModel,
     thinkingLevel: storedThinkingLevel(row?.thinkingLevel),
+    roleModels: storedRoleModelSettings(row?.roleModelsJson),
   });
+}
+
+function mergeRoleModel(
+  existing: RoleModelSelection,
+  update:
+    | {
+        provider?: string | null;
+        model?: string | null;
+        thinkingLevel?: RoleModelSelection["thinkingLevel"];
+      }
+    | undefined,
+): RoleModelSelection {
+  if (!update) return existing;
+  return {
+    provider: update.provider !== undefined ? update.provider : existing.provider,
+    model: update.model !== undefined ? update.model : existing.model,
+    thinkingLevel:
+      update.thinkingLevel !== undefined ? update.thinkingLevel : existing.thinkingLevel,
+  };
 }
 
 function hasTrustedOrigin(origin: string | undefined, trustedOrigins: string[]): boolean {
@@ -128,19 +152,27 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
     if (!user) return c.json({ error: "Account not found" }, 404);
 
     const data = parsed.data;
+    const roleModelUpdates: Array<{ provider: string; model: string }> = [];
     if (data.defaultProvider !== undefined && data.defaultModel !== undefined) {
-      try {
-        await validateModelSelection(
-          options.credentialConfig,
-          { provider: data.defaultProvider, model: data.defaultModel },
-          options.catalog,
-        );
-      } catch (error) {
-        if (error instanceof ProviderCallError) {
-          return c.json({ error: error.message, code: error.code }, 400);
+      roleModelUpdates.push({ provider: data.defaultProvider, model: data.defaultModel });
+    }
+    if (data.roleModels) {
+      for (const role of MODEL_ROLES) {
+        const update = data.roleModels[role];
+        if (update?.provider && update.model) {
+          roleModelUpdates.push({ provider: update.provider, model: update.model });
         }
-        return c.json({ error: "Could not validate model selection" }, 500);
       }
+    }
+    try {
+      for (const selection of roleModelUpdates) {
+        await validateModelSelection(options.credentialConfig, selection, options.catalog);
+      }
+    } catch (error) {
+      if (error instanceof ProviderCallError) {
+        return c.json({ error: error.message, code: error.code }, 400);
+      }
+      return c.json({ error: "Could not validate model selection" }, 500);
     }
 
     const settings = options.db.transaction((tx) => {
@@ -154,6 +186,16 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         data.thinkingLevel !== undefined
           ? data.thinkingLevel
           : storedThinkingLevel(existing?.thinkingLevel);
+      const currentRoleModels = storedRoleModelSettings(existing?.roleModelsJson);
+      const roleModels: RoleModelSettings =
+        data.roleModels === undefined
+          ? currentRoleModels
+          : {
+              chat: mergeRoleModel(currentRoleModels.chat, data.roleModels.chat),
+              planning: mergeRoleModel(currentRoleModels.planning, data.roleModels.planning),
+              skills: mergeRoleModel(currentRoleModels.skills, data.roleModels.skills),
+              support: mergeRoleModel(currentRoleModels.support, data.roleModels.support),
+            };
       const currentNotifications = existing
         ? {
             enabled: existing.notificationsEnabled,
@@ -178,13 +220,15 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         data.notifications !== undefined ||
         data.defaultProvider !== undefined ||
         data.defaultModel !== undefined ||
-        data.thinkingLevel !== undefined
+        data.thinkingLevel !== undefined ||
+        data.roleModels !== undefined
       ) {
         const values = {
           timezone,
           defaultProvider,
           defaultModel,
           thinkingLevel,
+          roleModelsJson: JSON.stringify(roleModels),
           notificationsEnabled: notifications.enabled,
           notifyReplies: notifications.replies,
           notifyMemoryReview: notifications.memoryReview,
@@ -209,6 +253,7 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         defaultProvider: hasSavedModel ? defaultProvider : options.credentialConfig.defaultProvider,
         defaultModel: hasSavedModel ? defaultModel : options.credentialConfig.defaultModel,
         thinkingLevel,
+        roleModels,
       });
     });
 

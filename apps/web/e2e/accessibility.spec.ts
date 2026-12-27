@@ -140,7 +140,7 @@ test.describe("accessibility and state polish", () => {
       .toBeNull();
 
     await page.getByRole("button", { name: "New chat" }).click();
-    const toolsToggle = page.getByRole("button", { name: /Show chat tools|Hide chat tools/ });
+    const toolsToggle = page.getByRole("button", { name: /Show chat settings|Hide chat settings/ });
     if ((await toolsToggle.getAttribute("aria-expanded")) === "false") {
       await toolsToggle.click();
     }
@@ -233,7 +233,7 @@ test.describe("accessibility and state polish", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    const toolsToggle = page.getByRole("button", { name: /Show chat tools|Hide chat tools/ });
+    const toolsToggle = page.getByRole("button", { name: /Show chat settings|Hide chat settings/ });
     if ((await toolsToggle.getAttribute("aria-expanded")) === "false") {
       await toolsToggle.click();
     }

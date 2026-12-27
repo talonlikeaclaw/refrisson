@@ -2,6 +2,9 @@ import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
 import {
   contextUsagePercent,
+  conversationModeLabels,
+  conversationModeToolSummaries,
+  conversationModeValues,
   formatDateTime,
   formatMemoryDate,
   formatMessageTimestamp,
@@ -210,6 +213,7 @@ describe("chat helpers", () => {
       content: "Hello",
       status: "complete",
       model: "opencode-go/deepseek-v4.1-flash",
+      thinkingLevel: "high",
       sequence: 2,
       citations: [
         {
@@ -225,10 +229,25 @@ describe("chat helpers", () => {
       updatedAt: "2026-12-16T10:00:00.000Z",
     });
     expect(message.content).toBe("Hello");
+    expect(message.thinkingLevel).toBe("high");
     expect(message.citations).toHaveLength(1);
     expect(message.citations[0]?.kind).toBe("web");
     expect(message.feedback).toBeNull();
     expect(message.updatedAt).toBe("2026-12-16T10:00:00.000Z");
+  });
+
+  it("exposes mode labels and permitted-tool summaries", () => {
+    expect(conversationModeValues).toEqual(["chat", "plan", "act"]);
+    expect(conversationModeLabels).toEqual({
+      chat: "Chat",
+      plan: "Plan",
+      act: "Act",
+      private: "Private",
+    });
+    expect(conversationModeToolSummaries.chat).toBe("No tools");
+    expect(conversationModeToolSummaries.plan).toContain("Read");
+    expect(conversationModeToolSummaries.act).toContain("approvals");
+    expect(conversationModeToolSummaries.private).toContain("Web tools");
   });
 
   it("formats message timestamps in the selected time zone", () => {
@@ -246,6 +265,7 @@ describe("chat helpers", () => {
       id: "conversation-a",
       title: "A",
       incognito: false,
+      mode: "act",
       pinnedAt: null,
       archivedAt: null,
       provider: null,

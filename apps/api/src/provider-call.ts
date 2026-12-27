@@ -11,8 +11,12 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import {
+  ASSISTANT_TOOL_NAMES,
+  type AssistantToolName,
   type ChatStreamEvent,
+  type ConversationMode,
   chatStreamEventSchema,
+  isToolAllowedInMode,
   type ThinkingLevel,
   timeZoneSchema,
 } from "@refrisson/shared";
@@ -28,26 +32,7 @@ import { applyProviderCatalogForRequest, type ProviderCatalog } from "./provider
 import { getMonthlyTokenTotal, recordUsage } from "./usage.js";
 import { ensureAccountVault } from "./vault.js";
 
-export const ASSISTANT_TOOL_NAMES = [
-  "note_search",
-  "note_read",
-  "note_list",
-  "note_write",
-  "memory_search",
-  "memory_get",
-  "memory_list",
-  "memory_propose",
-  "pending_proposals_list",
-  "memory_conflicts_list",
-  "memory_conflict_dismiss",
-  "memory_conflict_resolve",
-  "memory_review_summary",
-  "rename_chat",
-  "web_search",
-  "web_fetch",
-] as const;
-
-export type AssistantToolName = (typeof ASSISTANT_TOOL_NAMES)[number];
+export { ASSISTANT_TOOL_NAMES, type AssistantToolName };
 
 const ALLOWED_TOOL_NAMES = new Set<string>(ASSISTANT_TOOL_NAMES);
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -182,6 +167,7 @@ export interface AssistantRunUsage {
 export interface AssistantSession {
   readonly provider: string;
   readonly model: string;
+  readonly thinkingLevel: ThinkingLevel;
   readonly systemPrompt: string;
   getActiveToolNames(): string[];
   run(text: string, onEvent: AssistantEventSink, sentAt?: Date): Promise<AssistantRunUsage>;
@@ -204,6 +190,7 @@ export interface CreateAssistantSessionOptions {
   systemPrompt?: string;
   includeVaultMemory?: boolean;
   thinkingLevel?: ThinkingLevel | null;
+  mode?: ConversationMode;
   now?: () => Date;
 }
 
@@ -290,11 +277,20 @@ export function resolveProviderCredential(
   }
 }
 
-function validateToolDefinitions(tools: readonly ToolDefinition[]): ToolDefinition[] {
+function validateToolDefinitions(
+  tools: readonly ToolDefinition[],
+  mode: ConversationMode,
+): ToolDefinition[] {
   const names = new Set<string>();
   for (const tool of tools) {
     if (!ALLOWED_TOOL_NAMES.has(tool.name)) {
       throw new ProviderCallError("TOOL_NOT_ALLOWED", `Tool is not allowed: ${tool.name}`);
+    }
+    if (!isToolAllowedInMode(mode, tool.name)) {
+      throw new ProviderCallError(
+        "TOOL_NOT_ALLOWED",
+        `Tool ${tool.name} is not allowed in ${mode} mode`,
+      );
     }
     if (names.has(tool.name)) {
       throw new ProviderCallError("INVALID_CONFIGURATION", `Duplicate tool name: ${tool.name}`);
@@ -628,7 +624,8 @@ export async function createAssistantSession(
       ? loadAccountContext(options.db, options.userId, currentTime)
       : null;
 
-  const tools = validateToolDefinitions(options.tools ?? []);
+  const mode = options.mode ?? "act";
+  const tools = validateToolDefinitions(options.tools ?? [], mode);
   const toolNames = tools.map((tool) => tool.name);
   let secret = resolveProviderCredential(
     options.db,
@@ -641,6 +638,7 @@ export async function createAssistantSession(
   let modelRuntime: ModelRuntime | undefined;
   let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
   let modelContextWindow: number | null = null;
+  let effectiveThinkingLevel: ThinkingLevel = "off";
 
   try {
     runtimeDir = await mkdtemp(path.join(os.tmpdir(), "refrisson-pi-"));
@@ -678,6 +676,7 @@ export async function createAssistantSession(
       );
     }
     modelContextWindow = model.contextWindow > 0 ? model.contextWindow : null;
+    effectiveThinkingLevel = clampThinkingLevel(model, options.thinkingLevel);
 
     const vaultPath = await ensureAccountVault(options.vaultRoot, options.userId);
     const contextFiles =
@@ -729,7 +728,7 @@ export async function createAssistantSession(
       agentDir: runtimeDir,
       modelRuntime,
       model,
-      thinkingLevel: clampThinkingLevel(model, options.thinkingLevel),
+      thinkingLevel: effectiveThinkingLevel,
       resourceLoader,
       settingsManager,
       sessionManager,
@@ -757,6 +756,7 @@ export async function createAssistantSession(
   return {
     provider,
     model: modelId,
+    thinkingLevel: effectiveThinkingLevel,
     get systemPrompt() {
       return currentSession.systemPrompt;
     },

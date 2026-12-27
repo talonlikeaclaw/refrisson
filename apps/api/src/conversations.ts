@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   type ChatStreamEvent,
   type Citation,
+  type ConversationMode,
   chatStreamEventSchema,
   citationSchema,
   conversationCompactResponseSchema,
@@ -11,10 +12,12 @@ import {
   conversationMessageListQuerySchema,
   conversationMessageListResponseSchema,
   conversationMessageSchema,
+  conversationModeSchema,
   conversationSchema,
   conversationUpdateInputSchema,
   deleteConversationResponseSchema,
   idempotencyKeySchema,
+  isToolAllowedInMode,
   type MemoryProposal,
   type MessageFeedback,
   type MessageStatus,
@@ -39,10 +42,10 @@ import type { AppDatabase } from "./db/index.js";
 import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
 import { createCitationIndexAllocator, createMemoryTools } from "./memory-tools.js";
 import {
-  resolveAccountModelSelection,
-  resolveAccountThinkingLevel,
   resolveConversationModelSelection,
   resolveConversationThinkingLevel,
+  resolveRoleModelSelection,
+  roleForConversationMode,
 } from "./model-defaults.js";
 import { validateModelSelection } from "./models.js";
 import { createNoteTools } from "./note-tools.js";
@@ -85,6 +88,8 @@ interface EphemeralMessage {
   content: string;
   status: MessageStatus;
   model: string | null;
+  mode: ConversationMode | null;
+  thinkingLevel: string | null;
   feedback: MessageFeedback | null;
   sequence: number;
   citations: Citation[];
@@ -112,6 +117,7 @@ interface EphemeralConversation {
   id: string;
   userId: string;
   title: string | null;
+  mode: ConversationMode;
   provider: string | null;
   model: string | null;
   thinkingLevel: string | null;
@@ -214,11 +220,23 @@ function storedConversationThinkingLevel(value: string | null | undefined) {
   return parsed.success ? parsed.data : null;
 }
 
+function storedConversationMode(value: string | null | undefined): ConversationMode {
+  const parsed = conversationModeSchema.safeParse(value);
+  return parsed.success ? parsed.data : "act";
+}
+
+function storedMessageMode(value: string | null | undefined): ConversationMode | null {
+  if (!value) return null;
+  const parsed = conversationModeSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
 function conversationFromRow(row: ConversationRow) {
   return conversationSchema.parse({
     id: row.id,
     title: row.title,
     incognito: row.incognito,
+    mode: storedConversationMode(row.mode),
     provider: row.provider,
     model: row.model,
     thinkingLevel: storedConversationThinkingLevel(row.thinkingLevel),
@@ -237,6 +255,7 @@ function conversationFromEphemeral(record: EphemeralConversation) {
     id: record.id,
     title: record.title,
     incognito: true,
+    mode: record.mode,
     provider: record.provider,
     model: record.model,
     thinkingLevel: storedConversationThinkingLevel(record.thinkingLevel),
@@ -258,6 +277,8 @@ function messageFromRow(row: MessageRow, citations: Citation[] = []) {
     content: row.content,
     status: row.status,
     model: row.model,
+    mode: storedMessageMode(row.mode),
+    thinkingLevel: storedConversationThinkingLevel(row.thinkingLevel),
     sequence: row.sequence,
     citations,
     feedback: row.feedback,
@@ -274,6 +295,8 @@ function messageFromEphemeral(message: EphemeralMessage) {
     content: message.content,
     status: message.status,
     model: message.model,
+    mode: message.mode,
+    thinkingLevel: storedConversationThinkingLevel(message.thinkingLevel),
     sequence: message.sequence,
     citations: message.citations,
     feedback: message.feedback,
@@ -754,14 +777,33 @@ export function registerConversationRoutes(
     return sessionErrorResponse(c, error);
   }
 
+  function resolveTurnSettings(owned: OwnedConversation, userId: string) {
+    const row = owned.kind === "ephemeral" ? owned.record : owned.row;
+    const mode =
+      owned.kind === "ephemeral" ? owned.record.mode : storedConversationMode(owned.row.mode);
+    const roleModel = resolveRoleModelSelection(
+      options.db,
+      options.credentialConfig,
+      userId,
+      roleForConversationMode(mode),
+    );
+    return {
+      mode,
+      model: resolveConversationModelSelection(row, roleModel.selection),
+      thinkingLevel: resolveConversationThinkingLevel(row, roleModel.thinkingLevel),
+    };
+  }
+
   function createTurnTools(
     userId: string,
     conversationId: string,
     search: boolean,
     incognito: boolean,
+    mode: ConversationMode,
   ): TurnToolRun | undefined {
-    if (incognito) {
-      if (!search) return undefined;
+    if (mode === "chat") return undefined;
+    if (mode === "private") {
+      if (!incognito || !search) return undefined;
       return createWebTools({
         db: options.db,
         credentialConfig: options.credentialConfig,
@@ -770,6 +812,7 @@ export function registerConversationRoutes(
         fetchPage: options.fetchPage,
       });
     }
+    if (incognito) return undefined;
     const allocator = createCitationIndexAllocator();
     const memoryRun = createMemoryTools({
       vaultRoot: options.vaultRoot,
@@ -800,8 +843,14 @@ export function registerConversationRoutes(
           citationAllocator: allocator,
         })
       : undefined;
+    const allTools = [
+      ...memoryRun.tools,
+      ...noteRun.tools,
+      ...(webRun?.tools ?? []),
+      ...chatRun.tools,
+    ];
     return {
-      tools: [...memoryRun.tools, ...noteRun.tools, ...(webRun?.tools ?? []), ...chatRun.tools],
+      tools: allTools.filter((tool) => isToolAllowedInMode(mode, tool.name)),
       citations() {
         return [
           ...memoryRun.citations(),
@@ -957,14 +1006,11 @@ export function registerConversationRoutes(
     promptParts.push(CONVERSATION_COMPACTION_PROMPT);
     const prompt = promptParts.join("\n\n");
 
-    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
-    const turnModel = resolveConversationModelSelection(
-      owned.kind === "ephemeral" ? owned.record : owned.row,
-      accountModel,
-    );
-    const turnThinkingLevel = resolveConversationThinkingLevel(
-      owned.kind === "ephemeral" ? owned.record : owned.row,
-      resolveAccountThinkingLevel(options.db, userId),
+    const supportModel = resolveRoleModelSelection(
+      options.db,
+      options.credentialConfig,
+      userId,
+      "support",
     );
     const session = await createAssistantSession({
       db: options.db,
@@ -973,11 +1019,11 @@ export function registerConversationRoutes(
       catalog: options.catalog,
       vaultRoot: options.vaultRoot,
       userId,
-      provider: turnModel.provider,
-      model: turnModel.model,
+      provider: supportModel.selection.provider,
+      model: supportModel.selection.model,
       systemPrompt: CONVERSATION_COMPACTION_SYSTEM_PROMPT,
       includeVaultMemory: false,
-      thinkingLevel: turnThinkingLevel,
+      thinkingLevel: supportModel.thinkingLevel,
       now,
     });
     let output = "";
@@ -1110,6 +1156,12 @@ export function registerConversationRoutes(
         input.conversationId,
         assistant.sequence + 1,
       );
+      const supportModel = resolveRoleModelSelection(
+        options.db,
+        options.credentialConfig,
+        input.userId,
+        "support",
+      );
       let session: AssistantSession;
       try {
         session = await createAssistantSession({
@@ -1119,9 +1171,12 @@ export function registerConversationRoutes(
           catalog: options.catalog,
           vaultRoot: options.vaultRoot,
           userId: input.userId,
+          provider: supportModel.selection.provider,
+          model: supportModel.selection.model,
           history,
           systemPrompt: TITLE_SYSTEM_PROMPT,
           includeVaultMemory: false,
+          thinkingLevel: supportModel.thinkingLevel,
           now,
         });
       } catch {
@@ -1607,6 +1662,14 @@ export function registerConversationRoutes(
       );
     }
 
+    const mode = parsed.data.mode ?? (parsed.data.incognito ? "private" : "act");
+    if (parsed.data.incognito && mode !== "private") {
+      return c.json({ error: "Incognito conversations use private mode" }, 400);
+    }
+    if (!parsed.data.incognito && mode === "private") {
+      return c.json({ error: "Private mode is only available in incognito conversations" }, 400);
+    }
+
     if (parsed.data.provider && parsed.data.model) {
       try {
         await validateModelSelection(
@@ -1626,6 +1689,7 @@ export function registerConversationRoutes(
         id: randomUUID(),
         userId,
         title: parsed.data.title ?? null,
+        mode,
         provider: parsed.data.provider ?? null,
         model: parsed.data.model ?? null,
         thinkingLevel: parsed.data.thinkingLevel ?? null,
@@ -1650,6 +1714,7 @@ export function registerConversationRoutes(
         userId,
         title: parsed.data.title ?? null,
         incognito: false,
+        mode,
         provider: parsed.data.provider ?? null,
         model: parsed.data.model ?? null,
         thinkingLevel: parsed.data.thinkingLevel ?? null,
@@ -1701,6 +1766,15 @@ export function registerConversationRoutes(
       );
     }
 
+    if (parsed.data.mode !== undefined) {
+      if (owned.kind === "ephemeral" && parsed.data.mode !== "private") {
+        return c.json({ error: "Incognito conversations use private mode" }, 400);
+      }
+      if (owned.kind !== "ephemeral" && parsed.data.mode === "private") {
+        return c.json({ error: "Private mode is only available in incognito conversations" }, 400);
+      }
+    }
+
     if (parsed.data.provider && parsed.data.model) {
       try {
         await validateModelSelection(
@@ -1717,6 +1791,7 @@ export function registerConversationRoutes(
     if (owned.kind === "ephemeral") {
       const record = owned.record;
       if (parsed.data.title !== undefined) record.title = parsed.data.title;
+      if (parsed.data.mode !== undefined) record.mode = parsed.data.mode;
       if (parsed.data.provider !== undefined && parsed.data.model !== undefined) {
         record.provider = parsed.data.provider;
         record.model = parsed.data.model;
@@ -1737,6 +1812,7 @@ export function registerConversationRoutes(
       updatedAt: timestamp,
     };
     if (parsed.data.title !== undefined) updates.title = parsed.data.title;
+    if (parsed.data.mode !== undefined) updates.mode = parsed.data.mode;
     if (parsed.data.provider !== undefined && parsed.data.model !== undefined) {
       updates.provider = parsed.data.provider;
       updates.model = parsed.data.model;
@@ -1894,9 +1970,11 @@ export function registerConversationRoutes(
     if (turns.has(userId, conversationId)) return activeConflict(c);
 
     await maybeAutoCompactConversation(owned, userId);
+    const turn = resolveTurnSettings(owned, userId);
+    const webSearch = search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1905,11 +1983,6 @@ export function registerConversationRoutes(
       owned.kind === "ephemeral"
         ? loadEphemeralModelContext(owned.record)
         : loadConversationModelContext(options.db, userId, conversationId);
-    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
-    const turnModel = resolveConversationModelSelection(
-      owned.kind === "ephemeral" ? owned.record : owned.row,
-      accountModel,
-    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -1919,16 +1992,14 @@ export function registerConversationRoutes(
         catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        provider: turnModel.provider,
-        model: turnModel.model,
+        provider: turn.model.provider,
+        model: turn.model.model,
+        mode: turn.mode,
         history: modelContext.history,
         conversationSummary: modelContext.summary,
-        includeVaultMemory: !search && !ephemeral,
+        includeVaultMemory: !webSearch && !ephemeral,
         tools: toolRun?.tools,
-        thinkingLevel: resolveConversationThinkingLevel(
-          owned.kind === "ephemeral" ? owned.record : owned.row,
-          resolveAccountThinkingLevel(options.db, userId),
-        ),
+        thinkingLevel: turn.thinkingLevel,
         now,
       });
     } catch (error) {
@@ -1986,6 +2057,8 @@ export function registerConversationRoutes(
           content,
           status: "complete",
           model: null,
+          mode: null,
+          thinkingLevel: null,
           feedback: null,
           sequence,
           citations: [],
@@ -2000,6 +2073,8 @@ export function registerConversationRoutes(
           content: "",
           status: "streaming",
           model,
+          mode: turn.mode,
+          thinkingLevel: session.thinkingLevel,
           feedback: null,
           sequence: sequence + 1,
           citations: [],
@@ -2061,6 +2136,8 @@ export function registerConversationRoutes(
               content: "",
               status: "streaming",
               model,
+              mode: turn.mode,
+              thinkingLevel: session.thinkingLevel,
               sequence: sequence + 1,
               createdAt: timestamp,
               updatedAt: timestamp,
@@ -2150,6 +2227,12 @@ export function registerConversationRoutes(
       conversationId,
       target.sequence + 1,
     );
+    const supportModel = resolveRoleModelSelection(
+      options.db,
+      options.credentialConfig,
+      userId,
+      "support",
+    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -2159,9 +2242,12 @@ export function registerConversationRoutes(
         catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
+        provider: supportModel.selection.provider,
+        model: supportModel.selection.model,
         history,
         systemPrompt: MEMORY_PROPOSAL_SYSTEM_PROMPT,
         includeVaultMemory: false,
+        thinkingLevel: supportModel.thinkingLevel,
         now,
       });
     } catch (error) {
@@ -2303,18 +2389,15 @@ export function registerConversationRoutes(
       owned.kind === "ephemeral"
         ? loadEphemeralModelContext(owned.record, precedingUser.sequence)
         : loadConversationModelContext(options.db, userId, conversationId, precedingUser.sequence);
+    const turn = resolveTurnSettings(owned, userId);
+    const webSearch = search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
 
-    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
-    const turnModel = resolveConversationModelSelection(
-      owned.kind === "ephemeral" ? owned.record : owned.row,
-      accountModel,
-    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -2324,16 +2407,14 @@ export function registerConversationRoutes(
         catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        provider: turnModel.provider,
-        model: turnModel.model,
+        provider: turn.model.provider,
+        model: turn.model.model,
+        mode: turn.mode,
         history: modelContext.history,
         conversationSummary: modelContext.summary,
-        includeVaultMemory: !search && !ephemeral,
+        includeVaultMemory: !webSearch && !ephemeral,
         tools: toolRun?.tools,
-        thinkingLevel: resolveConversationThinkingLevel(
-          owned.kind === "ephemeral" ? owned.record : owned.row,
-          resolveAccountThinkingLevel(options.db, userId),
-        ),
+        thinkingLevel: turn.thinkingLevel,
         now,
       });
     } catch (error) {
@@ -2377,6 +2458,8 @@ export function registerConversationRoutes(
       targetMessage.content = "";
       targetMessage.status = "streaming";
       targetMessage.model = model;
+      targetMessage.mode = turn.mode;
+      targetMessage.thinkingLevel = session.thinkingLevel;
       targetMessage.feedback = null;
       targetMessage.citations = [];
       targetMessage.updatedAt = timestamp;
@@ -2402,7 +2485,15 @@ export function registerConversationRoutes(
           .where(and(eq(messageSources.messageId, messageId), eq(messageSources.userId, userId)))
           .run();
         tx.update(messages)
-          .set({ content: "", status: "streaming", model, feedback: null, updatedAt: timestamp })
+          .set({
+            content: "",
+            status: "streaming",
+            model,
+            mode: turn.mode,
+            thinkingLevel: session.thinkingLevel,
+            feedback: null,
+            updatedAt: timestamp,
+          })
           .where(and(eq(messages.id, messageId), eq(messages.userId, userId)))
           .run();
         tx.insert(messageRequests)
@@ -2511,18 +2602,15 @@ export function registerConversationRoutes(
       owned.kind === "ephemeral"
         ? loadEphemeralModelContext(owned.record, matchedTarget.sequence)
         : loadConversationModelContext(options.db, userId, conversationId, matchedTarget.sequence);
+    const turn = resolveTurnSettings(owned, userId);
+    const webSearch = search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral);
+      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
 
-    const accountModel = resolveAccountModelSelection(options.db, options.credentialConfig, userId);
-    const turnModel = resolveConversationModelSelection(
-      owned.kind === "ephemeral" ? owned.record : owned.row,
-      accountModel,
-    );
     let session: AssistantSession;
     try {
       session = await createAssistantSession({
@@ -2532,16 +2620,14 @@ export function registerConversationRoutes(
         catalog: options.catalog,
         vaultRoot: options.vaultRoot,
         userId,
-        provider: turnModel.provider,
-        model: turnModel.model,
+        provider: turn.model.provider,
+        model: turn.model.model,
+        mode: turn.mode,
         history: modelContext.history,
         conversationSummary: modelContext.summary,
-        includeVaultMemory: !search && !ephemeral,
+        includeVaultMemory: !webSearch && !ephemeral,
         tools: toolRun?.tools,
-        thinkingLevel: resolveConversationThinkingLevel(
-          owned.kind === "ephemeral" ? owned.record : owned.row,
-          resolveAccountThinkingLevel(options.db, userId),
-        ),
+        thinkingLevel: turn.thinkingLevel,
         now,
       });
     } catch (error) {
@@ -2599,6 +2685,8 @@ export function registerConversationRoutes(
         content: "",
         status: "streaming",
         model,
+        mode: turn.mode,
+        thinkingLevel: session.thinkingLevel,
         feedback: null,
         sequence: targetMessage.sequence + 1,
         citations: [],
@@ -2648,6 +2736,8 @@ export function registerConversationRoutes(
             content: "",
             status: "streaming",
             model,
+            mode: turn.mode,
+            thinkingLevel: session.thinkingLevel,
             sequence: matchedTarget.sequence + 1,
             createdAt: timestamp,
             updatedAt: timestamp,

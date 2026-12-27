@@ -3,6 +3,7 @@ import type {
   Citation,
   Conversation,
   ConversationMessage,
+  ConversationMode,
   MemoryProposal,
   MessageFeedback,
   MessageStatus,
@@ -44,6 +45,22 @@ export function formatThinkingLevel(level: ThinkingLevel | null): string {
   return level ? thinkingLevelLabels[level] : "Auto";
 }
 
+export const conversationModeValues: readonly ConversationMode[] = ["chat", "plan", "act"];
+
+export const conversationModeLabels: Record<ConversationMode, string> = {
+  chat: "Chat",
+  plan: "Plan",
+  act: "Act",
+  private: "Private",
+};
+
+export const conversationModeToolSummaries: Record<ConversationMode, string> = {
+  chat: "No tools",
+  plan: "Read notes, memory, and web",
+  act: "All account tools with approvals",
+  private: "Web tools only; nothing saved",
+};
+
 export type UiToolStepStatus = "running" | "done" | "error";
 
 export interface UiToolStep {
@@ -61,6 +78,8 @@ export interface UiMessage {
   content: string;
   status: MessageStatus;
   model: string | null;
+  mode: ConversationMode | null;
+  thinkingLevel: ThinkingLevel | null;
   sequence: number;
   citations: Citation[];
   feedback: MessageFeedback | null;
@@ -79,6 +98,8 @@ export function toUiMessage(message: ConversationMessage): UiMessage {
     content: message.content,
     status: message.status,
     model: message.model,
+    mode: message.mode ?? null,
+    thinkingLevel: message.thinkingLevel,
     sequence: message.sequence,
     citations: message.citations,
     feedback: message.feedback,

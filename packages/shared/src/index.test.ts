@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_DELETE_CONFIRMATION,
   ACCOUNT_EXPORT_FORMAT,
+  ASSISTANT_TOOL_NAMES,
   accountDeleteInputSchema,
   accountDeleteResponseSchema,
   accountExportSchema,
@@ -23,6 +24,7 @@ import {
   conversationCompactResponseSchema,
   conversationListQuerySchema,
   conversationMessageSchema,
+  conversationModeSchema,
   conversationSchema,
   conversationUpdateInputSchema,
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -35,6 +37,7 @@ import {
   inviteCreateInputSchema,
   MEMORY_EXPORT_FORMAT,
   MEMORY_IMPORT_MAX_ENTRIES,
+  MODE_TOOL_ALLOWLIST,
   memoryConflictFingerprint,
   memoryConflictPairId,
   memoryCreateInputSchema,
@@ -360,8 +363,45 @@ describe("shared contracts", () => {
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4-pro",
       thinkingLevel: "medium",
+      roleModels: {
+        chat: { provider: null, model: null, thinkingLevel: null },
+        planning: { provider: null, model: null, thinkingLevel: null },
+        skills: { provider: null, model: null, thinkingLevel: null },
+        support: { provider: null, model: null, thinkingLevel: null },
+      },
     });
     expect(accountSettingsUpdateInputSchema.parse({ name: "Sam" })).toEqual({ name: "Sam" });
+    expect(
+      accountSettingsUpdateInputSchema.parse({
+        roleModels: {
+          planning: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: "high" },
+          support: { thinkingLevel: null },
+        },
+      }).roleModels,
+    ).toEqual({
+      planning: { provider: "opencode-go", model: "deepseek-v4-pro", thinkingLevel: "high" },
+      support: { thinkingLevel: null },
+    });
+    expect(() =>
+      accountSettingsUpdateInputSchema.parse({
+        roleModels: { planning: { provider: "opencode-go" } },
+      }),
+    ).toThrow();
+    expect(() =>
+      accountSettingsUpdateInputSchema.parse({
+        roleModels: { unknown: { provider: "opencode-go", model: "deepseek-v4-pro" } },
+      }),
+    ).toThrow();
+    expect(MODE_TOOL_ALLOWLIST.chat).toEqual([]);
+    expect(MODE_TOOL_ALLOWLIST.plan).not.toContain("memory_propose");
+    expect(MODE_TOOL_ALLOWLIST.plan).not.toContain("note_write");
+    expect(MODE_TOOL_ALLOWLIST.plan).toContain("memory_search");
+    expect(MODE_TOOL_ALLOWLIST.plan).toContain("web_fetch");
+    expect(MODE_TOOL_ALLOWLIST.act).toEqual([...ASSISTANT_TOOL_NAMES]);
+    expect(MODE_TOOL_ALLOWLIST.private).toEqual(["web_search", "web_fetch"]);
+    expect(conversationModeSchema.parse("chat")).toBe("chat");
+    expect(conversationModeSchema.parse("private")).toBe("private");
+    expect(() => conversationModeSchema.parse("admin")).toThrow();
     expect(
       accountSettingsUpdateInputSchema.parse({ notifications: { weeklyDigest: false } }),
     ).toEqual({ notifications: { weeklyDigest: false } });

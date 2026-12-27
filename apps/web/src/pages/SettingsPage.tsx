@@ -22,6 +22,7 @@ import { SettingsNotificationsPanel } from "../components/SettingsNotificationsP
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsProfilePanel } from "../components/SettingsProfilePanel";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
+import { SettingsRoleModelsPanel } from "../components/SettingsRoleModelsPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
@@ -83,6 +84,7 @@ const sectionByPanelId: Record<string, SettingsSection> = {
   privacy: "general",
   about: "general",
   "default-model": "providers",
+  "role-models": "providers",
   "model-catalog": "providers",
   "provider-credentials": "providers",
   "model-checks": "providers",
@@ -430,6 +432,7 @@ export function SettingsPage() {
             <div className="settings-section__panels">
               <SettingsCredentialsPanel />
               <SettingsModelPanel />
+              <SettingsRoleModelsPanel />
               <SettingsModelChecksPanel />
               <SettingsUsagePanel />
             </div>

@@ -284,6 +284,7 @@ test.describe("chat UI", () => {
       "provider-credentials",
       "default-model",
       "model-catalog",
+      "role-models",
       "model-checks",
       "usage",
     ]);
@@ -345,6 +346,7 @@ test.describe("chat UI", () => {
           content: `Question ${index}: ${"Tell me about the garden plan. ".repeat(6)}`,
           status: "complete",
           model: null,
+          thinkingLevel: null,
           sequence: index * 2 - 1,
           citations: [],
           feedback: null,
@@ -358,6 +360,7 @@ test.describe("chat UI", () => {
           content: `Answer ${index}: ${"Sage green paint suits the garden fence. ".repeat(10)}`,
           status: "complete",
           model: "opencode-go/deepseek-v4.1-flash",
+          thinkingLevel: null,
           sequence: index * 2,
           citations: [],
           feedback: null,
@@ -401,6 +404,7 @@ test.describe("chat UI", () => {
         content: "Remember the garden plan",
         status: "complete",
         model: null,
+        thinkingLevel: null,
         sequence: 1,
         citations: [],
         feedback: null,
@@ -414,6 +418,7 @@ test.describe("chat UI", () => {
         content: "Last answer stays available.",
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
+        thinkingLevel: null,
         sequence: 2,
         citations: [],
         feedback: null,
@@ -558,7 +563,7 @@ test.describe("chat UI", () => {
     await expect(page.locator(".suggestion-list")).toHaveCount(0);
     await expect(page.locator(".composer")).toHaveClass(/composer--collapsed/);
     await expect(page.locator(".composer__extra")).toBeHidden();
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     await expect(page.locator(".composer__extra")).toBeVisible();
     const extraAboveInput = await page.evaluate(() => {
       const extra = document.querySelector(".composer__extra")?.getBoundingClientRect();
@@ -672,7 +677,7 @@ test.describe("chat UI", () => {
         };
       });
     const collapsed = await metrics();
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     await expect(page.locator(".composer__extra")).toBeVisible();
     const expanded = await metrics();
     expect(expanded.composer?.bottom).toBeCloseTo(collapsed.composer?.bottom ?? 0, 1);
@@ -742,43 +747,40 @@ test.describe("chat UI", () => {
     expect(geometry.htmlBackground).toBe(geometry.frameBackground);
     expect(geometry.bodyBackground).toBe(geometry.frameBackground);
 
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     const selectors = await page.evaluate(() => {
-      const row = document.querySelector(".composer__meta-row")?.getBoundingClientRect();
-      const model = document
-        .querySelector(".composer__meta-row > .model-chip--button")
-        ?.getBoundingClientRect();
-      const thinking = document.querySelector(".thinking-chip")?.getBoundingClientRect();
-      const context = document.querySelector(".context-chip")?.getBoundingClientRect();
-      const tools = document
-        .querySelector(".composer__tools .liquid-button-group")
-        ?.getBoundingClientRect();
-      if (!row || !model || !thinking || !context || !tools) {
-        throw new Error("Missing composer selector geometry");
-      }
+      const box = (selector: string) => {
+        const rect = document.querySelector(selector)?.getBoundingClientRect();
+        if (!rect) throw new Error(`Missing composer element ${selector}`);
+        return {
+          top: rect.top,
+          bottom: rect.bottom,
+          left: rect.left,
+          right: rect.right,
+          width: rect.width,
+        };
+      };
+      const composer = box(".composer");
       return {
-        rowWidth: row.width,
-        modelWidth: model.width,
-        modelBottom: model.bottom,
-        thinkingTop: thinking.top,
-        thinkingRight: thinking.right,
-        thinkingBottom: thinking.bottom,
-        thinkingWidth: thinking.width,
-        contextTop: context.top,
-        contextLeft: context.left,
-        contextBottom: context.bottom,
-        toolsTop: tools.top,
+        composerRight: composer.right,
+        mode: box(".composer__mode .mode-switch"),
+        model: box(".composer__meta-row > .model-chip--button"),
+        thinking: box(".thinking-chip"),
+        context: box(".context-chip"),
+        tools: box(".composer__tools .liquid-button-group"),
       };
     });
 
-    expect(selectors.modelWidth).toBeGreaterThanOrEqual(selectors.rowWidth - 1);
-    expect(selectors.thinkingTop).toBeGreaterThanOrEqual(selectors.modelBottom);
-    expect(Math.abs(selectors.thinkingTop - selectors.contextTop)).toBeLessThanOrEqual(1);
-    expect(selectors.contextLeft).toBeGreaterThan(selectors.thinkingRight);
-    expect(selectors.thinkingWidth).toBeGreaterThan(60);
-    expect(selectors.toolsTop).toBeGreaterThanOrEqual(
-      Math.max(selectors.thinkingBottom, selectors.contextBottom),
-    );
+    expect(Math.abs(selectors.mode.top - selectors.tools.top)).toBeLessThanOrEqual(1);
+    expect(selectors.mode.right).toBeLessThanOrEqual(selectors.tools.left);
+    expect(selectors.tools.right).toBeLessThanOrEqual(selectors.composerRight);
+    expect(selectors.model.top).toBeGreaterThanOrEqual(selectors.mode.bottom);
+    expect(Math.abs(selectors.model.top - selectors.thinking.top)).toBeLessThanOrEqual(1);
+    expect(Math.abs(selectors.thinking.top - selectors.context.top)).toBeLessThanOrEqual(1);
+    expect(selectors.model.right).toBeLessThanOrEqual(selectors.thinking.left);
+    expect(selectors.thinking.right).toBeLessThanOrEqual(selectors.context.left);
+    expect(selectors.context.right).toBeLessThanOrEqual(selectors.composerRight);
+    expect(selectors.thinking.width).toBeGreaterThan(50);
   });
 
   test("keeps composer order and bounds at desktop and max text size", async ({ page }) => {
@@ -800,11 +802,14 @@ test.describe("chat UI", () => {
       }),
     );
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
 
     const measure = () =>
       page.evaluate(() => {
         const composer = document.querySelector(".composer")?.getBoundingClientRect();
+        const mode = document
+          .querySelector(".composer__mode .mode-switch")
+          ?.getBoundingClientRect();
         const tools = document
           .querySelector(".composer__tools .liquid-button-group")
           ?.getBoundingClientRect();
@@ -813,11 +818,12 @@ test.describe("chat UI", () => {
           ?.getBoundingClientRect();
         const thinking = document.querySelector(".thinking-chip")?.getBoundingClientRect();
         const context = document.querySelector(".context-chip")?.getBoundingClientRect();
-        if (!composer || !tools || !model || !thinking || !context) {
+        if (!composer || !mode || !tools || !model || !thinking || !context) {
           throw new Error("Missing composer controls");
         }
         return {
           composerRight: composer.right,
+          mode: { top: mode.top, bottom: mode.bottom, left: mode.left, right: mode.right },
           tools: { top: tools.top, bottom: tools.bottom, left: tools.left, right: tools.right },
           model: { top: model.top, bottom: model.bottom, left: model.left, right: model.right },
           thinking: {
@@ -839,21 +845,45 @@ test.describe("chat UI", () => {
 
     const center = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
     const desktop = await measure();
+    expect(Math.abs(center(desktop.mode) - center(desktop.tools))).toBeLessThanOrEqual(2);
     expect(Math.abs(center(desktop.tools) - center(desktop.model))).toBeLessThanOrEqual(2);
     expect(Math.abs(center(desktop.model) - center(desktop.thinking))).toBeLessThanOrEqual(2);
     expect(Math.abs(center(desktop.thinking) - center(desktop.context))).toBeLessThanOrEqual(2);
+    expect(desktop.mode.right).toBeLessThanOrEqual(desktop.tools.left);
     expect(desktop.tools.right).toBeLessThanOrEqual(desktop.model.left);
     expect(desktop.model.right).toBeLessThanOrEqual(desktop.thinking.left);
     expect(desktop.thinking.right).toBeLessThanOrEqual(desktop.context.left);
     expect(desktop.context.right).toBeLessThanOrEqual(desktop.composerRight);
     expect(desktop.documentWidth).toBeLessThanOrEqual(desktop.innerWidth);
 
+    await page.setViewportSize({ width: 993, height: 800 });
+    const compactDesktop = await measure();
+    expect(
+      Math.abs(center(compactDesktop.mode) - center(compactDesktop.tools)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(center(compactDesktop.tools) - center(compactDesktop.model)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(center(compactDesktop.model) - center(compactDesktop.thinking)),
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(center(compactDesktop.thinking) - center(compactDesktop.context)),
+    ).toBeLessThanOrEqual(2);
+    expect(compactDesktop.mode.right).toBeLessThanOrEqual(compactDesktop.tools.left);
+    expect(compactDesktop.tools.right).toBeLessThanOrEqual(compactDesktop.model.left);
+    expect(compactDesktop.model.right).toBeLessThanOrEqual(compactDesktop.thinking.left);
+    expect(compactDesktop.thinking.right).toBeLessThanOrEqual(compactDesktop.context.left);
+    expect(compactDesktop.context.right).toBeLessThanOrEqual(compactDesktop.composerRight);
+    expect(compactDesktop.documentWidth).toBeLessThanOrEqual(compactDesktop.innerWidth);
+
+    await page.setViewportSize({ width: 1188, height: 800 });
     await page.evaluate(() => {
       window.localStorage.setItem("refrisson.textScale", "120");
     });
     await page.reload();
     await expect(page.locator(".composer")).toBeVisible();
-    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    const showTools = page.getByRole("button", { name: "Show chat settings" });
     if (await showTools.isVisible()) await showTools.click();
     await expect(page.locator(".composer__extra")).toBeVisible();
 
@@ -866,10 +896,9 @@ test.describe("chat UI", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     const mobile = await measure();
-    expect(mobile.model.bottom).toBeLessThanOrEqual(mobile.tools.top);
-    expect(mobile.thinking.bottom).toBeLessThanOrEqual(mobile.tools.top);
-    expect(mobile.context.bottom).toBeLessThanOrEqual(mobile.tools.top);
-    expect(mobile.model.right).toBeLessThanOrEqual(mobile.composerRight);
+    expect(mobile.mode.bottom).toBeLessThanOrEqual(mobile.model.top);
+    expect(mobile.tools.bottom).toBeLessThanOrEqual(mobile.model.top);
+    expect(mobile.model.right).toBeLessThanOrEqual(mobile.thinking.left);
     expect(mobile.thinking.right).toBeLessThanOrEqual(mobile.context.left);
     expect(mobile.context.right).toBeLessThanOrEqual(mobile.composerRight);
     expect(mobile.tools.right).toBeLessThanOrEqual(mobile.composerRight);
@@ -962,6 +991,7 @@ test.describe("chat UI", () => {
         content: "Hello",
         status: "complete",
         model: null,
+        thinkingLevel: null,
         sequence: 1,
         citations: [],
         feedback: null,
@@ -975,6 +1005,7 @@ test.describe("chat UI", () => {
         content: "First answer",
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
+        thinkingLevel: null,
         sequence: 2,
         citations: [],
         feedback: null,
@@ -1002,6 +1033,7 @@ test.describe("chat UI", () => {
       content: "Second answer",
       status: "complete",
       model: "opencode-go/deepseek-v4.1-flash",
+      thinkingLevel: null,
       sequence: 3,
       citations: [],
       feedback: null,
@@ -1643,7 +1675,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     const searchToggle = page.getByRole("button", { name: "Web search" });
     await expect(searchToggle).toHaveAttribute("aria-pressed", "false");
     await searchToggle.click();
@@ -1714,7 +1746,7 @@ test.describe("chat UI", () => {
     });
     await installMockApi(page, state);
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     await page.getByRole("button", { name: "Web search" }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Show me the source.");
     await page.getByRole("button", { name: "Send message" }).click();
@@ -1835,7 +1867,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     const toggle = page.getByRole("button", { name: "Web search" });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await toggle.click();
@@ -1901,7 +1933,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     await page.getByRole("button", { name: "Web search" }).click();
     await page
       .getByRole("textbox", { name: "Message", exact: true })
@@ -1942,7 +1974,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     const toggle = page.getByRole("button", { name: "Web search" });
     await toggle.click();
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
@@ -2037,6 +2069,7 @@ test.describe("chat UI", () => {
         content: "Kitchen question",
         status: "complete",
         model: null,
+        thinkingLevel: null,
         sequence: 1,
         citations: [],
         feedback: null,
@@ -2050,6 +2083,7 @@ test.describe("chat UI", () => {
         content: "Kitchen answer",
         status: "complete",
         model: "opencode-go/deepseek-v4.1-flash",
+        thinkingLevel: null,
         sequence: 2,
         citations: [],
         feedback: null,
@@ -2487,7 +2521,7 @@ test.describe("chat UI", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Show chat tools" }).click();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
     const toggle = page.getByRole("button", { name: "Incognito chat" });
     const badge = page.locator(".privacy-badge");
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -2498,10 +2532,16 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Start an incognito chat" })).toBeVisible();
     await expect(page.getByText("On; memory, notes, history off.")).toBeVisible();
     await expect(page.getByText("Off for this chat.")).toBeVisible();
+    await expect(page.locator(".composer__mode")).toContainText("Private");
+    await expect(page.getByRole("button", { name: /^Chat mode/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Plan mode/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Act mode/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Web search" })).toBeEnabled();
 
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private question");
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByText("Replied without saved sources.")).toBeVisible();
+    await expect(page.locator(".message-meta").last()).toContainText("Private mode");
     expect(new URL(page.url()).searchParams.get("conversation")).toBeNull();
     await expect(badge).toContainText("Incognito");
     await expect(page.getByRole("region", { name: "Sources used in this answer" })).toHaveCount(0);
@@ -2525,6 +2565,9 @@ test.describe("chat UI", () => {
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(badge).toContainText("Private");
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Chat mode/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Plan mode/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Act mode/ })).toBeVisible();
     await expect.poll(() => state.conversations.length).toBe(0);
   });
 
@@ -2814,7 +2857,8 @@ test.describe("chat UI", () => {
     );
     await chooseOption(page, "Default provider", "OpenCode Zen (opencode)");
     await chooseOption(page, "Default model", "Claude Haiku 4.5");
-    await chooseOption(page, "Thinking level", "High");
+    await modelPanel.getByRole("combobox", { name: "Thinking level", exact: true }).click();
+    await page.getByRole("option", { name: "High", exact: true }).click();
     await modelPanel.getByRole("button", { name: "Save default model" }).click();
     await expect(modelPanel.getByText("Default model saved.")).toBeVisible();
     expect(state.settings.defaultProvider).toBe("opencode");
@@ -2858,11 +2902,11 @@ test.describe("chat UI", () => {
 
     await page.goto("/");
     await expect(page.locator(".model-chip")).toHaveText("claude-haiku-4-5");
-    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    const showTools = page.getByRole("button", { name: "Show chat settings" });
     if (await showTools.isVisible()) await showTools.click();
     await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText("High");
     await page.getByRole("button", { name: /Change chat model/ }).click();
-    await expect(page.getByRole("menuitemradio", { name: /^Account default/ })).toBeVisible();
+    await expect(page.getByRole("menuitemradio", { name: /^Mode default/ })).toBeVisible();
     await expect(page.getByRole("menuitemradio", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(1);
     const providerToggle = page.getByRole("menuitem", { name: /OpenCode Go/ });
     await expect(providerToggle).toHaveAttribute("aria-expanded", "false");
@@ -3062,6 +3106,7 @@ test.describe("chat UI", () => {
       content: `Context message ${index + 1}`,
       status: "complete",
       model: index % 2 === 0 ? null : "opencode-go/deepseek-v4-pro",
+      thinkingLevel: null,
       sequence: index + 1,
       citations: [],
       feedback: null,
@@ -3073,7 +3118,7 @@ test.describe("chat UI", () => {
 
     await page.goto(`/?conversation=${encodeURIComponent(conversation.id)}`);
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
-    const showTools = page.getByRole("button", { name: "Show chat tools" });
+    const showTools = page.getByRole("button", { name: "Show chat settings" });
     if (await showTools.isVisible()) await showTools.click();
     const contextChip = page.getByRole("button", { name: /Chat context usage/ });
     await expect(contextChip).toContainText("13% ctx");
@@ -3211,5 +3256,143 @@ test.describe("desktop shell", () => {
     await page.getByRole("button", { name: "Expand sidebar" }).click();
     await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
     await expect(page.locator(".side-brand__name")).toBeVisible();
+  });
+});
+
+test.describe("prompt modes and role models", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("switches conversation mode and shows permitted tools", async ({ page }) => {
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "credential-mode",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    const conversation = addMockConversation(state, "Mode test");
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${conversation.id}`);
+    await page.getByRole("button", { name: "Show chat settings" }).click();
+    const actOption = page.getByRole("button", { name: /^Act mode/ });
+    const chatOption = page.getByRole("button", { name: /^Chat mode/ });
+    const planOption = page.getByRole("button", { name: /^Plan mode/ });
+    await expect(actOption).toHaveAttribute("aria-pressed", "true");
+    await expect(chatOption).toHaveAttribute("title", "Chat: No tools");
+    await expect(planOption).toHaveAttribute("title", "Plan: Read notes, memory, and web");
+
+    await chatOption.click();
+    await expect.poll(() => state.conversations[0]?.mode).toBe("chat");
+    await expect(chatOption).toHaveAttribute("aria-pressed", "true");
+    await expect(actOption).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: "Web search" })).toBeDisabled();
+
+    await planOption.click();
+    await expect.poll(() => state.conversations[0]?.mode).toBe("plan");
+    await expect(planOption).toHaveAttribute("aria-pressed", "true");
+    await expect(chatOption).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: "Web search" })).toBeEnabled();
+  });
+
+  test("saves and reloads per-role model settings", async ({ page }) => {
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "credential-role-go",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          lastUsedAt: null,
+        },
+        {
+          id: "credential-role-zen",
+          provider: "opencode",
+          lastFour: "5678",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    const panel = page.locator('section[id="role-models"]');
+    await expect(panel.getByRole("heading", { name: "Role models" })).toBeVisible();
+    const planningRow = panel.getByRole("region", { name: "Planning", exact: true });
+    const pickInPlanning = async (label: string, option: string) => {
+      await planningRow.getByRole("combobox", { name: label, exact: true }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    };
+
+    await pickInPlanning("Provider", "OpenCode Go (opencode-go)");
+    await pickInPlanning("Model", "DeepSeek V4 Pro");
+    await pickInPlanning("Thinking level", "High");
+    await panel.getByRole("button", { name: "Save role models" }).click();
+    await expect(panel.getByText("Role models saved.")).toBeVisible();
+    expect(state.settings.roleModels.planning).toEqual({
+      provider: "opencode-go",
+      model: "deepseek-v4-pro",
+      thinkingLevel: "high",
+    });
+
+    await page.reload();
+    await showSettingsSection(page, "Providers");
+    await expect(
+      planningRow.getByRole("combobox", { name: "Provider", exact: true }),
+    ).toContainText("OpenCode Go");
+    await expect(planningRow.getByRole("combobox", { name: "Model", exact: true })).toContainText(
+      "DeepSeek V4 Pro",
+    );
+    await expect(
+      planningRow.getByRole("combobox", { name: "Thinking level", exact: true }),
+    ).toContainText("High");
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await page.getByRole("button", { name: "Show chat settings" }).click();
+    await page.getByRole("button", { name: /^Plan mode/ }).click();
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4-pro");
+    await expect(page.locator(".thinking-chip")).toHaveText("High");
+    await expect(page.getByRole("button", { name: /Change chat model/ })).toHaveAttribute(
+      "title",
+      /Planning role/,
+    );
+    await page.getByRole("button", { name: /Change chat model/ }).click();
+    await expect(page.getByRole("menuitemradio", { name: /^Mode default/ })).toContainText(
+      "Planning role",
+    );
+    await page.keyboard.press("Escape");
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Plan this task");
+    await page.getByRole("button", { name: "Send message" }).click();
+    const meta = page.locator(".message-meta").last();
+    await expect(meta).toContainText("Plan mode");
+    await expect(meta).toContainText("deepseek-v4-pro");
+    await expect(meta).toContainText("Thinking: High");
+
+    await page.getByRole("button", { name: /^Act mode/ }).click();
+    await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
+    await expect(page.locator(".thinking-chip")).toHaveText("Auto");
+
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    await pickInPlanning("Provider", "Account default");
+    await panel.getByRole("button", { name: "Save role models" }).click();
+    await expect
+      .poll(() => state.settings.roleModels.planning)
+      .toEqual({
+        provider: null,
+        model: null,
+        thinkingLevel: "high",
+      });
   });
 });

@@ -1,6 +1,7 @@
 import type {
   ChatStreamEvent,
   Conversation,
+  ConversationMode,
   MemoryEntry,
   MemoryProposal,
   MessageFeedback,
@@ -10,6 +11,7 @@ import type {
   NoteDraftResponse,
   NoteProposal,
   NoteSummary,
+  RoleModelSettings,
   ThinkingLevel,
 } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
@@ -61,6 +63,9 @@ import { useAppRefreshSignal } from "../lib/appRefresh";
 import {
   CHAT_SCROLL_TO_EVENT,
   contextUsagePercent,
+  conversationModeLabels,
+  conversationModeToolSummaries,
+  conversationModeValues,
   formatMessageTimestamp,
   formatModelLabel,
   formatModelOptionMeta,
@@ -280,9 +285,12 @@ export function ChatPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
+  const [newChatMode, setNewChatMode] = useState<ConversationMode>("act");
+  const [modeSaving, setModeSaving] = useState(false);
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
   const [defaultModel, setDefaultModel] = useState<ModelSelection | null>(null);
   const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<ThinkingLevel | null>(null);
+  const [roleModels, setRoleModels] = useState<RoleModelSettings | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelProvider[]>([]);
   const [favoriteModelKeys] = useState(readFavoriteModels);
   const [expandedProviders, setExpandedProviders] = useState<Set<string> | null>(null);
@@ -341,13 +349,36 @@ export function ChatPage() {
     activeConversation?.provider && activeConversation.model
       ? { provider: activeConversation.provider, model: activeConversation.model }
       : null;
+  const activeMode: ConversationMode =
+    activeConversation?.mode ?? (selectedId === null ? newChatMode : "act");
+  const activeModeLabel = conversationModeLabels[activeMode];
+  const activeRole = activeMode === "plan" ? "planning" : "chat";
+  const activeRoleLabel = activeRole === "planning" ? "Planning" : "Chat";
+  const activeRoleModel = roleModels?.[activeRole];
+  const roleModelSelection: ModelSelection | null =
+    activeRoleModel?.provider && activeRoleModel.model
+      ? { provider: activeRoleModel.provider, model: activeRoleModel.model }
+      : null;
+  const roleDefaultModel = roleModelSelection ?? defaultModel;
+  const roleThinkingLevel = activeRoleModel?.thinkingLevel ?? defaultThinkingLevel;
   const selectedModel = activeConversation ? conversationModel : newChatModel;
-  const effectiveModel = selectedModel ?? defaultModel;
+  const effectiveModel = selectedModel ?? roleDefaultModel;
   const selectedThinkingLevel = activeConversation
     ? activeConversation.thinkingLevel
     : newChatThinkingLevel;
-  const effectiveThinkingLevel = selectedThinkingLevel ?? defaultThinkingLevel;
+  const effectiveThinkingLevel = selectedThinkingLevel ?? roleThinkingLevel;
   const currentThinkingValue = selectedThinkingLevel ?? "default";
+  const modelSourceLabel = selectedModel
+    ? "Conversation override"
+    : roleModelSelection
+      ? `${activeRoleLabel} role`
+      : "Account default";
+  const thinkingSourceLabel = selectedThinkingLevel
+    ? "Conversation override"
+    : activeRoleModel?.thinkingLevel
+      ? `${activeRoleLabel} role`
+      : "Account default";
+  const effectiveSearchEnabled = searchEnabled && activeMode !== "chat";
   const effectiveThinkingLabel = formatThinkingLevel(effectiveThinkingLevel);
   const effectiveModelLabel = effectiveModel
     ? formatModelLabel(modelLabelForSelection(effectiveModel))
@@ -377,11 +408,11 @@ export function ChatPage() {
           entry.model.id === effectiveModel.model,
       )?.model ?? null)
     : null;
-  const defaultModelMeta = defaultModel
+  const roleDefaultModelMeta = roleDefaultModel
     ? (modelMenuOptions.find(
         (entry) =>
-          entry.provider.provider === defaultModel.provider &&
-          entry.model.id === defaultModel.model,
+          entry.provider.provider === roleDefaultModel.provider &&
+          entry.model.id === roleDefaultModel.model,
       )?.model ?? null)
     : null;
   const chatContextTokens = activeConversation ? activeConversation.contextTokens : 0;
@@ -575,6 +606,7 @@ export function ChatPage() {
     setMessageCursor(null);
     setActiveConversation(null);
     setContextStatus(null);
+    setNewChatMode("act");
 
     if (!selectedId) {
       setLoadingMessages(false);
@@ -660,6 +692,7 @@ export function ChatPage() {
           model: response.settings.defaultModel,
         });
         setDefaultThinkingLevel(response.settings.thinkingLevel);
+        setRoleModels(response.settings.roleModels);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
@@ -1293,7 +1326,7 @@ export function ChatPage() {
     content: string,
     existingConversationId?: string,
     idempotencyKey: string = createIdempotencyKey(),
-    search: boolean = searchEnabled,
+    search: boolean = effectiveSearchEnabled,
   ) {
     const text = content.trim();
     if (!text || status === "streaming" || selectionLoading || selectionUnavailable) return;
@@ -1307,9 +1340,11 @@ export function ChatPage() {
     if (!conversationId) {
       const pendingModel = newChatModel;
       const pendingThinking = newChatThinkingLevel;
+      const pendingMode = newChatMode;
       try {
         const created = await createConversation({
           incognito: incognitoMode,
+          mode: pendingMode,
           ...(pendingModel ? { provider: pendingModel.provider, model: pendingModel.model } : {}),
           ...(pendingThinking ? { thinkingLevel: pendingThinking } : {}),
         });
@@ -1351,6 +1386,8 @@ export function ChatPage() {
         content: text,
         status: "complete",
         model: null,
+        mode: null,
+        thinkingLevel: null,
         sequence: sequenceBase + 1,
         citations: [],
         feedback: null,
@@ -1366,6 +1403,8 @@ export function ChatPage() {
         content: "",
         status: "streaming",
         model: null,
+        mode: activeMode,
+        thinkingLevel: null,
         sequence: sequenceBase + 2,
         citations: [],
         feedback: null,
@@ -1395,7 +1434,7 @@ export function ChatPage() {
     }
     if (draftTarget !== undefined) clearChatDraft(draftTarget);
     setInput("");
-    void submitSend(text, undefined, undefined, searchEnabled);
+    void submitSend(text, undefined, undefined, effectiveSearchEnabled);
   }
 
   function handleRetryFailedSend() {
@@ -1443,6 +1482,9 @@ export function ChatPage() {
               ...item,
               content: "",
               status: "streaming",
+              mode: activeMode,
+              model: null,
+              thinkingLevel: null,
               citations: [],
               feedback: null,
               tools: [],
@@ -1456,7 +1498,7 @@ export function ChatPage() {
       conversationId: selectedId,
       messageId: message.id,
       idempotencyKey: createIdempotencyKey(),
-      search: searchEnabled,
+      search: effectiveSearchEnabled,
       assistantId: message.id,
     });
   }
@@ -1488,6 +1530,8 @@ export function ChatPage() {
       content: "",
       status: "streaming",
       model: null,
+      mode: activeMode,
+      thinkingLevel: null,
       sequence: message.sequence + 1,
       citations: [],
       feedback: null,
@@ -1503,7 +1547,7 @@ export function ChatPage() {
       messageId: message.id,
       content: text,
       idempotencyKey: createIdempotencyKey(),
-      search: searchEnabled,
+      search: effectiveSearchEnabled,
       assistantId,
     });
   }
@@ -1539,6 +1583,7 @@ export function ChatPage() {
     setMessages([]);
     setMessageCursor(null);
     setInput(readChatDraft(null));
+    setNewChatMode("act");
     resetThreadFollow();
   }
 
@@ -1561,11 +1606,42 @@ export function ChatPage() {
     setEphemeralConversationId(null);
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
+    setNewChatMode("private");
     resetThreadFollow();
     persistLastChatRef.current = false;
     clearLastConversation();
     setSearchParams({});
     setIncognitoMode(true);
+  }
+
+  async function handleModeChange(mode: ConversationMode) {
+    if (status === "streaming" || modeSaving || selectionLoading || selectionUnavailable) return;
+    if (!conversationModeValues.includes(mode)) return;
+    if (selectedId === null) {
+      setNewChatMode(mode);
+      return;
+    }
+    if (activeConversation?.mode === mode) return;
+    const conversationId = selectedId;
+    setError(null);
+    setModeSaving(true);
+    try {
+      const updated = await updateConversation(conversationId, { mode });
+      setActiveConversation((current) => (current?.id === updated.id ? updated : current));
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) => (conversation.id === updated.id ? updated : conversation)),
+        ),
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setError(chatErrorFromCause(cause, "Could not change the mode for this conversation."));
+    } finally {
+      setModeSaving(false);
+    }
   }
 
   async function handleThinkingChange(value: string) {
@@ -1676,6 +1752,7 @@ export function ChatPage() {
     setEphemeralConversationId(null);
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
+    setNewChatMode("act");
     resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({ conversation: id });
@@ -1696,6 +1773,7 @@ export function ChatPage() {
     setEphemeralConversationId(null);
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
+    setNewChatMode("act");
     resetThreadFollow();
     persistLastChatRef.current = false;
     clearLastConversation();
@@ -1767,6 +1845,7 @@ export function ChatPage() {
         setActiveConversation(null);
         setNewChatModel(null);
         setNewChatThinkingLevel(null);
+        setNewChatMode("act");
         setInput(readChatDraft(null));
         persistLastChatRef.current = false;
         clearLastConversation();
@@ -2256,9 +2335,11 @@ export function ChatPage() {
             />
             <LiquidButton
               className={`composer__toggle${
-                composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
+                composerCollapsed && (searchEnabled || incognitoActive || activeMode !== "act")
+                  ? " is-active"
+                  : ""
               }`}
-              aria-label={composerCollapsed ? "Show chat tools" : "Hide chat tools"}
+              aria-label={composerCollapsed ? "Show chat settings" : "Hide chat settings"}
               aria-expanded={!composerCollapsed}
               aria-controls="composer-extra"
               icon={<ChevronIcon />}
@@ -2266,10 +2347,12 @@ export function ChatPage() {
               size="md"
               title={
                 composerCollapsed
-                  ? searchEnabled || incognitoActive
-                    ? "Show chat tools (a tool is active)"
-                    : "Show chat tools"
-                  : "Hide chat tools"
+                  ? activeMode !== "act"
+                    ? `Show chat settings (${activeModeLabel} mode)`
+                    : searchEnabled || incognitoActive
+                      ? "Show chat settings (a tool is active)"
+                      : "Show chat settings"
+                  : "Hide chat settings"
               }
               variant="quiet"
               onClick={() => {
@@ -2299,33 +2382,73 @@ export function ChatPage() {
             )}
           </div>
           <div className="composer__extra" id="composer-extra">
+            <div className="composer__mode">
+              {incognitoActive ? (
+                <fieldset className="mode-switch mode-switch--single" aria-label="Chat mode">
+                  <span
+                    className="mode-switch__option mode-switch__option--static"
+                    data-mode="private"
+                    data-selected="true"
+                    aria-current="true"
+                    title={`${conversationModeLabels.private}: ${conversationModeToolSummaries.private}`}
+                  >
+                    {conversationModeLabels.private}
+                  </span>
+                </fieldset>
+              ) : (
+                <fieldset className="mode-switch" aria-label="Chat mode">
+                  {conversationModeValues.map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={activeMode === mode}
+                      aria-label={`${conversationModeLabels[mode]} mode. ${conversationModeToolSummaries[mode]}`}
+                      title={`${conversationModeLabels[mode]}: ${conversationModeToolSummaries[mode]}`}
+                      className="mode-switch__option"
+                      data-mode={mode}
+                      disabled={
+                        status === "streaming" ||
+                        modeSaving ||
+                        selectionLoading ||
+                        selectionUnavailable
+                      }
+                      onClick={() => {
+                        if (activeMode !== mode) void handleModeChange(mode);
+                      }}
+                    >
+                      {conversationModeLabels[mode]}
+                    </button>
+                  ))}
+                </fieldset>
+              )}
+            </div>
             <div className="composer__tools">
               <LiquidButtonGroup aria-label="Chat tools" size="md" tone="surface">
                 <LiquidButtonGroupItem
                   aria-label="Web search"
-                  aria-pressed={searchEnabled}
-                  className={`composer-tool composer-tool--search${searchEnabled ? " is-active" : ""}`}
-                  disabled={composerDisabled}
+                  aria-pressed={effectiveSearchEnabled}
+                  className={`composer-tool composer-tool--search${effectiveSearchEnabled ? " is-active" : ""}`}
+                  disabled={composerDisabled || activeMode === "chat"}
+                  title={
+                    activeMode === "chat"
+                      ? "Web search is unavailable in Chat mode"
+                      : `${effectiveSearchEnabled ? "Turn off" : "Turn on"} web search`
+                  }
                   onClick={() => setSearchEnabled((current) => !current)}
                 >
                   <SearchIcon />
                   <span>Web search</span>
-                  <span className="search-toggle__state" aria-hidden="true">
-                    {searchEnabled ? "On" : "Off"}
-                  </span>
                 </LiquidButtonGroupItem>
                 <LiquidButtonGroupItem
                   aria-label="Incognito chat"
                   aria-pressed={incognitoActive}
                   className={`composer-tool composer-tool--incognito${incognitoActive ? " is-active" : ""}`}
                   disabled={composerDisabled}
+                  title={`${incognitoActive ? "Turn off" : "Turn on"} incognito chat`}
                   onClick={() => void handleToggleIncognito()}
                 >
                   <IncognitoIcon />
                   <span>Incognito</span>
-                  <span className="search-toggle__state" aria-hidden="true">
-                    {incognitoActive ? "On" : "Off"}
-                  </span>
                 </LiquidButtonGroupItem>
               </LiquidButtonGroup>
             </div>
@@ -2336,11 +2459,11 @@ export function ChatPage() {
                     <button
                       type="button"
                       className="model-chip model-chip--button"
-                      aria-label={`Change chat model, current model ${effectiveModelLabel}`}
+                      aria-label={`Change chat model, current model ${effectiveModelLabel} for ${activeModeLabel} mode`}
                       title={
                         effectiveModel
-                          ? `Model: ${effectiveModel.provider}/${effectiveModel.model}`
-                          : "Default model"
+                          ? `Model: ${effectiveModel.provider}/${effectiveModel.model} · ${modelSourceLabel}`
+                          : `Default model · ${modelSourceLabel}`
                       }
                       disabled={status === "streaming" || modelSaving || selectionLoading}
                     >
@@ -2380,13 +2503,13 @@ export function ChatPage() {
                           <GlassMenuLabel>Account</GlassMenuLabel>
                           <GlassMenuRadioItem value="default" className="model-option">
                             <span className="model-option__text">
-                              <span className="model-option__name">Account default</span>
+                              <span className="model-option__name">Mode default</span>
                               <span className="model-option__meta">
-                                {defaultModel
-                                  ? `Uses ${defaultModel.provider}/${defaultModel.model}`
+                                {roleDefaultModel
+                                  ? `${roleModelSelection ? activeRoleLabel : "Account"} role · ${roleDefaultModel.provider}/${roleDefaultModel.model}`
                                   : "Uses the account default model"}
-                                {defaultModelMeta
-                                  ? ` · ${formatModelOptionMeta(defaultModelMeta)}`
+                                {roleDefaultModelMeta
+                                  ? ` · ${formatModelOptionMeta(roleDefaultModelMeta)}`
                                   : ""}
                               </span>
                             </span>
@@ -2456,11 +2579,11 @@ export function ChatPage() {
                     <button
                       type="button"
                       className="thinking-chip"
-                      aria-label={`Change thinking level, current level ${effectiveThinkingLabel}`}
+                      aria-label={`Change thinking level, current level ${effectiveThinkingLabel} for ${activeModeLabel} mode`}
                       title={
                         effectiveThinkingLevel
-                          ? `Thinking level: ${thinkingLevelLabels[effectiveThinkingLevel]}`
-                          : "Thinking level: Auto (account default)"
+                          ? `Thinking level: ${thinkingLevelLabels[effectiveThinkingLevel]} · ${thinkingSourceLabel}`
+                          : `Thinking level: Auto · ${thinkingSourceLabel}`
                       }
                       disabled={status === "streaming" || thinkingSaving || selectionLoading}
                     >
@@ -2477,9 +2600,12 @@ export function ChatPage() {
                         <GlassMenuLabel>Thinking level</GlassMenuLabel>
                         <GlassMenuRadioItem value="default" className="model-option">
                           <span className="model-option__text">
-                            <span className="model-option__name">Account default</span>
+                            <span className="model-option__name">Mode default</span>
                             <span className="model-option__meta">
-                              Uses {formatThinkingLevel(defaultThinkingLevel)}
+                              {activeRoleModel?.thinkingLevel
+                                ? `${activeRoleLabel} role · `
+                                : "Account default · "}
+                              {formatThinkingLevel(roleThinkingLevel)}
                             </span>
                           </span>
                         </GlassMenuRadioItem>
