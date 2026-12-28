@@ -16,6 +16,7 @@ import {
   RefreshIcon,
   SettingsIcon,
   SidebarIcon,
+  WorkspaceIcon,
 } from "./Icons";
 import { LiquidButtonGroup, LiquidButtonGroupItem } from "./LiquidControls";
 import { SunlitCarafe } from "./SunlitCarafe";
@@ -33,6 +34,7 @@ const navItems = [
   { to: "/", label: "Chat", Icon: ChatIcon, end: true },
   { to: "/memory", label: "Memory", Icon: MemoryIcon, end: false },
   { to: "/notes", label: "Notes", Icon: NotesIcon, end: false },
+  { to: "/workspace", label: "Workspace", Icon: WorkspaceIcon, end: false },
   { to: "/settings", label: "Settings", Icon: SettingsIcon, end: false },
 ] as const;
 
@@ -42,6 +44,8 @@ function pageTitle(pathname: string, chatMeta: ChatMeta): string {
       return "Memory";
     case "/notes":
       return "Notes";
+    case "/workspace":
+      return "Workspace";
     case "/proposals":
       return "Proposals";
     case "/settings":

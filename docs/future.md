@@ -7,7 +7,7 @@ This document assigns candidate ideas to versions after `0.1.0`. It is not a com
 | Version | Theme                  | Main scope                                                                           | First gate                                     |
 | ------- | ---------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------- |
 | v0.1.0  | Release finish         | Restore-time backup validation, draft persistence, and PWA app shortcuts (landed)    | M5 checks; device signoff and T5.9 review open |
-| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, and memory controls    | Security model and ADR                         |
+| v0.2    | Workspace and trust    | Sandboxed workspace, HTML artifacts, prompt modes, approvals, and source controls    | Security model and ADR                         |
 | v0.3    | Skills and evals       | User and agent-authored skills with review, permissions, and eval gates              | Skill permission and eval specification        |
 | v0.4    | Projects and daily use | Projects, research, memory maintenance, multimodal capture, and operations hardening | Scope review with maintainer                   |
 | v0.5    | Connected assistant    | Optional connectors, shared spaces, platform features, and localization              | Only if a real need appears                    |
@@ -73,6 +73,8 @@ Risk: script execution, credential exfiltration, frame escape, and third-party c
 
 - Add a Settings choice between simple composer controls and per-turn Memory and Pages toggles.
 - Let an account block or allow web domains, disable web fetch for a turn, and see which domains an answer used.
+- Add bounded public GitHub repository and YouTube source readers, plus approved import of a public repository snapshot into the account workspace. Source access stays app-side and the executor stays offline.
+- Keep private repositories, GitHub tokens, browser-cookie YouTube access, automatic dependency installation, and automatic execution of imported code out of v0.2.
 
 ## v0.3 — Skills and evals
 

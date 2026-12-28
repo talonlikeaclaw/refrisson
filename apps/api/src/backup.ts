@@ -34,6 +34,12 @@ const HEADER_BYTES = BACKUP_MAGIC.length + NONCE_BYTES;
 const MANIFEST_FILE = "manifest.json";
 const DB_FILE = "refrisson.sqlite";
 const VAULTS_DIR = "vaults";
+const WORKSPACES_DIR = "workspaces";
+const SNAPSHOTS_DIR = "workspace-snapshots";
+
+function workspaceSnapshotsRoot(data: DataConfig): string {
+  return path.join(data.dataDir, "workspace-snapshots");
+}
 
 const BackupManifestSchema = z.object({
   format: z.literal(BACKUP_FORMAT),
@@ -53,6 +59,7 @@ export interface BackupResult {
   archivePath: string;
   databasePath: string;
   vaultRoot: string;
+  workspaceRoot: string;
   files: number;
   directories: number;
 }
@@ -67,6 +74,7 @@ export interface RestoreOptions {
 export interface RestoreResult {
   databasePath: string;
   vaultRoot: string;
+  workspaceRoot: string;
   files: number;
   directories: number;
   forced: boolean;
@@ -399,10 +407,14 @@ async function validateBackupDirectory(stagingDir: string): Promise<TreeCounts> 
     throw new Error("Backup manifest has an unsupported format");
   }
 
-  const expected = [MANIFEST_FILE, DB_FILE, VAULTS_DIR].sort();
+  const required = [MANIFEST_FILE, DB_FILE, VAULTS_DIR].sort();
+  const allowed = new Set([...required, WORKSPACES_DIR, SNAPSHOTS_DIR]);
   const entries = await readdir(stagingDir, { withFileTypes: true });
   const actual = entries.map((entry) => entry.name).sort();
-  if (actual.length !== expected.length || actual.some((name, index) => name !== expected[index])) {
+  if (
+    required.some((name) => !actual.includes(name)) ||
+    actual.some((name) => !allowed.has(name))
+  ) {
     throw new Error("Backup archive has an unexpected top-level layout");
   }
 
@@ -420,7 +432,19 @@ async function validateBackupDirectory(stagingDir: string): Promise<TreeCounts> 
   if (vaultStat.isSymbolicLink() || !vaultStat.isDirectory()) {
     throw new Error("Backup vaults must be a directory");
   }
-  return inspectSecureTree(vaultRoot);
+  const counts = await inspectSecureTree(vaultRoot);
+  for (const directory of [WORKSPACES_DIR, SNAPSHOTS_DIR]) {
+    const target = path.join(stagingDir, directory);
+    if (!actual.includes(directory)) continue;
+    const stat = await lstat(target);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new Error(`Backup ${directory} must be a directory`);
+    }
+    const extra = await inspectSecureTree(target);
+    counts.files += extra.files;
+    counts.directories += extra.directories;
+  }
+  return counts;
 }
 
 async function installRestoredData(
@@ -430,13 +454,18 @@ async function installRestoredData(
 ): Promise<void> {
   const databasePath = path.resolve(data.databasePath);
   const vaultRoot = path.resolve(data.vaultRoot);
+  const workspaceRoot = path.resolve(data.workspaceRoot);
+  const workspaceSnapshots = workspaceSnapshotsRoot(data);
   const databaseFiles = [
     databasePath,
     `${databasePath}-wal`,
     `${databasePath}-shm`,
     `${databasePath}-journal`,
   ];
-  let targetExists = await pathExists(vaultRoot);
+  let targetExists =
+    (await pathExists(vaultRoot)) ||
+    (await pathExists(workspaceRoot)) ||
+    (await pathExists(workspaceSnapshots));
   if (!targetExists) {
     for (const file of databaseFiles) {
       if (await pathExists(file)) {
@@ -453,26 +482,46 @@ async function installRestoredData(
   await chmod(path.resolve(data.dataDir), 0o700);
   await mkdir(path.dirname(databasePath), { recursive: true, mode: 0o700 });
   await mkdir(path.dirname(vaultRoot), { recursive: true, mode: 0o700 });
+  await mkdir(path.dirname(workspaceRoot), { recursive: true, mode: 0o700 });
 
   const suffix = `.restore-${randomUUID()}.tmp`;
   const tempDatabase = path.join(path.dirname(databasePath), `.refrisson${suffix}`);
   const tempVault = path.join(path.dirname(vaultRoot), `.vaults${suffix}`);
+  const tempWorkspace = path.join(path.dirname(workspaceRoot), `.workspaces${suffix}`);
+  const tempSnapshots = path.join(path.dirname(workspaceSnapshots), `.snapshots${suffix}`);
+  async function copyOrEmpty(stagingName: string, destination: string): Promise<void> {
+    const source = path.join(stagingDir, stagingName);
+    if (await pathExists(source)) {
+      await copySecureTree(source, destination);
+    } else {
+      await mkdir(destination, { mode: 0o700 });
+      await chmod(destination, 0o700);
+    }
+  }
   try {
     await copyFile(path.join(stagingDir, DB_FILE), tempDatabase);
     await chmod(tempDatabase, 0o600);
     await copySecureTree(path.join(stagingDir, VAULTS_DIR), tempVault);
+    await copyOrEmpty(WORKSPACES_DIR, tempWorkspace);
+    await copyOrEmpty(SNAPSHOTS_DIR, tempSnapshots);
     if (force) {
       for (const file of databaseFiles) {
         await rm(file, { force: true });
       }
       await rm(vaultRoot, { recursive: true, force: true });
+      await rm(workspaceRoot, { recursive: true, force: true });
+      await rm(workspaceSnapshots, { recursive: true, force: true });
     }
     await rename(tempDatabase, databasePath);
     await rename(tempVault, vaultRoot);
+    await rename(tempWorkspace, workspaceRoot);
+    await rename(tempSnapshots, workspaceSnapshots);
     await chmod(databasePath, 0o600);
   } catch (error) {
     await rm(tempDatabase, { force: true }).catch(() => {});
     await rm(tempVault, { recursive: true, force: true }).catch(() => {});
+    await rm(tempWorkspace, { recursive: true, force: true }).catch(() => {});
+    await rm(tempSnapshots, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
 }
@@ -509,11 +558,27 @@ export async function createBackup(options: BackupOptions): Promise<BackupResult
     await chmod(stagingDatabase, 0o600);
 
     const counts = await copySecureTree(data.vaultRoot, path.join(stagingDir, VAULTS_DIR));
+    for (const [source, directory] of [
+      [data.workspaceRoot, WORKSPACES_DIR],
+      [workspaceSnapshotsRoot(data), SNAPSHOTS_DIR],
+    ] as const) {
+      const destination = path.join(stagingDir, directory);
+      if (await pathExists(source)) {
+        const extra = await copySecureTree(source, destination);
+        counts.files += extra.files;
+        counts.directories += extra.directories;
+      } else {
+        await mkdir(destination, { mode: 0o700 });
+        await chmod(destination, 0o700);
+        counts.directories += 1;
+      }
+    }
     await writeBackupArchive(stagingDir, archivePath, key);
     return {
       archivePath,
       databasePath: data.databasePath,
       vaultRoot: data.vaultRoot,
+      workspaceRoot: data.workspaceRoot,
       files: counts.files,
       directories: counts.directories,
     };
@@ -536,6 +601,7 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
     return {
       databasePath: data.databasePath,
       vaultRoot: data.vaultRoot,
+      workspaceRoot: data.workspaceRoot,
       files: counts.files,
       directories: counts.directories,
       forced: Boolean(options.force),

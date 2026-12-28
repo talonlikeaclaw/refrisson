@@ -52,11 +52,13 @@ import {
   writeNoteFile,
 } from "./notes.js";
 import { removeAccountVault, writeVaultFile } from "./vault.js";
+import { WorkspaceError, type WorkspaceService } from "./workspace.js";
 
 export interface ExportRoutesOptions {
   auth: AppAuth;
   db: AppDatabase;
   vaultRoot: string;
+  workspace?: WorkspaceService;
   trustedOrigins: string[];
   cleanupAccountRuntime?: (userId: string) => Promise<void>;
   now?: () => Date;
@@ -90,6 +92,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
   function errorResponse(c: Context, error: unknown): Response {
     if (error instanceof MemoryFileError || error instanceof NoteFileError) {
       return c.json({ error: "Import file is invalid" }, 400);
+    }
+    if (error instanceof WorkspaceError) {
+      return c.json({ error: error.message, code: error.code }, 400);
     }
     return c.json({ error: "Export request failed" }, 500);
   }
@@ -280,7 +285,11 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
     return imported;
   }
 
-  function buildArchive(userId: string, memories: MemoryEntry[], notes: Note[]): AccountExport {
+  async function buildArchive(
+    userId: string,
+    memories: MemoryEntry[],
+    notes: Note[],
+  ): Promise<AccountExport> {
     const conversationRows = options.db
       .select()
       .from(conversations)
@@ -349,6 +358,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
       .where(eq(noteInboxTable.userId, userId))
       .orderBy(asc(noteInboxTable.createdAt), asc(noteInboxTable.id))
       .all();
+    const workspace = options.workspace
+      ? await options.workspace.exportWorkspace(userId)
+      : { files: [], snapshots: [] };
     return accountExportSchema.parse({
       format: ACCOUNT_EXPORT_FORMAT,
       exportedAt: now().toISOString(),
@@ -365,6 +377,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         updatedAt: toIso(row.updatedAt),
       })),
       conversations: exportedConversations,
+      workspace,
       auditEvents: auditRows.map((row) => ({
         id: row.id,
         action: row.action,
@@ -470,11 +483,13 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
         readMemories(options.vaultRoot, userId),
         readNotes(options.vaultRoot, userId),
       ]);
-      const archive = buildArchive(userId, memories, notes);
+      const archive = await buildArchive(userId, memories, notes);
       writeAudit(userId, "account.exported", "account", userId, {
         memories: archive.memories.length,
         notes: archive.notes.length,
         conversations: archive.conversations.length,
+        workspaceFiles: archive.workspace.files.length,
+        workspaceSnapshots: archive.workspace.snapshots.length,
       });
       return c.body(`${JSON.stringify(archive, null, 2)}\n`, 200, {
         "Content-Type": "application/json; charset=utf-8",
@@ -526,11 +541,15 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
             exportedAt: now().toISOString(),
             auditEvents: [],
           });
+          const workspaceResult = options.workspace
+            ? await options.workspace.importWorkspace(userId, input.workspace)
+            : { filesImported: 0, snapshotsImported: 0 };
           writeAudit(userId, "account.imported", "account", userId, {
             memories: memoryResult,
             notes: noteResult,
             noteInbox: noteInboxResult,
             conversationsImported,
+            workspace: workspaceResult,
           });
           return c.json(
             accountImportResponseSchema.parse({
@@ -538,6 +557,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
               notes: noteResult,
               noteInbox: noteInboxResult,
               conversationsImported,
+              workspace: workspaceResult,
             }),
             200,
           );
@@ -580,6 +600,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
       await options.cleanupAccountRuntime?.(userId);
       await memoryUserLock(userId, () =>
         noteUserLock(userId, async () => {
+          await options.workspace?.retireAccount(userId);
           const deletedAt = now();
           options.db.transaction((tx) => {
             tx.delete(auditEvents).where(eq(auditEvents.userId, userId)).run();

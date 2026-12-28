@@ -14,8 +14,10 @@ import {
 import { recoverInterruptedTurns } from "./conversations.js";
 import { openAppDatabase } from "./db/index.js";
 import { HttpProviderCatalog } from "./provider-catalog.js";
+import { createStepUpStore } from "./step-up.js";
 import { createTurnRegistry } from "./turns.js";
 import { ensureVaultRoot } from "./vault.js";
+import { createWorkspaceService } from "./workspace.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 3000);
@@ -35,11 +37,14 @@ recoverInterruptedTurns(database.db);
 await ensureVaultRoot(data.vaultRoot);
 const turns = createTurnRegistry();
 const providerCatalog = new HttpProviderCatalog();
+const stepUp = createStepUpStore();
 const auth = createAuth({
   db: database.db,
   config: authConfig,
   vaultRoot: data.vaultRoot,
+  stepUp,
 });
+const workspace = createWorkspaceService({ db: database.db, dataConfig: data });
 
 const app = createApp({
   version,
@@ -83,6 +88,7 @@ const app = createApp({
     catalog: providerCatalog,
     searchConfig,
     vaultRoot: data.vaultRoot,
+    workspace,
     trustedOrigins: authConfig.trustedOrigins,
     turns,
   },
@@ -105,11 +111,17 @@ const app = createApp({
   exports: {
     db: database.db,
     vaultRoot: data.vaultRoot,
+    workspace,
     trustedOrigins: authConfig.trustedOrigins,
   },
   usage: {
     db: database.db,
     config: usageConfig,
+  },
+  workspace: {
+    service: workspace,
+    stepUp,
+    trustedOrigins: authConfig.trustedOrigins,
   },
 });
 

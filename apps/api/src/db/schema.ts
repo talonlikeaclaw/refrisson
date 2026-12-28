@@ -564,3 +564,114 @@ export const rateLimit = sqliteTable("rate_limit", {
   count: integer("count").notNull(),
   lastRequest: integer("last_request").notNull(),
 });
+
+export const workspaceAccounts = sqliteTable(
+  "workspace_accounts",
+  {
+    accountId: text("account_id").primaryKey(),
+    uid: integer("uid").notNull(),
+    gid: integer("gid").notNull(),
+    projectId: integer("project_id").notNull(),
+    state: text("state").notNull().default("active"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+    retiredAt: integer("retired_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    uniqueIndex("workspace_accounts_uid_idx").on(table.uid),
+    uniqueIndex("workspace_accounts_gid_idx").on(table.gid),
+    uniqueIndex("workspace_accounts_project_idx").on(table.projectId),
+  ],
+);
+
+export const workspaceGrants = sqliteTable(
+  "workspace_grants",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id").notNull(),
+    assistantMessageId: text("assistant_message_id").notNull(),
+    mode: text("mode").notNull(),
+    status: text("status").notNull().default("pending"),
+    maxOperations: integer("max_operations").notNull(),
+    maxBytes: integer("max_bytes").notNull(),
+    operationsUsed: integer("operations_used").notNull().default(0),
+    bytesUsed: integer("bytes_used").notNull().default(0),
+    createdPathsJson: text("created_paths_json").notNull().default("[]"),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("workspace_grants_turn_idx").on(
+      table.userId,
+      table.conversationId,
+      table.assistantMessageId,
+    ),
+    index("workspace_grants_expires_idx").on(table.expiresAt),
+  ],
+);
+
+export const workspaceApprovals = sqliteTable(
+  "workspace_approvals",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id"),
+    assistantMessageId: text("assistant_message_id"),
+    kind: text("kind").notNull(),
+    action: text("action").notNull(),
+    targetsJson: text("targets_json").notNull().default("[]"),
+    digest: text("digest").notNull(),
+    summary: text("summary").notNull(),
+    status: text("status").notNull().default("pending"),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("workspace_approvals_user_status_idx").on(table.userId, table.status, table.expiresAt),
+    index("workspace_approvals_conversation_idx").on(table.conversationId, table.createdAt),
+  ],
+);
+
+export const workspaceSnapshots = sqliteTable(
+  "workspace_snapshots",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    fileCount: integer("file_count").notNull().default(0),
+    bytes: integer("bytes").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [index("workspace_snapshots_user_created_idx").on(table.userId, table.createdAt)],
+);
+
+export const activityEvents = sqliteTable(
+  "activity_events",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id"),
+    kind: text("kind").notNull(),
+    action: text("action").notNull(),
+    status: text("status").notNull(),
+    summary: text("summary").notNull(),
+    metadataJson: text("metadata_json").notNull().default("{}"),
+    createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    index("activity_events_user_created_idx").on(table.userId, table.createdAt),
+    index("activity_events_conversation_created_idx").on(table.conversationId, table.createdAt),
+  ],
+);

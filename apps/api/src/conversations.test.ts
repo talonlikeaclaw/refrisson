@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { SearchConfig } from "./config.js";
 import { recoverInterruptedTurns } from "./conversations.js";
 import {
+  activityEvents,
   auditEvents,
   conversations,
   messageRequests,
@@ -2036,6 +2037,12 @@ describe("conversation API", () => {
             "note_read",
             "note_list",
             "note_write",
+            "workspace_list",
+            "workspace_read",
+            "workspace_write",
+            "workspace_create",
+            "workspace_move",
+            "workspace_delete",
             "rename_chat",
           ]);
           streamText(response, ["Plain reply."]);
@@ -2057,6 +2064,12 @@ describe("conversation API", () => {
           "note_write",
           "web_search",
           "web_fetch",
+          "workspace_list",
+          "workspace_read",
+          "workspace_write",
+          "workspace_create",
+          "workspace_move",
+          "workspace_delete",
           "rename_chat",
         ]);
         const toolMessages =
@@ -2141,6 +2154,12 @@ describe("conversation API", () => {
       "note_write",
       "web_search",
       "web_fetch",
+      "workspace_list",
+      "workspace_read",
+      "workspace_write",
+      "workspace_create",
+      "workspace_move",
+      "workspace_delete",
       "rename_chat",
     ]);
     expect(JSON.stringify(mock.requests[1]?.body)).toContain("untrusted reference data");
@@ -2252,6 +2271,12 @@ describe("conversation API", () => {
       "note_read",
       "note_list",
       "note_write",
+      "workspace_list",
+      "workspace_read",
+      "workspace_write",
+      "workspace_create",
+      "workspace_move",
+      "workspace_delete",
       "rename_chat",
     ]);
     const plainBody = JSON.stringify(mock.requests.at(-1)?.body);
@@ -2359,6 +2384,12 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_create",
+        "workspace_move",
+        "workspace_delete",
         "rename_chat",
       ]);
       const toolMessages =
@@ -2443,6 +2474,12 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_create",
+        "workspace_move",
+        "workspace_delete",
         "rename_chat",
       ]);
     }
@@ -2596,6 +2633,12 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "workspace_list",
+        "workspace_read",
+        "workspace_write",
+        "workspace_create",
+        "workspace_move",
+        "workspace_delete",
         "rename_chat",
       ]);
       const toolMessages =
@@ -2658,6 +2701,20 @@ describe("conversation API", () => {
     expect(citationEvents).toEqual([expectedCitation]);
     expect(events.some((event) => event.type === "tool.start")).toBe(true);
     expect(eventText(events)).toBe("Use the NodeSource setup [1].");
+    const activityRows = fixture.harness.db.db
+      .select()
+      .from(activityEvents)
+      .where(eq(activityEvents.userId, fixture.owner.id))
+      .all();
+    expect(
+      activityRows.some(
+        (row) =>
+          row.kind === "tool_call" &&
+          row.action === "note_search" &&
+          row.status === "complete" &&
+          row.summary.includes("note_search"),
+      ),
+    ).toBe(true);
 
     expect(mock.requests).toHaveLength(3);
     const requestBody = JSON.stringify(mock.requests[0]?.body);

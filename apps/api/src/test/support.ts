@@ -7,11 +7,23 @@ import type { Hono } from "hono";
 import { expect } from "vitest";
 import { createApp } from "../app.js";
 import { type AppAuth, createAuth } from "../auth.js";
-import type { AuthConfig, CredentialConfig, SearchConfig, UsageConfig } from "../config.js";
+import type {
+  AuthConfig,
+  CredentialConfig,
+  DataConfig,
+  SearchConfig,
+  UsageConfig,
+} from "../config.js";
 import { type OpenedDatabase, openAppDatabase } from "../db/index.js";
 import { createInvite } from "../invites.js";
 import type { ProviderCatalog } from "../provider-catalog.js";
+import { createStepUpStore, type StepUpStore } from "../step-up.js";
 import type { PageFetcher } from "../web-tools.js";
+import {
+  createWorkspaceService,
+  type WorkspaceLimits,
+  type WorkspaceService,
+} from "../workspace.js";
 
 export const TEST_ORIGIN = "https://refrisson.test";
 export const TEST_SECRET = randomBytes(32).toString("hex");
@@ -46,12 +58,16 @@ export function testConfig(overrides: Partial<AuthConfig> = {}): AuthConfig {
 export interface Harness {
   dir: string;
   vaultRoot: string;
+  workspaceRoot: string;
+  dataConfig: DataConfig;
   db: OpenedDatabase;
   config: AuthConfig;
   credentialConfig: CredentialConfig;
   usageConfig: UsageConfig;
   clock: { now: Date };
   auth: AppAuth;
+  stepUp: StepUpStore;
+  workspace: WorkspaceService;
   app: ReturnType<typeof createApp>;
 }
 
@@ -91,19 +107,42 @@ export async function createHarness(
     searchConfig?: Partial<SearchConfig>;
     fetchPage?: PageFetcher;
     providerCatalog?: ProviderCatalog;
+    workspaceLimits?: Partial<WorkspaceLimits>;
+    workspaceRequireMountMarker?: boolean;
     clock?: { now: Date };
   } = {},
 ): Promise<Harness> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "refrisson-auth-"));
   tempDirs.push(dir);
   const vaultRoot = path.join(dir, "vaults");
-  const db = openAppDatabase({ databasePath: path.join(dir, "auth.sqlite") });
+  const workspaceRoot = path.join(dir, "workspaces");
+  const dataConfig: DataConfig = {
+    dataDir: dir,
+    databasePath: path.join(dir, "auth.sqlite"),
+    vaultRoot,
+    workspaceRoot,
+    workspaceRequireMountMarker: options.workspaceRequireMountMarker ?? false,
+  };
+  const db = openAppDatabase({ databasePath: dataConfig.databasePath });
   databases.push(db);
   const config = options.config ?? testConfig();
   const credentialConfig = testCredentialConfig(options.credentialConfig);
   const usageConfig = testUsageConfig(options.usageConfig);
   const clock = options.clock ?? { now: new Date() };
-  const auth = createAuth({ db: db.db, config, vaultRoot, now: () => clock.now });
+  const stepUp = createStepUpStore({ now: () => clock.now });
+  const auth = createAuth({
+    db: db.db,
+    config,
+    vaultRoot,
+    stepUp,
+    now: () => clock.now,
+  });
+  const workspace = createWorkspaceService({
+    db: db.db,
+    dataConfig,
+    now: () => clock.now,
+    limits: { pollIntervalMs: 5, ...options.workspaceLimits },
+  });
   const app = createApp({
     version: "0.1.0",
     auth,
@@ -147,6 +186,7 @@ export async function createHarness(
       catalog: options.providerCatalog,
       searchConfig: testSearchConfig(options.searchConfig),
       vaultRoot,
+      workspace,
       trustedOrigins: config.trustedOrigins,
       fetchPage: options.fetchPage,
       now: () => clock.now,
@@ -173,6 +213,7 @@ export async function createHarness(
     exports: {
       db: db.db,
       vaultRoot,
+      workspace,
       trustedOrigins: config.trustedOrigins,
       now: () => clock.now,
     },
@@ -181,8 +222,27 @@ export async function createHarness(
       config: usageConfig,
       now: () => clock.now,
     },
+    workspace: {
+      service: workspace,
+      stepUp,
+      trustedOrigins: config.trustedOrigins,
+    },
   });
-  return { dir, vaultRoot, db, config, credentialConfig, usageConfig, clock, auth, app };
+  return {
+    dir,
+    vaultRoot,
+    workspaceRoot,
+    dataConfig,
+    db,
+    config,
+    credentialConfig,
+    usageConfig,
+    clock,
+    auth,
+    stepUp,
+    workspace,
+    app,
+  };
 }
 
 export function cookiePairs(response: Response): string[] {
@@ -255,6 +315,7 @@ export interface AuthRequestOptions {
   rawBody?: string;
   cookie?: string;
   origin?: string | null;
+  headers?: Record<string, string>;
 }
 
 export async function authRequest(
@@ -391,17 +452,28 @@ export function authenticationResponse(
 export async function signInWithPasskey(
   center: Harness,
   authenticator: VirtualAuthenticator,
+  options: { stepUp?: boolean; existingCookie?: string } = {},
 ): Promise<string> {
   const optionsResponse = await authRequest(center.app, "/passkey/generate-authenticate-options");
   expect(optionsResponse.status).toBe(200);
-  const options = (await optionsResponse.json()) as PasskeyAuthenticationOptions;
+  const passkeyOptions = (await optionsResponse.json()) as PasskeyAuthenticationOptions;
   const response = await authRequest(center.app, "/passkey/verify-authentication", {
     method: "POST",
-    cookie: mergeCookies(undefined, optionsResponse),
-    body: { response: authenticationResponse(authenticator, options) },
+    cookie: mergeCookies(options.existingCookie, optionsResponse),
+    headers: options.stepUp ? { "x-refrisson-step-up": "1" } : {},
+    body: { response: authenticationResponse(authenticator, passkeyOptions) },
   });
   expect(response.status).toBe(200);
-  return mergeCookies(undefined, response);
+  return mergeCookies(options.existingCookie, response);
+}
+
+export async function stepUpWithPasskey(center: Harness, account: TestAccount): Promise<string> {
+  const cookie = await signInWithPasskey(center, account.authenticator, {
+    stepUp: true,
+    existingCookie: account.cookie,
+  });
+  account.cookie = cookie;
+  return cookie;
 }
 
 export interface TestAccount {

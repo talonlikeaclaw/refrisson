@@ -22,6 +22,23 @@ const actionLabels: Record<string, string> = {
   "account.exported": "Exported account data",
   "account.imported": "Imported account data",
   "account.deleted": "Deleted account",
+  "workspace.account_allocated": "Allocated workspace account IDs",
+  "workspace.account_retired": "Retired workspace account IDs",
+  "workspace.file_created": "Created a workspace file",
+  "workspace.file_written": "Updated a workspace file",
+  "workspace.file_moved": "Moved a workspace file",
+  "workspace.file_deleted": "Deleted a workspace file",
+  "workspace.grant_approved": "Approved a workspace write grant",
+  "workspace.approval_requested": "Requested workspace approval",
+  "workspace.approval_approved": "Approved a workspace action",
+  "workspace.approval_denied": "Denied a workspace action",
+  "workspace.approval_used": "Used a workspace approval",
+  "workspace.approval_expired": "Workspace approval expired",
+  "workspace.snapshot_created": "Created a workspace snapshot",
+  "workspace.snapshot_restored": "Restored a workspace snapshot",
+  "workspace.snapshot_deleted": "Deleted a workspace snapshot",
+  "workspace.exported": "Exported workspace data",
+  "workspace.imported": "Imported workspace data",
 };
 
 export function SettingsAuditPanel() {

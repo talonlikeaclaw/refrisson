@@ -44,6 +44,14 @@ export function NotesIcon({ className }: IconProps) {
   );
 }
 
+export function WorkspaceIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4.2l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z" />
+    </svg>
+  );
+}
+
 export function SettingsIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>

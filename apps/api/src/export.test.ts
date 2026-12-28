@@ -241,6 +241,7 @@ describe("memory and account export/import", () => {
       "memories",
       "noteInbox",
       "notes",
+      "workspace",
     ]);
     expect(archive.memories).toHaveLength(1);
     expect(archive.notes.map((note) => note.title)).toEqual(["Garden plan"]);
@@ -270,6 +271,7 @@ describe("memory and account export/import", () => {
       notes: { imported: 1, skipped: 0 },
       noteInbox: { imported: 1, skipped: 0 },
       conversationsImported: 1,
+      workspace: { filesImported: 0, snapshotsImported: 0 },
     });
 
     expect((await listMemories(fixture, fixture.other)).map((entry) => entry.text)).toEqual([
@@ -408,6 +410,8 @@ describe("memory and account export/import", () => {
       memories: 1,
       notes: 0,
       conversations: 0,
+      workspaceFiles: 0,
+      workspaceSnapshots: 0,
     });
     expect(JSON.stringify(audits)).not.toContain(exportText);
   });

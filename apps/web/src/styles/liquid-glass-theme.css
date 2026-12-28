@@ -699,8 +699,8 @@
   top: 4px;
   bottom: 4px;
   left: 6px;
-  /* Four equal links: 6px side padding and three 4px gaps inside the 100% padding box. */
-  width: calc((100% - 24px) / 4);
+  /* Five equal links: 6px side padding and four 4px gaps inside the 100% padding box. */
+  width: calc((100% - 28px) / 5);
   border: 1px solid color-mix(in srgb, var(--color-shell-ink) 24%, transparent);
   border-radius: 20px;
   background: linear-gradient(

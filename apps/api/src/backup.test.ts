@@ -30,6 +30,8 @@ function dataConfig(dataDir: string): DataConfig {
     dataDir,
     databasePath: path.join(dataDir, "refrisson.sqlite"),
     vaultRoot: path.join(dataDir, "vaults"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    workspaceRequireMountMarker: false,
   };
 }
 

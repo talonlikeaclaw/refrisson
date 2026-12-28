@@ -5,6 +5,8 @@ export interface DataConfig {
   dataDir: string;
   databasePath: string;
   vaultRoot: string;
+  workspaceRoot: string;
+  workspaceRequireMountMarker: boolean;
 }
 
 export interface AuthConfig {
@@ -265,8 +267,17 @@ export function loadDataConfig(env: NodeJS.ProcessEnv = process.env): DataConfig
     ? path.resolve(env.DATABASE_PATH)
     : path.join(dataDir, "refrisson.sqlite");
   const vaultRoot = env.VAULT_ROOT ? path.resolve(env.VAULT_ROOT) : path.join(dataDir, "vaults");
+  const workspaceRoot = env.WORKSPACE_ROOT
+    ? path.resolve(env.WORKSPACE_ROOT)
+    : path.join(dataDir, "workspaces");
+  const markerRaw = env.WORKSPACE_REQUIRE_MOUNT_MARKER?.trim().toLowerCase();
+  if (markerRaw && markerRaw !== "true" && markerRaw !== "false") {
+    throw new Error("WORKSPACE_REQUIRE_MOUNT_MARKER must be true or false");
+  }
+  const workspaceRequireMountMarker =
+    markerRaw === "true" || (markerRaw !== "false" && workspaceRoot === "/workspaces");
 
-  return { dataDir, databasePath, vaultRoot };
+  return { dataDir, databasePath, vaultRoot, workspaceRoot, workspaceRequireMountMarker };
 }
 
 export function loadAuthConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig {

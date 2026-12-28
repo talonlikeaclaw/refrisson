@@ -3,13 +3,20 @@ import { passkey } from "@better-auth/passkey";
 import { type BetterAuthPlugin, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, createAuthMiddleware, getAuthoritativeSessionFromCtx } from "better-auth/api";
-import { isNull } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 import type { AuthConfig } from "./config.js";
 import type { AppDatabase } from "./db/index.js";
 import * as schema from "./db/schema.js";
 import { consumeInvite, resolveInvite, type ValidInvite } from "./invites.js";
 import { createMutex } from "./lock.js";
 import { recoveryCodesPlugin } from "./recovery-codes.js";
+import {
+  createStepUpStore,
+  STEP_UP_COOKIE,
+  STEP_UP_HEADER,
+  STEP_UP_TTL_MS,
+  type StepUpStore,
+} from "./step-up.js";
 import { ensureAccountVault } from "./vault.js";
 
 export interface CreateAuthOptions {
@@ -17,6 +24,7 @@ export interface CreateAuthOptions {
   config: AuthConfig;
   vaultRoot: string;
   now?: () => Date;
+  stepUp?: StepUpStore;
 }
 
 function invalidInvite(): APIError {
@@ -47,6 +55,7 @@ function registrationPolicyPlugin(): BetterAuthPlugin {
 export function createAuth(options: CreateAuthOptions) {
   const { db, config, vaultRoot } = options;
   const now = options.now ?? (() => new Date());
+  const stepUp = options.stepUp ?? createStepUpStore({ now });
   const registrationLock = createMutex();
 
   async function requireInvite(token: string | null | undefined): Promise<ValidInvite> {
@@ -142,6 +151,28 @@ export function createAuth(options: CreateAuthOptions) {
         authenticatorSelection: {
           userVerification: "required",
           residentKey: "required",
+        },
+        authentication: {
+          afterVerification: async ({ ctx, clientData }) => {
+            try {
+              if (ctx.request?.headers.get(STEP_UP_HEADER) !== "1") return;
+              const row = db
+                .select({ userId: schema.passkeys.userId })
+                .from(schema.passkeys)
+                .where(eq(schema.passkeys.credentialID, clientData.id))
+                .get();
+              if (!row) return;
+              ctx.setCookie(STEP_UP_COOKIE, stepUp.issue(row.userId), {
+                httpOnly: true,
+                secure: config.useSecureCookies,
+                sameSite: "lax",
+                path: "/",
+                maxAge: Math.floor(STEP_UP_TTL_MS / 1000),
+              });
+            } catch {
+              // Step-up issuance must never break a valid passkey authentication.
+            }
+          },
         },
         registration: {
           requireSession: false,

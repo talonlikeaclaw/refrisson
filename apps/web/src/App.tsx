@@ -13,6 +13,7 @@ import {
   SettingsPage,
   SetupPage,
   SignInPage,
+  WorkspacePage,
 } from "./lib/routePages";
 
 const GlassToaster = lazy(() =>
@@ -78,6 +79,7 @@ export function App() {
               <Route path="memory" element={<MemoryPage />} />
               <Route path="notes" element={<NotesPage />} />
               <Route path="proposals" element={<ProposalsPage />} />
+              <Route path="workspace" element={<WorkspacePage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="settings/privacy" element={<PrivacyPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />

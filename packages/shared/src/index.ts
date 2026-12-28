@@ -208,6 +208,12 @@ export const ASSISTANT_TOOL_NAMES = [
   "rename_chat",
   "web_search",
   "web_fetch",
+  "workspace_list",
+  "workspace_read",
+  "workspace_write",
+  "workspace_create",
+  "workspace_move",
+  "workspace_delete",
 ] as const;
 
 export type AssistantToolName = (typeof ASSISTANT_TOOL_NAMES)[number];
@@ -228,6 +234,8 @@ export const PLAN_MODE_TOOL_NAMES: readonly AssistantToolName[] = [
   "memory_review_summary",
   "web_search",
   "web_fetch",
+  "workspace_list",
+  "workspace_read",
 ];
 
 export const MODE_TOOL_ALLOWLIST: Record<ConversationMode, readonly AssistantToolName[]> = {
@@ -1424,6 +1432,171 @@ export const noteInboxDeleteResponseSchema = z.object({
 });
 export type NoteInboxDeleteResponse = z.infer<typeof noteInboxDeleteResponseSchema>;
 
+export const WORKSPACE_QUOTA_BYTES = 100 * 1024 * 1024;
+export const WORKSPACE_FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const WORKSPACE_SNAPSHOT_MAX_COUNT = 20;
+export const WORKSPACE_GRANT_MAX_OPERATIONS = 10;
+export const WORKSPACE_GRANT_MAX_BYTES = 10 * 1024 * 1024;
+
+export const workspacePathSchema = z.string().trim().min(1).max(512);
+export const workspaceAccountStateSchema = z.enum(["active", "deleting", "retired"]);
+export type WorkspaceAccountState = z.infer<typeof workspaceAccountStateSchema>;
+
+export const workspaceAccountSchema = z.object({
+  uid: z.number().int(),
+  gid: z.number().int(),
+  projectId: z.number().int(),
+  state: workspaceAccountStateSchema,
+});
+export type WorkspaceAccount = z.infer<typeof workspaceAccountSchema>;
+
+export const workspaceEntrySchema = z.object({
+  path: workspacePathSchema,
+  kind: z.enum(["file", "directory"]),
+  size: z.number().int().min(0),
+  updatedAt: z.iso.datetime(),
+  digest: z.string().nullable().default(null),
+});
+export type WorkspaceEntry = z.infer<typeof workspaceEntrySchema>;
+
+export const workspaceEntryListResponseSchema = z.object({
+  entries: z.array(workspaceEntrySchema),
+});
+export type WorkspaceEntryListResponse = z.infer<typeof workspaceEntryListResponseSchema>;
+
+export const workspaceUsageSchema = z.object({
+  bytes: z.number().int().min(0),
+  files: z.number().int().min(0),
+  quotaBytes: z.number().int().positive(),
+  fileMaxBytes: z.number().int().positive(),
+});
+export type WorkspaceUsage = z.infer<typeof workspaceUsageSchema>;
+
+export const workspaceSnapshotSchema = z.object({
+  id: z.string().min(1),
+  reason: z.string().trim().min(1).max(200),
+  createdAt: z.iso.datetime(),
+  files: z.number().int().min(0),
+  bytes: z.number().int().min(0),
+});
+export type WorkspaceSnapshot = z.infer<typeof workspaceSnapshotSchema>;
+
+export const workspaceSummaryResponseSchema = z.object({
+  account: workspaceAccountSchema,
+  usage: workspaceUsageSchema,
+  entries: z.array(workspaceEntrySchema),
+  snapshots: z.array(workspaceSnapshotSchema),
+});
+export type WorkspaceSummaryResponse = z.infer<typeof workspaceSummaryResponseSchema>;
+
+export const workspaceFileSchema = z.object({
+  path: workspacePathSchema,
+  content: z.string(),
+  size: z.number().int().min(0),
+  updatedAt: z.iso.datetime(),
+  digest: z.string(),
+});
+export type WorkspaceFile = z.infer<typeof workspaceFileSchema>;
+
+export const workspaceFileResponseSchema = z.object({
+  file: workspaceFileSchema,
+});
+export type WorkspaceFileResponse = z.infer<typeof workspaceFileResponseSchema>;
+
+export const workspaceSnapshotListResponseSchema = z.object({
+  snapshots: z.array(workspaceSnapshotSchema),
+});
+export type WorkspaceSnapshotListResponse = z.infer<typeof workspaceSnapshotListResponseSchema>;
+
+export const workspaceSnapshotCreateInputSchema = z.object({
+  reason: z.string().trim().min(1).max(200).optional(),
+});
+export type WorkspaceSnapshotCreateInput = z.infer<typeof workspaceSnapshotCreateInputSchema>;
+
+export const workspaceSnapshotCreateResponseSchema = z.object({
+  snapshot: workspaceSnapshotSchema,
+});
+export type WorkspaceSnapshotCreateResponse = z.infer<typeof workspaceSnapshotCreateResponseSchema>;
+
+export const workspaceSnapshotDeleteResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type WorkspaceSnapshotDeleteResponse = z.infer<typeof workspaceSnapshotDeleteResponseSchema>;
+
+export const workspaceApprovalStatusSchema = z.enum([
+  "pending",
+  "approved",
+  "denied",
+  "expired",
+  "used",
+  "cancelled",
+]);
+export type WorkspaceApprovalStatus = z.infer<typeof workspaceApprovalStatusSchema>;
+
+export const workspaceApprovalSchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1).nullable(),
+  assistantMessageId: z.string().min(1).nullable(),
+  kind: z.enum(["grant", "action"]),
+  action: z.string().min(1),
+  targets: z.array(workspacePathSchema),
+  summary: z.string().min(1).max(300),
+  status: workspaceApprovalStatusSchema,
+  expiresAt: z.iso.datetime(),
+  createdAt: z.iso.datetime(),
+});
+export type WorkspaceApproval = z.infer<typeof workspaceApprovalSchema>;
+
+export const workspaceApprovalResponseSchema = z.object({
+  approval: workspaceApprovalSchema,
+});
+export type WorkspaceApprovalResponse = z.infer<typeof workspaceApprovalResponseSchema>;
+
+export const activityKindSchema = z.enum([
+  "tool_call",
+  "approval",
+  "denial",
+  "workspace_change",
+  "snapshot",
+]);
+export type ActivityKind = z.infer<typeof activityKindSchema>;
+
+export const activitySchema = z.object({
+  id: z.string().min(1),
+  conversationId: z.string().min(1).nullable(),
+  kind: activityKindSchema,
+  action: z.string().min(1).max(120),
+  status: z.string().min(1).max(40),
+  summary: z.string().min(1).max(300),
+  metadata: z.record(z.string(), z.unknown()),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type Activity = z.infer<typeof activitySchema>;
+
+export const activityListResponseSchema = z.object({
+  activities: z.array(activitySchema),
+});
+export type ActivityListResponse = z.infer<typeof activityListResponseSchema>;
+
+const exportedWorkspaceFileSchema = z.object({
+  path: workspacePathSchema,
+  contentBase64: z.string().max(14_000_000),
+});
+
+export const exportedWorkspaceSnapshotSchema = z.object({
+  id: z.string().min(1),
+  reason: z.string().trim().min(1).max(200),
+  createdAt: z.iso.datetime(),
+  files: z.array(exportedWorkspaceFileSchema).max(200),
+});
+
+export const accountWorkspaceExportSchema = z.object({
+  files: z.array(exportedWorkspaceFileSchema).max(1000).default([]),
+  snapshots: z.array(exportedWorkspaceSnapshotSchema).max(20).default([]),
+});
+export type AccountWorkspaceExport = z.infer<typeof accountWorkspaceExportSchema>;
+
 export const ACCOUNT_EXPORT_FORMAT = "refrisson-account-export-v1";
 export const ACCOUNT_IMPORT_MAX_CONVERSATIONS = 500;
 
@@ -1459,6 +1632,7 @@ export const accountExportSchema = z.object({
   notes: z.array(noteSchema),
   noteInbox: z.array(noteInboxItemSchema).optional().default([]),
   conversations: z.array(accountExportConversationSchema),
+  workspace: accountWorkspaceExportSchema.optional().default({ files: [], snapshots: [] }),
   auditEvents: z.array(auditEventSchema),
 });
 export type AccountExport = z.infer<typeof accountExportSchema>;
@@ -1473,6 +1647,7 @@ export const accountImportInputSchema = z.object({
     .max(ACCOUNT_IMPORT_MAX_CONVERSATIONS)
     .optional()
     .default([]),
+  workspace: accountWorkspaceExportSchema.optional().default({ files: [], snapshots: [] }),
 });
 export type AccountImportInput = z.infer<typeof accountImportInputSchema>;
 
@@ -1481,6 +1656,10 @@ export const accountImportResponseSchema = z.object({
   notes: memoryImportResponseSchema,
   noteInbox: memoryImportResponseSchema,
   conversationsImported: z.number().int().min(0),
+  workspace: z.object({
+    filesImported: z.number().int().min(0),
+    snapshotsImported: z.number().int().min(0),
+  }),
 });
 export type AccountImportResponse = z.infer<typeof accountImportResponseSchema>;
 
@@ -1671,6 +1850,12 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),
   z.object({ type: z.literal("note.proposed"), proposal: noteProposalSchema }),
+  z.object({ type: z.literal("workspace.approval"), approval: workspaceApprovalSchema }),
+  z.object({
+    type: z.literal("workspace.approval.resolved"),
+    approvalId: z.string().min(1),
+    status: workspaceApprovalStatusSchema,
+  }),
   z.object({
     type: z.literal("conversation.renamed"),
     title: z.string().trim().min(1).max(200),

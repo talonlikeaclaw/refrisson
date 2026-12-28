@@ -83,6 +83,14 @@ const noteToolNames: Record<string, true> = {
   note_list: true,
   note_write: true,
 };
+const workspaceToolNames: Record<string, true> = {
+  workspace_list: true,
+  workspace_read: true,
+  workspace_write: true,
+  workspace_create: true,
+  workspace_move: true,
+  workspace_delete: true,
+};
 const toolLabels: Record<string, string> = {
   memory_search: "Search memory",
   memory_get: "Read memory",
@@ -100,6 +108,12 @@ const toolLabels: Record<string, string> = {
   rename_chat: "Rename chat",
   web_search: "Web search",
   web_fetch: "Read page",
+  workspace_list: "List workspace files",
+  workspace_read: "Read workspace file",
+  workspace_write: "Write workspace file",
+  workspace_create: "Create workspace file",
+  workspace_move: "Move workspace file",
+  workspace_delete: "Delete workspace file",
 };
 
 const toolActivityLabels: Record<string, string> = {
@@ -119,6 +133,12 @@ const toolActivityLabels: Record<string, string> = {
   rename_chat: "Renaming the chat",
   web_search: "Searching the web",
   web_fetch: "Reading a web page",
+  workspace_list: "Listing workspace files",
+  workspace_read: "Reading a workspace file",
+  workspace_write: "Writing a workspace file",
+  workspace_create: "Creating a workspace file",
+  workspace_move: "Moving a workspace file",
+  workspace_delete: "Deleting a workspace file",
 };
 
 function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
@@ -127,6 +147,7 @@ function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
     if (tools.every((tool) => webToolNames[tool.toolName])) return "Web tools";
     if (tools.every((tool) => memoryToolNames[tool.toolName])) return "Memory tools";
     if (tools.every((tool) => noteToolNames[tool.toolName])) return "Note tools";
+    if (tools.every((tool) => workspaceToolNames[tool.toolName])) return "Workspace tools";
     if (tools.every((tool) => memoryToolNames[tool.toolName] || noteToolNames[tool.toolName])) {
       return "Saved context tools";
     }
@@ -153,14 +174,24 @@ function toolArgsSummary(args: unknown): string {
       ? record.query
       : typeof record.url === "string"
         ? record.url
-        : typeof record.id === "string"
-          ? record.id
-          : null;
+        : typeof record.path === "string"
+          ? record.path
+          : typeof record.id === "string"
+            ? record.id
+            : null;
   if (candidate) {
     return candidate.length > 80 ? `${candidate.slice(0, 80)}…` : candidate;
   }
   try {
-    const text = JSON.stringify(args);
+    const summaryArgs =
+      args && typeof args === "object"
+        ? Object.fromEntries(
+            Object.entries(args as Record<string, unknown>).filter(
+              ([key]) => key !== "content" && key !== "body" && key !== "text",
+            ),
+          )
+        : args;
+    const text = JSON.stringify(summaryArgs);
     if (!text) return "";
     return text.length > 80 ? `${text.slice(0, 80)}…` : text;
   } catch {

@@ -70,6 +70,8 @@ import { SearchError } from "./search.js";
 import { readWebDomainPolicy } from "./settings.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
+import type { WorkspaceService } from "./workspace.js";
+import { createWorkspaceTools, type WorkspaceToolRun } from "./workspace-tools.js";
 
 type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
   prepareContext?: (query: string) => Promise<string>;
@@ -77,6 +79,8 @@ type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"
   setProposalSource?: (messageId: string | null) => void;
   setNoteProposalEmitter?: (emitter: ((proposal: NoteProposal) => void) | undefined) => void;
   setRenamedEmitter?: (emitter: ((title: string) => void) | undefined) => void;
+  setWorkspaceApprovalEmitter?: WorkspaceToolRun["setApprovalEmitter"];
+  setWorkspaceApprovalResolvedEmitter?: WorkspaceToolRun["setApprovalResolvedEmitter"];
 };
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
@@ -188,6 +192,7 @@ export interface ConversationRoutesOptions {
   catalog?: ProviderCatalog;
   searchConfig: SearchConfig;
   vaultRoot: string;
+  workspace?: WorkspaceService;
   trustedOrigins: string[];
   fetchPage?: PageFetcher;
   turns?: TurnRegistry;
@@ -817,9 +822,71 @@ export function registerConversationRoutes(
     };
   }
 
+  function summarizeToolArgs(args: unknown): Record<string, unknown> {
+    if (!args || typeof args !== "object" || Array.isArray(args)) return {};
+    const record = args as Record<string, unknown>;
+    const summary: Record<string, unknown> = {};
+    for (const key of ["path", "from", "to", "query", "id", "title", "url", "action", "status"]) {
+      const value = record[key];
+      if (typeof value === "string") summary[key] = value.slice(0, 300);
+    }
+    for (const key of ["content", "body", "text"]) {
+      const value = record[key];
+      if (typeof value === "string") summary[`${key}Bytes`] = Buffer.byteLength(value, "utf8");
+    }
+    return summary;
+  }
+
+  function createToolActivityRecorder(
+    userId: string,
+    conversationId: string,
+    ephemeral: boolean,
+  ): ((event: ChatStreamEvent) => void) | undefined {
+    const workspace = options.workspace;
+    if (!workspace || ephemeral) return undefined;
+    const activityIds = new Map<string, string>();
+    return (event) => {
+      try {
+        if (event.type === "tool.start") {
+          const id = workspace.recordActivity(userId, {
+            conversationId,
+            kind: "tool_call",
+            action: event.toolName,
+            status: "running",
+            summary: `${event.toolName} started`,
+            metadata: { toolCallId: event.toolCallId, args: summarizeToolArgs(event.args) },
+          });
+          activityIds.set(event.toolCallId, id);
+          return;
+        }
+        if (event.type === "tool.result") {
+          const id = activityIds.get(event.toolCallId);
+          if (id) {
+            workspace.updateActivity(id, {
+              status: event.isError ? "error" : "complete",
+              summary: `${event.toolName} ${event.isError ? "failed" : "completed"}`,
+            });
+          } else {
+            workspace.recordActivity(userId, {
+              conversationId,
+              kind: "tool_call",
+              action: event.toolName,
+              status: event.isError ? "error" : "complete",
+              summary: `${event.toolName} ${event.isError ? "failed" : "completed"}`,
+              metadata: { toolCallId: event.toolCallId },
+            });
+          }
+        }
+      } catch {
+        // Activity recording must not interrupt the reply.
+      }
+    };
+  }
+
   function createTurnTools(
     userId: string,
     conversationId: string,
+    assistantMessageId: string,
     incognito: boolean,
     mode: ConversationMode,
     controls: MessageTurnControls,
@@ -861,6 +928,16 @@ export function registerConversationRoutes(
       conversationId,
       now,
     });
+    const workspaceRun =
+      options.workspace && (mode === "plan" || mode === "act")
+        ? createWorkspaceTools({
+            service: options.workspace,
+            userId,
+            conversationId,
+            assistantMessageId,
+            mode,
+          })
+        : undefined;
     const webRun = controls.search
       ? createWebTools({
           db: options.db,
@@ -877,6 +954,7 @@ export function registerConversationRoutes(
       ...(memoryRun?.tools ?? []),
       ...(noteRun?.tools ?? []),
       ...(webRun?.tools ?? []),
+      ...(workspaceRun?.tools ?? []),
       ...chatRun.tools,
     ];
     return {
@@ -918,6 +996,12 @@ export function registerConversationRoutes(
       },
       setRenamedEmitter(emitter) {
         chatRun.setRenamedEmitter(emitter);
+      },
+      setWorkspaceApprovalEmitter(emitter) {
+        workspaceRun?.setApprovalEmitter(emitter);
+      },
+      setWorkspaceApprovalResolvedEmitter(emitter) {
+        workspaceRun?.setApprovalResolvedEmitter(emitter);
       },
     };
   }
@@ -1508,6 +1592,12 @@ export function registerConversationRoutes(
     input.toolRun?.setRenamedEmitter?.((title) => {
       queueWrite({ type: "conversation.renamed", title });
     });
+    input.toolRun?.setWorkspaceApprovalEmitter?.((approval) => {
+      queueWrite({ type: "workspace.approval", approval });
+    });
+    input.toolRun?.setWorkspaceApprovalResolvedEmitter?.((approvalId, status) => {
+      queueWrite({ type: "workspace.approval.resolved", approvalId, status });
+    });
     input.toolRun?.setProposalSource?.(input.assistantMessageId);
 
     try {
@@ -1579,7 +1669,18 @@ export function registerConversationRoutes(
       input.toolRun?.setProposalEmitter?.(undefined);
       input.toolRun?.setNoteProposalEmitter?.(undefined);
       input.toolRun?.setRenamedEmitter?.(undefined);
+      input.toolRun?.setWorkspaceApprovalEmitter?.(undefined);
+      input.toolRun?.setWorkspaceApprovalResolvedEmitter?.(undefined);
       input.toolRun?.setProposalSource?.(null);
+      try {
+        options.workspace?.revokeTurnGrants(
+          input.userId,
+          input.conversationId,
+          input.assistantMessageId,
+        );
+      } catch {
+        // Grant cleanup must not block turn completion.
+      }
       turns.delete(input.userId, input.conversationId, live);
       const key = liveTurnKey(input.userId, input.conversationId);
       if (liveTurns.get(key) === live) liveTurns.delete(key);
@@ -1891,6 +1992,11 @@ export function registerConversationRoutes(
       }
       return c.json(deleteConversationResponseSchema.parse({ ok: true }), 200);
     }
+    try {
+      options.workspace?.revokePendingApprovalsForConversation(userId, parsedId.data);
+    } catch {
+      // Conversation deletion must still proceed if approval cleanup fails.
+    }
     options.db
       .delete(conversations)
       .where(and(eq(conversations.id, parsedId.data), eq(conversations.userId, userId)))
@@ -2019,9 +2125,17 @@ export function registerConversationRoutes(
     await maybeAutoCompactConversation(owned, userId);
     const turn = resolveTurnSettings(owned, userId);
     const webSearch = controls.search && turn.mode !== "chat";
+    const assistantMessageId = randomUUID();
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
+      toolRun = createTurnTools(
+        userId,
+        conversationId,
+        assistantMessageId,
+        ephemeral,
+        turn.mode,
+        controls,
+      );
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -2048,6 +2162,7 @@ export function registerConversationRoutes(
         includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
+        onEvent: createToolActivityRecorder(userId, conversationId, ephemeral),
         now,
       });
     } catch (error) {
@@ -2085,7 +2200,6 @@ export function registerConversationRoutes(
     const timestamp = now();
     const model = `${session.provider}/${session.model}`;
     const userMessageId = randomUUID();
-    const assistantMessageId = randomUUID();
     const requestId = randomUUID();
     const requestScope = "send";
 
@@ -2450,9 +2564,17 @@ export function registerConversationRoutes(
         : loadConversationModelContext(options.db, userId, conversationId, precedingUser.sequence);
     const turn = resolveTurnSettings(owned, userId);
     const webSearch = controls.search && turn.mode !== "chat";
+    const assistantMessageId = messageId;
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
+      toolRun = createTurnTools(
+        userId,
+        conversationId,
+        assistantMessageId,
+        ephemeral,
+        turn.mode,
+        controls,
+      );
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -2475,6 +2597,7 @@ export function registerConversationRoutes(
         includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
+        onEvent: createToolActivityRecorder(userId, conversationId, ephemeral),
         now,
       });
     } catch (error) {
@@ -2671,9 +2794,17 @@ export function registerConversationRoutes(
         : loadConversationModelContext(options.db, userId, conversationId, matchedTarget.sequence);
     const turn = resolveTurnSettings(owned, userId);
     const webSearch = controls.search && turn.mode !== "chat";
+    const assistantMessageId = randomUUID();
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
+      toolRun = createTurnTools(
+        userId,
+        conversationId,
+        assistantMessageId,
+        ephemeral,
+        turn.mode,
+        controls,
+      );
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -2696,6 +2827,7 @@ export function registerConversationRoutes(
         includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
+        onEvent: createToolActivityRecorder(userId, conversationId, ephemeral),
         now,
       });
     } catch (error) {
@@ -2732,7 +2864,6 @@ export function registerConversationRoutes(
 
     const timestamp = now();
     const model = `${session.provider}/${session.model}`;
-    const assistantMessageId = randomUUID();
     const requestId = randomUUID();
 
     if (owned.kind === "ephemeral") {

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Page, Route } from "@playwright/test";
 import type {
   AccountSettings,
+  Activity,
   AuditEvent,
   Citation,
   Conversation,
@@ -17,6 +18,8 @@ import type {
   NoteInboxItem,
   ProviderCredentialMetadata,
   UsageSummary,
+  WorkspaceEntry,
+  WorkspaceSnapshot,
 } from "@refrisson/shared";
 import {
   buildMemoryReviewResponse,
@@ -118,6 +121,10 @@ export interface MockApiState {
   noteInbox: MockNoteInboxItem[];
   resolvedContradictions: string[];
   auditEvents: MockAuditEvent[];
+  workspaceEntries: WorkspaceEntry[];
+  workspaceFiles: Record<string, string>;
+  workspaceSnapshots: WorkspaceSnapshot[];
+  workspaceActivities: Activity[];
   usage: UsageSummary;
   memoryProposal: string;
   memoryToolProposal: {
@@ -215,6 +222,10 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
     notes: [],
     noteInbox: [],
     resolvedContradictions: [],
+    workspaceEntries: [],
+    workspaceFiles: {},
+    workspaceSnapshots: [],
+    workspaceActivities: [],
     auditEvents: [
       {
         id: "audit-signin-1",
@@ -1281,6 +1292,141 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
         .slice(0, limit);
       await json(route, { events });
+      return;
+    }
+
+    if (path === "/api/workspace" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const bytes = state.workspaceEntries
+        .filter((entry) => entry.kind === "file")
+        .reduce((total, entry) => total + entry.size, 0);
+      await json(route, {
+        account: { uid: 200001, gid: 200001, projectId: 200001, state: "active" },
+        usage: {
+          bytes,
+          files: state.workspaceEntries.filter((entry) => entry.kind === "file").length,
+          quotaBytes: 100 * 1024 * 1024,
+          fileMaxBytes: 10 * 1024 * 1024,
+        },
+        entries: state.workspaceEntries,
+        snapshots: state.workspaceSnapshots,
+      });
+      return;
+    }
+
+    if (path === "/api/workspace/file" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const filePath = url.searchParams.get("path") ?? "";
+      const entry = state.workspaceEntries.find(
+        (candidate) => candidate.kind === "file" && candidate.path === filePath,
+      );
+      const content = state.workspaceFiles[filePath];
+      if (!entry || content === undefined) {
+        await json(route, { error: "Workspace file was not found", code: "NOT_FOUND" }, 404);
+        return;
+      }
+      await json(route, {
+        file: {
+          path: filePath,
+          content,
+          size: entry.size,
+          updatedAt: entry.updatedAt,
+          digest: entry.digest ?? "mock-digest",
+        },
+      });
+      return;
+    }
+
+    if (path === "/api/workspace/snapshots" && method === "POST") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const body = (request.postDataJSON() ?? {}) as { reason?: string };
+      const files = state.workspaceEntries.filter((entry) => entry.kind === "file");
+      const snapshot: WorkspaceSnapshot = {
+        id: `snapshot-${state.workspaceSnapshots.length + 1}`,
+        reason: body.reason?.trim() || "Manual snapshot",
+        createdAt: tick(state),
+        files: files.length,
+        bytes: files.reduce((total, entry) => total + entry.size, 0),
+      };
+      state.workspaceSnapshots.unshift(snapshot);
+      state.workspaceActivities.unshift({
+        id: `activity-${state.workspaceActivities.length + 1}`,
+        conversationId: null,
+        kind: "snapshot",
+        action: "workspace.snapshot.created",
+        status: "complete",
+        summary: `Snapshot created: ${snapshot.reason}`,
+        metadata: { snapshotId: snapshot.id },
+        createdAt: snapshot.createdAt,
+        updatedAt: snapshot.createdAt,
+      });
+      await json(route, { snapshot }, 201);
+      return;
+    }
+
+    const deleteSnapshotMatch = /^\/api\/workspace\/snapshots\/([^/]+)$/.exec(path);
+    if (deleteSnapshotMatch && method === "DELETE") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const id = decodeURIComponent(deleteSnapshotMatch[1] ?? "");
+      const snapshot = state.workspaceSnapshots.find((candidate) => candidate.id === id);
+      if (!snapshot) {
+        await json(route, { error: "Workspace snapshot was not found" }, 404);
+        return;
+      }
+      state.workspaceSnapshots = state.workspaceSnapshots.filter(
+        (candidate) => candidate.id !== id,
+      );
+      const deletedAt = tick(state);
+      state.workspaceActivities.unshift({
+        id: `activity-${state.workspaceActivities.length + 1}`,
+        conversationId: null,
+        kind: "snapshot",
+        action: "workspace.snapshot.deleted",
+        status: "complete",
+        summary: `Deleted snapshot: ${snapshot.reason}`,
+        metadata: { snapshotId: snapshot.id },
+        createdAt: deletedAt,
+        updatedAt: deletedAt,
+      });
+      await json(route, { ok: true });
+      return;
+    }
+
+    const restoreSnapshotMatch = /^\/api\/workspace\/snapshots\/([^/]+)\/restore$/.exec(path);
+    if (restoreSnapshotMatch && method === "POST") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      const snapshot = state.workspaceSnapshots.find(
+        (candidate) => candidate.id === decodeURIComponent(restoreSnapshotMatch[1] ?? ""),
+      );
+      if (!snapshot) {
+        await json(route, { error: "Workspace snapshot was not found" }, 404);
+        return;
+      }
+      await json(route, { snapshot });
+      return;
+    }
+
+    if (path === "/api/activity" && method === "GET") {
+      if (!state.signedIn) {
+        await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      await json(route, { activities: state.workspaceActivities });
       return;
     }
 

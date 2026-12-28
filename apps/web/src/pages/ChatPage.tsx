@@ -13,6 +13,7 @@ import type {
   NoteSummary,
   RoleModelSettings,
   ThinkingLevel,
+  WorkspaceApproval,
 } from "@refrisson/shared";
 import { type ComposerControls, DEFAULT_COMPOSER_CONTROLS } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
@@ -128,6 +129,11 @@ import {
   saveLastConversation,
 } from "../lib/preferences";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
+import {
+  approveWorkspaceApproval,
+  denyWorkspaceApproval,
+  requestPasskeyStepUp,
+} from "../lib/workspaceApi";
 
 interface PendingSend {
   conversationId: string;
@@ -281,6 +287,9 @@ export function ChatPage() {
   const [reconnecting, setReconnecting] = useState(false);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [error, setError] = useState<ChatError | null>(null);
+  const [workspaceApprovals, setWorkspaceApprovals] = useState<WorkspaceApproval[]>([]);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
   const [providerReloadKey, setProviderReloadKey] = useState(0);
   const [timeZone, setTimeZone] = useState<string>(
@@ -1036,6 +1045,29 @@ export function ChatPage() {
             : message,
         ),
       );
+    } else if (event.type === "workspace.approval") {
+      setApprovalError(null);
+      setWorkspaceApprovals((current) => [
+        ...current.filter((approval) => approval.id !== event.approval.id),
+        event.approval,
+      ]);
+    } else if (event.type === "workspace.approval.resolved") {
+      setWorkspaceApprovals((current) =>
+        current.filter((approval) => approval.id !== event.approvalId),
+      );
+    } else if (event.type === "done") {
+      setWorkspaceApprovals([]);
+      setMessages((current) =>
+        current.map((message) =>
+          message.id === assistantId
+            ? {
+                ...message,
+                status: message.status === "error" ? "error" : "complete",
+                updatedAt: new Date().toISOString(),
+              }
+            : message,
+        ),
+      );
     } else if (event.type === "conversation.renamed") {
       setActiveConversation((current) =>
         current && current.id === conversationId ? { ...current, title: event.title } : current,
@@ -1055,18 +1087,6 @@ export function ChatPage() {
       setMessages((current) =>
         current.map((message) =>
           message.id === assistantId ? { ...message, status: "error" } : message,
-        ),
-      );
-    } else if (event.type === "done") {
-      setMessages((current) =>
-        current.map((message) =>
-          message.id === assistantId
-            ? {
-                ...message,
-                status: message.status === "error" ? "error" : "complete",
-                updatedAt: new Date().toISOString(),
-              }
-            : message,
         ),
       );
     }
@@ -1483,6 +1503,41 @@ export function ChatPage() {
     );
   }
 
+  async function handleApproveWorkspaceApproval(approval: WorkspaceApproval): Promise<void> {
+    setApprovalBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      await requestPasskeyStepUp();
+      await approveWorkspaceApproval(approval.id);
+      setWorkspaceApprovals((current) => current.filter((item) => item.id !== approval.id));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setApprovalError(messageFromCause(cause, "Could not approve this workspace action."));
+    } finally {
+      setApprovalBusyId(null);
+    }
+  }
+
+  async function handleDenyWorkspaceApproval(approval: WorkspaceApproval): Promise<void> {
+    setApprovalBusyId(approval.id);
+    setApprovalError(null);
+    try {
+      await denyWorkspaceApproval(approval.id);
+      setWorkspaceApprovals((current) => current.filter((item) => item.id !== approval.id));
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        return;
+      }
+      setApprovalError(messageFromCause(cause, "Could not deny this workspace action."));
+    } finally {
+      setApprovalBusyId(null);
+    }
+  }
+
   async function handleStop() {
     if (status !== "streaming") return;
     const conversationId = selectedId ?? streamConversationRef.current;
@@ -1614,6 +1669,8 @@ export function ChatPage() {
   }
 
   function clearIncognitoChat(): void {
+    setWorkspaceApprovals([]);
+    setApprovalError(null);
     setIncognitoMode(false);
     setEphemeralConversationId(null);
     setActiveConversation(null);
@@ -1786,6 +1843,8 @@ export function ChatPage() {
     if (status === "streaming") return;
     const ephemeralId = ephemeralConversationId;
     setHistoryOpen(false);
+    setWorkspaceApprovals([]);
+    setApprovalError(null);
     setError(null);
     setPendingSend(null);
     setEditingId(null);
@@ -1805,6 +1864,8 @@ export function ChatPage() {
     if (status === "streaming") return;
     const ephemeralId = ephemeralConversationId;
     setHistoryOpen(false);
+    setWorkspaceApprovals([]);
+    setApprovalError(null);
     setError(null);
     setPendingSend(null);
     setEditingId(null);
@@ -2286,6 +2347,58 @@ export function ChatPage() {
           </div>
         </div>
       </div>
+
+      {workspaceApprovals.length > 0 ? (
+        <div className="chat-error-wrap">
+          <section className="workspace-approval-stack" aria-label="Workspace approvals">
+            <p className="workspace-approval-stack__title">Workspace approval required</p>
+            {approvalError ? (
+              <p className="form-error workspace-approval__error" role="alert">
+                <AlertIcon />
+                <span>{approvalError}</span>
+              </p>
+            ) : null}
+            {workspaceApprovals.map((approval) => (
+              <div key={approval.id} className="workspace-approval">
+                <div className="workspace-approval__copy">
+                  <strong>
+                    {approval.kind === "grant"
+                      ? "Allow workspace writes for this turn"
+                      : approval.summary}
+                  </strong>
+                  {approval.targets.length > 0 ? (
+                    <span className="workspace-approval__targets">
+                      {approval.targets.join(", ")}
+                    </span>
+                  ) : null}
+                  <span className="workspace-approval__hint">
+                    Approve with your passkey. Expires{" "}
+                    {new Date(approval.expiresAt).toLocaleTimeString()}.
+                  </span>
+                </div>
+                <div className="workspace-approval__actions">
+                  <button
+                    type="button"
+                    className="button button--primary button--compact"
+                    onClick={() => void handleApproveWorkspaceApproval(approval)}
+                    disabled={approvalBusyId !== null}
+                  >
+                    {approvalBusyId === approval.id ? "Waiting for passkey…" : "Approve"}
+                  </button>
+                  <button
+                    type="button"
+                    className="button button--quiet button--compact"
+                    onClick={() => void handleDenyWorkspaceApproval(approval)}
+                    disabled={approvalBusyId !== null}
+                  >
+                    Deny
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        </div>
+      ) : null}
 
       {reconnecting ? (
         <div className="chat-error-wrap">

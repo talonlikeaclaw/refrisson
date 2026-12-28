@@ -102,16 +102,18 @@ Replace the host name with the stable deployment hostname. Do not commit real ho
 
 `DATA_DIR` holds `refrisson.sqlite` with its WAL sidecar files and the `vaults/` directory. `DATABASE_PATH` and `VAULT_ROOT` can override those paths. Keep both paths on local disk.
 
-## v0.2 workspace host setup (planned)
+## v0.2 workspace host setup
 
-v0.2 command execution needs a host-prepared workspace filesystem with XFS project quota and a delegated cgroup v2 subtree. Compose cannot create loop devices, format XFS, enable `pquota`, or delegate cgroups by itself. Without these preconditions, the app can serve artifacts and local file tools; in deployment mode (`WORKSPACE_ROOT=/workspaces` or `WORKSPACE_REQUIRE_MOUNT_MARKER=true`), workspace file tools and `workspace_exec` must fail closed.
+v0.2 workspace file tools and command execution need a host-prepared workspace filesystem with XFS project quota. Command execution also needs a delegated cgroup v2 subtree in checkpoint 5. Compose cannot create loop devices, format XFS, enable `pquota`, or delegate cgroups by itself. Local development uses `<DATA_DIR>/workspaces` without the marker check. In deployment mode (`WORKSPACE_ROOT=/workspaces` or `WORKSPACE_REQUIRE_MOUNT_MARKER=true`), workspace file tools and `workspace_exec` verify the marker and XFS project-quota mount and fail closed when the host setup is missing.
 
 Prepare a dedicated loopback XFS filesystem on the host. Adjust size and paths for the deployment:
 
 ```bash
 sudo truncate -s 20G /var/lib/refrisson-workspace.img
-sudo mkfs.xfs /var/lib/refrisson-workspace.img
+sudo mkfs.xfs -m pquota /var/lib/refrisson-workspace.img
 sudo mkdir -p /srv/refrisson-workspaces
+sudo chown 1000:1000 /srv/refrisson-workspaces
+sudo chmod 0711 /srv/refrisson-workspaces
 sudo losetup --find --show /var/lib/refrisson-workspace.img
 # Mount the loop device reported above with project quota enabled.
 sudo mount -o pquota /dev/loopN /srv/refrisson-workspaces
@@ -120,11 +122,11 @@ sudo install -o root -g root -m 0644 /dev/null /srv/refrisson-workspaces/.refris
 test -f /srv/refrisson-workspaces/.refrisson-workspace
 ```
 
-The marker file `/srv/refrisson-workspaces/.refrisson-workspace` is created by this host setup step after the XFS mount and before Compose starts. It is the control that stops workspace tools from writing to the container root filesystem when the bind source is absent. In deployment mode (`WORKSPACE_ROOT=/workspaces` or `WORKSPACE_REQUIRE_MOUNT_MARKER=true`), the app and executor confirm the marker exists and that the filesystem reports XFS with project quota before serving any workspace operation. If it is missing or the filesystem is not XFS with project quota, file tools and command execution fail closed. Local development using `<DATA_DIR>/workspaces` skips this marker check.
+The workspace parent is owned by uid/gid `1000` (the app container `node` user) with execute-only traversal for other host users, so checkpoint 4 app file writes can create private `0700` account directories before the checkpoint 5 broker adds ACLs. The marker file `/srv/refrisson-workspaces/.refrisson-workspace` is created by this host setup step after the XFS mount and before Compose starts. It is the control that stops workspace tools from writing to the container root filesystem when the bind source is absent. In deployment mode (`WORKSPACE_ROOT=/workspaces` or `WORKSPACE_REQUIRE_MOUNT_MARKER=true`), the app and executor confirm the marker exists and that the filesystem reports XFS with project quota before serving any workspace operation. If it is missing or the filesystem is not XFS with project quota, file tools and command execution fail closed. Local development using `<DATA_DIR>/workspaces` skips this marker check.
 
-Persist the loop mount across reboots with a systemd unit or an `/etc/fstab` entry such as `/var/lib/refrisson-workspace.img /srv/refrisson-workspaces xfs loop,pquota,nofail,x-systemd.before=docker.service 0 0`, then reboot and recheck `xfs_quota -x -c 'report -p'` and the marker file. The `x-systemd.before=docker.service` ordering prevents Docker from starting before the workspace mount; `nofail` keeps boot alive if the image is missing. Bind-mount `/srv/refrisson-workspaces` at `/workspaces` in the app and executor Compose services; do not use a default Docker named volume for command quotas. Account directories carry the persisted XFS project ID, and files created inside an account directory inherit that project ID; the app and executor processes themselves do not run with a project ID.
+Persist the loop mount across reboots with a systemd unit or an `/etc/fstab` entry such as `/var/lib/refrisson-workspace.img /srv/refrisson-workspaces xfs loop,pquota,nofail,x-systemd.before=docker.service 0 0`, then reboot and recheck `xfs_quota -x -c 'report -p'` and the marker file. The `x-systemd.before=docker.service` ordering prevents Docker from starting before the workspace mount; `nofail` keeps boot alive if the image is missing. Bind-mount `/srv/refrisson-workspaces` at `/workspaces` in the app and executor Compose services; do not use a default Docker named volume for command quotas. Checkpoint 4 enforces account workspace quota in the app under the per-account lock and persists each account's UID/GID/project ID mapping. Checkpoint 5's privileged broker or root quota helper sets the account directory project ID and project quota limit. Once set, account directories carry the persisted XFS project ID, and files created inside an account directory inherit that project ID. The app and executor processes themselves do not run with a project ID.
 
-The host also delegates a writable cgroup v2 subtree to the executor service. If the broker runs rootless, a root entrypoint step or host `chown` must establish the subtree owner before privilege drop. The broker's privileged setup step owns project quota limits (`xfs_quota limit -p <projectId> 100m` on account allocation and cleanup on retirement); a rootless broker needs a root entrypoint quota helper or `workspace_exec` remains disabled. Verify memory, CPU, and pids limits and the host matrix before enabling `workspace_exec`; see ADR 0009 and the v0.2 plan for the required spikes.
+Checkpoint 5 adds the executor container, delegated writable cgroup v2 subtree, and broker/helper that owns account ACLs and project quota limits (`xfs_quota limit -p <projectId> 100m` on account allocation and cleanup on retirement). If the broker runs rootless, a root entrypoint step or host `chown` must establish the cgroup subtree owner before privilege drop; a rootless broker needs a root entrypoint quota helper or `workspace_exec` remains disabled. Verify memory, CPU, and pids limits and the host matrix before enabling `workspace_exec`; see ADR 0009 and the v0.2 plan for the required spikes.
 
 ## First-account setup
 

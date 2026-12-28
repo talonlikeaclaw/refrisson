@@ -24,6 +24,7 @@ import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
 import { registerSettingsRoutes, type SettingsRoutesOptions } from "./settings.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 import { registerUsageRoutes, type UsageRoutesOptions } from "./usage.js";
+import { registerWorkspaceRoutes, type WorkspaceRoutesOptions } from "./workspace-routes.js";
 
 export interface AppOptions {
   version: string;
@@ -43,6 +44,7 @@ export interface AppOptions {
   audit?: Omit<AuditRoutesOptions, "auth">;
   exports?: Omit<ExportRoutesOptions, "auth">;
   usage?: Omit<UsageRoutesOptions, "auth">;
+  workspace?: Omit<WorkspaceRoutesOptions, "auth">;
 }
 
 const REQUEST_BODY_LIMIT_BYTES = 512 * 1024;
@@ -232,6 +234,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Note routes require auth");
     }
     registerNoteRoutes(app, { ...options.notes, auth: options.auth });
+  }
+
+  if (options.workspace) {
+    if (!options.auth) {
+      throw new Error("Workspace routes require auth");
+    }
+    registerWorkspaceRoutes(app, { ...options.workspace, auth: options.auth });
   }
 
   if (options.audit) {

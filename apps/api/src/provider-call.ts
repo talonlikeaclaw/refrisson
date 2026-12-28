@@ -192,6 +192,7 @@ export interface CreateAssistantSessionOptions {
   includeMemoryContext?: boolean;
   thinkingLevel?: ThinkingLevel | null;
   mode?: ConversationMode;
+  onEvent?: (event: ChatStreamEvent) => void;
   now?: () => Date;
 }
 
@@ -791,7 +792,13 @@ export async function createAssistantSession(
           if (sawError) return;
           sawError = true;
         }
-        onEvent(chatStreamEventSchema.parse(mapped));
+        const parsedEvent = chatStreamEventSchema.parse(mapped);
+        try {
+          options.onEvent?.(parsedEvent);
+        } catch {
+          // Event observers must not interrupt generation.
+        }
+        onEvent(parsedEvent);
       });
 
       try {
