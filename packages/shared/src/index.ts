@@ -51,6 +51,65 @@ export const accountSetupInputSchema = z.object({
 });
 export type AccountSetupInput = z.infer<typeof accountSetupInputSchema>;
 
+export function normalizeWebDomain(value: string): string {
+  return value.trim().toLowerCase().replace(/\.$/, "");
+}
+
+export function isValidWebDomain(value: string): boolean {
+  const host = normalizeWebDomain(value);
+  if (host.length === 0 || host.length > 253) return false;
+  return host.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+export const webDomainSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(253)
+  .transform(normalizeWebDomain)
+  .refine(isValidWebDomain, "Enter a domain like example.com");
+
+export const webDomainListSchema = z
+  .array(webDomainSchema)
+  .max(100)
+  .transform((domains) => [...new Set(domains)]);
+
+export const webDomainPolicySchema = z
+  .object({
+    mode: z.enum(["any", "allowlist"]).default("any"),
+    allow: webDomainListSchema.default([]),
+    block: webDomainListSchema.default([]),
+  })
+  .refine((value) => value.mode !== "allowlist" || value.allow.length > 0, {
+    message: "Add at least one allowed domain before enabling allowlist mode",
+    path: ["allow"],
+  });
+export type WebDomainPolicy = z.infer<typeof webDomainPolicySchema>;
+
+export const DEFAULT_WEB_DOMAIN_POLICY: WebDomainPolicy = {
+  mode: "any",
+  allow: [],
+  block: [],
+};
+
+export function webDomainMatches(hostname: string, rule: string): boolean {
+  const host = normalizeWebDomain(hostname);
+  const domain = normalizeWebDomain(rule);
+  if (!host || !domain) return false;
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+export function webDomainPolicyError(hostname: string, policy: WebDomainPolicy): string | null {
+  const host = normalizeWebDomain(hostname);
+  if (policy.block.some((rule) => webDomainMatches(host, rule))) {
+    return `Blocked domain: ${host}`;
+  }
+  if (policy.mode === "allowlist" && !policy.allow.some((rule) => webDomainMatches(host, rule))) {
+    return `Domain is not allowed: ${host}`;
+  }
+  return null;
+}
+
 export const notificationPreferencesSchema = z.object({
   enabled: z.boolean(),
   replies: z.boolean(),
@@ -114,6 +173,23 @@ export type ThinkingLevel = z.infer<typeof thinkingLevelSchema>;
 
 export const conversationModeSchema = z.enum(["chat", "plan", "act", "private"]);
 export type ConversationMode = z.infer<typeof conversationModeSchema>;
+
+export const composerControlsSchema = z.enum(["simple", "detailed"]);
+export type ComposerControls = z.infer<typeof composerControlsSchema>;
+export const DEFAULT_COMPOSER_CONTROLS: ComposerControls = "simple";
+
+export const messageTurnControlsSchema = z.object({
+  search: z.boolean(),
+  fetch: z.boolean().default(true),
+  memory: z.boolean(),
+});
+export type MessageTurnControls = z.infer<typeof messageTurnControlsSchema>;
+
+export const DEFAULT_MESSAGE_TURN_CONTROLS: MessageTurnControls = {
+  search: false,
+  fetch: true,
+  memory: true,
+};
 
 export const ASSISTANT_TOOL_NAMES = [
   "note_search",
@@ -325,6 +401,8 @@ export const accountSettingsSchema = z.object({
   email: accountEmailSchema,
   timezone: timeZoneSchema,
   notifications: notificationPreferencesSchema,
+  composerControls: composerControlsSchema.default(DEFAULT_COMPOSER_CONTROLS),
+  webDomains: webDomainPolicySchema.default(DEFAULT_WEB_DOMAIN_POLICY),
   defaultProvider: providerNameSchema,
   defaultModel: modelNameSchema,
   thinkingLevel: thinkingLevelSchema.nullable().default(null),
@@ -353,6 +431,8 @@ export const accountSettingsUpdateInputSchema = z
     name: accountNameSchema.optional(),
     timezone: timeZoneSchema.optional(),
     notifications: notificationPreferencesUpdateSchema.optional(),
+    composerControls: composerControlsSchema.optional(),
+    webDomains: webDomainPolicySchema.optional(),
     defaultProvider: providerNameSchema.optional(),
     defaultModel: modelNameSchema.optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
@@ -363,6 +443,8 @@ export const accountSettingsUpdateInputSchema = z
       value.name !== undefined ||
       value.timezone !== undefined ||
       value.notifications !== undefined ||
+      value.composerControls !== undefined ||
+      value.webDomains !== undefined ||
       value.defaultProvider !== undefined ||
       value.defaultModel !== undefined ||
       value.thinkingLevel !== undefined ||
@@ -1351,6 +1433,7 @@ export const accountExportMessageSchema = z.object({
   feedback: z.enum(["helpful", "not_helpful"]).nullable(),
   mode: conversationModeSchema.nullable().optional(),
   thinkingLevel: thinkingLevelSchema.nullable().optional(),
+  controls: messageTurnControlsSchema.nullable().optional(),
   createdAt: z.iso.datetime(),
 });
 export type AccountExportMessage = z.infer<typeof accountExportMessageSchema>;
@@ -1719,6 +1802,7 @@ export const conversationMessageSchema = z.object({
   model: z.string().nullable(),
   mode: conversationModeSchema.nullable().optional(),
   thinkingLevel: thinkingLevelSchema.nullable().default(null),
+  controls: messageTurnControlsSchema.nullable().optional(),
   sequence: z.number().int().min(0),
   citations: z.array(citationSchema).default([]),
   feedback: messageFeedbackSchema.nullable().default(null),
@@ -1744,18 +1828,17 @@ const messageContentSchema = z.string().trim().min(1).max(20000);
 export const messageSendInputSchema = z.object({
   content: messageContentSchema,
   search: z.boolean().default(false),
+  fetch: z.boolean().default(true),
+  memory: z.boolean().default(true),
 });
 export type MessageSendInput = z.infer<typeof messageSendInputSchema>;
 
 export const messageEditInputSchema = z.object({
   content: messageContentSchema,
-  search: z.boolean().default(false),
 });
 export type MessageEditInput = z.infer<typeof messageEditInputSchema>;
 
-export const messageRetryInputSchema = z.object({
-  search: z.boolean().default(false),
-});
+export const messageRetryInputSchema = z.object({});
 export type MessageRetryInput = z.infer<typeof messageRetryInputSchema>;
 
 export const idempotencyKeySchema = z

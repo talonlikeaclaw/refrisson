@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { IncomingHttpHeaders, RequestOptions } from "node:http";
 import { Readable } from "node:stream";
+import { webDomainPolicyError } from "@refrisson/shared";
 import { describe, expect, it } from "vitest";
 import {
   type FetchResponseLike,
@@ -146,6 +147,34 @@ describe("SSRF address checks", () => {
 });
 
 describe("safeFetch URL and DNS checks", () => {
+  it("rejects policy-blocked URLs before the request and on redirects", async () => {
+    const policy = { mode: "any" as const, allow: [], block: ["blocked.test"] };
+    const checkUrl = (url: URL) => webDomainPolicyError(url.hostname, policy);
+    const blocked = makeTransport(() => undefined);
+    await expectFetchError(
+      safeFetch("https://blocked.test/", {
+        checkUrl,
+        lookup: publicLookup,
+        transport: blocked.transport,
+      }),
+      "BLOCKED_DOMAIN",
+    );
+    expect(blocked.requests).toHaveLength(0);
+
+    const redirected = makeTransport((_url, _options, respond) => {
+      respond(fakeResponse(302, { location: "https://blocked.test/next" }));
+    });
+    await expectFetchError(
+      safeFetch("https://allowed.test/start", {
+        checkUrl,
+        lookup: publicLookup,
+        transport: redirected.transport,
+      }),
+      "BLOCKED_DOMAIN",
+    );
+    expect(redirected.requests.map((request) => request.url.hostname)).toEqual(["allowed.test"]);
+  });
+
   it("rejects invalid schemes, credentials, hostnames, and local addresses", async () => {
     const { transport, requests } = makeTransport(() => undefined);
     const cases: Array<[string, SafeFetchError["code"]]> = [

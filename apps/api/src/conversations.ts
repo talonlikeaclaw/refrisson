@@ -15,12 +15,14 @@ import {
   conversationModeSchema,
   conversationSchema,
   conversationUpdateInputSchema,
+  DEFAULT_MESSAGE_TURN_CONTROLS,
   deleteConversationResponseSchema,
   idempotencyKeySchema,
   isToolAllowedInMode,
   type MemoryProposal,
   type MessageFeedback,
   type MessageStatus,
+  type MessageTurnControls,
   memoryProposalResponseSchema,
   messageEditInputSchema,
   messageFeedbackInputSchema,
@@ -30,6 +32,7 @@ import {
   type NoteProposal,
   stopConversationResponseSchema,
   thinkingLevelSchema,
+  type WebDomainPolicy,
 } from "@refrisson/shared";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -64,6 +67,7 @@ import {
 } from "./provider-call.js";
 import type { ProviderCatalog } from "./provider-catalog.js";
 import { SearchError } from "./search.js";
+import { readWebDomainPolicy } from "./settings.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
 
@@ -90,6 +94,7 @@ interface EphemeralMessage {
   model: string | null;
   mode: ConversationMode | null;
   thinkingLevel: string | null;
+  controls: MessageTurnControls | null;
   feedback: MessageFeedback | null;
   sequence: number;
   citations: Citation[];
@@ -231,6 +236,15 @@ function storedMessageMode(value: string | null | undefined): ConversationMode |
   return parsed.success ? parsed.data : null;
 }
 
+function controlsFromUserMessage(message: MessageRow | EphemeralMessage): MessageTurnControls {
+  if ("controls" in message) return message.controls ?? DEFAULT_MESSAGE_TURN_CONTROLS;
+  return {
+    search: message.searchEnabled,
+    fetch: message.fetchEnabled,
+    memory: message.memoryEnabled,
+  };
+}
+
 function conversationFromRow(row: ConversationRow) {
   return conversationSchema.parse({
     id: row.id,
@@ -279,6 +293,14 @@ function messageFromRow(row: MessageRow, citations: Citation[] = []) {
     model: row.model,
     mode: storedMessageMode(row.mode),
     thinkingLevel: storedConversationThinkingLevel(row.thinkingLevel),
+    controls:
+      row.role === "user"
+        ? {
+            search: row.searchEnabled,
+            fetch: row.fetchEnabled,
+            memory: row.memoryEnabled,
+          }
+        : null,
     sequence: row.sequence,
     citations,
     feedback: row.feedback,
@@ -297,6 +319,7 @@ function messageFromEphemeral(message: EphemeralMessage) {
     model: message.model,
     mode: message.mode,
     thinkingLevel: storedConversationThinkingLevel(message.thinkingLevel),
+    controls: message.controls,
     sequence: message.sequence,
     citations: message.citations,
     feedback: message.feedback,
@@ -797,30 +820,35 @@ export function registerConversationRoutes(
   function createTurnTools(
     userId: string,
     conversationId: string,
-    search: boolean,
     incognito: boolean,
     mode: ConversationMode,
+    controls: MessageTurnControls,
   ): TurnToolRun | undefined {
     if (mode === "chat") return undefined;
+    const webDomainPolicy: WebDomainPolicy = readWebDomainPolicy(options.db, userId);
     if (mode === "private") {
-      if (!incognito || !search) return undefined;
+      if (!incognito || !controls.search) return undefined;
       return createWebTools({
         db: options.db,
         credentialConfig: options.credentialConfig,
         searchConfig: options.searchConfig,
         userId,
+        webDomainPolicy,
+        enableFetch: controls.fetch,
         fetchPage: options.fetchPage,
       });
     }
     if (incognito) return undefined;
     const allocator = createCitationIndexAllocator();
-    const memoryRun = createMemoryTools({
-      vaultRoot: options.vaultRoot,
-      userId,
-      citationAllocator: allocator,
-      proposalStore: { db: options.db, conversationId },
-      now,
-    });
+    const memoryRun = controls.memory
+      ? createMemoryTools({
+          vaultRoot: options.vaultRoot,
+          userId,
+          citationAllocator: allocator,
+          proposalStore: { db: options.db, conversationId },
+          now,
+        })
+      : undefined;
     const noteRun = createNoteTools({
       vaultRoot: options.vaultRoot,
       userId,
@@ -833,19 +861,21 @@ export function registerConversationRoutes(
       conversationId,
       now,
     });
-    const webRun = search
+    const webRun = controls.search
       ? createWebTools({
           db: options.db,
           credentialConfig: options.credentialConfig,
           searchConfig: options.searchConfig,
           userId,
+          webDomainPolicy,
+          enableFetch: controls.fetch,
           fetchPage: options.fetchPage,
           citationAllocator: allocator,
         })
       : undefined;
     const allTools = [
-      ...memoryRun.tools,
-      ...noteRun.tools,
+      ...(memoryRun?.tools ?? []),
+      ...(noteRun?.tools ?? []),
       ...(webRun?.tools ?? []),
       ...chatRun.tools,
     ];
@@ -853,34 +883,38 @@ export function registerConversationRoutes(
       tools: allTools.filter((tool) => isToolAllowedInMode(mode, tool.name)),
       citations() {
         return [
-          ...memoryRun.citations(),
-          ...noteRun.citations(),
+          ...(memoryRun?.citations() ?? []),
+          ...(noteRun?.citations() ?? []),
           ...(webRun?.citations() ?? []),
         ].sort((left, right) => left.index - right.index);
       },
       async prepareContext(query) {
-        if (search) return "";
+        if (controls.search) return "";
         const blocks: string[] = [];
-        const memoryContext = await memoryRun.prepareContext(query);
-        if (memoryContext) blocks.push(memoryContext);
-        const noteContext = await noteRun.prepareContext(query);
-        if (noteContext) blocks.push(noteContext);
+        if (memoryRun) {
+          const memoryContext = await memoryRun.prepareContext(query);
+          if (memoryContext) blocks.push(memoryContext);
+        }
+        if (noteRun) {
+          const noteContext = await noteRun.prepareContext(query);
+          if (noteContext) blocks.push(noteContext);
+        }
         return blocks.join("\n\n");
       },
       setCitationEmitter(emitter) {
-        memoryRun.setCitationEmitter(emitter);
-        noteRun.setCitationEmitter(emitter);
+        memoryRun?.setCitationEmitter(emitter);
+        noteRun?.setCitationEmitter(emitter);
         webRun?.setCitationEmitter(emitter);
       },
       setProposalEmitter(emitter) {
-        memoryRun.setProposalEmitter(emitter);
+        memoryRun?.setProposalEmitter(emitter);
       },
       setProposalSource(messageId) {
-        memoryRun.setProposalSource(messageId);
-        noteRun.setProposalSource(messageId);
+        memoryRun?.setProposalSource(messageId);
+        noteRun?.setProposalSource(messageId);
       },
       setNoteProposalEmitter(emitter) {
-        noteRun.setProposalEmitter(emitter);
+        noteRun?.setProposalEmitter(emitter);
       },
       setRenamedEmitter(emitter) {
         chatRun.setRenamedEmitter(emitter);
@@ -1960,8 +1994,21 @@ export function registerConversationRoutes(
       );
     }
     const content = parsed.data.content;
-    const search = parsed.data.search;
-    const hash = requestHash(["send", conversationId, content, search]);
+    const controls: MessageTurnControls = ephemeral
+      ? { search: parsed.data.search, fetch: parsed.data.fetch, memory: false }
+      : {
+          search: parsed.data.search,
+          fetch: parsed.data.fetch,
+          memory: parsed.data.memory,
+        };
+    const hash = requestHash([
+      "send",
+      conversationId,
+      content,
+      controls.search,
+      controls.fetch,
+      controls.memory,
+    ]);
 
     const preExisting = findRequestFor(owned, userId, "send", idempotency.key);
     const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
@@ -1971,10 +2018,10 @@ export function registerConversationRoutes(
 
     await maybeAutoCompactConversation(owned, userId);
     const turn = resolveTurnSettings(owned, userId);
-    const webSearch = search && turn.mode !== "chat";
+    const webSearch = controls.search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
+      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -1998,6 +2045,7 @@ export function registerConversationRoutes(
         history: modelContext.history,
         conversationSummary: modelContext.summary,
         includeVaultMemory: !webSearch && !ephemeral,
+        includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
         now,
@@ -2059,6 +2107,7 @@ export function registerConversationRoutes(
           model: null,
           mode: null,
           thinkingLevel: null,
+          controls,
           feedback: null,
           sequence,
           citations: [],
@@ -2075,6 +2124,7 @@ export function registerConversationRoutes(
           model,
           mode: turn.mode,
           thinkingLevel: session.thinkingLevel,
+          controls: null,
           feedback: null,
           sequence: sequence + 1,
           citations: [],
@@ -2124,6 +2174,9 @@ export function registerConversationRoutes(
               content,
               status: "complete",
               model: null,
+              searchEnabled: controls.search,
+              fetchEnabled: controls.fetch,
+              memoryEnabled: controls.memory,
               sequence,
               createdAt: timestamp,
               updatedAt: timestamp,
@@ -2329,15 +2382,6 @@ export function registerConversationRoutes(
         400,
       );
     }
-    const search = parsedBody.data.search;
-    const hash = requestHash(["retry", conversationId, messageId, search]);
-
-    const preExisting = findRequestFor(owned, userId, "retry", idempotency.key);
-    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
-    if (preResponse) return preResponse;
-
-    if (turns.has(userId, conversationId)) return activeConflict(c);
-
     let target: MessageRow | EphemeralMessage | undefined;
     if (owned.kind === "ephemeral") {
       target = owned.record.messages.find((message) => message.id === messageId);
@@ -2383,6 +2427,21 @@ export function registerConversationRoutes(
       return c.json({ error: "No user message precedes this reply" }, 400);
     }
     const precedingUser = previousUser;
+    const controls = controlsFromUserMessage(precedingUser);
+    const hash = requestHash([
+      "retry",
+      conversationId,
+      messageId,
+      controls.search,
+      controls.fetch,
+      controls.memory,
+    ]);
+
+    const preExisting = findRequestFor(owned, userId, "retry", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
+    if (preResponse) return preResponse;
+
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     await maybeAutoCompactConversation(owned, userId, precedingUser.sequence);
     const modelContext =
@@ -2390,10 +2449,10 @@ export function registerConversationRoutes(
         ? loadEphemeralModelContext(owned.record, precedingUser.sequence)
         : loadConversationModelContext(options.db, userId, conversationId, precedingUser.sequence);
     const turn = resolveTurnSettings(owned, userId);
-    const webSearch = search && turn.mode !== "chat";
+    const webSearch = controls.search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
+      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -2413,6 +2472,7 @@ export function registerConversationRoutes(
         history: modelContext.history,
         conversationSummary: modelContext.summary,
         includeVaultMemory: !webSearch && !ephemeral,
+        includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
         now,
@@ -2566,15 +2626,6 @@ export function registerConversationRoutes(
       );
     }
     const content = parsed.data.content;
-    const search = parsed.data.search;
-    const hash = requestHash(["edit", conversationId, messageId, content, search]);
-
-    const preExisting = findRequestFor(owned, userId, "edit", idempotency.key);
-    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
-    if (preResponse) return preResponse;
-
-    if (turns.has(userId, conversationId)) return activeConflict(c);
-
     let target: MessageRow | EphemeralMessage | undefined;
     if (owned.kind === "ephemeral") {
       target = owned.record.messages.find((message) => message.id === messageId);
@@ -2596,6 +2647,22 @@ export function registerConversationRoutes(
       return c.json({ error: "Only user messages can be edited" }, 400);
     }
     const matchedTarget = target;
+    const controls = controlsFromUserMessage(matchedTarget);
+    const hash = requestHash([
+      "edit",
+      conversationId,
+      messageId,
+      content,
+      controls.search,
+      controls.fetch,
+      controls.memory,
+    ]);
+
+    const preExisting = findRequestFor(owned, userId, "edit", idempotency.key);
+    const preResponse = existingRequestResponse(c, preExisting, conversationId, hash, ephemeral);
+    if (preResponse) return preResponse;
+
+    if (turns.has(userId, conversationId)) return activeConflict(c);
 
     await maybeAutoCompactConversation(owned, userId, matchedTarget.sequence);
     const modelContext =
@@ -2603,10 +2670,10 @@ export function registerConversationRoutes(
         ? loadEphemeralModelContext(owned.record, matchedTarget.sequence)
         : loadConversationModelContext(options.db, userId, conversationId, matchedTarget.sequence);
     const turn = resolveTurnSettings(owned, userId);
-    const webSearch = search && turn.mode !== "chat";
+    const webSearch = controls.search && turn.mode !== "chat";
     let toolRun: TurnToolRun | undefined;
     try {
-      toolRun = createTurnTools(userId, conversationId, search, ephemeral, turn.mode);
+      toolRun = createTurnTools(userId, conversationId, ephemeral, turn.mode, controls);
     } catch (error) {
       return turnSetupErrorResponse(c, error);
     }
@@ -2626,6 +2693,7 @@ export function registerConversationRoutes(
         history: modelContext.history,
         conversationSummary: modelContext.summary,
         includeVaultMemory: !webSearch && !ephemeral,
+        includeMemoryContext: controls.memory,
         tools: toolRun?.tools,
         thinkingLevel: turn.thinkingLevel,
         now,
@@ -2687,6 +2755,7 @@ export function registerConversationRoutes(
         model,
         mode: turn.mode,
         thinkingLevel: session.thinkingLevel,
+        controls: null,
         feedback: null,
         sequence: targetMessage.sequence + 1,
         citations: [],

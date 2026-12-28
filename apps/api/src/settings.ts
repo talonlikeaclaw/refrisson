@@ -2,11 +2,17 @@ import {
   type AccountSettings,
   accountSettingsResponseSchema,
   accountSettingsUpdateInputSchema,
+  type ComposerControls,
+  composerControlsSchema,
+  DEFAULT_COMPOSER_CONTROLS,
   DEFAULT_NOTIFICATION_PREFERENCES,
+  DEFAULT_WEB_DOMAIN_POLICY,
   MODEL_ROLES,
   type RoleModelSelection,
   type RoleModelSettings,
   thinkingLevelSchema,
+  type WebDomainPolicy,
+  webDomainPolicySchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import type { Context, Hono } from "hono";
@@ -31,10 +37,34 @@ export interface SettingsRoutesOptions {
 type SettingsRow = typeof userSettings.$inferSelect;
 type UserProfileRow = Pick<typeof users.$inferSelect, "name" | "email">;
 
+function storedComposerControls(value: string | null | undefined): ComposerControls {
+  const parsed = composerControlsSchema.safeParse(value);
+  return parsed.success ? parsed.data : DEFAULT_COMPOSER_CONTROLS;
+}
+
 function storedThinkingLevel(value: string | null | undefined) {
   if (!value) return null;
   const parsed = thinkingLevelSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+export function storedWebDomainPolicy(value: string | null | undefined): WebDomainPolicy {
+  if (!value) return DEFAULT_WEB_DOMAIN_POLICY;
+  try {
+    const parsed = webDomainPolicySchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : DEFAULT_WEB_DOMAIN_POLICY;
+  } catch {
+    return DEFAULT_WEB_DOMAIN_POLICY;
+  }
+}
+
+export function readWebDomainPolicy(db: AppDatabase, userId: string): WebDomainPolicy {
+  const row = db
+    .select({ webDomainsJson: userSettings.webDomainsJson })
+    .from(userSettings)
+    .where(eq(userSettings.userId, userId))
+    .get();
+  return storedWebDomainPolicy(row?.webDomainsJson);
 }
 
 function settingsFromRow(
@@ -55,6 +85,8 @@ function settingsFromRow(
           weeklyDigest: row.notifyWeeklyDigest,
         }
       : DEFAULT_NOTIFICATION_PREFERENCES,
+    composerControls: storedComposerControls(row?.composerControls),
+    webDomains: storedWebDomainPolicy(row?.webDomainsJson),
     defaultProvider: hasSavedModel ? row?.defaultProvider : config.defaultProvider,
     defaultModel: hasSavedModel ? row?.defaultModel : config.defaultModel,
     thinkingLevel: storedThinkingLevel(row?.thinkingLevel),
@@ -210,6 +242,9 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         memoryReview: data.notifications?.memoryReview ?? currentNotifications.memoryReview,
         weeklyDigest: data.notifications?.weeklyDigest ?? currentNotifications.weeklyDigest,
       };
+      const webDomains = data.webDomains ?? storedWebDomainPolicy(existing?.webDomainsJson);
+      const composerControls =
+        data.composerControls ?? storedComposerControls(existing?.composerControls);
 
       if (data.name !== undefined) {
         tx.update(users).set({ name, updatedAt }).where(eq(users.id, userId)).run();
@@ -218,6 +253,8 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
       if (
         data.timezone !== undefined ||
         data.notifications !== undefined ||
+        data.composerControls !== undefined ||
+        data.webDomains !== undefined ||
         data.defaultProvider !== undefined ||
         data.defaultModel !== undefined ||
         data.thinkingLevel !== undefined ||
@@ -229,6 +266,8 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
           defaultModel,
           thinkingLevel,
           roleModelsJson: JSON.stringify(roleModels),
+          composerControls,
+          webDomainsJson: JSON.stringify(webDomains),
           notificationsEnabled: notifications.enabled,
           notifyReplies: notifications.replies,
           notifyMemoryReview: notifications.memoryReview,
@@ -250,6 +289,8 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         email: user.email,
         timezone,
         notifications,
+        composerControls,
+        webDomains,
         defaultProvider: hasSavedModel ? defaultProvider : options.credentialConfig.defaultProvider,
         defaultModel: hasSavedModel ? defaultModel : options.credentialConfig.defaultModel,
         thinkingLevel,

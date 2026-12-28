@@ -109,6 +109,90 @@ describe("web tools", () => {
     expect(emitted).toHaveLength(2);
   });
 
+  it("applies account domain rules to search, fetch targets, redirects, and fetch availability", async () => {
+    const { harness, account } = await createFixture();
+    const searchClient = async () => [
+      { title: "Allowed", url: "https://allowed.test/page", snippet: "Allowed snippet" },
+      { title: "Blocked", url: "https://sub.blocked.test/page", snippet: "Blocked snippet" },
+      { title: "Other", url: "https://other.test/page", snippet: "Other snippet" },
+      { title: "Second allowed", url: "https://allowed.test/second", snippet: "Second snippet" },
+    ];
+    const fetched: string[] = [];
+    let finalUrl = "";
+    const fetchPage: PageFetcher = async (url) => {
+      fetched.push(url);
+      return {
+        url: finalUrl || url,
+        status: 200,
+        contentType: "text/html",
+        body: "<html><body><p>Readable page for the test.</p></body></html>",
+      };
+    };
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      webDomainPolicy: { mode: "any", allow: [], block: ["blocked.test"] },
+      searchClient,
+      fetchPage,
+    });
+    const search = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "policy" });
+    expect(search.isError).toBe(false);
+    const searchText = resultText(search);
+    expect(searchText).toContain("[1] Allowed");
+    expect(searchText).not.toContain("Blocked");
+    expect(searchText).toContain("omitted by account domain rules");
+    expect(run.citations().map((citation) => citation.title)).toEqual([
+      "Allowed",
+      "Other",
+      "Second allowed",
+    ]);
+
+    const allowed = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://allowed.test/page",
+    });
+    expect(allowed.isError).toBe(false);
+    finalUrl = "https://cdn.blocked.test/final";
+    const blockedRedirect = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://allowed.test/second",
+    });
+    expect(blockedRedirect.isError).toBe(true);
+    expect(resultText(blockedRedirect)).toContain("Blocked domain: cdn.blocked.test");
+    expect(fetched).toEqual(["https://allowed.test/page", "https://allowed.test/second"]);
+
+    const allowlistRun = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      webDomainPolicy: { mode: "allowlist", allow: ["allowed.test"], block: [] },
+      searchClient,
+      fetchPage,
+    });
+    const allowlistSearch = await invokeTool(allowlistRun, WEB_SEARCH_TOOL_NAME, {
+      query: "policy",
+    });
+    expect(allowlistSearch.isError).toBe(false);
+    expect(resultText(allowlistSearch)).toContain("[1] Allowed");
+    expect(resultText(allowlistSearch)).not.toContain("Other");
+    expect(resultText(allowlistSearch)).not.toContain("Blocked");
+
+    const noFetchRun = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      webDomainPolicy: { mode: "any", allow: [], block: [] },
+      enableFetch: false,
+      searchClient,
+      fetchPage,
+    });
+    expect(noFetchRun.tools.map((tool) => tool.name)).toEqual([WEB_SEARCH_TOOL_NAME]);
+    const noFetchSearch = await invokeTool(noFetchRun, WEB_SEARCH_TOOL_NAME, { query: "policy" });
+    expect(resultText(noFetchSearch)).not.toContain("Call web_fetch");
+  });
+
   it("fetches only search-returned HTTPS URLs, bounds the excerpt, and updates the citation quote", async () => {
     const { harness, account } = await createFixture();
     const searchClient = async () => [

@@ -12,6 +12,7 @@ import {
 import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
 import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
+import { SettingsComposerPanel } from "../components/SettingsComposerPanel";
 import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
@@ -25,6 +26,7 @@ import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsRoleModelsPanel } from "../components/SettingsRoleModelsPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
+import { SettingsWebDomainsPanel } from "../components/SettingsWebDomainsPanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
@@ -56,7 +58,8 @@ const settingsSections: readonly {
   {
     value: "general",
     label: "General",
-    description: "Profile, appearance, notifications, install guide, privacy, and version.",
+    description:
+      "Profile, appearance, notifications, composer controls, web domains, install guide, privacy, and version.",
   },
   {
     value: "access",
@@ -80,6 +83,8 @@ const sectionByPanelId: Record<string, SettingsSection> = {
   profile: "general",
   appearance: "general",
   notifications: "general",
+  "composer-controls": "general",
+  "web-domains": "general",
   "install-guide": "general",
   privacy: "general",
   about: "general",
@@ -298,6 +303,10 @@ export function SettingsPage() {
               </section>
 
               <SettingsNotificationsPanel />
+
+              <SettingsComposerPanel />
+
+              <SettingsWebDomainsPanel />
 
               <section className="panel" id="install-guide" aria-labelledby="install-title">
                 <div className="panel__head">

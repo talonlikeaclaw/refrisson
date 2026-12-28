@@ -271,6 +271,8 @@ test.describe("chat UI", () => {
       "profile",
       "appearance",
       "notifications",
+      "composer-controls",
+      "web-domains",
       "install-guide",
       "privacy",
       "about",
@@ -1881,6 +1883,7 @@ test.describe("chat UI", () => {
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible({ timeout: 10_000 });
     await expect(shelf.locator(".source-row--web")).toContainText("Example Weather — Saturday");
+    await expect(shelf.locator(".source-row--web .source-meta")).toHaveText("example.com");
     await shelf.locator(".source-row__toggle").click();
     await expect(shelf.getByText("Dry morning with light rain later.")).toBeVisible();
     await expect(shelf.getByRole("link", { name: "Open source" })).toHaveAttribute(
@@ -3394,5 +3397,105 @@ test.describe("prompt modes and role models", () => {
         model: null,
         thinkingLevel: "high",
       });
+  });
+});
+
+test.describe("memory and source controls", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("enables per-turn memory and fetch controls from settings", async ({ page }) => {
+    const state = createMockApiState({ replyText: "Scoped reply." });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Show chat settings" }).click();
+
+    const webSearch = page.getByRole("button", { name: "Web search", exact: true });
+    await expect(page.getByRole("button", { name: "Memory", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Incognito chat", exact: true })).toBeVisible();
+    await webSearch.click();
+    await expect(page.getByRole("button", { name: "Fetch pages", exact: true })).toHaveCount(0);
+
+    await page.goto("/settings");
+    const composerPanel = page.locator('section[id="composer-controls"]');
+    await expect(composerPanel).toBeVisible();
+    await composerPanel.getByRole("radio", { name: "Per-turn toggles" }).click();
+    await composerPanel.getByRole("button", { name: "Save composer" }).click();
+    await expect(composerPanel.getByText("Composer controls saved.")).toBeVisible();
+    expect(state.settings.composerControls).toBe("detailed");
+
+    await page.goto("/");
+    const showSettings = page.getByRole("button", { name: "Show chat settings" });
+    if (await showSettings.isVisible()) await showSettings.click();
+    const memory = page.getByRole("button", { name: "Memory", exact: true });
+    await expect(memory).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
+    const fetchPages = page.getByRole("button", { name: "Fetch pages", exact: true });
+    await expect(fetchPages).toBeVisible();
+    await expect(fetchPages).toHaveAttribute("aria-pressed", "true");
+    await fetchPages.click();
+    await expect(fetchPages).toHaveAttribute("aria-pressed", "false");
+    await memory.click();
+    await expect(memory).toHaveAttribute("aria-pressed", "false");
+
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Scoped question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("Scoped reply.")).toBeVisible();
+    await expect
+      .poll(() => state.messages[state.conversations[0]?.id ?? ""]?.[0]?.controls)
+      .toEqual({ search: true, fetch: false, memory: false });
+
+    await webSearch.click();
+    await expect(page.getByRole("button", { name: "Fetch pages", exact: true })).toHaveCount(0);
+  });
+
+  test("shows a blocked domain tool error", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "The page is blocked.",
+      toolEvents: [
+        {
+          toolCallId: "call-fetch-blocked",
+          toolName: "web_fetch",
+          args: { url: "https://blocked.test/" },
+          output: "Blocked domain: blocked.test",
+          isError: true,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await page.getByRole("button", { name: "Show chat settings" }).click();
+    await page.getByRole("button", { name: "Web search" }).click();
+    await page.getByRole("textbox", { name: "Message", exact: true }).fill("Read the page");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByText("The page is blocked.")).toBeVisible();
+    const toolSteps = page.locator(".tool-steps");
+    const toggle = toolSteps.getByRole("button", { name: /Web tools/ });
+    await expect(toggle).toContainText("1 failed");
+    await toggle.click();
+    await expect(toolSteps).toContainText("Blocked domain: blocked.test");
+  });
+
+  test("saves web domain rules", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.goto("/settings");
+    const panel = page.locator('section[aria-labelledby="web-domains-title"]');
+    await expect(panel).toBeVisible();
+    await panel.getByRole("radio", { name: "Allowlist only" }).click();
+    await panel.getByLabel("Allowed domains").fill("Example.COM.\ndocs.example.com");
+    await panel.getByLabel("Blocked domains").fill("ads.example.com");
+    await panel.getByRole("button", { name: "Save web domains" }).click();
+    await expect(panel.getByText("Web domain rules saved.")).toBeVisible();
+    expect(state.settings.webDomains).toEqual({
+      mode: "allowlist",
+      allow: ["example.com", "docs.example.com"],
+      block: ["ads.example.com"],
+    });
+    await page.reload();
+    const reloaded = page.locator('section[aria-labelledby="web-domains-title"]');
+    await expect(reloaded.getByLabel("Allowed domains")).toHaveValue(
+      "example.com\ndocs.example.com",
+    );
+    await expect(reloaded.getByLabel("Blocked domains")).toHaveValue("ads.example.com");
   });
 });

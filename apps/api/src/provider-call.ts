@@ -189,6 +189,7 @@ export interface CreateAssistantSessionOptions {
   conversationSummary?: string | null;
   systemPrompt?: string;
   includeVaultMemory?: boolean;
+  includeMemoryContext?: boolean;
   thinkingLevel?: ThinkingLevel | null;
   mode?: ConversationMode;
   now?: () => Date;
@@ -302,9 +303,11 @@ function validateToolDefinitions(
 
 async function loadVaultContextFiles(
   vaultPath: string,
+  includeMemory = true,
 ): Promise<Array<{ path: string; content: string }>> {
   const files: Array<{ path: string; content: string }> = [];
   for (const name of VAULT_CONTEXT_FILES) {
+    if (name === "MEMORY.md" && !includeMemory) continue;
     const filePath = path.join(vaultPath, name);
     const content = await readFile(filePath, "utf8");
     if (content.trim().length === 0) continue;
@@ -680,7 +683,9 @@ export async function createAssistantSession(
 
     const vaultPath = await ensureAccountVault(options.vaultRoot, options.userId);
     const contextFiles =
-      options.includeVaultMemory === false ? [] : await loadVaultContextFiles(vaultPath);
+      options.includeVaultMemory === false
+        ? []
+        : await loadVaultContextFiles(vaultPath, options.includeMemoryContext !== false);
     const settingsManager = SettingsManager.inMemory({
       compaction: { enabled: false },
       retry: { enabled: false },

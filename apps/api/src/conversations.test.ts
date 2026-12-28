@@ -2892,7 +2892,7 @@ describe("conversation API", () => {
     expect(search.mock.requests).toHaveLength(2);
     expect(mock.requests).toHaveLength(6);
 
-    const retryConflict = await retryMessage(
+    const retryReplayWithIgnoredScope = await retryMessage(
       fixture,
       fixture.owner,
       conversation.id,
@@ -2902,7 +2902,11 @@ describe("conversation API", () => {
         search: false,
       },
     );
-    expect(retryConflict.status).toBe(409);
+    expect(retryReplayWithIgnoredScope.status).toBe(200);
+    expect(retryReplayWithIgnoredScope.headers.get("x-idempotent-replay")).toBe("true");
+    await retryReplayWithIgnoredScope.text();
+    expect(search.mock.requests).toHaveLength(2);
+    expect(mock.requests).toHaveLength(6);
 
     search.setResults([
       { title: "Edited source", url: "https://example.com/edited", content: "Edited snippet" },
@@ -4169,5 +4173,186 @@ describe("conversation API", () => {
     expect(proposal.status).toBe(200);
     expect(mock.requests.at(-1)?.body?.model).toBe("deepseek-v4-pro");
     expect(mock.requests.at(-1)?.body?.tools ?? []).toEqual([]);
+  });
+
+  it("applies per-turn memory controls and reuses saved scope", async () => {
+    const { fixture, mock } = await createFixture((_request, response) => {
+      streamText(response, ["Scoped reply."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const memoryResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
+      method: "POST",
+      body: { text: "The gate code memory is 1244." },
+    });
+    expect(memoryResponse.status).toBe(201);
+    const noteResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+      method: "POST",
+      body: { title: "Gate note", body: "The gate code note is 5678." },
+    });
+    expect(noteResponse.status).toBe(201);
+
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Source controls",
+    });
+    const sendKey = "source-controls-send-0001";
+    const send = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": sendKey },
+        body: { content: "What is the gate code?", search: false, memory: false },
+      },
+    );
+    expect(send.status).toBe(200);
+    await send.text();
+    expect(mock.requests).toHaveLength(1);
+    const firstBody = JSON.stringify(mock.requests[0]?.body ?? {});
+    expect(firstBody).not.toContain("1244");
+    expect(firstBody).toContain("5678");
+    const firstTools = (mock.requests[0]?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(firstTools).not.toContain("memory_search");
+    expect(firstTools).not.toContain("memory_propose");
+    expect(firstTools).toContain("note_search");
+    expect(firstTools).toContain("note_write");
+
+    const listed = conversationMessageListResponseSchema.parse(
+      await (
+        await requestAs(
+          fixture.harness.app,
+          fixture.owner,
+          `/api/conversations/${conversation.id}/messages`,
+        )
+      ).json(),
+    );
+    expect(listed.messages[0]).toMatchObject({
+      role: "user",
+      controls: { search: false, fetch: true, memory: false },
+    });
+    const assistantId = listed.messages[1]?.id ?? "";
+
+    const retryKey = "source-controls-retry-0001";
+    const retried = await retryMessage(fixture, fixture.owner, conversation.id, assistantId, {
+      idempotencyKey: retryKey,
+    });
+    expect(retried.status).toBe(200);
+    await retried.text();
+    expect(mock.requests).toHaveLength(2);
+    const retryBody = JSON.stringify(mock.requests[1]?.body ?? {});
+    expect(retryBody).not.toContain("1244");
+    expect(retryBody).toContain("5678");
+    const retryTools = (mock.requests[1]?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(retryTools).not.toContain("memory_search");
+    expect(retryTools).toContain("note_search");
+
+    const replay = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": sendKey },
+        body: { content: "What is the gate code?", search: false, memory: false },
+      },
+    );
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    await replay.text();
+    expect(mock.requests).toHaveLength(2);
+    const conflict = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": sendKey },
+        body: { content: "What is the gate code?", search: false, memory: true },
+      },
+    );
+    expect(conflict.status).toBe(409);
+
+    const memoryOn = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": "source-controls-memory-on-0001" },
+        body: { content: "What is the gate code?", search: false, memory: true },
+      },
+    );
+    expect(memoryOn.status).toBe(200);
+    await memoryOn.text();
+    const memoryOnBody = JSON.stringify(mock.requests[2]?.body ?? {});
+    expect(memoryOnBody).toContain("1244");
+    expect(memoryOnBody).toContain("5678");
+    const memoryOnTools = (mock.requests[2]?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(memoryOnTools).toContain("memory_search");
+    expect(memoryOnTools).toContain("note_search");
+  });
+
+  it("lets each turn disable web fetch without disabling web search", async () => {
+    const search = await startSearchMock();
+    const { fixture, mock } = await createFixture(
+      (_request, response) => {
+        streamText(response, ["Search reply."]);
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl } },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner, {
+      title: "Per-turn fetch",
+    });
+    const offSend = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": "no-fetch-send-0001" },
+        body: { content: "Search without fetching.", search: true, fetch: false },
+      },
+    );
+    expect(offSend.status).toBe(200);
+    await offSend.text();
+    const offTools = (mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(offTools).toContain("web_search");
+    expect(offTools).not.toContain("web_fetch");
+
+    const onSend = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}/messages`,
+      {
+        method: "POST",
+        headers: { "idempotency-key": "fetch-enabled-send-0001" },
+        body: { content: "Search and fetch.", search: true, fetch: true },
+      },
+    );
+    expect(onSend.status).toBe(200);
+    await onSend.text();
+    const onTools = (mock.requests.at(-1)?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(onTools).toContain("web_search");
+    expect(onTools).toContain("web_fetch");
+
+    const listed = conversationMessageListResponseSchema.parse(
+      await (
+        await requestAs(
+          fixture.harness.app,
+          fixture.owner,
+          `/api/conversations/${conversation.id}/messages`,
+        )
+      ).json(),
+    );
+    expect(listed.messages[0]).toMatchObject({
+      role: "user",
+      controls: { search: true, fetch: false, memory: true },
+    });
+    expect(listed.messages[2]).toMatchObject({
+      role: "user",
+      controls: { search: true, fetch: true, memory: true },
+    });
+    await search.mock.close();
   });
 });

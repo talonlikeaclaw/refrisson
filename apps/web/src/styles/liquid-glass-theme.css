@@ -838,6 +838,14 @@
   color: var(--source-memory-ink);
 }
 
+.composer-tool--fetch.is-active svg {
+  color: var(--source-memory-ink);
+}
+
+.composer-tool--memory.is-active svg {
+  color: var(--source-memory-ink);
+}
+
 .composer-tool--incognito.is-active {
   background: color-mix(in srgb, var(--source-note) 16%, transparent);
 }

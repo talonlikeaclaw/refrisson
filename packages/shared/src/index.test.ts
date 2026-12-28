@@ -28,6 +28,7 @@ import {
   conversationSchema,
   conversationUpdateInputSchema,
   DEFAULT_NOTIFICATION_PREFERENCES,
+  DEFAULT_WEB_DOMAIN_POLICY,
   demoChatRequestSchema,
   demoConversation,
   demoConversationSchema,
@@ -63,6 +64,7 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   messageStatusSchema,
+  messageTurnControlsSchema,
   modelCatalogResponseSchema,
   modelCheckInputSchema,
   modelCheckResponseSchema,
@@ -95,6 +97,9 @@ import {
   providerCredentialMetadataSchema,
   storedMemoryProposalSchema,
   timeZoneSchema,
+  webDomainPolicyError,
+  webDomainPolicySchema,
+  webDomainSchema,
   webSearchResultSchema,
 } from "./index.js";
 
@@ -179,15 +184,16 @@ describe("shared contracts", () => {
     expect(messageSendInputSchema.parse({ content: "  Hello  " })).toMatchObject({
       content: "Hello",
       search: false,
+      fetch: true,
+      memory: true,
     });
-    expect(messageSendInputSchema.parse({ content: "Hello", search: true }).search).toBe(true);
+    expect(
+      messageSendInputSchema.parse({ content: "Hello", search: true, fetch: false, memory: false }),
+    ).toMatchObject({ search: true, fetch: false, memory: false });
     expect(messageEditInputSchema.parse({ content: "  Revised  " })).toMatchObject({
       content: "Revised",
-      search: false,
     });
-    expect(messageEditInputSchema.parse({ content: "Revised", search: true }).search).toBe(true);
-    expect(messageRetryInputSchema.parse({}).search).toBe(false);
-    expect(messageRetryInputSchema.parse({ search: true }).search).toBe(true);
+    expect(messageRetryInputSchema.parse({})).toEqual({});
     expect(() => messageEditInputSchema.parse({ content: "   " })).toThrow();
     const message = conversationMessageSchema.parse({
       id: "message-1",
@@ -360,6 +366,8 @@ describe("shared contracts", () => {
       email: "person@example.test",
       timezone: "Europe/Amsterdam",
       notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+      composerControls: "simple",
+      webDomains: DEFAULT_WEB_DOMAIN_POLICY,
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4-pro",
       thinkingLevel: "medium",
@@ -371,6 +379,10 @@ describe("shared contracts", () => {
       },
     });
     expect(accountSettingsUpdateInputSchema.parse({ name: "Sam" })).toEqual({ name: "Sam" });
+    expect(accountSettingsUpdateInputSchema.parse({ composerControls: "detailed" })).toEqual({
+      composerControls: "detailed",
+    });
+    expect(() => accountSettingsUpdateInputSchema.parse({ composerControls: "compact" })).toThrow();
     expect(
       accountSettingsUpdateInputSchema.parse({
         roleModels: {
@@ -1088,5 +1100,42 @@ describe("shared contracts", () => {
     );
     expect(() => citationSchema.parse({ ...base, url: "javascript:alert(1)" })).toThrow();
     expect(() => citationSchema.parse({ ...base, url: "data:text/html,hi" })).toThrow();
+  });
+
+  it("validates web domain rules and turn controls", () => {
+    expect(webDomainSchema.parse(" Example.COM. ")).toBe("example.com");
+    expect(() => webDomainSchema.parse("https://example.com/path")).toThrow();
+    const policy = webDomainPolicySchema.parse({
+      mode: "allowlist",
+      allow: ["Example.com", "docs.example.com"],
+      block: ["Ads.Example.com"],
+    });
+    expect(policy).toEqual({
+      mode: "allowlist",
+      allow: ["example.com", "docs.example.com"],
+      block: ["ads.example.com"],
+    });
+    expect(() => webDomainPolicySchema.parse({ mode: "allowlist", allow: [] })).toThrow();
+    expect(webDomainPolicyError("sub.example.com", policy)).toBeNull();
+    expect(webDomainPolicyError("other.test", policy)).toContain("not allowed");
+    expect(
+      webDomainPolicyError("sub.ads.example.com", {
+        ...DEFAULT_WEB_DOMAIN_POLICY,
+        block: ["example.com"],
+      }),
+    ).toContain("Blocked domain: sub.ads.example.com");
+    expect(messageTurnControlsSchema.parse({ search: true, memory: false })).toEqual({
+      search: true,
+      fetch: true,
+      memory: false,
+    });
+    expect(messageTurnControlsSchema.parse({ search: true, fetch: false, memory: false })).toEqual({
+      search: true,
+      fetch: false,
+      memory: false,
+    });
+    expect(memoryCreateInputSchema.parse({ text: "A fact" })).toEqual({ text: "A fact" });
+    expect(() => memoryUpdateInputSchema.parse({})).toThrow();
+    expect(() => conversationUpdateInputSchema.parse({ webFetchEnabled: false })).toThrow();
   });
 });

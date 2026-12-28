@@ -41,6 +41,8 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: true,
       },
+      composerControls: "simple",
+      webDomains: { mode: "any", allow: [], block: [] },
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
@@ -79,6 +81,8 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: false,
       },
+      composerControls: "simple",
+      webDomains: { mode: "any", allow: [], block: [] },
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
@@ -109,6 +113,8 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: false,
       },
+      composerControls: "simple",
+      webDomains: { mode: "any", allow: [], block: [] },
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
@@ -235,6 +241,8 @@ describe("settings API", () => {
         memoryReview: true,
         weeklyDigest: true,
       },
+      composerControls: "simple",
+      webDomains: { mode: "any", allow: [], block: [] },
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
@@ -399,5 +407,80 @@ describe("settings API", () => {
       expect(response.status).toBe(400);
       if (code) expect(await response.json()).toMatchObject({ code });
     }
+  });
+
+  it("saves normalized web domain rules per account and rejects invalid policies", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { harness, owner, other } = fixture;
+
+    const saved = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: {
+        webDomains: {
+          mode: "allowlist",
+          allow: [" Example.COM. ", "docs.example.com", "example.com"],
+          block: [" Ads.Example.com "],
+        },
+      },
+    });
+    expect(saved.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await saved.json()).settings.webDomains).toEqual({
+      mode: "allowlist",
+      allow: ["example.com", "docs.example.com"],
+      block: ["ads.example.com"],
+    });
+    expect((await readSettings(harness, owner)).webDomains).toEqual({
+      mode: "allowlist",
+      allow: ["example.com", "docs.example.com"],
+      block: ["ads.example.com"],
+    });
+    expect((await readSettings(harness, other)).webDomains).toEqual({
+      mode: "any",
+      allow: [],
+      block: [],
+    });
+
+    const otherSave = await requestAs(harness.app, other, "/api/settings", {
+      method: "PATCH",
+      body: { webDomains: { mode: "any", allow: [], block: ["other.test"] } },
+    });
+    expect(otherSave.status).toBe(200);
+    expect((await readSettings(harness, owner)).webDomains.block).toEqual(["ads.example.com"]);
+    expect((await readSettings(harness, other)).webDomains.block).toEqual(["other.test"]);
+
+    for (const webDomains of [
+      { mode: "allowlist", allow: [], block: [] },
+      { mode: "any", allow: ["https://example.com/path"], block: [] },
+      { mode: "any", allow: [], block: ["bad domain"] },
+      { mode: "unknown", allow: [], block: [] },
+      { mode: "any", allow: "example.com", block: [] },
+    ]) {
+      const response = await requestAs(harness.app, owner, "/api/settings", {
+        method: "PATCH",
+        body: { webDomains },
+      });
+      expect(response.status).toBe(400);
+    }
+    expect((await readSettings(harness, owner)).webDomains.mode).toBe("allowlist");
+  });
+
+  it("saves composer controls per account and rejects invalid values", async () => {
+    const { harness, owner, other } = await createTwoAccountFixture();
+    const saved = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: { composerControls: "detailed" },
+    });
+    expect(saved.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await saved.json()).settings.composerControls).toBe(
+      "detailed",
+    );
+    expect((await readSettings(harness, owner)).composerControls).toBe("detailed");
+    expect((await readSettings(harness, other)).composerControls).toBe("simple");
+    const invalid = await requestAs(harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: { composerControls: "compact" },
+    });
+    expect(invalid.status).toBe(400);
+    expect((await readSettings(harness, owner)).composerControls).toBe("detailed");
   });
 });

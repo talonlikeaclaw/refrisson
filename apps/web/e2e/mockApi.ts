@@ -167,6 +167,8 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
         memoryReview: true,
         weeklyDigest: true,
       },
+      composerControls: "simple",
+      webDomains: { mode: "any", allow: [], block: [] },
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4.1-flash",
       thinkingLevel: null,
@@ -520,22 +522,50 @@ function citationEvents(citations: MockCitation[]): Array<Record<string, unknown
   return citations.map((citation) => ({ type: "citation", citation }));
 }
 
-function toolEvents(state: MockApiState): Array<Record<string, unknown>> {
-  return state.toolEvents.flatMap((tool) => [
-    {
-      type: "tool.start",
-      toolCallId: tool.toolCallId,
-      toolName: tool.toolName,
-      args: tool.args,
-    },
-    {
-      type: "tool.result",
-      toolCallId: tool.toolCallId,
-      toolName: tool.toolName,
-      isError: tool.isError === true,
-      output: tool.output,
-    },
-  ]);
+function mockMessageControls(message: MockMessage | undefined) {
+  return message?.controls ?? { search: false, fetch: true, memory: true };
+}
+
+function mockTurnCitations(
+  state: MockApiState,
+  conversation: MockConversation,
+  controls: { search: boolean; fetch: boolean; memory: boolean },
+): MockCitation[] {
+  const base = controls.search
+    ? state.citations
+    : conversation.incognito
+      ? []
+      : state.memoryCitations;
+  return base.filter((citation) => {
+    if (citation.kind === "memory") return controls.memory && !conversation.incognito;
+    return true;
+  });
+}
+
+function mockTurnToolEvents(
+  state: MockApiState,
+  controls: { search: boolean; fetch: boolean; memory: boolean },
+): Array<Record<string, unknown>> {
+  return state.toolEvents.flatMap((tool) => {
+    const memoryTool = tool.toolName.startsWith("memory_") || tool.toolName.startsWith("pending_");
+    if (memoryTool && !controls.memory) return [];
+    if (tool.toolName === "web_fetch" && !controls.fetch) return [];
+    return [
+      {
+        type: "tool.start",
+        toolCallId: tool.toolCallId,
+        toolName: tool.toolName,
+        args: tool.args,
+      },
+      {
+        type: "tool.result",
+        toolCallId: tool.toolCallId,
+        toolName: tool.toolName,
+        isError: tool.isError === true,
+        output: tool.output,
+      },
+    ];
+  });
 }
 
 function nextMessageId(state: MockApiState, prefix: string): string {
@@ -908,6 +938,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           name?: unknown;
           timezone?: unknown;
           notifications?: Partial<AccountSettings["notifications"]>;
+          composerControls?: unknown;
+          webDomains?: AccountSettings["webDomains"];
           defaultProvider?: unknown;
           defaultModel?: unknown;
           thinkingLevel?: unknown;
@@ -1062,6 +1094,39 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           state.settings = {
             ...state.settings,
             notifications: { ...state.settings.notifications, ...next },
+          };
+        }
+        if (body.composerControls !== undefined) {
+          if (body.composerControls !== "simple" && body.composerControls !== "detailed") {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            composerControls: body.composerControls,
+          };
+        }
+        if (body.webDomains !== undefined) {
+          const next = body.webDomains;
+          if (
+            !next ||
+            (next.mode !== "any" && next.mode !== "allowlist") ||
+            !Array.isArray(next.allow) ||
+            !Array.isArray(next.block) ||
+            next.allow.some((value) => typeof value !== "string") ||
+            next.block.some((value) => typeof value !== "string") ||
+            (next.mode === "allowlist" && next.allow.length === 0)
+          ) {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            webDomains: {
+              mode: next.mode,
+              allow: [...new Set(next.allow.map((value) => value.trim().toLowerCase()))],
+              block: [...new Set(next.block.map((value) => value.trim().toLowerCase()))],
+            },
           };
         }
         if ((body.defaultProvider === undefined) !== (body.defaultModel === undefined)) {
@@ -2015,9 +2080,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       if (method === "POST") {
-        const body = (request.postDataJSON() ?? {}) as { content?: string; search?: boolean };
+        const body = (request.postDataJSON() ?? {}) as {
+          content?: string;
+          search?: boolean;
+          fetch?: boolean;
+          memory?: boolean;
+        };
         const content = (body.content ?? "").trim();
         const search = body.search === true;
+        const fetch = body.fetch !== false;
+        const memory = conversation.incognito ? false : body.memory !== false;
+        const controls = { search, fetch, memory };
         state.searchRequests.push({ path, search });
         if (!content) {
           await json(route, { error: "Invalid request" }, 400);
@@ -2043,13 +2116,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           return;
         }
         const timestamp = tick(state);
-        const activeCitations = search
-          ? state.citations
-          : conversation.incognito
-            ? []
-            : state.memoryCitations;
+        const activeCitations = mockTurnCitations(state, conversation, controls);
         const includeToolEvents =
-          search || (!conversation.incognito && state.memoryCitations.length > 0);
+          controls.search ||
+          (!conversation.incognito && controls.memory && state.memoryCitations.length > 0);
         const existing = state.messages[id] ?? [];
         const sequence = existing.reduce((max, message) => Math.max(max, message.sequence), 0) + 1;
         const userId = nextMessageId(state, "user");
@@ -2063,6 +2133,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           model: null,
           mode: null,
           thinkingLevel: null,
+          controls,
           sequence,
           citations: [],
           feedback: null,
@@ -2106,7 +2177,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         conversation.updatedAt = tick(state);
         refreshMockContext(state, conversation);
         const toolProposal =
-          state.memoryToolProposal && !conversation.incognito && !search && !stopped
+          state.memoryToolProposal && !conversation.incognito && memory && !search && !stopped
             ? {
                 id: `proposal-${state.pendingProposals.length + 1}`,
                 action: state.memoryToolProposal.action ?? ("create" as const),
@@ -2150,7 +2221,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await sse(
           route,
           [
-            ...(includeToolEvents ? toolEvents(state) : []),
+            ...(includeToolEvents ? mockTurnToolEvents(state, controls) : []),
             ...citationEvents(activeCitations),
             ...deltaEvents(reply).slice(0, -1),
             ...(toolProposal
@@ -2423,13 +2494,11 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Message not found" }, 404);
         return;
       }
-      let search = false;
-      try {
-        const body = (request.postDataJSON() ?? {}) as { search?: boolean };
-        search = body.search === true;
-      } catch {
-        search = false;
-      }
+      const preceding = [...(state.messages[id] ?? [])]
+        .filter((message) => message.sequence < target.sequence && message.role === "user")
+        .sort((left, right) => right.sequence - left.sequence)[0];
+      const controls = mockMessageControls(preceding);
+      const search = controls.search;
       state.searchRequests.push({ path, search });
       if (state.requireCredential && state.credentials.length === 0) {
         await json(
@@ -2451,13 +2520,9 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const reply = state.retryReplyText;
-      const activeCitations = search
-        ? state.citations
-        : conversation.incognito
-          ? []
-          : state.memoryCitations;
+      const activeCitations = mockTurnCitations(state, conversation, controls);
       const includeToolEvents =
-        search || (!conversation.incognito && state.memoryCitations.length > 0);
+        search || (!conversation.incognito && controls.memory && state.memoryCitations.length > 0);
       const replyModel = conversationModel(state, conversation);
       target.content = reply;
       target.status = "complete";
@@ -2469,13 +2534,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       target.updatedAt = tick(state);
       conversation.updatedAt = tick(state);
       refreshMockContext(state, conversation);
-      const preceding = [...(state.messages[id] ?? [])]
-        .filter((message) => message.sequence < target.sequence && message.role === "user")
-        .sort((left, right) => right.sequence - left.sequence)[0];
       await sse(
         route,
         [
-          ...(includeToolEvents ? toolEvents(state) : []),
+          ...(includeToolEvents ? mockTurnToolEvents(state, controls) : []),
           ...citationEvents(activeCitations),
           ...deltaEvents(reply),
         ],
@@ -2501,7 +2563,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
       const body = (request.postDataJSON() ?? {}) as { content?: string; search?: boolean };
       const content = (body.content ?? "").trim();
-      const search = body.search === true;
+      const controls = mockMessageControls(target);
+      const search = controls.search;
       state.searchRequests.push({ path, search });
       if (state.requireCredential && state.credentials.length === 0) {
         await json(
@@ -2523,13 +2586,9 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       const timestamp = tick(state);
-      const activeCitations = search
-        ? state.citations
-        : conversation.incognito
-          ? []
-          : state.memoryCitations;
+      const activeCitations = mockTurnCitations(state, conversation, controls);
       const includeToolEvents =
-        search || (!conversation.incognito && state.memoryCitations.length > 0);
+        search || (!conversation.incognito && controls.memory && state.memoryCitations.length > 0);
       target.content = content;
       target.citations = [];
       target.status = "complete";
@@ -2559,7 +2618,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       await sse(
         route,
         [
-          ...(includeToolEvents ? toolEvents(state) : []),
+          ...(includeToolEvents ? mockTurnToolEvents(state, controls) : []),
           ...citationEvents(activeCitations),
           ...deltaEvents(state.editReplyText),
         ],

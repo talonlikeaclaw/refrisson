@@ -127,6 +127,20 @@
       "when": 1798406598217,
       "tag": "0017_chat_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1798413196362,
+      "tag": "0018_fair_edwin_jarvis",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1798416119799,
+      "tag": "0019_next_angel",
+      "breakpoints": true
     }
   ]
 }

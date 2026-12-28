@@ -24,6 +24,8 @@ export const userSettings = sqliteTable("user_settings", {
   defaultModel: text("default_model"),
   thinkingLevel: text("thinking_level"),
   roleModelsJson: text("role_models_json"),
+  composerControls: text("composer_controls").notNull().default("simple"),
+  webDomainsJson: text("web_domains_json"),
   notificationsEnabled: integer("notifications_enabled", { mode: "boolean" })
     .notNull()
     .default(false),
@@ -94,6 +96,9 @@ export const messages = sqliteTable(
     model: text("model"),
     mode: text("mode"),
     thinkingLevel: text("thinking_level"),
+    searchEnabled: integer("search_enabled", { mode: "boolean" }).notNull().default(false),
+    fetchEnabled: integer("fetch_enabled", { mode: "boolean" }).notNull().default(true),
+    memoryEnabled: integer("memory_enabled", { mode: "boolean" }).notNull().default(true),
     feedback: text("feedback"),
     sequence: integer("sequence").notNull().default(0),
     ...timestamps,

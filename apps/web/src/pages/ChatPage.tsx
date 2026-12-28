@@ -14,6 +14,7 @@ import type {
   RoleModelSettings,
   ThinkingLevel,
 } from "@refrisson/shared";
+import { type ComposerControls, DEFAULT_COMPOSER_CONTROLS } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
@@ -25,6 +26,7 @@ import {
   ChevronIcon,
   CloseIcon,
   EditIcon,
+  ExternalLinkIcon,
   HistoryIcon,
   IncognitoIcon,
   MemoryIcon,
@@ -132,6 +134,8 @@ interface PendingSend {
   content: string;
   idempotencyKey: string;
   search: boolean;
+  fetch: boolean;
+  memory: boolean;
 }
 
 interface TurnRequest {
@@ -140,6 +144,8 @@ interface TurnRequest {
   idempotencyKey: string;
   assistantId: string;
   search: boolean;
+  fetch: boolean;
+  memory: boolean;
   userId?: string;
   content?: string;
   messageId?: string;
@@ -285,6 +291,10 @@ export function ChatPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [fetchEnabled, setFetchEnabled] = useState(true);
+  const [composerControls, setComposerControls] =
+    useState<ComposerControls>(DEFAULT_COMPOSER_CONTROLS);
   const [newChatMode, setNewChatMode] = useState<ConversationMode>("act");
   const [modeSaving, setModeSaving] = useState(false);
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
@@ -379,6 +389,11 @@ export function ChatPage() {
       ? `${activeRoleLabel} role`
       : "Account default";
   const effectiveSearchEnabled = searchEnabled && activeMode !== "chat";
+  const detailedComposerControls = composerControls === "detailed";
+  const effectiveMemoryEnabled =
+    !incognitoActive && (detailedComposerControls ? memoryEnabled : true);
+  const effectiveWebFetchEnabled = detailedComposerControls ? fetchEnabled : true;
+  const memoryOff = !incognitoActive && !effectiveMemoryEnabled;
   const effectiveThinkingLabel = formatThinkingLevel(effectiveThinkingLevel);
   const effectiveModelLabel = effectiveModel
     ? formatModelLabel(modelLabelForSelection(effectiveModel))
@@ -693,6 +708,7 @@ export function ChatPage() {
         });
         setDefaultThinkingLevel(response.settings.thinkingLevel);
         setRoleModels(response.settings.roleModels);
+        setComposerControls(response.settings.composerControls);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
@@ -1178,6 +1194,8 @@ export function ChatPage() {
       signal: controller.signal,
       idempotencyKey: request.idempotencyKey,
       search: request.search,
+      fetch: request.fetch,
+      memory: request.memory,
       onAccepted: (info) => {
         accepted = true;
         if (request.userId && info.userMessageId && info.userMessageId !== request.userId) {
@@ -1304,6 +1322,8 @@ export function ChatPage() {
             content: request.content ?? "",
             idempotencyKey: request.idempotencyKey,
             search: request.search,
+            fetch: request.fetch,
+            memory: request.memory,
           });
         } else {
           await reloadMessages(request.conversationId);
@@ -1327,6 +1347,8 @@ export function ChatPage() {
     existingConversationId?: string,
     idempotencyKey: string = createIdempotencyKey(),
     search: boolean = effectiveSearchEnabled,
+    fetch: boolean = effectiveWebFetchEnabled,
+    memory: boolean = effectiveMemoryEnabled,
   ) {
     const text = content.trim();
     if (!text || status === "streaming" || selectionLoading || selectionUnavailable) return;
@@ -1421,6 +1443,8 @@ export function ChatPage() {
       content: text,
       idempotencyKey,
       search,
+      fetch,
+      memory,
       userId,
       assistantId,
     });
@@ -1434,7 +1458,14 @@ export function ChatPage() {
     }
     if (draftTarget !== undefined) clearChatDraft(draftTarget);
     setInput("");
-    void submitSend(text, undefined, undefined, effectiveSearchEnabled);
+    void submitSend(
+      text,
+      undefined,
+      undefined,
+      effectiveSearchEnabled,
+      effectiveWebFetchEnabled,
+      effectiveMemoryEnabled,
+    );
   }
 
   function handleRetryFailedSend() {
@@ -1447,6 +1478,8 @@ export function ChatPage() {
       pending.conversationId,
       pending.idempotencyKey,
       pending.search,
+      pending.fetch,
+      pending.memory,
     );
   }
 
@@ -1499,6 +1532,8 @@ export function ChatPage() {
       messageId: message.id,
       idempotencyKey: createIdempotencyKey(),
       search: effectiveSearchEnabled,
+      fetch: effectiveWebFetchEnabled,
+      memory: effectiveMemoryEnabled,
       assistantId: message.id,
     });
   }
@@ -1548,6 +1583,8 @@ export function ChatPage() {
       content: text,
       idempotencyKey: createIdempotencyKey(),
       search: effectiveSearchEnabled,
+      fetch: effectiveWebFetchEnabled,
+      memory: effectiveMemoryEnabled,
       assistantId,
     });
   }
@@ -1584,6 +1621,8 @@ export function ChatPage() {
     setMessageCursor(null);
     setInput(readChatDraft(null));
     setNewChatMode("act");
+    setFetchEnabled(true);
+    setMemoryEnabled(true);
     resetThreadFollow();
   }
 
@@ -1607,6 +1646,8 @@ export function ChatPage() {
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
     setNewChatMode("private");
+    setFetchEnabled(true);
+    setMemoryEnabled(true);
     resetThreadFollow();
     persistLastChatRef.current = false;
     clearLastConversation();
@@ -1753,6 +1794,8 @@ export function ChatPage() {
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
     setNewChatMode("act");
+    setFetchEnabled(true);
+    setMemoryEnabled(true);
     resetThreadFollow();
     if (ephemeralId) void discardEphemeralConversation(ephemeralId);
     setSearchParams({ conversation: id });
@@ -1774,6 +1817,8 @@ export function ChatPage() {
     setNewChatModel(null);
     setNewChatThinkingLevel(null);
     setNewChatMode("act");
+    setFetchEnabled(true);
+    setMemoryEnabled(true);
     resetThreadFollow();
     persistLastChatRef.current = false;
     clearLastConversation();
@@ -2335,7 +2380,8 @@ export function ChatPage() {
             />
             <LiquidButton
               className={`composer__toggle${
-                composerCollapsed && (searchEnabled || incognitoActive || activeMode !== "act")
+                composerCollapsed &&
+                (searchEnabled || incognitoActive || activeMode !== "act" || memoryOff)
                   ? " is-active"
                   : ""
               }`}
@@ -2349,8 +2395,8 @@ export function ChatPage() {
                 composerCollapsed
                   ? activeMode !== "act"
                     ? `Show chat settings (${activeModeLabel} mode)`
-                    : searchEnabled || incognitoActive
-                      ? "Show chat settings (a tool is active)"
+                    : searchEnabled || incognitoActive || memoryOff
+                      ? "Show chat settings (a tool is active or memory is off)"
                       : "Show chat settings"
                   : "Hide chat settings"
               }
@@ -2439,6 +2485,38 @@ export function ChatPage() {
                   <SearchIcon />
                   <span>Web search</span>
                 </LiquidButtonGroupItem>
+                {detailedComposerControls && effectiveSearchEnabled ? (
+                  <LiquidButtonGroupItem
+                    aria-label="Fetch pages"
+                    aria-pressed={effectiveWebFetchEnabled}
+                    className={`composer-tool composer-tool--fetch${effectiveWebFetchEnabled ? " is-active" : ""}`}
+                    disabled={composerDisabled}
+                    title={
+                      effectiveWebFetchEnabled
+                        ? "Turn off opening pages from search results this turn"
+                        : "Turn on opening pages from search results this turn"
+                    }
+                    onClick={() => setFetchEnabled((current) => !current)}
+                  >
+                    <ExternalLinkIcon />
+                  </LiquidButtonGroupItem>
+                ) : null}
+                {detailedComposerControls && !incognitoActive ? (
+                  <LiquidButtonGroupItem
+                    aria-label="Memory"
+                    aria-pressed={effectiveMemoryEnabled}
+                    className={`composer-tool composer-tool--memory${effectiveMemoryEnabled ? " is-active" : ""}`}
+                    disabled={composerDisabled}
+                    title={
+                      effectiveMemoryEnabled
+                        ? "Turn off saved memories for this turn"
+                        : "Turn on saved memories for this turn"
+                    }
+                    onClick={() => setMemoryEnabled((current) => !current)}
+                  >
+                    <MemoryIcon />
+                  </LiquidButtonGroupItem>
+                ) : null}
                 <LiquidButtonGroupItem
                   aria-label="Incognito chat"
                   aria-pressed={incognitoActive}

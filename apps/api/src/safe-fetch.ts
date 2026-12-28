@@ -29,6 +29,7 @@ export type SafeFetchErrorCode =
   | "INVALID_URL"
   | "BLOCKED_HOST"
   | "BLOCKED_ADDRESS"
+  | "BLOCKED_DOMAIN"
   | "DNS_FAILED"
   | "TOO_MANY_REDIRECTS"
   | "HTTP_ERROR"
@@ -82,6 +83,7 @@ export interface SafeFetchOptions {
   maxRedirects?: number;
   lookup?: HostLookup;
   transport?: FetchTransport;
+  checkUrl?: (url: URL) => string | null;
 }
 
 export interface SafeFetchResult {
@@ -544,6 +546,10 @@ export async function safeFetch(
     let redirects = 0;
 
     for (;;) {
+      const policyError = options.checkUrl?.(currentUrl);
+      if (policyError) {
+        throw new SafeFetchError("BLOCKED_DOMAIN", policyError);
+      }
       const address = await withAbort(resolveSafeAddress(currentUrl, lookup), controller.signal);
       const response = await requestOnce(currentUrl, address, transport, controller.signal);
 

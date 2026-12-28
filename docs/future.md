@@ -71,9 +71,8 @@ Risk: script execution, credential exfiltration, frame escape, and third-party c
 
 ### Memory and source controls
 
-- Add a per-turn control to include or exclude memory and notes without starting an incognito conversation.
-- Let the user mark a note or memory as private to the user. Exclude it from model context, search tools, and citations. Keep it in export with a clear warning.
-- Let an account block or allow web domains, disable web fetch for a conversation, and see which domains an answer used.
+- Add a Settings choice between simple composer controls and per-turn Memory and Pages toggles.
+- Let an account block or allow web domains, disable web fetch for a turn, and see which domains an answer used.
 
 ## v0.3 — Skills and evals
 

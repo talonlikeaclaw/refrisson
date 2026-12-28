@@ -265,6 +265,9 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
             model: null,
             mode: messageMode,
             thinkingLevel: message.thinkingLevel ?? null,
+            searchEnabled: message.controls?.search ?? false,
+            fetchEnabled: message.controls?.fetch ?? true,
+            memoryEnabled: message.controls?.memory ?? true,
             feedback: message.feedback,
             sequence: index + 1,
             createdAt: new Date(message.createdAt),
@@ -321,6 +324,14 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
                 : null,
             mode: messageMode && messageMode !== "private" ? messageMode : null,
             thinkingLevel: thinkingLevelSchema.safeParse(message.thinkingLevel).data ?? null,
+            controls:
+              message.role === "user"
+                ? {
+                    search: message.searchEnabled,
+                    fetch: message.fetchEnabled,
+                    memory: message.memoryEnabled,
+                  }
+                : null,
             createdAt: toIso(message.createdAt),
           };
         }),
