@@ -25,7 +25,6 @@ import {
 import { InlineConfirm } from "../components/InlineConfirm";
 import { LiquidButton, LiquidInput, LiquidTabs } from "../components/LiquidControls";
 import { GlassCounter } from "../components/liquid-glass/glass-counter";
-import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
 import {
   GlassMenu,
   GlassMenuContent,
@@ -37,6 +36,7 @@ import {
 import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
 import { NotePreview } from "../components/NotePreview";
+import { ReviewDateField } from "../components/ReviewDateField";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatMemoryDate, formatReviewWeek, parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
@@ -1959,16 +1959,11 @@ export function NotesPage() {
                       <span className="note-field__label" id="note-review-date-label">
                         Review by
                       </span>
-                      <GlassDateReel
-                        aria-labelledby="note-review-date-label"
-                        className="note-review-reel"
+                      <ReviewDateField
+                        labelledBy="note-review-date-label"
                         disabled={saving || deleting}
-                        intro={false}
-                        mode="date"
-                        onValueChange={(value) =>
-                          setReviewDate(typeof value === "string" ? value : "")
-                        }
-                        value={reviewDate || null}
+                        onChange={setReviewDate}
+                        value={reviewDate}
                       />
                       <p className="note-field__hint">
                         Optional. Leave empty to skip scheduling a review.

@@ -13,8 +13,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { AlertIcon, BackIcon, CheckIcon } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
-import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
+import { ReviewDateField } from "../components/ReviewDateField";
 import { TextDiff } from "../components/TextDiff";
 import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import { parseNoteTags } from "../lib/chat";
@@ -993,25 +993,20 @@ export function ProposalsPage() {
                                     >
                                       Review by ({noteContext})
                                     </span>
-                                    <GlassDateReel
-                                      aria-labelledby={`proposal-note-review-date-label-${proposal.id}`}
-                                      className="note-review-reel"
+                                    <ReviewDateField
+                                      labelledBy={`proposal-note-review-date-label-${proposal.id}`}
                                       disabled={busy !== null}
-                                      intro={false}
-                                      mode="date"
-                                      onValueChange={(value) =>
+                                      onChange={(value) =>
                                         setNoteDrafts((current) => ({
                                           ...current,
                                           [proposal.id]: {
                                             ...draft,
-                                            reviewBy: reviewByFromDateInput(
-                                              typeof value === "string" ? value : "",
-                                            ),
+                                            reviewBy: reviewByFromDateInput(value),
                                             touched: { ...draft.touched, reviewBy: true },
                                           },
                                         }))
                                       }
-                                      value={reviewDateInputValue(draft.reviewBy) || null}
+                                      value={reviewDateInputValue(draft.reviewBy)}
                                     />
                                   </div>
                                 </>

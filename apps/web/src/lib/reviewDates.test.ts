@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  defaultReviewDateInputValue,
   formatReviewDate,
   reviewByFromDateInput,
   reviewDateInputValue,
@@ -53,5 +54,10 @@ describe("review date helpers", () => {
   it("returns an empty string for missing review dates", () => {
     expect(formatReviewDate(null)).toBe("");
     expect(formatReviewDate("")).toBe("");
+  });
+
+  it("defaults a newly set review date to 30 UTC days out", () => {
+    expect(defaultReviewDateInputValue(new Date(Date.UTC(2026, 11, 29)))).toBe("2027-01-28");
+    expect(defaultReviewDateInputValue(new Date(Date.UTC(2026, 0, 31)))).toBe("2026-03-02");
   });
 });

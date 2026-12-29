@@ -59,7 +59,6 @@ import {
   GlassAccordionItem,
   GlassAccordionTrigger,
 } from "./liquid-glass/glass-accordion";
-import { GlassDateReel } from "./liquid-glass/glass-date-reel";
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
@@ -69,6 +68,7 @@ import {
 import { GlassSelect } from "./liquid-glass/glass-select";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 import { NotePreview } from "./NotePreview";
+import { ReviewDateField } from "./ReviewDateField";
 import { TextDiff } from "./TextDiff";
 
 interface RibbonPath {
@@ -639,19 +639,13 @@ function NoteProposalCard({
             >
               Review by
             </span>
-            <GlassDateReel
-              aria-labelledby={`note-proposal-review-date-label-${proposal.id}`}
-              className="note-review-reel"
+            <ReviewDateField
+              labelledBy={`note-proposal-review-date-label-${proposal.id}`}
               disabled={busy !== null}
-              intro={false}
-              mode="date"
-              onValueChange={(value) =>
-                touchMetadata(
-                  { reviewBy: reviewByFromDateInput(typeof value === "string" ? value : "") },
-                  "reviewBy",
-                )
+              onChange={(value) =>
+                touchMetadata({ reviewBy: reviewByFromDateInput(value) }, "reviewBy")
               }
-              value={reviewDateInputValue(draft.reviewBy) || null}
+              value={reviewDateInputValue(draft.reviewBy)}
             />
           </div>
         </>

@@ -4288,6 +4288,13 @@ html[data-standalone="true"] .app-frame {
   line-height: 1.4;
 }
 
+.note-review-date-row {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .note-card__date,
 .note-editor__meta {
   color: var(--color-muted);
