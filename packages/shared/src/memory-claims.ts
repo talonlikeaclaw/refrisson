@@ -507,7 +507,9 @@ export function findPlanTransitionTargets<T extends MemoryClaimInput>(
   const targets: T[] = [];
   for (const entry of entries) {
     if (entry.status !== undefined && entry.status !== "active") continue;
-    const effective = effectiveMemoryClaim(entry).claim;
+    const effective =
+      effectiveMemoryClaim(entry).claim ??
+      parseMemoryClaimStrippingWeekday(entry.text, entry.createdAt);
     if (effective?.kind !== "plan" || effective?.window !== null) continue;
     if (
       effective.subject !== next.subject ||

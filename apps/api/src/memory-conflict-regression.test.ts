@@ -496,6 +496,54 @@ describe("memory claim transitions over HTTP and tools", () => {
     expect(await listMemories(fixture, fixture.owner)).toHaveLength(1);
   });
 
+  it("matches a cancellation against a weekday-scheduled plan", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date(T0);
+    const planned = await postMemory(
+      fixture,
+      fixture.owner,
+      "Plans to paint the garden fence on Saturday morning.",
+    );
+    expect(planned.claim).toBeUndefined();
+
+    const direct = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
+      method: "POST",
+      body: { text: "Cancelled the garden fence painting plan." },
+    });
+    expect(direct.status).toBe(409);
+    expect(await direct.json()).toMatchObject({ code: "MEMORY_CLAIM_TARGET_REQUIRED" });
+
+    const { run } = await makeTools(fixture);
+    const proposed = await invokeTool(run, {
+      text: "Cancelled the garden fence painting plan.",
+    });
+    expect(proposed.isError).toBe(false);
+    const rows = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.userId, fixture.owner.id))
+      .all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      action: "update",
+      targetMemoryId: planned.id,
+      previousText: "Plans to paint the garden fence on Saturday morning.",
+    });
+
+    const accept = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/memory-proposals/${rows[0]?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(accept.status).toBe(200);
+    const after = await listMemories(fixture, fixture.owner);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.id).toBe(planned.id);
+    expect(after[0]?.text).toBe("Cancelled the garden fence painting plan.");
+    expect(after[0]?.claim).toMatchObject({ kind: "plan", state: "cancelled" });
+  });
+
   it("does not let a deleted plan block a direct save", async () => {
     const fixture = await createTwoAccountFixture();
     fixture.harness.clock.now = new Date(T0);
