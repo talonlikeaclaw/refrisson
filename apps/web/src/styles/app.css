@@ -4193,10 +4193,30 @@ html[data-standalone="true"] .app-frame {
 
 .note-card__meta {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
   margin-top: 2px;
+}
+
+.note-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.note-card__submeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.note-card__submeta .note-review-date {
+  margin-left: auto;
+  flex: none;
+  white-space: nowrap;
 }
 
 .note-card__tags {
@@ -4317,6 +4337,8 @@ html[data-standalone="true"] .app-frame {
 
 .note-card__date {
   margin-left: auto;
+  flex: none;
+  white-space: nowrap;
 }
 
 .note-editor-pane {

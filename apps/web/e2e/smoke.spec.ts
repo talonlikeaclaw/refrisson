@@ -2986,7 +2986,6 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Notes to review" })).toBeVisible();
     await expect(page.getByText("1 conflict")).toBeVisible();
     await expect(page.getByText("1 need review")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Needs review (1)" })).toBeVisible();
     const contradictionsPanel = page.locator(
       'section[aria-labelledby="note-contradictions-title"]',
     );
@@ -3007,7 +3006,6 @@ test.describe("chat UI", () => {
     await expect(
       contradictionsPanel.getByRole("button", { name: 'Open note "Garden fence color blue"' }),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Conflicting notes (1)" })).toBeVisible();
     await page.getByRole("button", { name: 'Archive note "Garden fence color blue"' }).click();
     const archiveDialog = page.getByRole("alertdialog");
     await expect(archiveDialog).toContainText('Archive "Garden fence color blue"?');
@@ -3039,7 +3037,6 @@ test.describe("chat UI", () => {
       });
     await page.getByRole("button", { name: "Close editor" }).click();
     await expect(page.getByText("1 review due")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Needs review (1)" })).toBeVisible();
     const staleCard = page.locator(".note-card").filter({ hasText: "Stale garden note" });
     await expect(staleCard.locator(".note-status")).toHaveText("Stale");
     await page.getByRole("radio", { name: "Stale", exact: true }).click();
