@@ -6,14 +6,18 @@ import type {
   NoteStatus,
   PendingProposalItem,
   PendingProposalsResponse,
+  ProposalAction,
 } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AlertIcon, CheckIcon } from "../components/Icons";
+import { InlineConfirm } from "../components/InlineConfirm";
 import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
+import { TextDiff } from "../components/TextDiff";
 import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
+import { parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { acceptMemoryProposal, dismissMemoryProposal } from "../lib/memoryApi";
 import {
@@ -33,6 +37,7 @@ import {
 } from "../lib/noteProposal";
 import { acceptNoteProposal, dismissNoteProposal, getNote } from "../lib/notesApi";
 import { listPendingProposals } from "../lib/proposalsApi";
+import { useUnsavedChanges } from "../lib/unsavedChanges";
 
 interface MemoryDraft {
   selected: boolean;
@@ -43,7 +48,10 @@ interface NoteDraft extends NoteProposalDraft {
   selected: boolean;
 }
 
+type ConfirmState = { type: "accept" } | { type: "dismiss" };
+
 const PAGE_SIZE = 50;
+const ACTION_ORDER: readonly ProposalAction[] = ["create", "update", "delete", "merge"];
 
 function actionLabel(action: MemoryProposal["action"] | NoteProposal["action"]): string {
   if (action === "delete") return "Delete";
@@ -60,6 +68,66 @@ function errorMessage(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
+function shortExcerpt(text: string, max = 60): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length === 0) return "Untitled";
+  if (normalized.length <= max) return normalized;
+  return `${normalized.slice(0, max - 1).trimEnd()}…`;
+}
+
+function joinList(parts: readonly string[]): string {
+  if (parts.length <= 1) return parts[0] ?? "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
+}
+
+function selectionSummary(
+  memoryItems: readonly Extract<PendingProposalItem, { kind: "memory" }>[],
+  noteItems: readonly Extract<PendingProposalItem, { kind: "note" }>[],
+): string {
+  const parts: string[] = [];
+  for (const action of ACTION_ORDER) {
+    const memoryCount = memoryItems.filter((item) => item.proposal.action === action).length;
+    if (memoryCount > 0) {
+      if (action === "create") {
+        parts.push(`${memoryCount} new ${memoryCount === 1 ? "memory" : "memories"}`);
+      } else {
+        const noun = action === "update" ? "update" : action === "delete" ? "deletion" : "merge";
+        parts.push(`${memoryCount} memory ${noun}${memoryCount === 1 ? "" : "s"}`);
+      }
+    }
+    if (action === "merge") continue;
+    const noteCount = noteItems.filter((item) => item.proposal.action === action).length;
+    if (noteCount > 0) {
+      if (action === "create") {
+        parts.push(`${noteCount} new ${noteCount === 1 ? "note" : "notes"}`);
+      } else {
+        const noun = action === "update" ? "update" : "deletion";
+        parts.push(`${noteCount} note ${noun}${noteCount === 1 ? "" : "s"}`);
+      }
+    }
+  }
+  return joinList(parts);
+}
+
+function memoryDraftDirty(proposal: MemoryProposal, draft: MemoryDraft): boolean {
+  return proposal.action !== "delete" && draft.text !== proposal.text;
+}
+
+function noteDraftDirty(proposal: NoteProposal, draft: NoteDraft, live: Note | null): boolean {
+  if (proposal.action === "delete") return false;
+  const initial = initialNoteProposalDraft(proposal);
+  const defaults = live ? withLiveNoteDefaults(proposal, initial, live) : initial;
+  return (
+    draft.title !== defaults.title ||
+    draft.body !== defaults.body ||
+    draft.tags !== defaults.tags ||
+    draft.status !== defaults.status ||
+    draft.epistemic !== defaults.epistemic ||
+    draft.reviewBy !== defaults.reviewBy
+  );
+}
+
 export function ProposalsPage() {
   const refreshSignal = useAppRefreshSignal();
   const [searchParams] = useSearchParams();
@@ -71,7 +139,8 @@ export function ProposalsPage() {
       : null;
   const [items, setItems] = useState<PendingProposalItem[]>([]);
   const itemsRef = useRef<PendingProposalItem[]>([]);
-  const liveNotesRef = useRef<Map<string, Note>>(new Map());
+  const liveNotesRef = useRef<Map<string, Note | null>>(new Map());
+  const [liveNotes, setLiveNotes] = useState<Record<string, Note | null>>({});
   const [count, setCount] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [deepLinkNotice, setDeepLinkNotice] = useState(false);
@@ -84,6 +153,7 @@ export function ProposalsPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"accept" | "dismiss" | null>(null);
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
   function setQueueItems(next: PendingProposalItem[]) {
@@ -132,10 +202,25 @@ export function ProposalsPage() {
       setDeepLinkNotice(response.requestedItem === null);
       if (response.requestedItem) setFocusTargetId(response.requestedItem.proposal.id);
     }
+    if (replace) liveNotesRef.current.clear();
+    const noteProposalIds = new Set(
+      combined
+        .filter(
+          (item): item is Extract<PendingProposalItem, { kind: "note" }> => item.kind === "note",
+        )
+        .map((item) => item.proposal.id),
+    );
+    for (const proposalId of liveNotesRef.current.keys()) {
+      if (!noteProposalIds.has(proposalId)) liveNotesRef.current.delete(proposalId);
+    }
     const noteTargets = new Map<string, string>();
     for (const item of combined) {
-      if (item.kind !== "note" || item.proposal.action !== "update") continue;
-      if (!item.proposal.targetNoteId) continue;
+      if (item.kind !== "note") continue;
+      if (item.proposal.action !== "update" && item.proposal.action !== "delete") continue;
+      if (!item.proposal.targetNoteId) {
+        liveNotesRef.current.set(item.proposal.id, null);
+        continue;
+      }
       if (liveNotesRef.current.has(item.proposal.id)) continue;
       noteTargets.set(item.proposal.id, item.proposal.targetNoteId);
     }
@@ -145,17 +230,18 @@ export function ProposalsPage() {
           const live = await getNote(targetNoteId, signal);
           liveNotesRef.current.set(proposalId, live);
         } catch {
-          // Keep proposal values when the live note is unavailable.
+          liveNotesRef.current.set(proposalId, null);
         }
       }),
     );
     if (signal?.aborted) return;
+    setLiveNotes(Object.fromEntries(liveNotesRef.current));
     setMemoryDrafts((current) => {
       const next: Record<string, MemoryDraft> = {};
       for (const item of itemsRef.current) {
         if (item.kind !== "memory") continue;
         next[item.proposal.id] = current[item.proposal.id] ?? {
-          selected: true,
+          selected: false,
           text: item.proposal.text,
         };
       }
@@ -172,9 +258,9 @@ export function ProposalsPage() {
         }
         const proposal = item.proposal;
         const initial = initialNoteProposalDraft(proposal);
-        const live = liveNotesRef.current.get(proposal.id);
+        const live = liveNotesRef.current.get(proposal.id) ?? null;
         const draft = live ? withLiveNoteDefaults(proposal, initial, live) : initial;
-        next[proposal.id] = { selected: true, ...draft };
+        next[proposal.id] = { selected: false, ...draft };
       }
       return next;
     });
@@ -257,6 +343,19 @@ export function ProposalsPage() {
   );
   const selectedCount = selectedMemory.length + selectedNotes.length;
 
+  const hasDraftEdits = items.some((item) => {
+    if (item.kind === "memory") {
+      const draft = memoryDrafts[item.proposal.id];
+      return draft ? memoryDraftDirty(item.proposal, draft) : false;
+    }
+    const draft = noteDrafts[item.proposal.id];
+    return draft
+      ? noteDraftDirty(item.proposal, draft, liveNotes[item.proposal.id] ?? null)
+      : false;
+  });
+
+  const unsavedGuard = useUnsavedChanges(hasDraftEdits);
+
   function removeItem(kind: PendingProposalItem["kind"], id: string) {
     setQueueItems(
       itemsRef.current.filter((item) => !(item.kind === kind && item.proposal.id === id)),
@@ -270,6 +369,13 @@ export function ProposalsPage() {
         return next;
       });
     } else {
+      liveNotesRef.current.delete(id);
+      setLiveNotes((current) => {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
       setNoteDrafts((current) => {
         if (!(id in current)) return current;
         const next = { ...current };
@@ -279,124 +385,101 @@ export function ProposalsPage() {
     }
   }
 
-  async function confirmSelected() {
+  async function runBulkAction(action: "accept" | "dismiss") {
     if (busy || selectedCount === 0) return;
-    setBusy("accept");
+    const verb = action === "accept" ? "confirm" : "dismiss";
+    const past = action === "accept" ? "Confirmed" : "Dismissed";
+    setBusy(action);
     setActionError(null);
+    setRowErrors({});
     const failures: Record<string, string> = {};
-    let confirmed = 0;
+    let changed = 0;
     for (const item of selectedMemory) {
       const proposal = item.proposal;
-      const draft = memoryDrafts[proposal.id];
       try {
-        const text = (draft?.text ?? proposal.text).trim();
-        if (text.length === 0) throw new Error("Memory proposal text is empty.");
-        await acceptMemoryProposal(
-          proposal.id,
-          proposal.action === "delete" ? proposal.text : text,
-        );
+        if (action === "accept") {
+          const draft = memoryDrafts[proposal.id];
+          const text = (draft?.text ?? proposal.text).trim();
+          if (text.length === 0) throw new Error("Memory proposal text is empty.");
+          await acceptMemoryProposal(
+            proposal.id,
+            proposal.action === "delete" ? proposal.text : text,
+          );
+        } else {
+          await dismissMemoryProposal(proposal.id);
+        }
         removeItem("memory", proposal.id);
-        confirmed += 1;
+        changed += 1;
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
           setBusy(null);
-          return;
+          throw new Error("Sign in to continue.");
         }
-        failures[proposal.id] = errorMessage(cause, "Could not confirm this proposal.");
+        failures[proposal.id] = errorMessage(cause, `Could not ${verb} this proposal.`);
       }
     }
     for (const item of selectedNotes) {
       const proposal = item.proposal;
-      const draft = noteDrafts[proposal.id];
-      if (!draft) continue;
       try {
-        if (
-          noteProposalRequiresTitle(proposal) &&
-          draft.title.trim().replace(/\s+/g, " ").length === 0
-        ) {
-          throw new Error("Note proposal title is empty.");
+        if (action === "accept") {
+          const draft = noteDrafts[proposal.id];
+          if (!draft) continue;
+          if (
+            noteProposalRequiresTitle(proposal) &&
+            draft.title.trim().replace(/\s+/g, " ").length === 0
+          ) {
+            throw new Error("Note proposal title is empty.");
+          }
+          if (noteProposalRequiresBody(proposal) && draft.body.trim().length === 0) {
+            throw new Error("Note proposal body is empty.");
+          }
+          await acceptNoteProposal(proposal.id, buildNoteProposalAcceptInput(proposal, draft));
+        } else {
+          await dismissNoteProposal(proposal.id);
         }
-        if (noteProposalRequiresBody(proposal) && draft.body.trim().length === 0) {
-          throw new Error("Note proposal body is empty.");
-        }
-        await acceptNoteProposal(proposal.id, buildNoteProposalAcceptInput(proposal, draft));
         removeItem("note", proposal.id);
-        confirmed += 1;
+        changed += 1;
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
           setBusy(null);
-          return;
+          throw new Error("Sign in to continue.");
         }
-        failures[proposal.id] = errorMessage(cause, "Could not confirm this proposal.");
+        failures[proposal.id] = errorMessage(cause, `Could not ${verb} this proposal.`);
       }
     }
+    const failureCount = Object.keys(failures).length;
     setRowErrors(failures);
-    if (Object.keys(failures).length > 0) {
-      setActionError(
-        `Could not confirm ${Object.keys(failures).length} proposal${Object.keys(failures).length === 1 ? "" : "s"}.`,
-      );
-    }
-    if (confirmed > 0) {
-      toast.success(`Confirmed ${confirmed} proposal${confirmed === 1 ? "" : "s"}.`, {
+    const failureSummary =
+      failureCount > 0
+        ? `Could not ${verb} ${failureCount} proposal${failureCount === 1 ? "" : "s"}.`
+        : null;
+    if (failureSummary) setActionError(failureSummary);
+    if (changed > 0) {
+      toast.success(`${past} ${changed} proposal${changed === 1 ? "" : "s"}.`, {
         id: "proposals-status",
       });
       requestAppRefresh();
     }
     setBusy(null);
+    if (failureSummary) throw new Error(failureSummary);
+    setConfirmState(null);
   }
 
-  async function dismissSelected() {
-    if (busy || selectedCount === 0) return;
-    setBusy("dismiss");
-    setActionError(null);
-    const failures: Record<string, string> = {};
-    let dismissed = 0;
-    for (const item of selectedMemory) {
-      const proposal = item.proposal;
-      try {
-        await dismissMemoryProposal(proposal.id);
-        removeItem("memory", proposal.id);
-        dismissed += 1;
-      } catch (cause) {
-        if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
-          setBusy(null);
-          return;
-        }
-        failures[proposal.id] = errorMessage(cause, "Could not dismiss this proposal.");
-      }
-    }
-    for (const item of selectedNotes) {
-      const proposal = item.proposal;
-      try {
-        await dismissNoteProposal(proposal.id);
-        removeItem("note", proposal.id);
-        dismissed += 1;
-      } catch (cause) {
-        if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
-          setBusy(null);
-          return;
-        }
-        failures[proposal.id] = errorMessage(cause, "Could not dismiss this proposal.");
-      }
-    }
-    setRowErrors(failures);
-    if (Object.keys(failures).length > 0) {
-      setActionError(
-        `Could not dismiss ${Object.keys(failures).length} proposal${Object.keys(failures).length === 1 ? "" : "s"}.`,
-      );
-    }
-    if (dismissed > 0) {
-      toast.success(`Dismissed ${dismissed} proposal${dismissed === 1 ? "" : "s"}.`, {
-        id: "proposals-status",
-      });
-      requestAppRefresh();
-    }
-    setBusy(null);
-  }
+  const selectionText = selectionSummary(selectedMemory, selectedNotes);
+  const memoryDeletes = selectedMemory.filter((item) => item.proposal.action === "delete").length;
+  const noteDeletes = selectedNotes.filter((item) => item.proposal.action === "delete").length;
+  const deleteParts: string[] = [];
+  if (memoryDeletes > 0)
+    deleteParts.push(`${memoryDeletes} ${memoryDeletes === 1 ? "memory" : "memories"}`);
+  if (noteDeletes > 0) deleteParts.push(`${noteDeletes} ${noteDeletes === 1 ? "note" : "notes"}`);
+  const deleteSentence = deleteParts.length > 0 ? ` This deletes ${joinList(deleteParts)}.` : "";
+  const confirmMessage =
+    confirmState?.type === "dismiss"
+      ? `Dismiss ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This removes ${selectionText} from the list. Memory and notes do not change.`
+      : `Confirm ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This applies ${selectionText}.${deleteSentence}`;
+  const confirmLabel = confirmState?.type === "dismiss" ? "Dismiss selected" : "Confirm selected";
 
   return (
     <div className="page-scroll">
@@ -443,7 +526,7 @@ export function ProposalsPage() {
               </button>
             </div>
           </section>
-        ) : count === 0 && !deepLinkNotice ? (
+        ) : count === 0 && items.length === 0 ? (
           <section className="panel" aria-labelledby="proposals-empty-title">
             <h2 id="proposals-empty-title">No pending proposals</h2>
             <p>New memory and note proposals from chat appear here for review.</p>
@@ -458,7 +541,7 @@ export function ProposalsPage() {
                 <button
                   type="button"
                   className="button button--primary button--compact"
-                  onClick={() => void confirmSelected()}
+                  onClick={() => setConfirmState({ type: "accept" })}
                   disabled={busy !== null || selectedCount === 0}
                 >
                   <CheckIcon />
@@ -467,7 +550,7 @@ export function ProposalsPage() {
                 <button
                   type="button"
                   className="button button--danger button--compact"
-                  onClick={() => void dismissSelected()}
+                  onClick={() => setConfirmState({ type: "dismiss" })}
                   disabled={busy !== null || selectedCount === 0}
                 >
                   <span>{busy === "dismiss" ? "Dismissing…" : "Dismiss selected"}</span>
@@ -501,6 +584,11 @@ export function ProposalsPage() {
                           const proposal = item.proposal;
                           const draft = memoryDrafts[proposal.id];
                           if (!draft) return null;
+                          const memoryContext = shortExcerpt(
+                            proposal.action === "create"
+                              ? proposal.text
+                              : (proposal.previousText ?? proposal.text),
+                          );
                           return (
                             <li
                               key={proposal.id}
@@ -529,39 +617,68 @@ export function ProposalsPage() {
                                 />
                                 <span>
                                   <strong>{actionLabel(proposal.action)} memory</strong>
-                                  {proposal.targetMemoryId
-                                    ? ` · target ${proposal.targetMemoryId}`
-                                    : ""}
+                                  {" · "}
+                                  {memoryContext}
                                 </span>
                               </label>
                               {proposal.reason ? (
                                 <p className="memory-proposal__reason">{proposal.reason}</p>
                               ) : null}
-                              {proposal.previousText ? (
-                                <p className="memory-proposal__reason">
-                                  Current: {proposal.previousText}
-                                </p>
-                              ) : null}
-                              <label
-                                className="memory-proposal__label"
-                                htmlFor={`proposal-memory-${proposal.id}`}
-                              >
-                                Proposed text
-                              </label>
-                              <textarea
-                                id={`proposal-memory-${proposal.id}`}
-                                className="memory-proposal__input"
-                                value={draft.text}
-                                rows={2}
-                                maxLength={2000}
-                                onChange={(event) =>
-                                  setMemoryDrafts((current) => ({
-                                    ...current,
-                                    [proposal.id]: { ...draft, text: event.target.value },
-                                  }))
-                                }
-                                disabled={busy !== null || proposal.action === "delete"}
-                              />
+                              {proposal.action === "delete" ? (
+                                <div className="proposal-diff">
+                                  <span className="memory-proposal__label">Will be deleted</span>
+                                  <p className="memory-proposal__reason">
+                                    {proposal.previousText ?? proposal.text}
+                                  </p>
+                                </div>
+                              ) : (
+                                <>
+                                  {proposal.previousText &&
+                                  (proposal.action === "update" || proposal.action === "merge") ? (
+                                    <div className="proposal-diff">
+                                      <span className="memory-proposal__label">
+                                        {proposal.action === "merge"
+                                          ? "Current memory and merged result"
+                                          : "Current and proposed"}
+                                      </span>
+                                      {draft.text.trim() === proposal.previousText.trim() ? (
+                                        <p className="memory-proposal__reason">No changes yet.</p>
+                                      ) : (
+                                        <TextDiff
+                                          before={proposal.previousText}
+                                          after={draft.text}
+                                          label={
+                                            proposal.action === "merge"
+                                              ? "Merged memory changes"
+                                              : "Memory changes"
+                                          }
+                                          mode="words"
+                                        />
+                                      )}
+                                    </div>
+                                  ) : null}
+                                  <label
+                                    className="memory-proposal__label"
+                                    htmlFor={`proposal-memory-${proposal.id}`}
+                                  >
+                                    Proposed text ({memoryContext})
+                                  </label>
+                                  <textarea
+                                    id={`proposal-memory-${proposal.id}`}
+                                    className="memory-proposal__input"
+                                    value={draft.text}
+                                    rows={2}
+                                    maxLength={2000}
+                                    onChange={(event) =>
+                                      setMemoryDrafts((current) => ({
+                                        ...current,
+                                        [proposal.id]: { ...draft, text: event.target.value },
+                                      }))
+                                    }
+                                    disabled={busy !== null}
+                                  />
+                                </>
+                              )}
                             </li>
                           );
                         })}
@@ -584,6 +701,25 @@ export function ProposalsPage() {
                           const proposal = item.proposal;
                           const draft = noteDrafts[proposal.id];
                           if (!draft) return null;
+                          const live = liveNotes[proposal.id] ?? null;
+                          const liveKnown = Object.hasOwn(liveNotes, proposal.id);
+                          const noteContext = shortExcerpt(
+                            proposal.action === "create"
+                              ? proposal.title
+                              : (proposal.targetTitle ?? live?.title ?? proposal.title),
+                          );
+                          const showTitle = noteProposalContentChanged(proposal, "title");
+                          const showTags = noteProposalContentChanged(proposal, "tags");
+                          const showBody = noteProposalContentChanged(proposal, "body");
+                          const draftTitle = draft.title.trim().replace(/\s+/g, " ");
+                          const draftTagsText = parseNoteTags(draft.tags).join(", ");
+                          const liveTagsText = live?.tags.join(", ") ?? "";
+                          const hasTitleDiff =
+                            showTitle && live !== null && live.title !== draftTitle;
+                          const hasTagsDiff =
+                            showTags && live !== null && liveTagsText !== draftTagsText;
+                          const hasBodyDiff = showBody && live !== null && live.body !== draft.body;
+                          const hasContentFields = showTitle || showTags || showBody;
                           return (
                             <li
                               key={proposal.id}
@@ -612,90 +748,189 @@ export function ProposalsPage() {
                                 />
                                 <span>
                                   <strong>{actionLabel(proposal.action)} note</strong>
-                                  {proposal.targetTitle || proposal.targetNoteId
-                                    ? ` · target ${proposal.targetTitle ?? proposal.targetNoteId}`
-                                    : ""}
+                                  {" · "}
+                                  {noteContext}
                                 </span>
                               </label>
                               {proposal.reason ? (
                                 <p className="memory-proposal__reason">{proposal.reason}</p>
                               ) : null}
-                              {noteProposalContentChanged(proposal, "title") ? (
+                              {proposal.action === "delete" ? (
+                                <div className="proposal-diff">
+                                  <span className="memory-proposal__label">Will be deleted</span>
+                                  {live ? (
+                                    <>
+                                      <p className="memory-proposal__reason">
+                                        <strong>{live.title}</strong>
+                                      </p>
+                                      {live.tags.length > 0 ? (
+                                        <p className="memory-proposal__reason">
+                                          Tags: {live.tags.join(", ")}
+                                        </p>
+                                      ) : null}
+                                      {live.body.trim().length > 0 ? (
+                                        <section
+                                          className="text-diff text-diff--lines"
+                                          aria-label="Note body to delete"
+                                        >
+                                          <span className="text-diff__line">{live.body}</span>
+                                        </section>
+                                      ) : null}
+                                    </>
+                                  ) : liveKnown ? (
+                                    <>
+                                      <p className="memory-proposal__reason">
+                                        <strong>{proposal.targetTitle ?? "This note"}</strong>
+                                      </p>
+                                      <p className="memory-proposal__reason">
+                                        Could not load the current note. It may have changed or been
+                                        deleted.
+                                      </p>
+                                    </>
+                                  ) : (
+                                    <p className="memory-proposal__reason">Loading current note…</p>
+                                  )}
+                                </div>
+                              ) : (
                                 <>
-                                  <label
-                                    className="memory-proposal__label"
-                                    htmlFor={`proposal-note-title-${proposal.id}`}
-                                  >
-                                    Title
-                                  </label>
-                                  <input
-                                    id={`proposal-note-title-${proposal.id}`}
-                                    className="glass-input"
-                                    value={draft.title}
-                                    maxLength={200}
-                                    onChange={(event) =>
-                                      setNoteDrafts((current) => ({
-                                        ...current,
-                                        [proposal.id]: { ...draft, title: event.target.value },
-                                      }))
-                                    }
-                                    disabled={busy !== null}
-                                  />
-                                </>
-                              ) : null}
-                              {noteProposalContentChanged(proposal, "tags") ? (
-                                <>
-                                  <label
-                                    className="memory-proposal__label"
-                                    htmlFor={`proposal-note-tags-${proposal.id}`}
-                                  >
-                                    Tags
-                                  </label>
-                                  <input
-                                    id={`proposal-note-tags-${proposal.id}`}
-                                    className="glass-input"
-                                    value={draft.tags}
-                                    placeholder="garden, home"
-                                    onChange={(event) =>
-                                      setNoteDrafts((current) => ({
-                                        ...current,
-                                        [proposal.id]: { ...draft, tags: event.target.value },
-                                      }))
-                                    }
-                                    disabled={busy !== null}
-                                  />
-                                </>
-                              ) : null}
-                              {noteProposalContentChanged(proposal, "body") ? (
-                                <>
-                                  <label
-                                    className="memory-proposal__label"
-                                    htmlFor={`proposal-note-body-${proposal.id}`}
-                                  >
-                                    Body
-                                  </label>
-                                  <textarea
-                                    id={`proposal-note-body-${proposal.id}`}
-                                    className="memory-proposal__input"
-                                    value={draft.body}
-                                    rows={4}
-                                    onChange={(event) =>
-                                      setNoteDrafts((current) => ({
-                                        ...current,
-                                        [proposal.id]: { ...draft, body: event.target.value },
-                                      }))
-                                    }
-                                    disabled={busy !== null}
-                                  />
-                                </>
-                              ) : null}
-                              {proposal.action !== "delete" ? (
-                                <>
+                                  {proposal.action === "update" ? (
+                                    <div className="proposal-diff">
+                                      <span className="memory-proposal__label">Changes</span>
+                                      {live ? (
+                                        hasContentFields ? (
+                                          hasTitleDiff || hasTagsDiff || hasBodyDiff ? (
+                                            <>
+                                              {hasTitleDiff ? (
+                                                <div className="proposal-diff__row">
+                                                  <span className="proposal-diff__label">
+                                                    Title
+                                                  </span>
+                                                  <TextDiff
+                                                    before={live.title}
+                                                    after={draftTitle}
+                                                    label="Title changes"
+                                                    mode="words"
+                                                  />
+                                                </div>
+                                              ) : null}
+                                              {hasTagsDiff ? (
+                                                <div className="proposal-diff__row">
+                                                  <span className="proposal-diff__label">Tags</span>
+                                                  <TextDiff
+                                                    before={liveTagsText}
+                                                    after={draftTagsText}
+                                                    label="Tag changes"
+                                                    mode="words"
+                                                  />
+                                                </div>
+                                              ) : null}
+                                              {hasBodyDiff ? (
+                                                <div className="proposal-diff__row">
+                                                  <span className="proposal-diff__label">Body</span>
+                                                  <TextDiff
+                                                    before={live.body}
+                                                    after={draft.body}
+                                                    label="Body changes"
+                                                    mode="lines"
+                                                  />
+                                                </div>
+                                              ) : null}
+                                            </>
+                                          ) : (
+                                            <p className="memory-proposal__reason">
+                                              No content changes yet.
+                                            </p>
+                                          )
+                                        ) : (
+                                          <p className="memory-proposal__reason">
+                                            Content stays the same.
+                                          </p>
+                                        )
+                                      ) : liveKnown ? (
+                                        <p className="memory-proposal__reason">
+                                          Could not load the current note for comparison.
+                                        </p>
+                                      ) : (
+                                        <p className="memory-proposal__reason">
+                                          Loading current note…
+                                        </p>
+                                      )}
+                                    </div>
+                                  ) : null}
+                                  {showTitle ? (
+                                    <>
+                                      <label
+                                        className="memory-proposal__label"
+                                        htmlFor={`proposal-note-title-${proposal.id}`}
+                                      >
+                                        Title ({noteContext})
+                                      </label>
+                                      <input
+                                        id={`proposal-note-title-${proposal.id}`}
+                                        className="glass-input"
+                                        value={draft.title}
+                                        maxLength={200}
+                                        onChange={(event) =>
+                                          setNoteDrafts((current) => ({
+                                            ...current,
+                                            [proposal.id]: { ...draft, title: event.target.value },
+                                          }))
+                                        }
+                                        disabled={busy !== null}
+                                      />
+                                    </>
+                                  ) : null}
+                                  {showTags ? (
+                                    <>
+                                      <label
+                                        className="memory-proposal__label"
+                                        htmlFor={`proposal-note-tags-${proposal.id}`}
+                                      >
+                                        Tags ({noteContext})
+                                      </label>
+                                      <input
+                                        id={`proposal-note-tags-${proposal.id}`}
+                                        className="glass-input"
+                                        value={draft.tags}
+                                        placeholder="garden, home"
+                                        onChange={(event) =>
+                                          setNoteDrafts((current) => ({
+                                            ...current,
+                                            [proposal.id]: { ...draft, tags: event.target.value },
+                                          }))
+                                        }
+                                        disabled={busy !== null}
+                                      />
+                                    </>
+                                  ) : null}
+                                  {showBody ? (
+                                    <>
+                                      <label
+                                        className="memory-proposal__label"
+                                        htmlFor={`proposal-note-body-${proposal.id}`}
+                                      >
+                                        Body ({noteContext})
+                                      </label>
+                                      <textarea
+                                        id={`proposal-note-body-${proposal.id}`}
+                                        className="memory-proposal__input"
+                                        value={draft.body}
+                                        rows={4}
+                                        onChange={(event) =>
+                                          setNoteDrafts((current) => ({
+                                            ...current,
+                                            [proposal.id]: { ...draft, body: event.target.value },
+                                          }))
+                                        }
+                                        disabled={busy !== null}
+                                      />
+                                    </>
+                                  ) : null}
                                   <GlassSelect
                                     className="w-full"
                                     tempo="quick"
                                     disabled={busy !== null}
-                                    label="Status"
+                                    label={`Status (${noteContext})`}
                                     onValueChange={(value) => {
                                       if (!value) return;
                                       setNoteDrafts((current) => ({
@@ -717,7 +952,7 @@ export function ProposalsPage() {
                                     className="w-full"
                                     tempo="quick"
                                     disabled={busy !== null}
-                                    label="Evidence"
+                                    label={`Evidence (${noteContext})`}
                                     onValueChange={(value) =>
                                       setNoteDrafts((current) => ({
                                         ...current,
@@ -745,7 +980,7 @@ export function ProposalsPage() {
                                       className="note-field__label"
                                       id={`proposal-note-review-date-label-${proposal.id}`}
                                     >
-                                      Review by
+                                      Review by ({noteContext})
                                     </span>
                                     <GlassDateReel
                                       aria-labelledby={`proposal-note-review-date-label-${proposal.id}`}
@@ -769,7 +1004,7 @@ export function ProposalsPage() {
                                     />
                                   </div>
                                 </>
-                              ) : null}
+                              )}
                             </li>
                           );
                         })}
@@ -795,6 +1030,25 @@ export function ProposalsPage() {
           </>
         )}
       </div>
+      {confirmState ? (
+        <InlineConfirm
+          message={confirmMessage}
+          confirmLabel={confirmLabel}
+          busy={busy !== null}
+          onConfirm={() => runBulkAction(confirmState.type)}
+          onCancel={() => {
+            if (busy === null) setConfirmState(null);
+          }}
+        />
+      ) : null}
+      {unsavedGuard.pendingNavigation ? (
+        <InlineConfirm
+          message="Leave this page? Your unsaved changes will be lost."
+          confirmLabel="Leave page"
+          onConfirm={unsavedGuard.confirmNavigation}
+          onCancel={unsavedGuard.cancelNavigation}
+        />
+      ) : null}
     </div>
   );
 }

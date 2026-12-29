@@ -7,6 +7,7 @@ import {
   NOTE_PROPOSAL_BODY_MAX_CHARS,
   type Note,
   type NoteProposal,
+  type NoteProposalSnapshot,
   noteProposalChangedFieldSchema,
   noteProposalSchema,
   noteUpdateInputSchema,
@@ -543,6 +544,7 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
             noteStatus?: "active" | "stale" | "archived";
             epistemic?: "verified" | "assumption" | "opinion" | null;
             reviewBy?: string | null;
+            snapshot?: NoteProposalSnapshot;
           } = {};
           if (action === "create") {
             const parsed = noteProposalSchema.safeParse({
@@ -580,6 +582,14 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
             if (!current) return toolResult("Note not found", true);
             targetNoteId = current.id;
             targetTitle = current.title;
+            changes.snapshot = {
+              title: current.title,
+              body: current.body,
+              tags: current.tags,
+              status: current.status,
+              epistemic: current.epistemic,
+              reviewBy: current.reviewBy,
+            };
             if (action === "delete") {
               title = current.title;
               body = "";

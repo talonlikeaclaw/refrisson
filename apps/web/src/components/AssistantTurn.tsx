@@ -164,7 +164,7 @@ function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
     if (tools.every((tool) => noteToolNames[tool.toolName])) return "Note tools";
     if (tools.every((tool) => chatToolNames[tool.toolName])) return "Past chat tools";
     if (tools.every((tool) => memoryToolNames[tool.toolName] || noteToolNames[tool.toolName])) {
-      return "Saved context tools";
+      return "Memory and note tools";
     }
     return "Tools";
   })();
@@ -745,24 +745,29 @@ export function AssistantTurn({
   const [noteDrafting, setNoteDrafting] = useState(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
+  const canSaveNote = onSaveNote !== undefined;
   const [savedNote, setSavedNote] = useState<{
     id: string;
     title: string;
     action: "saved" | "updated" | "deleted";
   } | null>(() =>
-    message.savedNote
+    canSaveNote && message.savedNote
       ? { id: message.savedNote.id, title: message.savedNote.title, action: "saved" }
       : null,
   );
 
   useEffect(() => {
+    if (!canSaveNote) {
+      setSavedNote(null);
+      return;
+    }
     if (!message.savedNote) return;
     setSavedNote({
       id: message.savedNote.id,
       title: message.savedNote.title,
       action: "saved",
     });
-  }, [message.savedNote]);
+  }, [canSaveNote, message.savedNote]);
   const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const turnRef = useRef<HTMLDivElement>(null);
@@ -1057,9 +1062,7 @@ export function AssistantTurn({
                 <span>{toolsSummaryLabel(message.tools)}</span>
                 <span className="tool-steps__count">{message.tools.length}</span>
                 {streaming && runningTool ? (
-                  <span className="tool-steps__live" aria-live="polite">
-                    Working
-                  </span>
+                  <span className="tool-steps__live">Working</span>
                 ) : null}
               </span>
             </GlassAccordionTrigger>
@@ -1119,7 +1122,7 @@ export function AssistantTurn({
             }}
           />
         ) : streaming && !runningTool ? (
-          <span className="typing-indicator" role="status" aria-label="Assistant is replying">
+          <span className="typing-indicator" aria-hidden="true">
             <span />
             <span />
             <span />
@@ -1154,7 +1157,7 @@ export function AssistantTurn({
                 {citations.length}
               </span>
             </h2>
-            <span className="shelf-hint">Tap a number or source</span>
+            <span className="shelf-hint">Select a number or source</span>
             <button
               type="button"
               className="shelf-toggle"
@@ -1422,7 +1425,7 @@ export function AssistantTurn({
               onClick={closeProposal}
               disabled={savingMemory}
             >
-              Forget
+              Cancel
             </button>
             <button
               type="button"
@@ -1436,48 +1439,54 @@ export function AssistantTurn({
         </div>
       ) : null}
 
-      {message.proposals.map((proposal) => (
-        <AutoProposalCard
-          key={proposal.id}
-          proposal={proposal}
-          onAccept={async (text) => {
-            if (!onAcceptProposal) return;
-            const memory = await onAcceptProposal(message, proposal, text);
-            setSavedMemory(memory);
-            setSavedMemoryAction(proposal.action);
-          }}
-          onDismiss={async () => {
-            await onDismissProposal?.(message, proposal);
-          }}
-        />
-      ))}
+      {onAcceptProposal && onDismissProposal
+        ? message.proposals.map((proposal) => (
+            <AutoProposalCard
+              key={proposal.id}
+              proposal={proposal}
+              onAccept={async (text) => {
+                if (!onAcceptProposal) return;
+                const memory = await onAcceptProposal(message, proposal, text);
+                setSavedMemory(memory);
+                setSavedMemoryAction(proposal.action);
+              }}
+              onDismiss={async () => {
+                if (!onDismissProposal) return;
+                await onDismissProposal(message, proposal);
+              }}
+            />
+          ))
+        : null}
 
-      {message.noteProposals.map((proposal) => (
-        <NoteProposalCard
-          key={proposal.id}
-          proposal={proposal}
-          onAccept={async (input) => {
-            if (!onAcceptNoteProposal) return;
-            const note = await onAcceptNoteProposal(message, proposal, input);
-            if (note) {
-              setSavedNote({
-                id: note.id,
-                title: note.title,
-                action: proposal.action === "update" ? "updated" : "saved",
-              });
-            } else {
-              setSavedNote({
-                id: proposal.targetNoteId ?? proposal.id,
-                title: proposal.targetTitle ?? proposal.title,
-                action: "deleted",
-              });
-            }
-          }}
-          onDismiss={async () => {
-            await onDismissNoteProposal?.(message, proposal);
-          }}
-        />
-      ))}
+      {onAcceptNoteProposal && onDismissNoteProposal
+        ? message.noteProposals.map((proposal) => (
+            <NoteProposalCard
+              key={proposal.id}
+              proposal={proposal}
+              onAccept={async (input) => {
+                if (!onAcceptNoteProposal) return;
+                const note = await onAcceptNoteProposal(message, proposal, input);
+                if (note) {
+                  setSavedNote({
+                    id: note.id,
+                    title: note.title,
+                    action: proposal.action === "update" ? "updated" : "saved",
+                  });
+                } else {
+                  setSavedNote({
+                    id: proposal.targetNoteId ?? proposal.id,
+                    title: proposal.targetTitle ?? proposal.title,
+                    action: "deleted",
+                  });
+                }
+              }}
+              onDismiss={async () => {
+                if (!onDismissNoteProposal) return;
+                await onDismissNoteProposal(message, proposal);
+              }}
+            />
+          ))
+        : null}
 
       {savedMemory ? (
         <p className="memory-saved" role="status">

@@ -1,12 +1,16 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: Theme overrides app styles by component and state. */
+/* biome-ignore-all lint/complexity/noImportantStyles: Solid and reduced-transparency fallbacks override runtime vendor glass styles. */
 /* Liquid Glasshouse: glass surfaces over a sunlit stone / bottle-green world. */
 
 /* Ambient light under the glass */
 
 .app-frame,
 .auth-screen {
-  position: relative;
   isolation: isolate;
+}
+
+.auth-screen {
+  position: relative;
 }
 
 .app-frame::before,
@@ -50,8 +54,8 @@
   border: 1px solid var(--glass-panel-border);
   background: var(--panel-background);
   box-shadow: var(--shadow-panel);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .panel,
@@ -86,8 +90,8 @@
   background: var(--panel-background);
   color: var(--color-ink);
   box-shadow: var(--shadow-panel);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .liquid-card::after {
@@ -104,8 +108,8 @@
 .liquid-card--solid {
   background: var(--panel-background);
   box-shadow: 0 0 0 1px var(--color-border);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .liquid-card--solid::after {
@@ -155,8 +159,8 @@
   box-shadow:
     0 14px 26px -20px rgba(8, 38, 29, 0.42),
     inset 0 1px 0 var(--glass-highlight);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
   transition:
     transform 150ms ease,
     border-color 150ms ease,
@@ -187,8 +191,8 @@
   box-shadow: var(--shadow-press);
 }
 
-.button:focus-visible,
-.icon-button:focus-visible {
+:root:not([data-input-modality="pointer"]) .button:focus-visible,
+:root:not([data-input-modality="pointer"]) .icon-button:focus-visible {
   outline: none;
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--color-aqua) 48%, transparent),
@@ -352,8 +356,8 @@
   box-shadow:
     inset 0 1px 0 var(--glass-rim-soft),
     0 12px 26px -22px rgba(8, 38, 29, 0.36);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .liquid-tabs__highlight {
@@ -377,9 +381,9 @@
   color: var(--color-muted);
 }
 
-.liquid-button:focus-visible,
-.liquid-button-group button:focus-visible,
-.liquid-tabs [role="radio"]:focus-visible {
+:root:not([data-input-modality="pointer"]) .liquid-button:focus-visible,
+:root:not([data-input-modality="pointer"]) .liquid-button-group button:focus-visible,
+:root:not([data-input-modality="pointer"]) .liquid-tabs [role="radio"]:focus-visible {
   outline: 2px solid var(--color-link);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 42%, transparent);
@@ -421,7 +425,7 @@
   cursor: pointer;
 }
 
-.liquid-tab-option:focus-visible {
+:root:not([data-input-modality="pointer"]) .liquid-tab-option:focus-visible {
   outline: 2px solid var(--color-link);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 42%, transparent);
@@ -595,8 +599,8 @@
     var(--field-shadow),
     inset 0 1px 0 var(--glass-rim-soft),
     inset 0 -1px 0 rgba(8, 38, 29, 0.04);
-  backdrop-filter: blur(12px) saturate(130%);
   -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
 }
 
 .auth-field > input:focus-visible,
@@ -625,8 +629,8 @@
   box-shadow:
     inset 0 1px 0 var(--glass-rim-soft),
     0 12px 26px -22px rgba(8, 38, 29, 0.3);
-  backdrop-filter: blur(12px) saturate(130%);
   -webkit-backdrop-filter: blur(12px) saturate(130%);
+  backdrop-filter: blur(12px) saturate(130%);
 }
 
 .memory-search:focus-within,
@@ -662,8 +666,8 @@
   border-radius: var(--radius-chrome);
   background: var(--glass-shell-bg);
   box-shadow: var(--glass-shell-shadow);
-  backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
 }
 
 .topbar .brand {
@@ -680,13 +684,6 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.52);
 }
 
-.privacy-badge {
-  border-color: var(--glass-shell-border);
-  background: color-mix(in srgb, var(--color-shell-deep) 38%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
 .bottom-dock {
   border-radius: 28px;
   background: var(--glass-shell-bg);
@@ -696,11 +693,11 @@
 .dock-slider {
   position: absolute;
   z-index: 0;
-  top: 4px;
-  bottom: 4px;
-  left: 6px;
-  /* Equal links: padding plus gaps inside the padding box, derived from the item count. */
-  width: calc((100% - (var(--dock-count, 5) - 1) * 4px) / var(--dock-count, 5));
+  top: 3px;
+  bottom: 3px;
+  left: 5px;
+  /* Equal links: subtract the dock's horizontal padding and gaps inside its padding box. */
+  width: calc((100% - 10px - (var(--dock-count, 4) - 1) * 4px) / var(--dock-count, 4));
   border: 1px solid color-mix(in srgb, var(--color-shell-ink) 24%, transparent);
   border-radius: 20px;
   background: linear-gradient(
@@ -712,8 +709,8 @@
     inset 0 1px 0 rgba(247, 244, 236, 0.3),
     inset 0 -1px 0 rgba(4, 20, 15, 0.28),
     0 10px 22px -16px rgba(4, 20, 15, 0.7);
-  backdrop-filter: blur(12px) saturate(150%);
   -webkit-backdrop-filter: blur(12px) saturate(150%);
+  backdrop-filter: blur(12px) saturate(150%);
   pointer-events: none;
   translate: calc(var(--dock-index, 0) * (100% + 4px)) 0;
   transition: translate 520ms cubic-bezier(0.22, 1.3, 0.36, 1);
@@ -732,8 +729,8 @@
     box-shadow:
       18px 0 44px -34px rgba(4, 20, 15, 0.6),
       inset -1px 0 0 rgba(247, 244, 236, 0.06);
-    backdrop-filter: var(--glass-blur);
     -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
   }
 
   .side-toggle {
@@ -801,8 +798,8 @@
   background: transparent;
   color: inherit;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   font: inherit;
   font-size: 16px;
 }
@@ -827,7 +824,7 @@
 
 .composer-tool .search-toggle__state {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
   color: var(--color-muted);
@@ -893,7 +890,7 @@
   transform: translateY(8px);
 }
 
-.settings-switch [role="switch"]:focus-visible {
+:root:not([data-input-modality="pointer"]) .settings-switch [role="switch"]:focus-visible {
   outline: 2px solid var(--color-link);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 42%, transparent);
@@ -903,6 +900,121 @@
   min-height: 44px;
 }
 
+/* Canvas-only controls keep a usable CSS fallback behind their opaque glass canvas. */
+
+[data-slot="checkbox"] {
+  background-color: var(--color-ground-raised);
+  box-shadow:
+    inset 0 0 0 1px var(--color-border-strong),
+    inset 0 1px 2px rgba(8, 38, 29, 0.16);
+}
+
+[data-slot="checkbox"][aria-checked="true"] {
+  background-color: var(--action-primary);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 75% 75%;
+  box-shadow: inset 0 0 0 1px var(--action-primary);
+}
+
+[data-slot="checkbox"][aria-checked="mixed"] {
+  background-color: var(--action-primary);
+  background-image: linear-gradient(#fff, #fff);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 55% 2px;
+  box-shadow: inset 0 0 0 1px var(--action-primary);
+}
+
+[data-slot="switch"]::before,
+button[role="switch"]:not(.liquid-switch-solid)::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: 28px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-ground);
+  background-image: radial-gradient(circle, var(--color-surface) 0 62%, transparent 66%);
+  background-repeat: no-repeat;
+  background-position: 4px center;
+  background-size: 20px 20px;
+  content: "";
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+[data-slot="switch"][aria-checked="true"]::before,
+button[role="switch"][aria-checked="true"]:not(.liquid-switch-solid)::before {
+  border-color: var(--action-primary);
+  background-color: var(--action-primary);
+  background-position: right 4px center;
+}
+
+[data-slot="slider-track"] > canvas {
+  z-index: 1;
+}
+
+[data-slot="slider-track"]::before {
+  position: absolute;
+  inset-inline: 0;
+  top: 16.75px;
+  height: 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-muted) 24%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  content: "";
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+[data-slot="slider-thumb"] {
+  top: 16.75px !important;
+  z-index: 0 !important;
+  width: 20px !important;
+  height: 20px !important;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 2px 6px -2px rgba(8, 38, 29, 0.35);
+}
+
+.invite-status-badge {
+  border: 1px solid transparent;
+  background-color: #525252;
+  color: #fff;
+}
+
+.invite-status-badge.bg-emerald-600 {
+  background-color: #059669;
+}
+
+.invite-status-badge.bg-neutral-600 {
+  background-color: #525252;
+}
+
+/* Without WebGL the vendor utility fills read as glass; use the app tokens instead. */
+
+[data-slot="select-trigger"][data-glass-host],
+[data-slot="menu-trigger"][data-glass-host],
+[data-slot="popover-trigger"][data-glass-host],
+.memory-history-trigger[data-glass-host],
+.context-chip[data-glass-host] {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+}
+
+:root [data-glass-popup][data-glass-off] {
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: 0 14px 32px -22px rgba(7, 27, 21, 0.5);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .settings-switch label > span:first-child {
   color: var(--color-ink);
   font-size: 0.9rem;
@@ -910,18 +1022,6 @@
 }
 
 /* Chat */
-
-.chat-toolbar {
-  padding-top: 12px;
-}
-
-.chat-toolbar__inner {
-  justify-content: flex-start;
-}
-
-.chat-toolbar__inner > .liquid-button-group {
-  margin-inline: auto;
-}
 
 .chat-empty {
   max-width: 560px;
@@ -961,8 +1061,8 @@
   border-radius: 16px;
   background: color-mix(in srgb, var(--color-surface) 48%, transparent);
   box-shadow: inset 0 1px 0 var(--glass-rim-soft);
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .tool-guide__icon {
@@ -982,8 +1082,8 @@
   background: color-mix(in srgb, var(--color-surface) 78%, transparent);
   color: var(--color-link);
   box-shadow: var(--shadow-float);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .user-bubble {
@@ -993,8 +1093,8 @@
   box-shadow:
     0 18px 32px -22px rgba(4, 20, 15, 0.62),
     inset 0 1px 0 rgba(247, 244, 236, 0.24);
-  backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: blur(14px) saturate(130%);
 }
 
 .assistant-answer {
@@ -1061,8 +1161,8 @@
   border: 1px solid var(--glass-panel-border);
   background: color-mix(in srgb, var(--color-surface) 76%, transparent);
   box-shadow: var(--shadow-soft);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .composer-wrap {
@@ -1077,8 +1177,8 @@
     0 26px 54px -34px rgba(8, 38, 29, 0.5),
     0 10px 22px -16px rgba(8, 38, 29, 0.26),
     inset 0 1px 0 var(--glass-highlight);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .composer:focus-within {
@@ -1130,14 +1230,14 @@
   border-radius: 28px;
   background: color-mix(in srgb, var(--color-surface) 86%, transparent);
   box-shadow: var(--shadow-float);
-  backdrop-filter: var(--panel-blur);
   -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
 }
 
 .history-dialog::backdrop {
   background: color-mix(in srgb, var(--color-shell-deep) 56%, transparent);
-  backdrop-filter: blur(14px) saturate(130%);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
+  backdrop-filter: blur(14px) saturate(130%);
 }
 
 .history-panel {
@@ -1145,8 +1245,8 @@
   border: 0;
   background: transparent;
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .history-item {
@@ -1371,7 +1471,8 @@
   border-radius: var(--radius-pill);
 }
 
-.recovery-codes {
+.recovery-codes,
+.liquid-recovery-codes {
   border: 1px solid var(--glass-panel-border);
   border-radius: 18px;
   background: color-mix(in srgb, var(--color-surface) 56%, transparent);
@@ -1431,7 +1532,6 @@
 :root[data-transparency="solid"] .side-rail,
 :root[data-transparency="solid"] .latest-jump,
 :root[data-transparency="solid"] .user-bubble,
-:root[data-transparency="solid"] .privacy-badge,
 :root[data-transparency="solid"] .topbar,
 :root[data-transparency="solid"] .bottom-dock,
 :root[data-transparency="solid"] .dock-slider,
@@ -1445,18 +1545,14 @@
 :root[data-transparency="solid"] .edit-message__input,
 :root[data-transparency="solid"] .memory-proposal__input,
 :root[data-transparency="solid"] .history-rename input {
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 :root[data-transparency="solid"] .dock-slider {
   border-color: var(--color-shell-edge);
   background: color-mix(in srgb, var(--color-shell-ink) 14%, var(--color-shell-deep));
   box-shadow: inset 0 1px 0 rgba(247, 244, 236, 0.18);
-}
-
-:root[data-transparency="solid"] .privacy-badge {
-  background: var(--color-shell-deep);
 }
 
 :root[data-transparency="solid"] .side-rail {
@@ -1480,6 +1576,7 @@
 :root[data-transparency="solid"] .choice,
 :root[data-transparency="solid"] .auth-progress__dot,
 :root[data-transparency="solid"] .recovery-codes,
+:root[data-transparency="solid"] .liquid-recovery-codes,
 :root[data-transparency="solid"] .empty-feature__icon,
 :root[data-transparency="solid"] .latest-jump,
 :root[data-transparency="solid"] .auth-field > input,
@@ -1517,6 +1614,148 @@
   background: var(--panel-background);
 }
 
+/* Raw vendor controls keep solid surfaces, borders, and readable labels. */
+
+:root[data-transparency="solid"]
+  :is([data-glass-host], [data-glass-popup], [data-glass-anchor])
+  > canvas,
+:root[data-transparency="solid"] [data-slot="checkbox"] canvas,
+:root[data-transparency="solid"] [data-slot="switch"] canvas,
+:root[data-transparency="solid"] [data-slot="slider-track"] > canvas {
+  display: none !important;
+}
+
+:root[data-transparency="solid"] [data-glass-card-shadow],
+:root[data-transparency="solid"] [data-glass-hold] {
+  display: none !important;
+}
+
+:root[data-transparency="solid"] [data-glass-fallback] {
+  visibility: visible !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] [data-glass-host] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] [data-glass-host][data-glass-ready] {
+  border-color: var(--color-border-strong) !important;
+  background-color: var(--color-surface) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] .settings-select [data-slot="select-trigger"],
+:root[data-transparency="solid"] [data-slot="select-trigger"],
+:root[data-transparency="solid"] [data-slot="menu-trigger"],
+:root[data-transparency="solid"] .settings-menu-trigger,
+:root[data-transparency="solid"] .provider-preset-trigger,
+:root[data-transparency="solid"] [data-slot="popover-trigger"],
+:root[data-transparency="solid"] .memory-history-trigger,
+:root[data-transparency="solid"] .context-chip,
+:root[data-transparency="solid"] .model-chip--button,
+:root[data-transparency="solid"] .thinking-chip,
+:root[data-transparency="solid"] .notes-tag-filter,
+:root[data-transparency="solid"] [data-glass-host][data-state],
+:root[data-transparency="solid"] [data-glass-host][class*="group/glass"] {
+  border: 1px solid var(--color-border-strong) !important;
+  background-color: var(--color-surface) !important;
+  color: var(--color-ink) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] [data-slot="select-label"],
+:root[data-transparency="solid"] [data-slot="select-value"] {
+  color: var(--color-ink) !important;
+}
+
+:root[data-transparency="solid"] .notes-tag-filter[aria-pressed="true"] {
+  border-color: var(--color-link) !important;
+  background-color: var(--color-ground-raised) !important;
+}
+
+:root[data-transparency="solid"] .invite-status-badge[data-glass-host],
+:root[data-transparency="solid"] .invite-status-badge[data-glass-host][data-glass-ready] {
+  border: 1px solid transparent !important;
+  background-color: #525252 !important;
+  color: #fff !important;
+  box-shadow: none !important;
+}
+
+:root[data-transparency="solid"] .invite-status-badge.bg-emerald-600[data-glass-host],
+:root[data-transparency="solid"]
+  .invite-status-badge.bg-emerald-600[data-glass-host][data-glass-ready] {
+  background-color: #059669 !important;
+}
+
+:root[data-transparency="solid"] .invite-status-badge.bg-neutral-600[data-glass-host],
+:root[data-transparency="solid"]
+  .invite-status-badge.bg-neutral-600[data-glass-host][data-glass-ready] {
+  background-color: #525252 !important;
+}
+
+:root[data-transparency="solid"] .invite-status-badge canvas {
+  display: none !important;
+}
+
+:root[data-transparency="solid"] [data-glass-popup],
+:root[data-transparency="solid"] .settings-menu-content,
+:root[data-transparency="solid"] .provider-preset-menu,
+:root[data-transparency="solid"] .model-menu,
+:root[data-transparency="solid"] .thinking-menu,
+:root[data-transparency="solid"] .context-popover,
+:root[data-transparency="solid"] .memory-history-popover {
+  border: 1px solid var(--color-border-strong) !important;
+  background-color: var(--color-surface) !important;
+  color: var(--color-ink) !important;
+  box-shadow: 0 14px 32px -22px rgba(7, 27, 21, 0.5) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] [data-slot="dialog-content"],
+:root[data-transparency="solid"] [data-slot="alert-dialog-content"],
+:root[data-transparency="solid"] .inline-confirm-dialog {
+  border: 1px solid var(--color-border-strong) !important;
+  background-color: var(--color-surface) !important;
+  color: var(--color-ink) !important;
+  box-shadow: 0 18px 44px -28px rgba(7, 27, 21, 0.55) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-transparency="solid"] [data-slot="dialog-content"] > span[aria-hidden],
+:root[data-transparency="solid"] [data-slot="alert-dialog-content"] > span[aria-hidden] {
+  box-shadow: none !important;
+}
+
+:root[data-transparency="solid"] [data-slot="dialog-title"],
+:root[data-transparency="solid"] [data-slot="alert-dialog-title"] {
+  color: var(--color-ink) !important;
+}
+
+:root[data-transparency="solid"] [data-slot="dialog-description"],
+:root[data-transparency="solid"] [data-slot="alert-dialog-description"] {
+  color: var(--color-muted) !important;
+  opacity: 1 !important;
+}
+
+:root[data-transparency="solid"] [data-slot="dialog-close"],
+:root[data-transparency="solid"] [data-slot="alert-dialog-close"] {
+  border: 1px solid var(--color-border-strong) !important;
+  background-color: var(--color-ground-raised) !important;
+  color: var(--color-ink) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .panel,
   .memory-card,
@@ -1541,7 +1780,6 @@
   .side-rail,
   .latest-jump,
   .user-bubble,
-  .privacy-badge,
   .topbar,
   .bottom-dock,
   .dock-slider,
@@ -1555,18 +1793,14 @@
   .edit-message__input,
   .memory-proposal__input,
   .history-rename input {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .dock-slider {
     border-color: var(--color-shell-edge);
     background: color-mix(in srgb, var(--color-shell-ink) 14%, var(--color-shell-deep));
     box-shadow: inset 0 1px 0 rgba(247, 244, 236, 0.18);
-  }
-
-  .privacy-badge {
-    background: var(--color-shell-deep);
   }
 
   .side-rail {
@@ -1590,6 +1824,7 @@
   .choice,
   .auth-progress__dot,
   .recovery-codes,
+  .liquid-recovery-codes,
   .empty-feature__icon,
   .latest-jump,
   .auth-field > input,
@@ -1625,6 +1860,142 @@
   .memory-search,
   .history-search {
     background: var(--panel-background);
+  }
+
+  :root :is([data-glass-host], [data-glass-popup], [data-glass-anchor]) > canvas,
+  :root [data-slot="checkbox"] canvas,
+  :root [data-slot="switch"] canvas,
+  :root [data-slot="slider-track"] > canvas {
+    display: none !important;
+  }
+
+  :root [data-glass-card-shadow],
+  :root [data-glass-hold] {
+    display: none !important;
+  }
+
+  :root [data-glass-fallback] {
+    visibility: visible !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root [data-glass-host] {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root [data-glass-host][data-glass-ready] {
+    border-color: var(--color-border-strong) !important;
+    background-color: var(--color-surface) !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root .settings-select [data-slot="select-trigger"],
+  :root [data-slot="select-trigger"],
+  :root [data-slot="menu-trigger"],
+  :root .settings-menu-trigger,
+  :root .provider-preset-trigger,
+  :root [data-slot="popover-trigger"],
+  :root .memory-history-trigger,
+  :root .context-chip,
+  :root .model-chip--button,
+  :root .thinking-chip,
+  :root .notes-tag-filter,
+  :root [data-glass-host][data-state],
+  :root [data-glass-host][class*="group/glass"] {
+    border: 1px solid var(--color-border-strong) !important;
+    background-color: var(--color-surface) !important;
+    color: var(--color-ink) !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root [data-slot="select-label"],
+  :root [data-slot="select-value"] {
+    color: var(--color-ink) !important;
+  }
+
+  :root .notes-tag-filter[aria-pressed="true"] {
+    border-color: var(--color-link) !important;
+    background-color: var(--color-ground-raised) !important;
+  }
+
+  :root .invite-status-badge[data-glass-host],
+  :root .invite-status-badge[data-glass-host][data-glass-ready] {
+    border: 1px solid transparent !important;
+    background-color: #525252 !important;
+    color: #fff !important;
+    box-shadow: none !important;
+  }
+
+  :root .invite-status-badge.bg-emerald-600[data-glass-host],
+  :root .invite-status-badge.bg-emerald-600[data-glass-host][data-glass-ready] {
+    background-color: #059669 !important;
+  }
+
+  :root .invite-status-badge.bg-neutral-600[data-glass-host],
+  :root .invite-status-badge.bg-neutral-600[data-glass-host][data-glass-ready] {
+    background-color: #525252 !important;
+  }
+
+  :root .invite-status-badge canvas {
+    display: none !important;
+  }
+
+  :root [data-glass-popup],
+  :root .settings-menu-content,
+  :root .provider-preset-menu,
+  :root .model-menu,
+  :root .thinking-menu,
+  :root .context-popover,
+  :root .memory-history-popover {
+    border: 1px solid var(--color-border-strong) !important;
+    background-color: var(--color-surface) !important;
+    color: var(--color-ink) !important;
+    box-shadow: 0 14px 32px -22px rgba(7, 27, 21, 0.5) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root [data-slot="dialog-content"],
+  :root [data-slot="alert-dialog-content"],
+  :root .inline-confirm-dialog {
+    border: 1px solid var(--color-border-strong) !important;
+    background-color: var(--color-surface) !important;
+    color: var(--color-ink) !important;
+    box-shadow: 0 18px 44px -28px rgba(7, 27, 21, 0.55) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  :root [data-slot="dialog-content"] > span[aria-hidden],
+  :root [data-slot="alert-dialog-content"] > span[aria-hidden] {
+    box-shadow: none !important;
+  }
+
+  :root [data-slot="dialog-title"],
+  :root [data-slot="alert-dialog-title"] {
+    color: var(--color-ink) !important;
+  }
+
+  :root [data-slot="dialog-description"],
+  :root [data-slot="alert-dialog-description"] {
+    color: var(--color-muted) !important;
+    opacity: 1 !important;
+  }
+
+  :root [data-slot="dialog-close"],
+  :root [data-slot="alert-dialog-close"] {
+    border: 1px solid var(--color-border-strong) !important;
+    background-color: var(--color-ground-raised) !important;
+    color: var(--color-ink) !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 

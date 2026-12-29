@@ -19,7 +19,7 @@ export function AuthLayout({ title, intro, children }: AuthLayoutProps) {
       </a>
       {!online ? (
         <div className="offline-banner" role="status">
-          You are offline. Sign-in needs a connection.
+          You are offline. Setup and sign-in need a connection.
         </div>
       ) : null}
       <SunlitCarafe className="auth-carafe" />

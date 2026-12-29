@@ -144,7 +144,15 @@ test.describe("accessibility and state polish", () => {
     if ((await toolsToggle.getAttribute("aria-expanded")) === "false") {
       await toolsToggle.click();
     }
-    await page.getByRole("button", { name: "Incognito chat" }).click();
+    await page.getByRole("button", { name: "Start incognito chat" }).click();
+    const incognitoDialog = page.getByRole("alertdialog");
+    await expect(incognitoDialog).toContainText("Start an incognito chat?");
+    await expect(incognitoDialog).toContainText("Your typed draft is kept for later.");
+    await incognitoDialog.getByRole("button", { name: "Start Incognito" }).click();
+    await expect(page.getByRole("button", { name: "Turn off incognito chat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await composer.fill("incognito secret draft");
     expect(
       await page.evaluate(() => `${JSON.stringify(localStorage)}${JSON.stringify(sessionStorage)}`),
@@ -169,7 +177,9 @@ test.describe("accessibility and state polish", () => {
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
       window.dispatchEvent(new Event("offline"));
     });
-    await expect(page.getByText("You are offline")).toBeVisible();
+    await expect(
+      page.getByText("You are offline. Drafts work. Saved data and replies need a connection."),
+    ).toBeVisible();
     await expect(composer).toBeEnabled();
     await composer.fill("offline draft");
     await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
@@ -180,7 +190,9 @@ test.describe("accessibility and state polish", () => {
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
       window.dispatchEvent(new Event("online"));
     });
-    await expect(page.getByText("You are offline")).toHaveCount(0);
+    await expect(
+      page.getByText("You are offline. Drafts work. Saved data and replies need a connection."),
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
     await page.reload();
     await expect(composer).toHaveValue("offline draft");
@@ -237,7 +249,7 @@ test.describe("accessibility and state polish", () => {
     if ((await toolsToggle.getAttribute("aria-expanded")) === "false") {
       await toolsToggle.click();
     }
-    await page.getByRole("button", { name: "Web search" }).click();
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
     await page.getByRole("textbox", { name: "Message", exact: true }).fill("Weather?");
     await page.getByRole("button", { name: "Send message" }).click();
 
@@ -296,6 +308,23 @@ test.describe("accessibility and state polish", () => {
     await expect(skipLink).toBeFocused();
     await expect(skipLink).toBeInViewport();
     await expectAccessiblePage(page, "chat empty");
+    const toolsToggle = page.locator(".composer__toggle");
+    await expect(toolsToggle).toContainText("Tools");
+    await expect(page.getByRole("button", { name: "Show chat tools" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await toolsToggle.click();
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Hide chat tools, Web search on" }),
+    ).toBeVisible();
+    await expect(page.locator(".composer__active-modes")).toContainText("Web search on");
+    await expectAccessiblePage(page, "chat active modes");
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
+    await expect(page.locator(".composer__active-modes")).toHaveCount(0);
+    await toolsToggle.click();
+    await expect(page.locator(".composer__extra")).toBeHidden();
 
     await page.getByRole("button", { name: "History" }).click();
     await expect(page.getByRole("dialog", { name: "Conversation history" })).toBeVisible();
@@ -320,13 +349,80 @@ test.describe("accessibility and state polish", () => {
       .locator(".settings-slider-row [class*='touch-pan-y']")
       .evaluate((element) => element.getBoundingClientRect().height);
     expect(sliderTrackHeight).toBeGreaterThanOrEqual(44);
+    await expect(page.locator("#settings-general")).toBeVisible();
     for (const section of ["Access", "Providers", "Data"]) {
       await showSettingsSection(page, section);
       await expectAccessiblePage(page, `settings ${section.toLowerCase()}`);
+      await expect(page.locator(".settings-section:not([hidden])")).toHaveCount(1);
+      await expect(page.locator("#settings-general")).toBeHidden();
     }
+    await showSettingsSection(page, "Access");
+    await expect(page.locator("#settings-general")).toBeHidden();
+    await expect(page.locator("#profile")).toHaveCount(1);
+    await expect(page.locator("#profile")).toBeHidden();
+    await expectAccessiblePage(page, "settings access after hidden panels");
 
     await page.goto("/settings/privacy");
     await expectAccessiblePage(page, "privacy");
+  });
+
+  test("shows focus rings after keyboard navigation, not after pointer dialog closes", async ({
+    page,
+  }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const historyButton = page.locator(".chat-toolbar").getByRole("button", { name: "History" });
+    await historyButton.click();
+    await expect(page.getByRole("dialog", { name: "Conversation history" })).toBeVisible();
+    await page.getByRole("button", { name: "Close history" }).click();
+    await expect(page.getByRole("dialog", { name: "Conversation history" })).toBeHidden();
+    await expect(historyButton).toBeFocused();
+
+    const hasVisibleShadow = (value: string) =>
+      value.includes("color(") || /rgba?\((?!0,\s*0,\s*0,\s*0[,)])/.test(value);
+    await expect
+      .poll(async () => {
+        const style = await historyButton.evaluate((element) => {
+          const computed = getComputedStyle(element);
+          return {
+            modality: document.documentElement.dataset.inputModality,
+            outlineStyle: computed.outlineStyle,
+            boxShadow: computed.boxShadow,
+          };
+        });
+        return (
+          style.modality === "pointer" &&
+          style.outlineStyle === "none" &&
+          !hasVisibleShadow(style.boxShadow)
+        );
+      })
+      .toBe(true);
+
+    await page.keyboard.press("ArrowRight");
+    const newChatButton = page.locator(".chat-toolbar").getByRole("button", { name: "New chat" });
+    await expect(newChatButton).toBeFocused();
+    await expect
+      .poll(async () => {
+        const style = await newChatButton.evaluate((element) => {
+          const computed = getComputedStyle(element);
+          return {
+            modality: document.documentElement.dataset.inputModality,
+            outlineStyle: computed.outlineStyle,
+            outlineWidth: Number.parseFloat(computed.outlineWidth),
+            boxShadow: computed.boxShadow,
+          };
+        });
+        return (
+          style.modality === "keyboard" &&
+          style.outlineStyle === "solid" &&
+          style.outlineWidth >= 2 &&
+          hasVisibleShadow(style.boxShadow)
+        );
+      })
+      .toBe(true);
   });
 
   test("removes glass blur and highlights when solid surfaces are selected", async ({ page }) => {

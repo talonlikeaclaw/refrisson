@@ -155,6 +155,13 @@ export interface MockApiState {
   gateNextSend: boolean;
   pendingStream: PendingStream | null;
   failProposalIds?: string[];
+  staleProposalIds?: string[];
+  failConversationDelete?: boolean;
+  setupStatusError?: boolean;
+  exportError?: string | null;
+  exportDelayMs?: number;
+  conversationPageSize?: number;
+  messagePageSize?: number;
   clock: number;
 }
 
@@ -441,12 +448,23 @@ export function addMockConversation(
   return conversation;
 }
 
-function json(route: Route, body: unknown, status = 200): Promise<void> {
+function json(
+  route: Route,
+  body: unknown,
+  status = 200,
+  headers?: Record<string, string>,
+): Promise<void> {
   return route.fulfill({
     status,
-    contentType: "application/json",
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
+}
+
+async function pauseExport(state: MockApiState): Promise<void> {
+  if (state.exportDelayMs && state.exportDelayMs > 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, state.exportDelayMs));
+  }
 }
 
 function sse(
@@ -716,6 +734,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     }
 
     if (path === "/api/setup/status" && method === "GET") {
+      if (state.setupStatusError) {
+        await json(route, { error: "Setup status unavailable" }, 500);
+        return;
+      }
       await json(route, { setupRequired: state.setupRequired });
       return;
     }
@@ -1097,19 +1119,32 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Unauthorized" }, 401);
         return;
       }
+      await pauseExport(state);
+      if (state.exportError) {
+        await json(route, { error: state.exportError }, 500);
+        return;
+      }
       if (url.searchParams.get("format") === "markdown") {
         await route.fulfill({
           status: 200,
-          contentType: "text/markdown; charset=utf-8",
+          headers: {
+            "content-type": "text/markdown; charset=utf-8",
+            "content-disposition": 'attachment; filename="memories.md"',
+          },
           body: "# Memory\n",
         });
         return;
       }
-      await json(route, {
-        format: "refrisson-memory-export-v1",
-        exportedAt: "2026-12-16T09:00:00.000Z",
-        memories: state.memories,
-      });
+      await json(
+        route,
+        {
+          format: "refrisson-memory-export-v1",
+          exportedAt: "2026-12-16T09:00:00.000Z",
+          memories: state.memories,
+        },
+        200,
+        { "content-disposition": 'attachment; filename="memories.json"' },
+      );
       return;
     }
 
@@ -1127,15 +1162,25 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Unauthorized" }, 401);
         return;
       }
-      await json(route, {
-        format: "refrisson-account-export-v1",
-        exportedAt: "2026-12-16T09:00:00.000Z",
-        memories: state.memories,
-        notes: state.notes,
-        noteInbox: state.noteInbox,
-        conversations: [],
-        auditEvents: state.auditEvents,
-      });
+      await pauseExport(state);
+      if (state.exportError) {
+        await json(route, { error: state.exportError }, 500);
+        return;
+      }
+      await json(
+        route,
+        {
+          format: "refrisson-account-export-v1",
+          exportedAt: "2026-12-16T09:00:00.000Z",
+          memories: state.memories,
+          notes: state.notes,
+          noteInbox: state.noteInbox,
+          conversations: [],
+          auditEvents: state.auditEvents,
+        },
+        200,
+        { "content-disposition": 'attachment; filename="refrisson-account.json"' },
+      );
       return;
     }
 
@@ -1727,6 +1772,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
             (conversation) => !query || (conversation.title ?? "").toLowerCase().includes(query),
           )
           .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+        if (state.conversationPageSize) {
+          const rawStart = Number(url.searchParams.get("cursor") ?? 0);
+          const start = Number.isFinite(rawStart) && rawStart >= 0 ? Math.floor(rawStart) : 0;
+          const page = conversations.slice(start, start + state.conversationPageSize);
+          const next = start + state.conversationPageSize;
+          await json(route, {
+            conversations: page,
+            nextCursor: next < conversations.length ? String(next) : null,
+          });
+          return;
+        }
         await json(route, { conversations, nextCursor: null });
         return;
       }
@@ -1825,6 +1881,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       if (method === "DELETE") {
+        if (state.failConversationDelete) {
+          await json(route, { error: "Could not delete this conversation." }, 500);
+          return;
+        }
         state.conversations = state.conversations.filter((item) => item.id !== id);
         delete state.messages[id];
         await json(route, { ok: true });
@@ -1844,6 +1904,26 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const messages = [...(state.messages[id] ?? [])].sort(
           (left, right) => left.sequence - right.sequence,
         );
+        if (state.messagePageSize) {
+          const cursorRaw = url.searchParams.get("cursor");
+          const cursor = cursorRaw ? Number(cursorRaw) : undefined;
+          const candidates = messages.filter(
+            (message) => cursor === undefined || message.sequence < cursor,
+          );
+          const rawLimit = Number(url.searchParams.get("limit") ?? 50);
+          const limit = Math.min(
+            state.messagePageSize,
+            Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 50,
+          );
+          const page = candidates.slice(-limit);
+          const hasMore = candidates.length > page.length;
+          const first = page[0];
+          await json(route, {
+            messages: page,
+            nextCursor: hasMore && first ? String(first.sequence) : null,
+          });
+          return;
+        }
         await json(route, { messages, nextCursor: null });
         return;
       }
@@ -2159,6 +2239,18 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Memory proposal not found" }, 404);
         return;
       }
+      if (action === "accept" && state.staleProposalIds?.includes(id)) {
+        await json(
+          route,
+          {
+            error:
+              "This memory changed after the proposal was created. Review it again before confirming.",
+            code: "MEMORY_PROPOSAL_STALE",
+          },
+          409,
+        );
+        return;
+      }
       if (state.failProposalIds?.includes(id)) {
         await json(route, { error: "Memory proposal failed to save" }, 500);
         return;
@@ -2249,6 +2341,18 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       const proposal = state.pendingNoteProposals.find((item) => item.id === id);
       if (!proposal) {
         await json(route, { error: "Note proposal not found" }, 404);
+        return;
+      }
+      if (action === "accept" && state.staleProposalIds?.includes(id)) {
+        await json(
+          route,
+          {
+            error:
+              "This note changed after the proposal was created. Review it again before confirming.",
+            code: "NOTE_PROPOSAL_STALE",
+          },
+          409,
+        );
         return;
       }
       if (state.failProposalIds?.includes(id)) {

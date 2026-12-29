@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { ApiError } from "../lib/conversationApi";
 import { getUsageSummary } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, HistoryIcon } from "./Icons";
 
 const numberFormat = new Intl.NumberFormat("en-US");
@@ -38,7 +39,7 @@ export function SettingsUsagePanel() {
           window.location.assign("/sign-in");
           return;
         }
-        setLoadError(cause instanceof Error ? cause.message : "Could not load usage.");
+        setLoadError(userErrorMessage(cause, "Could not load usage."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -55,8 +56,8 @@ export function SettingsUsagePanel() {
         <h3 id="usage-title">Usage</h3>
       </div>
       <p>
-        Model token usage for the current UTC month. The operator can set an optional global monthly
-        cap across all providers and a separate monthly cap for each provider.
+        Model token usage for the current UTC month. The person who manages this instance can set an
+        optional monthly cap for all providers and a separate cap for each provider.
       </p>
 
       {loading ? (
@@ -82,10 +83,10 @@ export function SettingsUsagePanel() {
         <>
           <p className={usage.capReached ? "form-error" : "form-hint"} role="status">
             {usage.monthlyCapTokens === null
-              ? "No global monthly cap is set for this instance."
+              ? "No monthly cap is set for all providers."
               : usage.capReached
-                ? "Global monthly usage cap reached. New model calls are blocked until next month."
-                : `${formatTokens(usage.remainingTokens ?? 0)} tokens remain under the global monthly cap.`}
+                ? "Monthly usage cap reached. New model calls are blocked until next month."
+                : `${formatTokens(usage.remainingTokens ?? 0)} tokens remain under the monthly cap.`}
           </p>
           <ul className="settings-list">
             <li className="settings-item">
@@ -102,7 +103,7 @@ export function SettingsUsagePanel() {
             </li>
             <li className="settings-item">
               <div className="settings-item__head">
-                <span className="settings-item__title">Global monthly cap</span>
+                <span className="settings-item__title">Monthly cap for all providers</span>
                 <span className="settings-item__secret">
                   {usage.monthlyCapTokens === null
                     ? "None"

@@ -72,9 +72,11 @@ export function PrivacyPage() {
             <h2 id="privacy-incognito-title">Incognito conversations</h2>
           </div>
           <p>
-            Incognito chats stay in server memory and are not saved as conversation rows. They do
-            not read or write memory, notes, or conversation history, and they expose no memory or
-            note tools. Reloading or leaving acts like a fresh incognito chat.
+            Incognito chats stay in server memory temporarily and are not saved as conversation
+            rows. Prompts and replies are still sent to the model provider configured for your
+            account so the provider can write a reply. Incognito chats do not read or write memory,
+            notes, or conversation history, and they expose no memory or note tools. Reloading or
+            leaving acts like a fresh incognito chat.
           </p>
         </section>
 
@@ -87,18 +89,25 @@ export function PrivacyPage() {
           </div>
           <ul className="install-steps">
             <li>
-              The session cookie is HttpOnly, SameSite=Lax, and Secure over HTTPS. The browser
-              stores only local interface preferences such as theme, text size, sidebar state, and
-              install-hint dismissal.
+              The session cookie is HttpOnly, SameSite=Lax, and Secure over HTTPS. Local browser
+              storage holds interface preferences such as theme, text size, solid surfaces, sidebar
+              and composer state, memory review state, and install-hint dismissal. It also holds
+              favorite models, chat drafts, and the last conversation pointer. The last conversation
+              pointer expires after 15 minutes.
+            </li>
+            <li>
+              Chat drafts can contain text you typed. Drafts stay on this device, are not synced to
+              the server, and clear on explicit sign-out. Favorite models are stored on this device
+              only.
             </li>
             <li>
               The service worker caches the app shell only. It does not cache API responses, auth
               data, or provider credentials.
             </li>
             <li>
-              Signing out clears local app data and cache storage. Settings lets you review sessions
-              and activity, export your data, forget memories, delete notes, and delete your
-              account.
+              Explicit sign-out clears local app data and cache storage. Settings lets you review
+              sessions and activity, export your data, forget memories, delete notes, and delete
+              your account.
             </li>
           </ul>
         </section>

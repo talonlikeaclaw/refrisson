@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { userErrorMessage } from "../lib/userError";
+import { AlertIcon } from "./Icons";
 import {
   GlassDialog,
   GlassDialogClose,
@@ -12,7 +15,7 @@ interface InlineConfirmProps {
   message: string;
   confirmLabel: string;
   busy?: boolean;
-  onConfirm: () => unknown;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
   /** When set, confirm with a slide gesture instead of a button. Use for irreversible actions. */
   slideInstruction?: string;
@@ -36,26 +39,44 @@ export function InlineConfirm({
   slideInstruction,
 }: InlineConfirmProps) {
   const { title, description } = splitMessage(message);
-  const handleConfirm = async () => {
-    await onConfirm();
-    onCancel();
-  };
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pending = busy || working;
+
+  async function handleConfirm() {
+    if (pending) return;
+    setWorking(true);
+    setError(null);
+    try {
+      await onConfirm();
+      onCancel();
+    } catch (cause) {
+      setError(userErrorMessage(cause, "That action failed. Try again."));
+      throw cause;
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function confirmFromButton() {
+    void handleConfirm().catch(() => undefined);
+  }
 
   return (
     <GlassDialog
       alert
       open
       onOpenChange={(open) => {
-        if (!open && !busy) onCancel();
+        if (!open && !pending) onCancel();
       }}
     >
-      <GlassDialogContent>
+      <GlassDialogContent className="inline-confirm-dialog">
         <GlassDialogTitle>{title}</GlassDialogTitle>
         {description ? <GlassDialogDescription>{description}</GlassDialogDescription> : null}
         {slideInstruction ? (
           <GlassSlideToConfirm
             className="w-full"
-            disabled={busy}
+            disabled={pending}
             errorLabel="Try again"
             onConfirm={handleConfirm}
             pendingLabel="Working…"
@@ -64,12 +85,23 @@ export function InlineConfirm({
             {slideInstruction}
           </GlassSlideToConfirm>
         ) : null}
+        {error ? (
+          <p className="form-error" role="alert">
+            <AlertIcon />
+            <span>{error}</span>
+          </p>
+        ) : null}
         <GlassDialogFooter stack={Boolean(slideInstruction)}>
-          <GlassDialogClose disabled={busy}>Cancel</GlassDialogClose>
+          <GlassDialogClose disabled={pending}>Cancel</GlassDialogClose>
           {slideInstruction ? null : (
-            <GlassDialogClose disabled={busy} onClick={() => void handleConfirm()} variant="solid">
-              {busy ? "Working…" : confirmLabel}
-            </GlassDialogClose>
+            <button
+              type="button"
+              className="button button--primary button--compact"
+              disabled={pending}
+              onClick={confirmFromButton}
+            >
+              {pending ? "Working…" : confirmLabel}
+            </button>
           )}
         </GlassDialogFooter>
       </GlassDialogContent>

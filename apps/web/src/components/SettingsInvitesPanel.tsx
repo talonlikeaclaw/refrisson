@@ -5,9 +5,9 @@ import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { createInvite, listInvites } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon, CopyIcon } from "./Icons";
 import { LiquidButton, LiquidInput } from "./LiquidControls";
-import { GlassBadge } from "./liquid-glass/glass-badge";
 import { GlassSelect } from "./liquid-glass/glass-select";
 
 function inviteState(invite: InviteSummary): "Used" | "Expired" | "Open" {
@@ -26,7 +26,7 @@ export function SettingsInvitesPanel() {
   const [name, setName] = useState("");
   const [expiresInDays, setExpiresInDays] = useState("7");
   const [creating, setCreating] = useState(false);
-  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [created, setCreated] = useState<{ url: string; email: string } | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -47,7 +47,7 @@ export function SettingsInvitesPanel() {
           window.location.assign("/sign-in");
           return;
         }
-        setLoadError(cause instanceof Error ? cause.message : "Could not load invites.");
+        setLoadError(userErrorMessage(cause, "Could not load invites."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -80,25 +80,32 @@ export function SettingsInvitesPanel() {
       });
       setEmail("");
       setName("");
-      setCreatedUrl(created.url);
-      setStatus(`Invite created for ${created.invite.email}. Copy the link now; it is shown once.`);
+      setCreated({ url: created.url, email: created.invite.email });
+      setCopyStatus("");
+      setStatus(`Invite created for ${created.invite.email}.`);
       setReloadKey((current) => current + 1);
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "The invite could not be created.");
+      setError(userErrorMessage(cause, "The invite could not be created."));
     } finally {
       setCreating(false);
     }
   }
 
   async function handleCopy() {
-    if (!createdUrl) return;
+    if (!created) return;
     try {
-      await navigator.clipboard.writeText(createdUrl);
+      await navigator.clipboard.writeText(created.url);
       setCopyStatus("Invite link copied.");
     } catch {
-      setCopyStatus("Could not copy. Select the link and copy it manually.");
+      setCopyStatus("Could not copy the link. Select the link above and copy it manually.");
     }
+  }
+
+  function dismissCreated() {
+    setCreated(null);
+    setCopyStatus("");
+    setStatus(null);
   }
 
   return (
@@ -111,7 +118,8 @@ export function SettingsInvitesPanel() {
       </div>
       <p>
         Invite another person to create their own account and passkey. Each link works once and
-        expires.
+        expires. Refrisson does not send email. You must copy the link and share it yourself. The
+        link is shown once after you create it.
       </p>
 
       <form className="settings-form" onSubmit={handleCreate}>
@@ -125,7 +133,11 @@ export function SettingsInvitesPanel() {
               id="invite-name"
               maxLength={120}
               name="inviteName"
-              onValueChange={setName}
+              onValueChange={(value) => {
+                setName(value);
+                setStatus(null);
+                setError(null);
+              }}
               placeholder="Person"
               type="text"
               value={name}
@@ -139,7 +151,11 @@ export function SettingsInvitesPanel() {
               disabled={creating}
               id="invite-email"
               name="inviteEmail"
-              onValueChange={setEmail}
+              onValueChange={(value) => {
+                setEmail(value);
+                setStatus(null);
+                setError(null);
+              }}
               placeholder="person@example.com"
               required
               type="email"
@@ -147,12 +163,16 @@ export function SettingsInvitesPanel() {
             />
           </div>
           <GlassSelect
-            className="w-full"
+            className="settings-select w-full"
             disabled={creating}
             tempo="quick"
             label="Expires after"
             onValueChange={(value) => {
-              if (value) setExpiresInDays(value);
+              if (value) {
+                setExpiresInDays(value);
+                setStatus(null);
+                setError(null);
+              }
             }}
             options={[
               { value: "1", label: "1 day" },
@@ -170,18 +190,36 @@ export function SettingsInvitesPanel() {
         </div>
       </form>
 
-      {createdUrl ? (
+      {status ? (
+        <p className="settings-feedback" role="status">
+          <CheckIcon />
+          <span>{status}</span>
+        </p>
+      ) : null}
+      {error ? (
+        <p className="form-error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+
+      {created ? (
         <div className="invite-result">
-          <p className="form-hint">One-time invite link</p>
+          <p className="settings-item__title">One-time invite link for {created.email}</p>
+          <p className="form-hint">
+            Refrisson does not send email. Share this link yourself. It is shown only once, and
+            anyone who has it can create the invited account.
+          </p>
           <div className="invite-link">
             <LiquidInput
               aria-label="Invite link"
               clearable={false}
+              onClick={(event) => event.currentTarget.select()}
               onFocus={(event) => event.currentTarget.select()}
               onValueChange={() => undefined}
               readOnly
               type="text"
-              value={createdUrl}
+              value={created.url}
             />
             <LiquidButton
               icon={<CopyIcon />}
@@ -192,10 +230,20 @@ export function SettingsInvitesPanel() {
               {copyStatus === "Invite link copied." ? "Copied" : "Copy link"}
             </LiquidButton>
           </div>
-          <span className="sr-only" role="status" aria-live="polite">
-            {copyStatus}
-          </span>
-          {copyStatus ? <p className="form-hint">{copyStatus}</p> : null}
+          {copyStatus ? (
+            <p className="form-hint" role="status">
+              {copyStatus}
+            </p>
+          ) : null}
+          <div className="panel__actions">
+            <button
+              type="button"
+              className="button button--quiet button--compact"
+              onClick={dismissCreated}
+            >
+              Dismiss link
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -233,16 +281,13 @@ export function SettingsInvitesPanel() {
                   {inviteState(invite) === "Expired" ? (
                     <span className="settings-badge">Expired</span>
                   ) : (
-                    <GlassBadge
-                      className={
-                        inviteState(invite) === "Open"
-                          ? "bg-emerald-600 text-white"
-                          : "bg-neutral-600 text-white"
-                      }
-                      dotColor={inviteState(invite) === "Open" ? "#a7f3d0" : "#d4d4d8"}
+                    <span
+                      className={`settings-badge invite-status-badge ${
+                        inviteState(invite) === "Open" ? "bg-emerald-600" : "bg-neutral-600"
+                      }`}
                     >
                       {inviteState(invite)}
-                    </GlassBadge>
+                    </span>
                   )}
                 </div>
                 <p className="settings-item__meta">
@@ -260,19 +305,6 @@ export function SettingsInvitesPanel() {
           </ul>
         )}
       </div>
-
-      {status ? (
-        <p className="settings-feedback" role="status">
-          <CheckIcon />
-          <span>{status}</span>
-        </p>
-      ) : null}
-      {error ? (
-        <p className="form-error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
-      ) : null}
     </section>
   );
 }

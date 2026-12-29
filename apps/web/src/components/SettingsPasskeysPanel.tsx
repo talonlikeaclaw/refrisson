@@ -4,6 +4,7 @@ import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
 import { passkeyErrorMessage } from "../lib/passkeyErrors";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon, KeyIcon, PlusIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 import { LiquidButton, LiquidInput } from "./LiquidControls";
@@ -39,13 +40,13 @@ export function SettingsPasskeysPanel() {
         if (ignore) return;
         if (result.error) {
           if (redirectIfUnauthorized(result.error)) return;
-          setLoadError(result.error.message ?? "Could not load passkeys.");
+          setLoadError(userErrorMessage(result.error, "Could not load passkeys."));
           return;
         }
         setPasskeys((result.data ?? []) as PasskeyItem[]);
       })
-      .catch(() => {
-        if (!ignore) setLoadError("Could not load passkeys.");
+      .catch((cause: unknown) => {
+        if (!ignore) setLoadError(userErrorMessage(cause, "Could not load passkeys."));
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -72,14 +73,14 @@ export function SettingsPasskeysPanel() {
       setName("");
       setStatus("Passkey added.");
       setReloadKey((current) => current + 1);
-    } catch {
-      setError("Passkey could not be added. Try again.");
+    } catch (cause) {
+      setError(userErrorMessage(cause, "Passkey could not be added. Try again."));
     } finally {
       setAdding(false);
     }
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(id: string): Promise<void> {
     if (passkeys.length <= 1) return;
     setDeletingId(id);
     setError(null);
@@ -88,14 +89,18 @@ export function SettingsPasskeysPanel() {
       const result = await authClient.passkey.deletePasskey({ id });
       if (result.error) {
         if (redirectIfUnauthorized(result.error)) return;
-        setError(result.error.message ?? "Passkey could not be removed.");
-        return;
+        const message = userErrorMessage(result.error, "Passkey could not be removed.");
+        setError(message);
+        throw new Error(message);
       }
       setConfirmDeleteId(null);
       setPasskeys((current) => current.filter((passkey) => passkey.id !== id));
       setStatus("Passkey removed.");
-    } catch {
-      setError("Passkey could not be removed. Try again.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      const message = userErrorMessage(cause, "Passkey could not be removed. Try again.");
+      setError(message);
+      throw new Error(message);
     } finally {
       setDeletingId(null);
     }
@@ -162,7 +167,7 @@ export function SettingsPasskeysPanel() {
                     message="Remove this passkey?"
                     confirmLabel="Remove"
                     busy={deletingId === passkey.id}
-                    onConfirm={() => void handleDelete(passkey.id)}
+                    onConfirm={() => handleDelete(passkey.id)}
                     onCancel={() => setConfirmDeleteId(null)}
                   />
                 ) : (
@@ -194,7 +199,10 @@ export function SettingsPasskeysPanel() {
             id="passkey-name"
             maxLength={80}
             name="passkeyName"
-            onValueChange={setName}
+            onValueChange={(value) => {
+              setName(value);
+              setStatus(null);
+            }}
             placeholder="Laptop"
             type="text"
             value={name}

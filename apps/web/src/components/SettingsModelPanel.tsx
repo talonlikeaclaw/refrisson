@@ -10,6 +10,7 @@ import {
 import { readFavoriteModels, saveFavoriteModels } from "../lib/preferences";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { getModelCatalog, getSettings, saveSettings } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, ChatIcon, CheckIcon, SearchIcon, StarIcon } from "./Icons";
 import { LiquidInput } from "./LiquidControls";
 import { GlassSelect } from "./liquid-glass/glass-select";
@@ -184,18 +185,14 @@ export function SettingsModelPanel() {
         } else {
           const cause = settingsResult.reason;
           if (redirectIfUnauthorized(cause)) return;
-          setLoadError(cause instanceof Error ? cause.message : "Could not load model settings.");
+          setLoadError(userErrorMessage(cause, "Could not load model settings."));
         }
         if (catalogResult.status === "fulfilled") {
           setProviders(catalogResult.value.providers);
         } else {
           const cause = catalogResult.reason;
           if (redirectIfUnauthorized(cause)) return;
-          setCatalogError(
-            cause instanceof Error && cause.message.length > 0
-              ? cause.message
-              : "The model catalog is unavailable.",
-          );
+          setCatalogError(userErrorMessage(cause, "The model catalog is unavailable."));
         }
       })
       .finally(() => {
@@ -226,7 +223,7 @@ export function SettingsModelPanel() {
       setStatus("Default model saved.");
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "Could not save default model.");
+      setError(userErrorMessage(cause, "Could not save default model."));
     } finally {
       setSaving(false);
     }
@@ -243,7 +240,8 @@ export function SettingsModelPanel() {
         </div>
         <p>
           Choose the provider and model for your account. Chat can switch one conversation to
-          another model without changing this default.
+          another model without changing this default. Changes apply after you select Save default
+          model.
         </p>
 
         {loading ? (
@@ -269,12 +267,14 @@ export function SettingsModelPanel() {
           <form className="settings-form" onSubmit={handleSave}>
             <div className="settings-form__grid">
               <GlassSelect
-                className="w-full"
+                className="settings-select w-full"
                 disabled={saving || providerEntries.length === 0}
                 label="Default provider"
                 onValueChange={(value) => {
                   const next = providerEntries.find((provider) => provider.provider === value);
                   if (!next) return;
+                  setStatus(null);
+                  setError(null);
                   setDefaultProvider(next.provider);
                   if (!next.models.some((model) => model.id === defaultModel)) {
                     setDefaultModel(next.models[0]?.id ?? "");
@@ -289,11 +289,15 @@ export function SettingsModelPanel() {
                 value={defaultProvider || null}
               />
               <GlassSelect
-                className="w-full"
+                className="settings-select w-full"
                 disabled={saving || modelOptions.length === 0}
                 label="Default model"
                 onValueChange={(value) => {
-                  if (value) setDefaultModel(value);
+                  if (value) {
+                    setDefaultModel(value);
+                    setStatus(null);
+                    setError(null);
+                  }
                 }}
                 options={modelOptions}
                 placeholder="Choose a model"
@@ -301,11 +305,13 @@ export function SettingsModelPanel() {
                 value={defaultModel || null}
               />
               <GlassSelect
-                className="model-thinking-select w-full"
+                className="model-thinking-select settings-select w-full"
                 disabled={saving}
                 label="Thinking level"
                 onValueChange={(value) => {
                   setThinkingLevel(value && value !== "auto" ? (value as ThinkingLevel) : null);
+                  setStatus(null);
+                  setError(null);
                 }}
                 options={[...thinkingLevelOptions]}
                 placeholder="Auto (model default)"
@@ -314,8 +320,8 @@ export function SettingsModelPanel() {
               />
             </div>
             <p className="form-hint">
-              Auto uses the model default and clamps unsupported levels per model. The selected
-              level applies to new chat turns and compaction.
+              Auto uses the model default and drops levels the model does not support. The selected
+              level applies to new chat replies and when Refrisson shortens a long conversation.
             </p>
             {selectedModel ? (
               <dl className="model-details">
@@ -355,7 +361,7 @@ export function SettingsModelPanel() {
             ) : null}
             <p className="form-hint">
               {currentProvider && !currentProvider.credentialConfigured
-                ? `Add a credential for provider ${currentProvider.provider} below to use it.`
+                ? `Add a credential for provider ${currentProvider.provider} in Provider credentials above to use it.`
                 : selectedModel?.cost
                   ? "The selected model is used for new chats and account support calls. Prices are USD per 1M tokens. OpenCode Go and OpenCode Zen refresh from the provider API and fall back to bundled metadata when offline. Billed cost is recorded in Usage."
                   : "The selected model is used for new chats and account support calls. This provider does not report pricing or context metadata in the model catalog."}
@@ -390,7 +396,7 @@ export function SettingsModelPanel() {
         </div>
         <p>
           Filter and sort models from every configured provider. Favorite models appear at the top
-          of the Chat model picker.
+          of the Chat model picker. Favorites are stored on this device.
         </p>
         {loading ? (
           <div className="settings-loading" role="status" aria-label="Loading model catalog">
@@ -398,7 +404,19 @@ export function SettingsModelPanel() {
             <span className="skeleton skeleton--bubble" />
           </div>
         ) : catalogError ? (
-          <p className="settings-empty">{catalogError}</p>
+          <div className="settings-inline-error" role="alert">
+            <p className="form-error">
+              <AlertIcon />
+              <span>{catalogError}</span>
+            </p>
+            <button
+              type="button"
+              className="button button--primary button--compact"
+              onClick={() => setReloadKey((current) => current + 1)}
+            >
+              Try again
+            </button>
+          </div>
         ) : catalogEntries.length === 0 ? (
           <p className="settings-empty">No models are available for this account yet.</p>
         ) : (
@@ -417,7 +435,7 @@ export function SettingsModelPanel() {
                 />
               </div>
               <GlassSelect
-                className="w-full"
+                className="settings-select w-full"
                 label="Catalog provider"
                 onValueChange={(value) => setCatalogProvider(value ?? "all")}
                 options={[
@@ -432,7 +450,7 @@ export function SettingsModelPanel() {
                 value={catalogProvider}
               />
               <GlassSelect
-                className="w-full"
+                className="settings-select w-full"
                 label="Sort by"
                 onValueChange={(value) => setCatalogSort((value as CatalogSort | null) ?? "name")}
                 options={[...catalogSortOptions]}

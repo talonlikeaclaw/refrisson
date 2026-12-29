@@ -939,6 +939,18 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
               409,
             );
           }
+          const primaryChanged = row.previousText !== null && primary.text !== row.previousText;
+          const secondaryChanged = Date.parse(secondary.updatedAt) > row.createdAt.getTime();
+          if (primaryChanged || secondaryChanged) {
+            return c.json(
+              {
+                error:
+                  "This memory changed after the proposal was created. Review it again before confirming.",
+                code: "MEMORY_PROPOSAL_STALE",
+              },
+              409,
+            );
+          }
           const text = parsed.data.text ?? row.text;
           const at = now().toISOString();
           const kept = memoryEntrySchema.parse({
@@ -984,6 +996,16 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
           const entries = await readMemories(options.vaultRoot, userId);
           const current = entries.find((item) => item.id === row.targetMemoryId);
           if (!current) return c.json({ error: "Memory not found" }, 404);
+          if (row.previousText !== null && current.text !== row.previousText) {
+            return c.json(
+              {
+                error:
+                  "This memory changed after the proposal was created. Review it again before confirming.",
+                code: "MEMORY_PROPOSAL_STALE",
+              },
+              409,
+            );
+          }
           const at = now().toISOString();
           if (action === "delete") {
             if (current.status === "superseded") {

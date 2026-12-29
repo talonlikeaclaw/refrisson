@@ -5,6 +5,37 @@ body,
   background: var(--app-background);
 }
 
+:root {
+  --app-pwa-root-min-height: calc(100% + env(safe-area-inset-top));
+}
+
+@supports (height: 100lvh) {
+  :root {
+    --app-pwa-root-min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+  }
+}
+
+/* iOS installed web apps report 100dvh/visualViewport shorter than the screen
+   when viewport-fit=cover is set. Keeping the page at least as tall as the
+   screen (capped for opaque status bars) makes WebKit expand the viewport. */
+html[data-standalone="true"] {
+  min-height: var(--app-pwa-root-min-height);
+}
+
+html[data-standalone="true"] .auth-screen {
+  min-height: 100%;
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html {
+    min-height: var(--app-pwa-root-min-height);
+  }
+
+  html .auth-screen {
+    min-height: 100%;
+  }
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -30,10 +61,16 @@ button {
   color: #071b15;
 }
 
-:focus-visible {
+:root:not([data-input-modality="pointer"]) :focus-visible {
   outline: 2px solid var(--color-ink);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-aqua) 58%, transparent);
+}
+
+:root[data-input-modality="pointer"] :focus-visible {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 
 input,

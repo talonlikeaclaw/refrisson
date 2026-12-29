@@ -157,6 +157,7 @@ function SolidActionButton({
   successLabel,
   errorLabel,
   icon,
+  size = "md",
   className = "",
   solidClassName = "",
   disabled = false,
@@ -190,7 +191,7 @@ function SolidActionButton({
   return (
     <button
       type={type}
-      className={`button button--primary ${className} ${solidClassName}`.trim()}
+      className={`button button--primary liquid-button--plain liquid-button--size-${size} ${className} ${solidClassName}`.trim()}
       disabled={disabled || state === "pending"}
       onClick={() => void run()}
     >

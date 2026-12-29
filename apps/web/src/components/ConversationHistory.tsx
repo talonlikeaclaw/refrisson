@@ -30,6 +30,8 @@ interface ConversationHistoryProps {
   conversations: Conversation[];
   loading: boolean;
   error: string | null;
+  onRetry: () => void;
+  loadMoreError: string | null;
   query: string;
   onQueryChange: (query: string) => void;
   archivedView: boolean;
@@ -42,7 +44,7 @@ interface ConversationHistoryProps {
   onRename: (id: string, title: string) => Promise<void> | void;
   onTogglePin: (conversation: Conversation) => void;
   onToggleArchive: (conversation: Conversation) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<void> | void;
 }
 
 function formatUpdated(value: string): string {
@@ -58,6 +60,8 @@ export function ConversationHistory({
   conversations,
   loading,
   error,
+  onRetry,
+  loadMoreError,
   query,
   onQueryChange,
   archivedView,
@@ -73,8 +77,11 @@ export function ConversationHistory({
   onDelete,
 }: ConversationHistoryProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -91,8 +98,16 @@ export function ConversationHistory({
     if (!open) {
       setRenamingId(null);
       setConfirmDeleteId(null);
+      setRenameError(null);
+      setRenameSaving(false);
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!renamingId) return;
+    renameInputRef.current?.focus();
+    renameInputRef.current?.select();
+  }, [renamingId]);
 
   function handleBackdropClick(event: MouseEvent<HTMLDialogElement>) {
     if (event.target === event.currentTarget) {
@@ -110,15 +125,37 @@ export function ConversationHistory({
   function startRename(conversation: Conversation) {
     setRenamingId(conversation.id);
     setRenameValue(conversation.title ?? "");
+    setRenameError(null);
     setConfirmDeleteId(null);
+  }
+
+  function closeRename(id: string) {
+    setRenamingId(null);
+    setRenameError(null);
+    window.requestAnimationFrame(() => {
+      const trigger = dialogRef.current?.querySelector<HTMLButtonElement>(
+        `[data-history-more="${CSS.escape(id)}"]`,
+      );
+      trigger?.focus();
+    });
   }
 
   async function handleRenameSubmit(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault();
     const title = renameValue.trim();
-    if (!title) return;
-    await onRename(id, title);
-    setRenamingId(null);
+    if (!title || renameSaving) return;
+    setRenameSaving(true);
+    setRenameError(null);
+    try {
+      await onRename(id, title);
+      closeRename(id);
+    } catch (cause) {
+      setRenameError(
+        cause instanceof Error ? cause.message : "Could not rename this conversation.",
+      );
+    } finally {
+      setRenameSaving(false);
+    }
   }
 
   return (
@@ -187,10 +224,18 @@ export function ConversationHistory({
         />
 
         {error ? (
-          <p className="history-error" role="alert">
+          <div className="history-error" role="alert">
             <AlertIcon />
             <span>{error}</span>
-          </p>
+            <button
+              type="button"
+              className="button button--quiet button--compact history-error__retry"
+              onClick={onRetry}
+              disabled={loading}
+            >
+              {loading ? "Retrying…" : "Try again"}
+            </button>
+          </div>
         ) : null}
 
         {loading && conversations.length === 0 ? (
@@ -200,16 +245,18 @@ export function ConversationHistory({
             <span className="skeleton" />
           </div>
         ) : conversations.length === 0 ? (
-          <div className="history-empty">
-            <HistoryIcon />
-            <p>
-              {query.trim()
-                ? "No conversations match this search."
-                : archivedView
-                  ? "No archived conversations."
-                  : "No conversations yet. Start a new chat."}
-            </p>
-          </div>
+          error ? null : (
+            <div className="history-empty">
+              <HistoryIcon />
+              <p>
+                {query.trim()
+                  ? "No conversations match this search."
+                  : archivedView
+                    ? "No archived conversations."
+                    : "No conversations yet. Start a new chat."}
+              </p>
+            </div>
+          )
         ) : (
           <ul className="history-list">
             {conversations.map((conversation) => {
@@ -241,6 +288,7 @@ export function ConversationHistory({
                         <button
                           type="button"
                           className="icon-button icon-button--light history-more"
+                          data-history-more={conversation.id}
                           aria-label={`Actions for ${title}`}
                           disabled={busy}
                         >
@@ -290,45 +338,64 @@ export function ConversationHistory({
                   </div>
 
                   {renaming ? (
-                    <form
-                      className="history-rename"
-                      onSubmit={(event) => void handleRenameSubmit(event, conversation.id)}
-                    >
-                      <label className="sr-only" htmlFor={`rename-${conversation.id}`}>
-                        Conversation title
-                      </label>
-                      <input
-                        id={`rename-${conversation.id}`}
-                        type="text"
-                        value={renameValue}
-                        maxLength={200}
-                        onChange={(event) => setRenameValue(event.target.value)}
-                      />
-                      <button
-                        type="submit"
-                        className="button button--primary button--compact"
-                        disabled={renameValue.trim().length === 0}
+                    <>
+                      <form
+                        className="history-rename"
+                        aria-busy={renameSaving}
+                        onSubmit={(event) => void handleRenameSubmit(event, conversation.id)}
                       >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="button button--quiet button--compact"
-                        onClick={() => setRenamingId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </form>
+                        <label className="sr-only" htmlFor={`rename-${conversation.id}`}>
+                          Conversation title
+                        </label>
+                        <input
+                          ref={renameInputRef}
+                          id={`rename-${conversation.id}`}
+                          type="text"
+                          value={renameValue}
+                          maxLength={200}
+                          disabled={renameSaving}
+                          onChange={(event) => {
+                            setRenameValue(event.target.value);
+                            setRenameError(null);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              closeRename(conversation.id);
+                            }
+                          }}
+                        />
+                        <button
+                          type="submit"
+                          className="button button--primary button--compact"
+                          disabled={renameSaving || renameValue.trim().length === 0}
+                        >
+                          {renameSaving ? "Saving…" : "Save"}
+                        </button>
+                        <button
+                          type="button"
+                          className="button button--quiet button--compact"
+                          disabled={renameSaving}
+                          onClick={() => closeRename(conversation.id)}
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                      {renameError ? (
+                        <p className="history-error history-rename-error" role="alert">
+                          <AlertIcon />
+                          <span>{renameError}</span>
+                        </p>
+                      ) : null}
+                    </>
                   ) : null}
                   {confirmDeleteId === conversation.id ? (
                     <InlineConfirm
                       message={`Delete “${title}”? This cannot be undone.`}
                       confirmLabel="Delete"
                       busy={busy}
-                      onConfirm={() => {
-                        onDelete(conversation.id);
-                        setConfirmDeleteId(null);
-                      }}
+                      onConfirm={() => onDelete(conversation.id)}
                       onCancel={() => setConfirmDeleteId(null)}
                     />
                   ) : null}
@@ -338,7 +405,22 @@ export function ConversationHistory({
           </ul>
         )}
 
-        {hasMore ? (
+        {loadMoreError ? (
+          <div className="history-error history-load-more-error" role="alert">
+            <AlertIcon />
+            <span>{loadMoreError}</span>
+            <button
+              type="button"
+              className="button button--quiet button--compact history-error__retry"
+              onClick={onLoadMore}
+              disabled={loading}
+            >
+              {loading ? "Retrying…" : "Try again"}
+            </button>
+          </div>
+        ) : null}
+
+        {hasMore && !loadMoreError ? (
           <button
             type="button"
             className="button button--quiet history-more-button"

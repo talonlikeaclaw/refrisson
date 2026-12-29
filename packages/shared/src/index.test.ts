@@ -83,6 +83,8 @@ import {
   noteIngestInputSchema,
   noteListQuerySchema,
   noteListResponseSchema,
+  noteProposalChangesSchema,
+  noteProposalSnapshotSchema,
   noteReviewResponseSchema,
   noteSchema,
   noteSourceUrlSchema,
@@ -1205,5 +1207,25 @@ describe("shared contracts", () => {
     );
     expect(() => citationSchema.parse({ ...base, url: "javascript:alert(1)" })).toThrow();
     expect(() => citationSchema.parse({ ...base, url: "data:text/html,hi" })).toThrow();
+  });
+
+  it("parses note proposal snapshots stored in changes", () => {
+    const snapshot = noteProposalSnapshotSchema.parse({
+      title: "Garden plan",
+      body: "Paint the fence.",
+      tags: ["garden"],
+      status: "active",
+      epistemic: null,
+      reviewBy: null,
+    });
+    const changes = noteProposalChangesSchema.parse({
+      changedFields: ["body"],
+      snapshot,
+    });
+    expect(changes.snapshot).toEqual(snapshot);
+    expect(
+      noteProposalChangesSchema.parse({ changedFields: [], noteStatus: "archived" }).snapshot,
+    ).toBeUndefined();
+    expect(() => noteProposalSnapshotSchema.parse({ ...snapshot, status: "deleted" })).toThrow();
   });
 });

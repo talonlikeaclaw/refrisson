@@ -6,6 +6,8 @@ import {
   NOTE_BODY_MAX_CHARS,
   NOTE_REVIEW_DAYS,
   type Note,
+  type NoteProposalChanges,
+  type NoteProposalSnapshot,
   type NoteSummary,
   noteContradictionListResponseSchema,
   noteContradictionResolveInputSchema,
@@ -587,6 +589,41 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     return null;
   }
 
+  function proposalStale(
+    current: Note,
+    row: NoteProposalRow,
+    action: "create" | "update" | "delete" | "merge",
+    changedContent: ReadonlySet<"title" | "body" | "tags">,
+    changes: NoteProposalChanges | null,
+  ): boolean {
+    if (action === "create") return false;
+    if (changes?.snapshot) {
+      const snapshot: NoteProposalSnapshot = changes.snapshot;
+      const tagsChanged =
+        current.tags.length !== snapshot.tags.length ||
+        current.tags.some((tag, index) => tag !== snapshot.tags[index]);
+      if (action === "delete") {
+        return (
+          current.title !== snapshot.title ||
+          current.body !== snapshot.body ||
+          tagsChanged ||
+          current.status !== snapshot.status ||
+          current.epistemic !== snapshot.epistemic ||
+          current.reviewBy !== snapshot.reviewBy
+        );
+      }
+      if (action !== "update") return false;
+      if (changedContent.has("title") && current.title !== snapshot.title) return true;
+      if (changedContent.has("body") && current.body !== snapshot.body) return true;
+      if (changedContent.has("tags") && tagsChanged) return true;
+      if (changes.noteStatus !== undefined && current.status !== snapshot.status) return true;
+      if (changes.epistemic !== undefined && current.epistemic !== snapshot.epistemic) return true;
+      if (changes.reviewBy !== undefined && current.reviewBy !== snapshot.reviewBy) return true;
+      return false;
+    }
+    return row.targetTitle !== null && current.title !== row.targetTitle;
+  }
+
   function writeProposalAudit(userId: string, action: string, proposalId: string): void {
     writeNoteAudit(userId, action, "note_proposal", proposalId);
   }
@@ -1154,6 +1191,16 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
           if (!row.targetNoteId) return c.json({ error: "Note not found" }, 404);
           const current = existing.find((item) => item.id === row.targetNoteId);
           if (!current) return c.json({ error: "Note not found" }, 404);
+          if (proposalStale(current, row, action, changedContent, changes)) {
+            return c.json(
+              {
+                error:
+                  "This note changed after the proposal was created. Review it again before confirming.",
+                code: "NOTE_PROPOSAL_STALE",
+              },
+              409,
+            );
+          }
           if (action === "delete") {
             await removeNoteFile(options.vaultRoot, userId, current.id);
             const nextNotes = existing.filter((item) => item.id !== current.id);

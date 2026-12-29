@@ -58,8 +58,8 @@ export function InstallHint() {
       </div>
       <p>
         {ios
-          ? "Add Refrisson to your Home Screen for a full-screen app and offline shell."
-          : "Add Refrisson to your device for a full-screen app and offline shell."}
+          ? "Add Refrisson to your Home Screen for a standalone app and offline shell."
+          : "Add Refrisson to your device for a standalone app and offline shell."}
       </p>
       {ios ? (
         <ol>

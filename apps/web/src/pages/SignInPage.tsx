@@ -190,7 +190,7 @@ export function SignInPage() {
       ) : null}
 
       <p className="auth-footnote">
-        Accounts are invite-only. Open your invite link to set up an account.{" "}
+        Accounts are invite-only. Paste your invite link or code to set up an account.{" "}
         <Link to="/onboarding">Set up with an invite</Link>
       </p>
     </AuthLayout>

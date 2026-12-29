@@ -1842,11 +1842,22 @@ const noteProposalBaseFields = {
   sourceMessageId: z.string().optional(),
 };
 
+export const noteProposalSnapshotSchema = z.object({
+  title: noteTitleSchema,
+  body: noteBodySchema,
+  tags: noteTagsSchema,
+  status: noteStatusSchema,
+  epistemic: noteEpistemicSchema.nullable(),
+  reviewBy: z.iso.datetime().nullable(),
+});
+export type NoteProposalSnapshot = z.infer<typeof noteProposalSnapshotSchema>;
+
 export const noteProposalChangesSchema = z.object({
   changedFields: z.array(noteProposalChangedFieldSchema).optional(),
   noteStatus: noteStatusSchema.optional(),
   epistemic: noteEpistemicSchema.nullable().optional(),
   reviewBy: z.iso.datetime().nullable().optional(),
+  snapshot: noteProposalSnapshotSchema.optional(),
 });
 export type NoteProposalChanges = z.infer<typeof noteProposalChangesSchema>;
 

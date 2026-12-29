@@ -3,6 +3,7 @@ import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon, LockIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 
@@ -97,8 +98,11 @@ export function SettingsSessionsPanel() {
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [confirmRevokeOthers, setConfirmRevokeOthers] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    key: string;
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the list request.
   useEffect(() => {
@@ -111,7 +115,7 @@ export function SettingsSessionsPanel() {
         if (ignore) return;
         if (result.error) {
           if (redirectIfUnauthorized(result.error)) return;
-          setLoadError(result.error.message ?? "Could not load sessions.");
+          setLoadError(userErrorMessage(result.error, "Could not load sessions."));
           return;
         }
         const list = (result.data ?? []) as SessionItem[];
@@ -123,8 +127,8 @@ export function SettingsSessionsPanel() {
           }),
         );
       })
-      .catch(() => {
-        if (!ignore) setLoadError("Could not load sessions.");
+      .catch((cause: unknown) => {
+        if (!ignore) setLoadError(userErrorMessage(cause, "Could not load sessions."));
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -134,51 +138,93 @@ export function SettingsSessionsPanel() {
     };
   }, [reloadKey, refreshSignal]);
 
-  async function handleRevokeGroup(group: SessionGroup) {
+  async function handleRevokeGroup(group: SessionGroup): Promise<void> {
     const targets = group.sessions.filter((session) => !isCurrent(session));
     if (targets.length === 0) return;
     setRevokingId(group.key);
-    setError(null);
-    setStatus(null);
+    setFeedback(null);
+    const revoked: SessionItem[] = [];
+    let failure: unknown = null;
     try {
       for (const session of targets) {
-        const result = await authClient.revokeSession({ token: session.token });
-        if (result.error) {
-          if (redirectIfUnauthorized(result.error)) return;
-          setError(result.error.message ?? "Session could not be revoked.");
-          return;
+        try {
+          const result = await authClient.revokeSession({ token: session.token });
+          if (result.error) {
+            if (redirectIfUnauthorized(result.error)) return;
+            failure = result.error;
+            break;
+          }
+          revoked.push(session);
+        } catch (cause) {
+          failure = cause;
+          break;
         }
       }
-      setConfirmRevokeId(null);
-      const revokedIds = new Set(targets.map((session) => session.id));
-      setSessions((currentSessions) => currentSessions.filter((item) => !revokedIds.has(item.id)));
-      setStatus(targets.length === 1 ? "Session revoked." : "Sessions revoked.");
-    } catch {
-      setError("Session could not be revoked. Try again.");
+      if (revoked.length > 0) {
+        const revokedIds = new Set(revoked.map((session) => session.id));
+        setSessions((currentSessions) =>
+          currentSessions.filter((item) => !revokedIds.has(item.id)),
+        );
+      }
+      if (!failure) {
+        setConfirmRevokeId(null);
+        setFeedback({
+          key: group.key,
+          tone: "success",
+          message:
+            revoked.length === 1 ? "Session revoked." : `${revoked.length} sessions revoked.`,
+        });
+        return;
+      }
+      const detail = userErrorMessage(failure, "Try again.");
+      const message =
+        revoked.length > 0
+          ? `${revoked.length} of ${targets.length} sessions were revoked. ${detail}`
+          : userErrorMessage(failure, "Session could not be revoked. Try again.");
+      setFeedback({ key: group.key, tone: "error", message });
+      throw new Error(message);
     } finally {
       setRevokingId(null);
     }
   }
 
-  async function handleRevokeOthers() {
+  async function handleRevokeOthers(): Promise<void> {
     setRevokingOthers(true);
-    setError(null);
-    setStatus(null);
+    setFeedback(null);
     try {
       const result = await authClient.revokeOtherSessions();
       if (result.error) {
         if (redirectIfUnauthorized(result.error)) return;
-        setError(result.error.message ?? "Other sessions could not be revoked.");
-        return;
+        const message = userErrorMessage(result.error, "Other sessions could not be revoked.");
+        setFeedback({ key: "others", tone: "error", message });
+        throw new Error(message);
       }
       setConfirmRevokeOthers(false);
-      setStatus("Other sessions revoked.");
+      setFeedback({ key: "others", tone: "success", message: "Other sessions revoked." });
       setReloadKey((current) => current + 1);
-    } catch {
-      setError("Other sessions could not be revoked. Try again.");
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      const message = userErrorMessage(cause, "Other sessions could not be revoked. Try again.");
+      setFeedback({ key: "others", tone: "error", message });
+      throw new Error(message);
     } finally {
       setRevokingOthers(false);
     }
+  }
+
+  function renderFeedback(key: string) {
+    if (!feedback || feedback.key !== key) return null;
+    return feedback.tone === "error" ? (
+      <p className="form-error" role="alert">
+        <AlertIcon />
+        <span>{feedback.message}</span>
+      </p>
+    ) : (
+      <p className="settings-feedback" role="status">
+        <CheckIcon />
+        <span>{feedback.message}</span>
+      </p>
+    );
   }
 
   const currentId = current?.session.id;
@@ -256,7 +302,7 @@ export function SettingsSessionsPanel() {
                         }
                         confirmLabel={otherSessions.length === 1 ? "Revoke" : "Revoke sessions"}
                         busy={revokingId === group.key}
-                        onConfirm={() => void handleRevokeGroup(group)}
+                        onConfirm={() => handleRevokeGroup(group)}
                         onCancel={() => setConfirmRevokeId(null)}
                       />
                     ) : (
@@ -264,8 +310,7 @@ export function SettingsSessionsPanel() {
                         type="button"
                         className="button button--danger button--compact"
                         onClick={() => {
-                          setError(null);
-                          setStatus(null);
+                          setFeedback(null);
                           setConfirmRevokeId(group.key);
                         }}
                       >
@@ -274,6 +319,7 @@ export function SettingsSessionsPanel() {
                     )}
                   </div>
                 ) : null}
+                {renderFeedback(group.key)}
               </li>
             );
           })}
@@ -281,42 +327,31 @@ export function SettingsSessionsPanel() {
       )}
 
       {otherCount > 0 ? (
-        <div className="panel__actions">
-          {confirmRevokeOthers ? (
-            <InlineConfirm
-              message={`Revoke ${otherCount} other ${otherCount === 1 ? "session" : "sessions"}?`}
-              confirmLabel="Revoke others"
-              busy={revokingOthers}
-              onConfirm={() => void handleRevokeOthers()}
-              onCancel={() => setConfirmRevokeOthers(false)}
-            />
-          ) : (
-            <button
-              type="button"
-              className="button button--quiet"
-              onClick={() => {
-                setError(null);
-                setStatus(null);
-                setConfirmRevokeOthers(true);
-              }}
-            >
-              Revoke other sessions
-            </button>
-          )}
-        </div>
-      ) : null}
-
-      {status ? (
-        <p className="settings-feedback" role="status">
-          <CheckIcon />
-          <span>{status}</span>
-        </p>
-      ) : null}
-      {error ? (
-        <p className="form-error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
+        <>
+          <div className="panel__actions">
+            {confirmRevokeOthers ? (
+              <InlineConfirm
+                message={`Revoke ${otherCount} other ${otherCount === 1 ? "session" : "sessions"}?`}
+                confirmLabel="Revoke others"
+                busy={revokingOthers}
+                onConfirm={() => handleRevokeOthers()}
+                onCancel={() => setConfirmRevokeOthers(false)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="button button--quiet"
+                onClick={() => {
+                  setFeedback(null);
+                  setConfirmRevokeOthers(true);
+                }}
+              >
+                Revoke other sessions
+              </button>
+            )}
+          </div>
+          {renderFeedback("others")}
+        </>
       ) : null}
     </section>
   );

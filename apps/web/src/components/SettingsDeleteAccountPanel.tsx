@@ -2,6 +2,7 @@ import { useState } from "react";
 import { clearClientCaches } from "../lib/cache";
 import { deleteAccount } from "../lib/exportApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, TrashIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 
@@ -19,7 +20,10 @@ export function SettingsDeleteAccountPanel() {
       window.location.assign("/sign-in");
     } catch (cause: unknown) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "Could not delete this account.");
+      const message = userErrorMessage(cause, "Could not delete this account.");
+      setError(message);
+      throw new Error(message);
+    } finally {
       setDeleting(false);
     }
   }

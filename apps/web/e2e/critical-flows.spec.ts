@@ -43,7 +43,10 @@ async function slideToConfirm(page: Page, name: string): Promise<void> {
 }
 
 async function openChatTools(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Show chat tools" }).click();
+  const toggle = page.getByRole("button", { name: /^(Show|Hide) chat tools/ });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") {
+    await toggle.click();
+  }
 }
 
 async function openHistoryActions(page: Page, title: string): Promise<void> {
@@ -211,7 +214,7 @@ test.describe("critical flows", () => {
 
     await page.goto("/");
     await openChatTools(page);
-    const toggle = page.getByRole("button", { name: "Web search" });
+    const toggle = page.getByRole("button", { name: "Web search", exact: true });
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -271,27 +274,27 @@ test.describe("critical flows", () => {
     await page.getByRole("combobox", { name: "Search memories" }).fill("garden");
     await expect(memoryCard).toBeVisible();
     await page.getByRole("combobox", { name: "Search memories" }).fill("");
-    await memoryCard.getByRole("button", { name: "Edit", exact: true }).click();
+    await memoryCard.getByRole("button", { name: /^Edit memory:/ }).click();
     await page.getByLabel("Edit memory text").fill("The garden fence is forest green.");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(notifications(page).getByText("Memory updated.")).toBeVisible();
     const editedCard = page
       .locator(".memory-card")
       .filter({ hasText: "The garden fence is forest green." });
-    await editedCard.getByRole("button", { name: "History", exact: true }).click();
+    await editedCard.getByRole("button", { name: /^Memory history:/ }).click();
     await page
       .locator(".memory-history")
-      .getByRole("button", { name: "Restore this version" })
+      .getByRole("button", { name: /^Restore version from/ })
       .click();
     await expect(notifications(page).getByText("Memory restored.")).toBeVisible();
-    await memoryCard.getByRole("button", { name: "Move to Deleted", exact: true }).click();
+    await memoryCard.getByRole("button", { name: /^Move memory to Deleted:/ }).click();
     await page
       .getByRole("alertdialog")
       .getByRole("button", { name: "Move to Deleted", exact: true })
       .click();
     await expect(notifications(page).getByText("Memory moved to Deleted.")).toBeVisible();
     await page.getByRole("radio", { name: "Deleted", exact: true }).click();
-    await memoryCard.getByRole("button", { name: "Restore", exact: true }).click();
+    await memoryCard.getByRole("button", { name: /^Restore memory:/ }).click();
     await expect(notifications(page).getByText("Memory restored.")).toBeVisible();
     await page.getByRole("radio", { name: "Active", exact: true }).click();
     await expect(memoryCard).toBeVisible();
@@ -344,10 +347,13 @@ test.describe("critical flows", () => {
 
     await page.goto("/");
     await openChatTools(page);
-    const toggle = page.getByRole("button", { name: "Incognito chat" });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".privacy-badge")).toContainText("Incognito");
+    await page.getByRole("button", { name: "Start incognito chat" }).click();
+    await expect(page.getByRole("button", { name: "Turn off incognito chat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(page.locator(".composer__active-modes")).toContainText("Incognito: not saved");
+    await expect(page.locator(".privacy-badge")).toHaveCount(0);
     await sendMessage(page, "Private question");
     await expect(page.getByText("Replied without saved sources.")).toBeVisible();
     expect(new URL(page.url()).searchParams.get("conversation")).toBeNull();
@@ -360,9 +366,13 @@ test.describe("critical flows", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText("No conversations yet. Start a new chat.")).toBeVisible();
     await dialog.getByRole("button", { name: "Close history" }).click();
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
-    await expect(page.locator(".privacy-badge")).toContainText("Private");
+    await page.getByRole("button", { name: "Turn off incognito chat" }).click();
+    await expect(page.getByRole("button", { name: "Start incognito chat" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    await expect(page.locator(".privacy-badge")).toHaveCount(0);
+    await expect(page.locator(".topbar")).not.toContainText("Private");
     await expect.poll(() => state.conversations.length).toBe(0);
     await expectNoHorizontalOverflow(page);
   });
@@ -414,6 +424,13 @@ test.describe("critical flows", () => {
     await expect(historyList).toContainText("Kitchen plans");
     await openHistoryActions(page, "Garden notes");
     await page.getByRole("menuitem", { name: "Rename" }).click();
+    const renameInput = dialog.getByRole("textbox", { name: "Conversation title" });
+    await expect(renameInput).toBeFocused();
+    await renameInput.press("Escape");
+    await expect(renameInput).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Actions for Garden notes" })).toBeFocused();
+    await openHistoryActions(page, "Garden notes");
+    await page.getByRole("menuitem", { name: "Rename" }).click();
     await dialog.getByRole("textbox", { name: "Conversation title" }).fill("Garden plan");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(historyList).toContainText("Garden plan");
@@ -430,6 +447,82 @@ test.describe("critical flows", () => {
     await expect(dialog.locator(".history-title").filter({ hasText: "Garden plan" })).toHaveCount(
       0,
     );
+    await dialog.getByRole("button", { name: "Close history" }).click();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("retries failed older-message and history page loads", async ({ page }) => {
+    const state = createMockApiState({ messagePageSize: 2, conversationPageSize: 1 });
+    addMockConversation(state, "Older chat");
+    const messages: MockMessage[] = Array.from({ length: 4 }, (_, index) => ({
+      id: `paged-message-${index + 1}`,
+      conversationId: "conversation-2",
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `Message ${index + 1}`,
+      status: "complete",
+      model: index % 2 === 0 ? null : "opencode-go/deepseek-v4.1-flash",
+      sequence: index + 1,
+      citations: [],
+      feedback: null,
+      createdAt: new Date(Date.parse("2026-12-16T10:00:00.000Z") + index * 1000).toISOString(),
+      updatedAt: new Date(Date.parse("2026-12-16T10:00:00.000Z") + index * 1000).toISOString(),
+    }));
+    const current = addMockConversation(state, "Long thread", messages);
+    await installMockApi(page, state);
+
+    let failOlder = true;
+    await page.route(/\/api\/conversations\/[^/]+\/messages\?/, async (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() === "GET" && url.searchParams.get("cursor") && failOlder) {
+        failOlder = false;
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Could not load older messages." }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    let failHistoryMore = true;
+    await page.route(/\/api\/conversations\?/, async (route) => {
+      const url = new URL(route.request().url());
+      if (route.request().method() === "GET" && url.searchParams.get("cursor") && failHistoryMore) {
+        failHistoryMore = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Could not load more conversations." }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await page.goto(`/?conversation=${current.id}`);
+    await expect(page.getByText("Message 4", { exact: true })).toBeVisible();
+    await expect(page.getByText("Message 1", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Load older messages" }).click();
+    const olderError = page.locator(".load-older-error");
+    await expect(olderError).toContainText("Could not load older messages.");
+    await olderError.getByRole("button", { name: "Try again" }).click();
+    await expect(olderError).toHaveCount(0);
+    await expect(page.getByText("Message 1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Load older messages" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "History" }).click();
+    const dialog = page.getByRole("dialog", { name: "Conversation history" });
+    await expect(dialog).toBeVisible();
+    const historyList = dialog.locator(".history-list");
+    await expect(historyList).toContainText("Long thread");
+    await expect(historyList).not.toContainText("Older chat");
+    await dialog.getByRole("button", { name: "Load more" }).click();
+    const historyError = dialog.locator(".history-load-more-error");
+    await expect(historyError).toContainText("Could not load more conversations.");
+    await historyError.getByRole("button", { name: "Try again" }).click();
+    await expect(historyError).toHaveCount(0);
+    await expect(historyList).toContainText("Older chat");
+    await expect(dialog.getByRole("button", { name: "Load more" })).toHaveCount(0);
     await dialog.getByRole("button", { name: "Close history" }).click();
     await expectNoHorizontalOverflow(page);
   });
@@ -638,7 +731,7 @@ test.describe("critical flows", () => {
         const toolbar = document.querySelector(".chat-toolbar");
         const topbar = document.querySelector(".topbar");
         const thread = document.querySelector(".thread-scroll");
-        if (!toolbar || !thread) return null;
+        if (!toolbar || !topbar || !thread) return null;
         const buttons = [...toolbar.querySelectorAll("button, [role='button'], a")].filter(
           (element) => {
             const rect = element.getBoundingClientRect();
@@ -646,9 +739,16 @@ test.describe("critical flows", () => {
           },
         );
         const threadStyle = getComputedStyle(thread);
+        const topbarRect = topbar.getBoundingClientRect();
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const threadRect = thread.getBoundingClientRect();
         return {
-          topbarBottom: topbar ? topbar.getBoundingClientRect().bottom : 0,
-          toolbarRect: toolbar.getBoundingClientRect().toJSON(),
+          topbarTop: topbarRect.top,
+          topbarBottom: topbarRect.bottom,
+          toolbarTop: toolbarRect.top,
+          toolbarBottom: toolbarRect.bottom,
+          toolbarHeight: toolbarRect.height,
+          threadTop: threadRect.top,
           buttons: buttons.map((element) => {
             const rect = element.getBoundingClientRect();
             const hit = document.elementFromPoint(
@@ -677,11 +777,14 @@ test.describe("critical flows", () => {
       });
       expect(layout).not.toBeNull();
       if (!layout) return;
-      expect(layout.topbarBottom).toBeLessThanOrEqual(layout.toolbarRect.top + 0.5);
+      expect(layout.toolbarTop).toBeGreaterThanOrEqual(layout.topbarBottom - 0.5);
+      expect(layout.toolbarHeight).toBeLessThanOrEqual(52);
+      expect(layout.threadTop).toBeGreaterThanOrEqual(layout.toolbarBottom - 0.5);
       expect(layout.buttons.length).toBeGreaterThanOrEqual(2);
       for (const button of layout.buttons) {
         expect(button.height).toBeGreaterThanOrEqual(44);
-        expect(button.top).toBeGreaterThanOrEqual(layout.topbarBottom - 0.5);
+        expect(button.top).toBeGreaterThanOrEqual(layout.toolbarTop - 0.5);
+        expect(button.bottom).toBeLessThanOrEqual(layout.toolbarBottom + 0.5);
         expect(button.hit, button.label).toBe(true);
       }
       expect(layout.threadMask).toContain("gradient");
@@ -786,13 +889,17 @@ test.describe("critical flows", () => {
       const result = await page.evaluate(() => {
         const topbar = document.querySelector(".topbar");
         const toolbar = document.querySelector(".chat-toolbar");
-        if (!toolbar) return null;
+        if (!topbar || !toolbar) return null;
         const buttons = [...toolbar.querySelectorAll("button, [role='button'], a")].filter(
           (element) => element.getBoundingClientRect().height > 0,
         );
-        const topbarBottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
+        const topbarRect = topbar.getBoundingClientRect();
+        const toolbarRect = toolbar.getBoundingClientRect();
         return {
-          topbarBottom,
+          topbarBottom: topbarRect.bottom,
+          toolbarTop: toolbarRect.top,
+          toolbarBottom: toolbarRect.bottom,
+          toolbarHeight: toolbarRect.height,
           buttons: buttons.map((button) => {
             const rect = button.getBoundingClientRect();
             const hit = document.elementFromPoint(
@@ -801,6 +908,7 @@ test.describe("critical flows", () => {
             );
             return {
               top: rect.top,
+              bottom: rect.bottom,
               height: rect.height,
               hit: hit === button || button.contains(hit) || Boolean(hit?.contains(button)),
             };
@@ -813,8 +921,11 @@ test.describe("critical flows", () => {
       });
       expect(result).not.toBeNull();
       if (!result) return;
+      expect(result.toolbarTop).toBeGreaterThanOrEqual(result.topbarBottom - 0.5);
+      expect(result.toolbarHeight).toBeLessThanOrEqual(52);
       for (const button of result.buttons) {
-        expect(button.top).toBeGreaterThanOrEqual(result.topbarBottom - 0.5);
+        expect(button.top).toBeGreaterThanOrEqual(result.toolbarTop - 0.5);
+        expect(button.bottom).toBeLessThanOrEqual(result.toolbarBottom + 0.5);
         expect(button.height).toBeGreaterThanOrEqual(44);
         expect(button.hit).toBe(true);
       }
@@ -882,23 +993,27 @@ test.describe("critical flows", () => {
     await installMockApi(page, state);
 
     await page.goto("/");
-    const proposalsLink = page.getByRole("link", { name: /Proposals/ });
-    await expect(proposalsLink).toContainText("53");
-    await expect(proposalsLink).toHaveAttribute("aria-label", "Proposals, 53 pending");
+    await expect(page.locator(".side-nav .side-link")).toHaveCount(4);
+    await expect(page.locator(".bottom-dock .dock-link")).toHaveCount(4);
+    await expect(page.getByRole("link", { name: /Proposals/ })).toHaveCount(0);
+    await page.goto("/memory");
+    await expect(page.getByRole("link", { name: "Review pending proposals" })).toHaveAttribute(
+      "href",
+      "/proposals",
+    );
     await page.goto("/proposals");
     await expect(page.locator("[data-proposal-id]")).toHaveCount(50);
     await page.getByRole("button", { name: "Load more" }).click();
     await expect(page.locator("[data-proposal-id]")).toHaveCount(53);
+    await expect(page.locator(".proposals-bulk-bar")).toContainText("0 of 53 selected");
+    await expect(page.getByRole("button", { name: "Confirm selected" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Dismiss selected" })).toBeDisabled();
     const metaRow = page.locator('[data-proposal-id="note-meta-only"]');
     await expect(metaRow).toBeVisible();
     await expect(metaRow.locator("input[id^='proposal-note-title-']")).toHaveCount(0);
     await expect(metaRow.locator("textarea[id^='proposal-note-body-']")).toHaveCount(0);
-    await expect(metaRow.getByRole("combobox", { name: "Status", exact: true })).toContainText(
-      "Archived",
-    );
-    await expect(metaRow.getByRole("combobox", { name: "Evidence", exact: true })).toContainText(
-      "Verified",
-    );
+    await expect(metaRow.getByRole("combobox", { name: /^Status \(/ })).toContainText("Archived");
+    await expect(metaRow.getByRole("combobox", { name: /^Evidence \(/ })).toContainText("Verified");
     // The oldest pending row is on page two; the deep link requests it directly and focuses it.
     await page.goto("/proposals?kind=note&id=note-pending-0");
     const oldestRow = page.locator('[data-proposal-id="note-pending-0"]');
@@ -908,34 +1023,45 @@ test.describe("critical flows", () => {
     // A draft on a still-pending row survives a refresh signal while an independent failure is shown.
     const failingRow = page.locator('[data-proposal-id="note-pending-51"]');
     await expect(failingRow).toBeVisible();
+    await expect(failingRow.getByRole("checkbox")).not.toBeChecked();
     const failingTitle = failingRow.locator("input[id^='proposal-note-title-']");
     await failingTitle.fill("Draft kept after failure");
-    await failingRow.getByRole("combobox", { name: "Status", exact: true }).click();
+    await failingRow.getByRole("combobox", { name: /^Status \(/ }).click();
     await page.getByRole("option", { name: "Stale", exact: true }).click();
-    await page
-      .locator(
-        '[data-proposal-id="note-meta-only"] .proposal-review-item__select input[type="checkbox"]',
-      )
-      .uncheck();
+    const successRow = page.locator('[data-proposal-id="note-pending-50"]');
+    await failingRow.getByRole("checkbox").check();
+    await successRow.getByRole("checkbox").check();
+    await expect(page.locator(".proposals-bulk-bar")).toContainText("2 of 53 selected");
     await page.getByRole("button", { name: "Confirm selected" }).click();
+    const confirmDialog = page.getByRole("alertdialog");
+    await expect(confirmDialog).toContainText("Confirm 2 selected proposals?");
+    await expect(confirmDialog).toContainText("This applies 2 new notes.");
+    await confirmDialog.getByRole("button", { name: "Confirm selected" }).click();
+    await expect(failingRow.getByRole("alert")).toContainText("failed to save");
+    await expect(confirmDialog).toContainText("Could not confirm 1 proposal.");
+    await confirmDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(failingRow.getByRole("alert")).toContainText("failed to save");
     await expect(failingRow.locator("input[id^='proposal-note-title-']")).toHaveValue(
       "Draft kept after failure",
     );
-    await expect(page.locator('[data-proposal-id="note-pending-50"]')).toHaveCount(0);
+    await expect(successRow).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event("refrisson:refresh")));
     await expect(failingRow.locator("input[id^='proposal-note-title-']")).toHaveValue(
       "Draft kept after failure",
     );
+    await expect(failingRow.getByRole("alert")).toContainText("failed to save");
     state.failProposalIds = [];
     await page.goto("/proposals?kind=note&id=note-meta-only");
     const metaDeep = page.locator('[data-proposal-id="note-meta-only"]');
     await expect(metaDeep).toBeVisible();
-    await metaDeep.getByRole("combobox", { name: "Status", exact: true }).click();
+    await metaDeep.getByRole("combobox", { name: /^Status \(/ }).click();
     await page.getByRole("option", { name: "Stale", exact: true }).click();
-    await metaDeep.getByRole("combobox", { name: "Evidence", exact: true }).click();
+    await metaDeep.getByRole("combobox", { name: /^Evidence \(/ }).click();
     await page.getByRole("option", { name: "Opinion", exact: true }).click();
+    await metaDeep.getByRole("checkbox").check();
     await page.getByRole("button", { name: "Confirm selected" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Confirm selected" }).click();
     await expect(metaDeep).toHaveCount(0);
     await expect
       .poll(() => state.notes.find((note) => note.id === "note-meta-target")?.status)
@@ -950,7 +1076,7 @@ test.describe("critical flows", () => {
     await expect(page.getByText(/no longer pending/i)).toBeVisible();
   });
 
-  test("RC3 syncs standalone frame height, offset, and toast inset on visual viewport shrink and grow", async ({
+  test("RC3 fills standalone viewport without document scroll and only shifts for the keyboard", async ({
     page,
   }, testInfo) => {
     await page.addInitScript(() => {
@@ -988,11 +1114,86 @@ test.describe("critical flows", () => {
       return window.innerHeight;
     });
     await expect
-      .poll(() =>
-        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
-      )
-      .toBe(`${Math.round(layoutHeight)}px`);
+      .poll(() => page.evaluate(() => document.documentElement.dataset.standalone))
+      .toBe("true");
     const initialFrame = await requiredBox(frame);
+    expect(Math.round(initialFrame.height)).toBe(Math.round(layoutHeight));
+    expect(Math.round(initialFrame.y)).toBe(0);
+    const baseline = await frame.evaluate((element) => ({
+      position: getComputedStyle(element).position,
+      inlineHeight: element.style.getPropertyValue("--app-visible-height"),
+      inlineTop: element.style.getPropertyValue("--app-visible-top"),
+    }));
+    expect(baseline).toEqual({ position: "fixed", inlineHeight: "", inlineTop: "" });
+    expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(
+      layoutHeight,
+    );
+    await page.evaluate(() => {
+      window.scrollTo(0, 240);
+      document.scrollingElement?.scrollTo?.(0, 240);
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+
+    // Visual-viewport scroll noise (safe-area/toolbar/bounce reports) must not size or pan the frame.
+    await page.evaluate(async () => {
+      const fake = (
+        window as unknown as { __fakeVisualViewport: EventTarget & { offsetTop: number } }
+      ).__fakeVisualViewport;
+      fake.offsetTop = 28;
+      fake.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("resize"));
+      const { promise, resolve } = Promise.withResolvers<void>();
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      await promise;
+    });
+    expect(
+      await frame.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        return {
+          height: Math.round(rect.height),
+          y: Math.round(rect.y),
+          inlineHeight: element.style.getPropertyValue("--app-visible-height"),
+          inlineTop: element.style.getPropertyValue("--app-visible-top"),
+        };
+      }),
+    ).toEqual({
+      height: Math.round(layoutHeight),
+      y: 0,
+      inlineHeight: "",
+      inlineTop: "",
+    });
+    await page.evaluate(() => {
+      const fake = (
+        window as unknown as { __fakeVisualViewport: EventTarget & { offsetTop: number } }
+      ).__fakeVisualViewport;
+      fake.offsetTop = 0;
+      fake.dispatchEvent(new Event("resize"));
+    });
+
+    // A visual viewport shortened by safe areas (WebKit's viewport-fit=cover report)
+    // must not shrink the shell; only a real keyboard-sized collapse does.
+    await page.evaluate(async () => {
+      const fake = (window as unknown as { __fakeVisualViewport: EventTarget & { height: number } })
+        .__fakeVisualViewport;
+      fake.height = window.innerHeight - 62;
+      fake.dispatchEvent(new Event("resize"));
+      const { promise, resolve } = Promise.withResolvers<void>();
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      await promise;
+    });
+    expect(
+      await frame.evaluate((element) => ({
+        height: Math.round(element.getBoundingClientRect().height),
+        inlineHeight: element.style.getPropertyValue("--app-visible-height"),
+      })),
+    ).toEqual({ height: Math.round(layoutHeight), inlineHeight: "" });
+    await page.evaluate(() => {
+      const fake = (window as unknown as { __fakeVisualViewport: EventTarget & { height: number } })
+        .__fakeVisualViewport;
+      fake.height = window.innerHeight;
+      fake.dispatchEvent(new Event("resize"));
+    });
+
     const dock =
       testInfo.project.name === "webkit-phone"
         ? page.locator(".bottom-dock")
@@ -1000,6 +1201,7 @@ test.describe("critical flows", () => {
     await expect(dock).toBeVisible();
     const initialDock = await requiredBox(dock);
 
+    await page.locator("#chat-message").focus();
     await page.evaluate(() => {
       const fake = (
         window as unknown as {
@@ -1051,21 +1253,21 @@ test.describe("critical flows", () => {
       .poll(() =>
         frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
       )
-      .toBe(`${Math.round(layoutHeight)}px`);
+      .toBe("");
     await expect
       .poll(() => frame.evaluate((element) => element.style.getPropertyValue("--app-visible-top")))
-      .toBe("0px");
+      .toBe("");
     await expect
       .poll(() =>
         page.evaluate(() =>
           getComputedStyle(document.documentElement).getPropertyValue("--keyboard-inset").trim(),
         ),
       )
-      .toBe("0px");
+      .toBe("");
     const restoredFrame = await requiredBox(frame);
     const restoredDock = await requiredBox(dock);
-    expect(Math.round(restoredFrame.height)).toBe(Math.round(initialFrame.height));
-    expect(Math.round(restoredFrame.y)).toBe(Math.round(initialFrame.y));
+    expect(Math.round(restoredFrame.height)).toBe(Math.round(layoutHeight));
+    expect(Math.round(restoredFrame.y)).toBe(0);
     expect(Math.round(restoredDock.y)).toBe(Math.round(initialDock.y));
     expect(Math.round(restoredDock.height)).toBe(Math.round(initialDock.height));
 
@@ -1088,6 +1290,40 @@ test.describe("critical flows", () => {
         ),
       )
       .toBe("");
+  });
+
+  test("RC3 scrolls the empty chat inside its own thread without scrolling the document", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    });
+    await installMockApi(page, createMockApiState());
+    await page.setViewportSize({ width: 390, height: 600 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    const scrolled = await page.evaluate(() => {
+      const thread = document.querySelector<HTMLElement>(".thread-scroll");
+      if (!thread) return null;
+      const overflow = thread.scrollHeight - thread.clientHeight;
+      thread.scrollTop = thread.scrollHeight;
+      return {
+        overflow,
+        scrollTop: thread.scrollTop,
+        docScrollTop: document.scrollingElement?.scrollTop ?? 0,
+        docScrollHeight: document.documentElement.scrollHeight,
+        innerHeight: window.innerHeight,
+      };
+    });
+    expect(scrolled).not.toBeNull();
+    expect(scrolled?.overflow).toBeGreaterThan(0);
+    expect(scrolled?.scrollTop).toBeGreaterThan(0);
+    expect(scrolled?.docScrollTop).toBe(0);
+    expect(scrolled?.docScrollHeight).toBeLessThanOrEqual(scrolled?.innerHeight ?? 0);
+    const frameRect = await requiredBox(page.locator(".app-frame"));
+    expect(Math.round(frameRect.y)).toBe(0);
+    expect(Math.round(frameRect.height)).toBe(600);
   });
 
   test("RC3 opens canonical saved chat links from Markdown in WebKit", async ({ page }) => {
@@ -1128,7 +1364,11 @@ test("app shell loads offline after the service worker is ready", async ({ page,
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Refrisson").first()).toBeVisible();
-  await expect(page.getByText("You are offline")).toBeVisible();
+  await expect(
+    page.getByText(
+      /You are offline\. (Drafts work\. Saved data and replies need a connection\.|Setup and sign-in need a connection\.)/,
+    ),
+  ).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await context.setOffline(false);
 });

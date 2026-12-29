@@ -61,6 +61,40 @@ test.describe("PWA install onboarding and shortcuts", () => {
     await expect(page.locator(".page-title")).toHaveText("Memory");
   });
 
+  test("inserts a newline on Enter in the installed composer and sends from the button", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    });
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "credential-pwa",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T10:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+      replyText: "Reply sent from the button.",
+    });
+    await installMockApi(page, state);
+    await page.goto("/");
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("First line");
+    await input.press("Enter");
+    await expect(input).toHaveValue("First line\n");
+    await expect(page.locator(".user-bubble")).toHaveCount(0);
+    await input.type("Second line");
+    await expect(input).toHaveValue("First line\nSecond line");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".user-bubble")).toContainText("Second line");
+    await expect(input).toHaveValue("");
+  });
+
   test("shows the iOS install hint, persists dismissal, and hides after appinstalled", async ({
     page,
   }) => {
@@ -79,6 +113,9 @@ test.describe("PWA install onboarding and shortcuts", () => {
 
     const hint = page.getByRole("complementary", { name: "Install Refrisson" });
     await expect(hint).toBeVisible();
+    await expect(
+      hint.getByText("Add Refrisson to your Home Screen for a standalone app and offline shell."),
+    ).toBeVisible();
     await expect(hint.getByText("Tap Share.")).toBeVisible();
     await expect(hint.getByText("Tap Add to Home Screen.")).toBeVisible();
     await hint.getByRole("button", { name: "Dismiss install hint" }).click();
@@ -132,6 +169,9 @@ test.describe("PWA install onboarding and shortcuts", () => {
 
     await dispatchInstallPrompt(page);
     await expect(hint).toBeVisible();
+    await expect(
+      hint.getByText("Add Refrisson to your device for a standalone app and offline shell."),
+    ).toBeVisible();
     await hint.getByRole("button", { name: "Install app" }).click();
     await expect
       .poll(() =>
@@ -145,6 +185,16 @@ test.describe("PWA install onboarding and shortcuts", () => {
     await page.goto("/settings");
     const installPanel = page.locator('section[aria-labelledby="install-title"]');
     await expect(installPanel.getByRole("heading", { name: "Install guide" })).toBeVisible();
+    await expect(
+      installPanel.getByText(
+        "Install Refrisson from a browser tab over HTTPS. The install hint stays hidden inside the installed app.",
+      ),
+    ).toBeVisible();
+    await expect(
+      installPanel.getByText(
+        "Installed apps run as a standalone app, keep the offline app shell, remember the standalone controls, and add shortcuts for New chat, Notes, and Memory.",
+      ),
+    ).toBeVisible();
     await expect(installPanel.getByRole("button", { name: "Install app" })).toHaveCount(0);
 
     await page.evaluate(() => {

@@ -69,11 +69,11 @@
   --field-shadow: 0 10px 22px -16px rgba(8, 38, 29, 0.34);
   --ambient-opacity: 1;
   /* Warm sunlight and bottle-green depth only; signal hues stay role-bound. */
-  --ambient-sun: rgba(255, 219, 161, 0.5);
-  --ambient-depth: rgba(15, 58, 44, 0.12);
+  --ambient-sun: rgba(255, 219, 161, 0.34);
+  --ambient-depth: rgba(15, 58, 44, 0.08);
   --ambient-aqua: transparent;
-  --ambient-auth-sun: rgba(255, 220, 166, 0.24);
-  --ambient-auth-depth: rgba(29, 106, 84, 0.42);
+  --ambient-auth-sun: rgba(255, 220, 166, 0.16);
+  --ambient-auth-depth: rgba(29, 106, 84, 0.28);
   --panel-blur: blur(18px) saturate(135%);
   --glass-blur: blur(24px) saturate(160%);
 
@@ -195,11 +195,11 @@
     --shell-background: var(--color-shell);
     --dock-background: var(--glass-shell-bg);
     --auth-background: var(--color-shell-deep);
-    --ambient-sun: rgba(255, 196, 92, 0.17);
-    --ambient-depth: rgba(34, 164, 138, 0.2);
-    --ambient-aqua: rgba(79, 179, 191, 0.15);
-    --ambient-auth-sun: rgba(224, 168, 58, 0.2);
-    --ambient-auth-depth: rgba(29, 146, 122, 0.4);
+    --ambient-sun: rgba(255, 196, 92, 0.1);
+    --ambient-depth: rgba(34, 164, 138, 0.12);
+    --ambient-aqua: rgba(79, 179, 191, 0.08);
+    --ambient-auth-sun: rgba(224, 168, 58, 0.13);
+    --ambient-auth-depth: rgba(29, 146, 122, 0.26);
     --panel-blur: blur(18px) saturate(170%);
     --glass-blur: blur(24px) saturate(190%);
     --panel-background: color-mix(in srgb, var(--color-surface) 62%, transparent);
@@ -294,11 +294,11 @@
   --shell-background: var(--color-shell);
   --dock-background: var(--glass-shell-bg);
   --auth-background: var(--color-shell-deep);
-  --ambient-sun: rgba(255, 196, 92, 0.17);
-  --ambient-depth: rgba(34, 164, 138, 0.2);
-  --ambient-aqua: rgba(79, 179, 191, 0.15);
-  --ambient-auth-sun: rgba(224, 168, 58, 0.2);
-  --ambient-auth-depth: rgba(29, 146, 122, 0.4);
+  --ambient-sun: rgba(255, 196, 92, 0.1);
+  --ambient-depth: rgba(34, 164, 138, 0.12);
+  --ambient-aqua: rgba(79, 179, 191, 0.08);
+  --ambient-auth-sun: rgba(224, 168, 58, 0.13);
+  --ambient-auth-depth: rgba(29, 146, 122, 0.26);
   --panel-blur: blur(18px) saturate(170%);
   --glass-blur: blur(24px) saturate(190%);
   --panel-background: color-mix(in srgb, var(--color-surface) 62%, transparent);

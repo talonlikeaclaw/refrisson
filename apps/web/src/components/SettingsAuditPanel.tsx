@@ -4,21 +4,41 @@ import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { listAuditEvents } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, ChevronIcon, HistoryIcon } from "./Icons";
 
 const actionLabels: Record<string, string> = {
   "auth.signin": "Signed in",
+  "conversation.renamed": "Renamed a conversation",
   "credential.added": "Added a credential",
   "credential.replaced": "Replaced a credential",
   "credential.deleted": "Removed a credential",
   "credential.rotated": "Rotated a credential",
   "recovery.generated": "Generated recovery codes",
+  "memory.proposed": "Proposed a memory",
+  "memory.proposal_accepted": "Accepted a memory proposal",
+  "memory.proposal_dismissed": "Dismissed a memory proposal",
+  "memory.proposal_superseded": "Replaced a memory proposal",
+  "memory.proposal_withdrawn": "Withdrew a memory proposal",
+  "memory.conflict_dismissed": "Dismissed a memory conflict",
+  "memory.merged": "Merged memories",
+  "memory.reviewed": "Reviewed a memory",
   "memory.edited": "Edited a memory",
   "memory.deleted": "Moved a memory to Deleted",
   "memory.restored": "Restored a memory",
   "memory.forgotten": "Forgot a memory",
   "memory.exported": "Exported memories",
   "memory.imported": "Imported memories",
+  "note.proposed": "Proposed a note",
+  "note.proposal_accepted": "Accepted a note proposal",
+  "note.proposal_dismissed": "Dismissed a note proposal",
+  "note.proposal_superseded": "Replaced a note proposal",
+  "note.proposal_withdrawn": "Withdrew a note proposal",
+  "note.capture_promoted": "Promoted a capture to a note",
+  "note.capture_discarded": "Discarded a capture",
+  "note.reviewed": "Reviewed a note",
+  "note.contradiction_resolved": "Resolved a note contradiction",
+  "web.sources_used": "Used web sources",
   "account.exported": "Exported account data",
   "account.imported": "Imported account data",
   "account.deleted": "Deleted account",
@@ -32,8 +52,9 @@ export function SettingsAuditPanel() {
   const [reloadKey, setReloadKey] = useState(0);
   const [open, setOpen] = useState(false);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: open, reloadKey, and refreshSignal trigger the request.
   useEffect(() => {
+    if (!open) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -45,13 +66,13 @@ export function SettingsAuditPanel() {
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
-        setLoadError(cause instanceof Error ? cause.message : "Could not load account activity.");
+        setLoadError(userErrorMessage(cause, "Could not load account activity."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+  }, [open, reloadKey, refreshSignal]);
 
   return (
     <section className="panel" id="audit-log" aria-labelledby="audit-log-title">
@@ -104,7 +125,7 @@ export function SettingsAuditPanel() {
                   <li key={event.id} className="settings-item">
                     <div className="settings-item__head">
                       <span className="settings-item__title">
-                        {actionLabels[event.action] ?? event.action}
+                        {actionLabels[event.action] ?? "Account activity"}
                       </span>
                       <time className="audit-time" dateTime={event.createdAt}>
                         {formatDateTime(event.createdAt)}

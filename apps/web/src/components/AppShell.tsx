@@ -1,20 +1,16 @@
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
+import { requestAppRefresh } from "../lib/appRefresh";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
-import { listPendingProposals } from "../lib/proposalsApi";
 import { isStandaloneDisplay } from "../lib/pwa";
 import { prefetchRoute } from "../lib/routePages";
 import {
   BackIcon,
   ChatIcon,
-  IncognitoIcon,
-  LockIcon,
   MemoryIcon,
   NotesIcon,
-  ProposalsIcon,
   RefreshIcon,
   SettingsIcon,
   SidebarIcon,
@@ -24,7 +20,6 @@ import { SunlitCarafe } from "./SunlitCarafe";
 
 export interface ChatMeta {
   title: string;
-  incognito: boolean;
   ready?: boolean;
 }
 
@@ -36,7 +31,6 @@ const navItems = [
   { to: "/", label: "Chat", Icon: ChatIcon, end: true },
   { to: "/memory", label: "Memory", Icon: MemoryIcon, end: false },
   { to: "/notes", label: "Notes", Icon: NotesIcon, end: false },
-  { to: "/proposals", label: "Proposals", Icon: ProposalsIcon, end: false },
   { to: "/settings", label: "Settings", Icon: SettingsIcon, end: false },
 ] as const;
 
@@ -57,18 +51,36 @@ function pageTitle(pathname: string, chatMeta: ChatMeta): string {
   }
 }
 
+const KEYBOARD_OPEN_INSET = 140;
+const KEYBOARD_CLOSE_INSET = 110;
+const NON_TEXT_INPUT_TYPES: Record<string, true> = {
+  button: true,
+  checkbox: true,
+  color: true,
+  file: true,
+  hidden: true,
+  image: true,
+  radio: true,
+  range: true,
+  reset: true,
+  submit: true,
+};
+
+function isTextEntryTarget(target: Element | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target instanceof HTMLTextAreaElement) return true;
+  return target instanceof HTMLInputElement && NON_TEXT_INPUT_TYPES[target.type] !== true;
+}
+
 export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const online = useOnlineStatus();
   const standalone = isStandaloneDisplay();
-  const refreshSignal = useAppRefreshSignal();
   const [chatMeta, setChatMeta] = useState<ChatMeta>({
     title: "New chat",
-    incognito: false,
     ready: false,
   });
-  const [proposalCount, setProposalCount] = useState<number | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
@@ -76,20 +88,20 @@ export function AppShell() {
   const dockSliderRef = useRef<HTMLSpanElement>(null);
   const lastDockIndexRef = useRef<number | null>(null);
   const documentTitle = pageTitle(location.pathname, chatMeta);
-  const activeDockIndex = Math.max(
-    0,
-    navItems.findIndex(({ to, end }) =>
-      end
-        ? location.pathname === to
-        : location.pathname === to || location.pathname.startsWith(`${to}/`),
-    ),
+  const matchedDockIndex = navItems.findIndex(({ to, end }) =>
+    end
+      ? location.pathname === to
+      : location.pathname === to || location.pathname.startsWith(`${to}/`),
   );
+  const activeDockIndex = matchedDockIndex >= 0 ? matchedDockIndex : null;
 
   useEffect(() => {
     const previous = lastDockIndexRef.current;
     lastDockIndexRef.current = activeDockIndex;
     const slider = dockSliderRef.current;
-    if (!slider || previous === null || previous === activeDockIndex) return;
+    if (!slider || previous === null || activeDockIndex === null || previous === activeDockIndex) {
+      return;
+    }
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     slider.animate(
       [
@@ -109,9 +121,19 @@ export function AppShell() {
   useEffect(() => {
     const frame = frameRef.current;
     const clear = () => {
-      frame?.style.removeProperty("--app-visible-height");
-      frame?.style.removeProperty("--app-visible-top");
-      document.documentElement.style.removeProperty("--keyboard-inset");
+      if (!frame) {
+        document.documentElement.style.removeProperty("--keyboard-inset");
+        return;
+      }
+      if (frame.style.getPropertyValue("--app-visible-height") !== "") {
+        frame.style.removeProperty("--app-visible-height");
+      }
+      if (frame.style.getPropertyValue("--app-visible-top") !== "") {
+        frame.style.removeProperty("--app-visible-top");
+      }
+      if (document.documentElement.style.getPropertyValue("--keyboard-inset") !== "") {
+        document.documentElement.style.removeProperty("--keyboard-inset");
+      }
     };
     const viewport = typeof window === "undefined" ? undefined : window.visualViewport;
     const coarse =
@@ -123,10 +145,29 @@ export function AppShell() {
     }
     let frameRequest: number | null = null;
     let focusTimer: number | null = null;
+    let keyboardActive = false;
+    // The shell height comes from CSS (100dvh in tabs, 100lvh in installed apps).
+    // Only an on-screen keyboard shrinks visualViewport without resizing layout;
+    // ignore safe-area and scroll deltas so they cannot resize or pan the frame.
     const applyViewport = () => {
       frameRequest = null;
       const current = window.visualViewport;
       if (!current || !frame || Math.abs(current.scale - 1) > 0.01 || current.height <= 0) {
+        keyboardActive = false;
+        clear();
+        return;
+      }
+      const layoutHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+      const inset = Math.max(0, layoutHeight - Math.round(current.height));
+      if (!keyboardActive) {
+        if (!isTextEntryTarget(document.activeElement) || inset < KEYBOARD_OPEN_INSET) {
+          clear();
+          return;
+        }
+        keyboardActive = true;
+      }
+      if (inset <= KEYBOARD_CLOSE_INSET) {
+        keyboardActive = false;
         clear();
         return;
       }
@@ -135,14 +176,14 @@ export function AppShell() {
       frame.style.setProperty("--app-visible-height", `${visibleHeight}px`);
       frame.style.setProperty("--app-visible-top", `${visibleTop}px`);
       const visualBottom = current.offsetTop + current.height;
-      const keyboardInset = Math.max(0, Math.round(window.innerHeight - visualBottom));
+      const keyboardInset = Math.max(0, Math.round(layoutHeight - visualBottom));
       document.documentElement.style.setProperty("--keyboard-inset", `${keyboardInset}px`);
     };
     const schedule = () => {
       if (frameRequest !== null) return;
       frameRequest = window.requestAnimationFrame(applyViewport);
     };
-    const handleFocusOut = () => {
+    const handleFocusChange = () => {
       schedule();
       window.requestAnimationFrame(() => schedule());
       if (focusTimer !== null) window.clearTimeout(focusTimer);
@@ -156,7 +197,8 @@ export function AppShell() {
     window.addEventListener("resize", schedule);
     window.addEventListener("orientationchange", schedule);
     window.addEventListener("pageshow", schedule);
-    window.addEventListener("focusout", handleFocusOut, true);
+    window.addEventListener("focusin", handleFocusChange, true);
+    window.addEventListener("focusout", handleFocusChange, true);
     schedule();
     return () => {
       viewport.removeEventListener("resize", schedule);
@@ -164,36 +206,13 @@ export function AppShell() {
       window.removeEventListener("resize", schedule);
       window.removeEventListener("orientationchange", schedule);
       window.removeEventListener("pageshow", schedule);
-      window.removeEventListener("focusout", handleFocusOut, true);
+      window.removeEventListener("focusin", handleFocusChange, true);
+      window.removeEventListener("focusout", handleFocusChange, true);
       if (frameRequest !== null) window.cancelAnimationFrame(frameRequest);
       if (focusTimer !== null) window.clearTimeout(focusTimer);
       clear();
     };
   }, [standalone]);
-
-  const onChat = location.pathname === "/";
-  const incognitoChat = onChat && chatMeta.incognito;
-  const chatMetaNotReady = onChat && chatMeta.ready !== true;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch the badge on route and app refresh changes.
-  useEffect(() => {
-    if (incognitoChat || chatMetaNotReady) return undefined;
-    const controller = new AbortController();
-    listPendingProposals({ limit: 1, signal: controller.signal })
-      .then((response) => {
-        if (!controller.signal.aborted) setProposalCount(response.count);
-      })
-      .catch(() => {
-        // Keep the last count when the transport fails.
-      });
-    return () => controller.abort();
-  }, [location.pathname, refreshSignal, incognitoChat, chatMetaNotReady]);
-  const proposalBadge = proposalCount !== null && proposalCount > 0 ? proposalCount : 0;
-  function navAriaLabel(to: string, label: string): string | undefined {
-    if (to === "/proposals" && proposalBadge > 0) {
-      return `${label}, ${proposalBadge} pending`;
-    }
-    return undefined;
-  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: location.pathname triggers focus after navigation.
   useEffect(() => {
@@ -256,18 +275,13 @@ export function AppShell() {
                 to={to}
                 end={end}
                 className="side-link"
-                aria-label={navAriaLabel(to, label) ?? label}
+                aria-label={label}
                 title={sidebarCollapsed ? label : undefined}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon />
                 <span>{label}</span>
-                {to === "/proposals" && proposalBadge > 0 ? (
-                  <span className="nav-badge" aria-hidden="true">
-                    {proposalBadge}
-                  </span>
-                ) : null}
               </NavLink>
             ))}
           </nav>
@@ -288,16 +302,8 @@ export function AppShell() {
               <span className="topbar__divider" aria-hidden="true" />
               <h1 className="page-title">{documentTitle}</h1>
             </div>
-            <div className="topbar__meta">
-              <span
-                className={`privacy-badge${location.pathname === "/" && chatMeta.incognito ? " is-incognito" : ""}`}
-              >
-                {location.pathname === "/" && chatMeta.incognito ? <IncognitoIcon /> : <LockIcon />}
-                <span>
-                  {location.pathname === "/" && chatMeta.incognito ? "Incognito" : "Private"}
-                </span>
-              </span>
-              {standalone ? (
+            {standalone ? (
+              <div className="topbar__meta">
                 <div className="standalone-controls">
                   <LiquidButtonGroup aria-label="App controls" size="lg" tone="shell">
                     <LiquidButtonGroupItem reveal="Back" onClick={handleBack}>
@@ -308,13 +314,13 @@ export function AppShell() {
                     </LiquidButtonGroupItem>
                   </LiquidButtonGroup>
                 </div>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </header>
 
           {!online ? (
             <div className="offline-banner" role="status">
-              <span>You are offline. Replies need a connection.</span>
+              <span>You are offline. Drafts work. Saved data and replies need a connection.</span>
             </div>
           ) : null}
 
@@ -329,29 +335,25 @@ export function AppShell() {
             aria-label="Primary navigation"
             style={{ "--dock-count": navItems.length } as CSSProperties}
           >
-            <span
-              ref={dockSliderRef}
-              className="dock-slider"
-              aria-hidden="true"
-              style={{ "--dock-index": activeDockIndex } as CSSProperties}
-            />
+            {activeDockIndex !== null ? (
+              <span
+                ref={dockSliderRef}
+                className="dock-slider"
+                aria-hidden="true"
+                style={{ "--dock-index": activeDockIndex } as CSSProperties}
+              />
+            ) : null}
             {navItems.map(({ to, label, Icon, end }) => (
               <NavLink
                 key={to}
                 to={to}
                 end={end}
                 className="dock-link"
-                aria-label={navAriaLabel(to, label)}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon className="dock-icon" />
                 <span>{label}</span>
-                {to === "/proposals" && proposalBadge > 0 ? (
-                  <span className="nav-badge" aria-hidden="true">
-                    {proposalBadge}
-                  </span>
-                ) : null}
               </NavLink>
             ))}
           </nav>

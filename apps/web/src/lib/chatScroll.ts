@@ -40,10 +40,12 @@ export function scrollElementInThread(
   if (!(target instanceof HTMLElement) || !container.contains(target)) return false;
   const containerRect = container.getBoundingClientRect();
   const targetRect = target.getBoundingClientRect();
+  const scrollMarginTop =
+    block === "start" ? Number.parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0 : 0;
   const delta =
     block === "center"
       ? targetRect.top - containerRect.top - (container.clientHeight - targetRect.height) / 2
-      : targetRect.top - containerRect.top;
+      : targetRect.top - containerRect.top - scrollMarginTop;
   container.scrollTo({
     top: Math.max(0, container.scrollTop + delta),
     behavior,

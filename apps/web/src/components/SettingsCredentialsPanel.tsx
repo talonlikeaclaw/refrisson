@@ -10,6 +10,7 @@ import {
   saveProviderCredential,
   testProviderCredential,
 } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon, ChevronIcon, KeyIcon } from "./Icons";
 import { InlineConfirm } from "./InlineConfirm";
 import { LiquidInput } from "./LiquidControls";
@@ -80,8 +81,11 @@ export function SettingsCredentialsPanel() {
   const [testingId, setTestingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    scope: string;
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
@@ -99,7 +103,7 @@ export function SettingsCredentialsPanel() {
           window.location.assign("/sign-in");
           return;
         }
-        setLoadError(cause instanceof Error ? cause.message : "Could not load credentials.");
+        setLoadError(userErrorMessage(cause, "Could not load credentials."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -112,20 +116,24 @@ export function SettingsCredentialsPanel() {
     const trimmedProvider = provider.trim();
     const trimmedKey = apiKey.trim();
     if (!trimmedProvider || trimmedKey.length < 4) {
-      setError("Enter a provider and an API key.");
-      setStatus(null);
+      setFeedback({
+        scope: "save",
+        tone: "error",
+        message: "Enter a provider and an API key.",
+      });
       return;
     }
     if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(trimmedProvider)) {
-      setError(
-        "Provider must be a lowercase name using letters, digits, dots, underscores, or hyphens.",
-      );
-      setStatus(null);
+      setFeedback({
+        scope: "save",
+        tone: "error",
+        message:
+          "Provider must be a lowercase name using letters, digits, dots, underscores, or hyphens.",
+      });
       return;
     }
     setSaving(true);
-    setError(null);
-    setStatus(null);
+    setFeedback(null);
     try {
       const saved = await saveProviderCredential({
         provider: trimmedProvider,
@@ -133,11 +141,19 @@ export function SettingsCredentialsPanel() {
       });
       setProvider("");
       setApiKey("");
-      setStatus(`Saved ${saved.provider} credential ending in ${saved.lastFour}.`);
+      setFeedback({
+        scope: "save",
+        tone: "success",
+        message: `Saved ${saved.provider} credential ending in ${saved.lastFour}.`,
+      });
       requestAppRefresh();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "The credential could not be saved.");
+      setFeedback({
+        scope: "save",
+        tone: "error",
+        message: userErrorMessage(cause, "The credential could not be saved."),
+      });
     } finally {
       setSaving(false);
     }
@@ -145,35 +161,58 @@ export function SettingsCredentialsPanel() {
 
   async function handleTest(id: string) {
     setTestingId(id);
-    setError(null);
-    setStatus(null);
+    setFeedback(null);
     try {
       const result = await testProviderCredential(id);
-      setStatus(`Test passed for ${result.provider} ending in ${result.lastFour}.`);
+      setFeedback({
+        scope: id,
+        tone: "success",
+        message: `Test passed for ${result.provider} ending in ${result.lastFour}.`,
+      });
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "The credential test failed.");
+      setFeedback({
+        scope: id,
+        tone: "error",
+        message: userErrorMessage(cause, "The credential test failed."),
+      });
     } finally {
       setTestingId(null);
     }
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(id: string): Promise<void> {
     setDeletingId(id);
-    setError(null);
-    setStatus(null);
+    setFeedback(null);
     try {
       await deleteProviderCredential(id);
       setConfirmDeleteId(null);
       setCredentials((current) => current.filter((credential) => credential.id !== id));
-      setStatus("Credential removed.");
+      setFeedback({ scope: "list", tone: "success", message: "Credential removed." });
       requestAppRefresh();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "The credential could not be removed.");
+      const message = userErrorMessage(cause, "The credential could not be removed.");
+      setFeedback({ scope: id, tone: "error", message });
+      throw new Error(message);
     } finally {
       setDeletingId(null);
     }
+  }
+
+  function renderFeedback(scope: string) {
+    if (!feedback || feedback.scope !== scope) return null;
+    return feedback.tone === "error" ? (
+      <p className="form-error" role="alert">
+        <AlertIcon />
+        <span>{feedback.message}</span>
+      </p>
+    ) : (
+      <p className="settings-feedback" role="status">
+        <CheckIcon />
+        <span>{feedback.message}</span>
+      </p>
+    );
   }
 
   return (
@@ -235,7 +274,7 @@ export function SettingsCredentialsPanel() {
                     "Never"
                   )}
                 </span>
-                <span>Key v{credential.keyVersion}</span>
+                <span>Key version {credential.keyVersion}</span>
               </p>
               <div className="settings-item__actions">
                 {confirmDeleteId === credential.id ? (
@@ -243,7 +282,7 @@ export function SettingsCredentialsPanel() {
                     message={`Remove the ${credential.provider} credential?`}
                     confirmLabel="Remove"
                     busy={deletingId === credential.id}
-                    onConfirm={() => void handleDelete(credential.id)}
+                    onConfirm={() => handleDelete(credential.id)}
                     onCancel={() => setConfirmDeleteId(null)}
                   />
                 ) : (
@@ -262,8 +301,7 @@ export function SettingsCredentialsPanel() {
                       type="button"
                       className="button button--danger button--compact"
                       onClick={() => {
-                        setError(null);
-                        setStatus(null);
+                        setFeedback(null);
                         setConfirmDeleteId(credential.id);
                       }}
                     >
@@ -272,10 +310,13 @@ export function SettingsCredentialsPanel() {
                   </>
                 )}
               </div>
+              {renderFeedback(credential.id)}
             </li>
           ))}
         </ul>
       )}
+
+      {renderFeedback("list")}
 
       <form className="settings-form" onSubmit={handleSave}>
         <div className="settings-form__grid">
@@ -284,7 +325,7 @@ export function SettingsCredentialsPanel() {
             <GlassMenu tempo="quick">
               <GlassMenuTrigger
                 aria-labelledby="provider-preset-label"
-                className="provider-preset-trigger"
+                className="provider-preset-trigger settings-menu-trigger"
                 disabled={saving}
               >
                 <span>
@@ -293,14 +334,21 @@ export function SettingsCredentialsPanel() {
                 </span>
                 <ChevronIcon />
               </GlassMenuTrigger>
-              <GlassMenuContent align="start" side="bottom" className="provider-preset-menu">
+              <GlassMenuContent
+                align="start"
+                side="bottom"
+                className="provider-preset-menu settings-menu-content"
+              >
                 {providerPresetGroups.map((group) => (
                   <GlassMenuGroup key={group.label}>
                     <GlassMenuLabel>{group.label}</GlassMenuLabel>
                     {group.options.map((option) => (
                       <GlassMenuItem
                         key={option.provider}
-                        onSelect={() => setProvider(option.provider)}
+                        onSelect={() => {
+                          setProvider(option.provider);
+                          setFeedback((current) => (current?.scope === "save" ? null : current));
+                        }}
                       >
                         <span>{option.label}</span>
                         <span className="provider-preset-option__id">{option.provider}</span>
@@ -323,7 +371,10 @@ export function SettingsCredentialsPanel() {
               list="provider-options"
               maxLength={64}
               name="provider"
-              onValueChange={setProvider}
+              onValueChange={(value) => {
+                setProvider(value);
+                setFeedback((current) => (current?.scope === "save" ? null : current));
+              }}
               pattern="[a-z0-9][a-z0-9._-]*"
               placeholder="opencode-go"
               required
@@ -343,7 +394,10 @@ export function SettingsCredentialsPanel() {
               id="credential-api-key"
               minLength={4}
               name="apiKey"
-              onValueChange={setApiKey}
+              onValueChange={(value) => {
+                setApiKey(value);
+                setFeedback((current) => (current?.scope === "save" ? null : current));
+              }}
               placeholder="Paste key"
               required
               spellCheck={false}
@@ -359,27 +413,15 @@ export function SettingsCredentialsPanel() {
         </datalist>
         <p className="form-hint">
           Saving an existing provider replaces its key. Keys are encrypted and never shown again.
-          Brave search needs a key here; SearXNG is configured on the server with SEARCH_BASE_URL.
+          Brave Search needs a key here. SearXNG is configured on the server and does not need one.
         </p>
         <div className="panel__actions">
           <button type="submit" className="button button--primary" disabled={saving}>
             {saving ? "Saving…" : "Save credential"}
           </button>
         </div>
+        {renderFeedback("save")}
       </form>
-
-      {status ? (
-        <p className="settings-feedback" role="status">
-          <CheckIcon />
-          <span>{status}</span>
-        </p>
-      ) : null}
-      {error ? (
-        <p className="form-error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
-      ) : null}
     </section>
   );
 }

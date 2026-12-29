@@ -32,6 +32,7 @@ import {
   SendIcon,
   StopIcon,
 } from "../components/Icons";
+import { InlineConfirm } from "../components/InlineConfirm";
 import { InstallHint } from "../components/InstallHint";
 import {
   LiquidButton,
@@ -75,6 +76,12 @@ import {
   toUiMessage,
   type UiMessage,
 } from "../lib/chat";
+import {
+  type ChatError,
+  chatErrorFromCause,
+  isAbortError,
+  messageFromCause,
+} from "../lib/chatErrors";
 import {
   isNearThreadBottom,
   nextThreadFollowState,
@@ -125,6 +132,7 @@ import {
   saveLastConversation,
 } from "../lib/preferences";
 import { listAllConversationPendingProposals } from "../lib/proposalsApi";
+import { isStandaloneDisplay } from "../lib/pwa";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
 
 interface PendingSend {
@@ -143,10 +151,6 @@ interface TurnRequest {
   userId?: string;
   content?: string;
   messageId?: string;
-}
-
-function isAbortError(cause: unknown): boolean {
-  return cause instanceof DOMException && cause.name === "AbortError";
 }
 
 const RECONNECT_ATTEMPTS = 2;
@@ -169,25 +173,6 @@ function waitWithSignal(signal: AbortSignal, ms: number): Promise<boolean> {
   }, ms);
   signal.addEventListener("abort", handleAbort, { once: true });
   return promise;
-}
-
-interface ChatError {
-  message: string;
-  code?: string;
-}
-
-function messageFromCause(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError || cause instanceof Error) {
-    return cause.message;
-  }
-  return fallback;
-}
-
-function chatErrorFromCause(cause: unknown, fallback: string): ChatError {
-  return {
-    message: messageFromCause(cause, fallback),
-    code: cause instanceof ApiError ? cause.code : undefined,
-  };
 }
 
 function isCredentialError(error: ChatError | null): boolean {
@@ -275,6 +260,8 @@ export function ChatPage() {
   const [reconnecting, setReconnecting] = useState(false);
   const [streamingId, setStreamingId] = useState<string | null>(null);
   const [error, setError] = useState<ChatError | null>(null);
+  const [olderLoadError, setOlderLoadError] = useState<string | null>(null);
+  const [incognitoConfirmOpen, setIncognitoConfirmOpen] = useState(false);
   const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
   const [providerReloadKey, setProviderReloadKey] = useState(0);
   const [timeZone, setTimeZone] = useState<string>(
@@ -306,6 +293,7 @@ export function ChatPage() {
   const [archivedView, setArchivedView] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyMoreError, setHistoryMoreError] = useState<string | null>(null);
   const [historyNextCursor, setHistoryNextCursor] = useState<string | null>(null);
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [conversationReloadKey, setConversationReloadKey] = useState(0);
@@ -315,6 +303,8 @@ export function ChatPage() {
   const threadContentRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const lastThreadScrollTopRef = useRef(0);
+  const suppressFollowRef = useRef(false);
+  const scrollRequestTimerRef = useRef<number | null>(null);
   const [showLatest, setShowLatest] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -324,6 +314,7 @@ export function ChatPage() {
   statusRef.current = status;
   const reloadMessagesRef = useRef<((conversationId: string) => Promise<void>) | null>(null);
   const editInputRef = useRef<HTMLTextAreaElement>(null);
+  const previousOnlineRef = useRef(online);
 
   const selectionMatches = selectedId === null || activeConversation?.id === selectedId;
   const visibleMessages = selectionMatches ? messages : [];
@@ -332,6 +323,8 @@ export function ChatPage() {
   const selectionLoading = loadingMessages || (selectionUnavailable && !loadFailed);
 
   const incognitoActive = incognitoMode || activeConversation?.incognito === true;
+  const incognitoActiveRef = useRef(incognitoActive);
+  incognitoActiveRef.current = incognitoActive;
   const restorableConversationId =
     activeConversation &&
     activeConversation.id === urlConversationId &&
@@ -396,23 +389,46 @@ export function ChatPage() {
   const chatCompacted =
     activeConversation?.compacted === true && activeConversation.contextTokens === null;
   const contextChipLabel = chatCompacted
-    ? "Compacted"
+    ? "Summarized"
     : chatContextPercent !== null
-      ? `${formatPercent(chatContextPercent)} ctx`
-      : "ctx";
+      ? `${formatPercent(chatContextPercent)} used`
+      : "Usage";
   const contextUsageDescription = chatCompacted
-    ? "Earlier messages were compacted into a summary. Usage updates after the next reply."
+    ? "Earlier messages were combined into a summary. Usage updates after the next reply."
     : chatContextWindow && chatContextTokens !== null
-      ? `${formatTokenCount(chatContextTokens)} of ${formatTokenCount(chatContextWindow)} estimated context tokens used${
+      ? `${formatTokenCount(chatContextTokens)} of ${formatTokenCount(chatContextWindow)} tokens used${
           chatContextPercent !== null ? ` (${formatPercent(chatContextPercent)})` : ""
         }.`
       : chatContextWindow
-        ? `Context window ${formatTokenCount(chatContextWindow)} tokens. Usage appears after the first reply.`
-        : "Context metadata is not available for this custom endpoint.";
+        ? `${formatTokenCount(chatContextWindow)} token limit. Usage appears after the first reply.`
+        : "Token usage is not available for this custom endpoint.";
   const lastAssistantId =
     [...visibleMessages].reverse().find((message) => message.role === "assistant")?.id ?? null;
   const hasMessages = visibleMessages.length > 0;
   const emptyChat = !hasMessages && !selectionLoading;
+  const activeModeNames = [
+    ...(searchEnabled ? ["Web search"] : []),
+    ...(incognitoActive ? ["Incognito"] : []),
+  ];
+  const activeModesSummary =
+    activeModeNames.length > 0 ? `${activeModeNames.join(" and ")} on` : null;
+  const toolsToggleLabel = `${composerCollapsed ? "Show" : "Hide"} chat tools${
+    activeModesSummary ? `, ${activeModesSummary}` : ""
+  }`;
+  const toolsToggleTitle = composerCollapsed
+    ? activeModesSummary
+      ? `Show chat tools (${activeModesSummary})`
+      : "Show chat tools"
+    : activeModesSummary
+      ? `Hide chat tools (${activeModesSummary})`
+      : "Hide chat tools";
+  const incognitoConfirmMessage = [
+    "Start an incognito chat?",
+    ...(hasMessages ? ["The current chat stays in History."] : []),
+    ...(input.trim().length > 0 ? ["Your typed draft is kept for later."] : []),
+    ...(pendingSend ? ["The unsent message is discarded."] : []),
+    "Incognito messages are not saved in history, memory, or notes.",
+  ].join(" ");
 
   function resetThreadFollow() {
     stickToBottomRef.current = true;
@@ -431,14 +447,42 @@ export function ChatPage() {
       const element = (event as CustomEvent<{ element?: unknown }>).detail?.element;
       const thread = threadRef.current;
       if (!(element instanceof HTMLElement) || !thread?.contains(element)) return;
+      const containerRect = thread.getBoundingClientRect();
+      const targetRect = element.getBoundingClientRect();
+      if (targetRect.top >= containerRect.top && targetRect.bottom <= containerRect.bottom) {
+        return;
+      }
       stickToBottomRef.current = false;
-      setShowLatest(true);
+      setShowLatest(
+        !isNearThreadBottom({
+          scrollTop: thread.scrollTop,
+          scrollHeight: thread.scrollHeight,
+          clientHeight: thread.clientHeight,
+        }),
+      );
+      suppressFollowRef.current = true;
+      if (scrollRequestTimerRef.current !== null) {
+        window.clearTimeout(scrollRequestTimerRef.current);
+      }
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      scrollRequestTimerRef.current = window.setTimeout(
+        () => {
+          suppressFollowRef.current = false;
+          scrollRequestTimerRef.current = null;
+        },
+        reduceMotion ? 250 : 700,
+      );
       const block = element.id.startsWith("message-") ? "center" : "start";
       scrollElementInThread(thread, element, block, reduceMotion ? "auto" : "smooth");
     };
     window.addEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
-    return () => window.removeEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
+    return () => {
+      window.removeEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
+      if (scrollRequestTimerRef.current !== null) {
+        window.clearTimeout(scrollRequestTimerRef.current);
+        scrollRequestTimerRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -464,7 +508,6 @@ export function ChatPage() {
   useEffect(() => {
     setChatMeta({
       title: activeConversation?.title ?? (incognitoActive ? "Incognito chat" : "New chat"),
-      incognito: incognitoActive,
       ready: true,
     });
   }, [activeConversation?.title, incognitoActive, setChatMeta]);
@@ -479,6 +522,10 @@ export function ChatPage() {
       scrollHeight: thread.scrollHeight,
       clientHeight: thread.clientHeight,
     });
+    if (suppressFollowRef.current) {
+      setShowLatest((current) => (current === !nearBottom ? current : !nearBottom));
+      return;
+    }
     const following = nextThreadFollowState({
       following: stickToBottomRef.current,
       previousScrollTop,
@@ -492,6 +539,11 @@ export function ChatPage() {
   function scrollToLatest() {
     stickToBottomRef.current = true;
     lastThreadScrollTopRef.current = 0;
+    suppressFollowRef.current = false;
+    if (scrollRequestTimerRef.current !== null) {
+      window.clearTimeout(scrollRequestTimerRef.current);
+      scrollRequestTimerRef.current = null;
+    }
     setShowLatest(false);
     const thread = threadRef.current;
     if (thread) scrollThreadToBottom(thread, lastThreadScrollTopRef);
@@ -502,7 +554,7 @@ export function ChatPage() {
     const content = threadContentRef.current;
     if (!thread || !content) return undefined;
     const pin = () => {
-      if (!stickToBottomRef.current || !hasMessages) return;
+      if (!stickToBottomRef.current || suppressFollowRef.current || !hasMessages) return;
       scrollThreadToBottom(thread, lastThreadScrollTopRef);
     };
     const observer = new ResizeObserver(pin);
@@ -571,6 +623,7 @@ export function ChatPage() {
     setEditingId(null);
     setEditDraft("");
     setError(null);
+    setOlderLoadError(null);
     setLoadFailed(false);
     setPendingSend(null);
     setMessageErrors({});
@@ -690,6 +743,7 @@ export function ChatPage() {
     const timer = window.setTimeout(() => {
       setHistoryLoading(true);
       setHistoryError(null);
+      setHistoryMoreError(null);
       listConversations({ q: historyQuery, archived: archivedView, limit: 50 }, controller.signal)
         .then((page) => {
           if (controller.signal.aborted) return;
@@ -719,6 +773,18 @@ export function ChatPage() {
   }, [historyQuery, archivedView, historyRefreshKey]);
 
   useEffect(() => {
+    if (!historyOpen) return;
+    setHistoryRefreshKey((current) => current + 1);
+  }, [historyOpen]);
+
+  useEffect(() => {
+    if (online && !previousOnlineRef.current) {
+      setHistoryRefreshKey((current) => current + 1);
+    }
+    previousOnlineRef.current = online;
+  }, [online]);
+
+  useEffect(() => {
     if (refreshSignal === 0) return;
     const conversationId = selectedIdRef.current;
     setProviderReloadKey((current) => current + 1);
@@ -732,7 +798,7 @@ export function ChatPage() {
   async function loadMoreHistory() {
     if (!historyNextCursor || historyLoading) return;
     setHistoryLoading(true);
-    setHistoryError(null);
+    setHistoryMoreError(null);
     try {
       const page = await listConversations({
         q: historyQuery,
@@ -754,7 +820,7 @@ export function ChatPage() {
         window.location.assign("/sign-in");
         return;
       }
-      setHistoryError(messageFromCause(cause, "Could not load more conversations."));
+      setHistoryMoreError(messageFromCause(cause, "Could not load more conversations."));
     } finally {
       setHistoryLoading(false);
     }
@@ -763,11 +829,12 @@ export function ChatPage() {
   async function loadOlderMessages() {
     if (!selectedId || !messageCursor || loadingMessages) return;
     setLoadingMessages(true);
+    setOlderLoadError(null);
     try {
       const page = await listMessages(selectedId, { cursor: messageCursor, limit: 100 });
       const older = await withPendingProposals(
         page.messages.map(toUiMessage),
-        incognitoMode ? null : selectedId,
+        incognitoActiveRef.current ? null : selectedId,
       );
       setMessages((current) => [...older, ...current]);
       setMessageCursor(page.nextCursor);
@@ -776,7 +843,7 @@ export function ChatPage() {
         window.location.assign("/sign-in");
         return;
       }
-      setError(chatErrorFromCause(cause, "Could not load older messages."));
+      setOlderLoadError(messageFromCause(cause, "Could not load older messages."));
     } finally {
       setLoadingMessages(false);
     }
@@ -840,10 +907,9 @@ export function ChatPage() {
 
   async function reloadMessages(conversationId: string) {
     try {
-      const [page, conversation, notePage] = await Promise.all([
+      const [page, conversation] = await Promise.all([
         listMessages(conversationId, { limit: 100 }),
         getConversation(conversationId).catch(() => null),
-        listNotes().catch(() => null),
       ]);
       if (
         selectedIdRef.current !== conversationId &&
@@ -851,6 +917,8 @@ export function ChatPage() {
       ) {
         return;
       }
+      const incognito = conversation?.incognito === true || incognitoActiveRef.current;
+      const notePage = incognito ? null : await listNotes().catch(() => null);
       const noteBySource = new Map<string, NoteSummary>();
       for (const note of notePage?.notes ?? []) {
         if (note.sourceMessageId) noteBySource.set(note.sourceMessageId, note);
@@ -872,13 +940,19 @@ export function ChatPage() {
             ...message,
             citations: live && live.length > 0 ? live : message.citations,
             tools: liveTools && liveTools.length > 0 ? liveTools : message.tools,
-            proposals:
-              liveProposals && liveProposals.length > 0 ? liveProposals : message.proposals,
-            noteProposals:
-              liveNoteProposals && liveNoteProposals.length > 0
+            proposals: incognito
+              ? []
+              : liveProposals && liveProposals.length > 0
+                ? liveProposals
+                : message.proposals,
+            noteProposals: incognito
+              ? []
+              : liveNoteProposals && liveNoteProposals.length > 0
                 ? liveNoteProposals
                 : message.noteProposals,
-            savedNote: noteBySource.get(message.id) ?? savedNotes.get(message.id) ?? null,
+            savedNote: incognito
+              ? null
+              : (noteBySource.get(message.id) ?? savedNotes.get(message.id) ?? null),
           };
         });
       });
@@ -981,6 +1055,7 @@ export function ChatPage() {
         }),
       );
     } else if (event.type === "memory.proposed") {
+      if (incognitoActiveRef.current) return;
       setMessages((current) =>
         current.map((message) =>
           message.id === assistantId && !message.proposals.some((p) => p.id === event.proposal.id)
@@ -990,6 +1065,7 @@ export function ChatPage() {
       );
       requestAppRefresh();
     } else if (event.type === "note.proposed") {
+      if (incognitoActiveRef.current) return;
       setMessages((current) =>
         current.map((message) =>
           message.id === assistantId &&
@@ -1536,11 +1612,14 @@ export function ChatPage() {
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      if (status !== "streaming") {
-        event.currentTarget.form?.requestSubmit();
-      }
+    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+    const submitModifier = event.metaKey || event.ctrlKey;
+    const touchOrStandalone =
+      isStandaloneDisplay() || window.matchMedia("(pointer: coarse)").matches;
+    if ((touchOrStandalone && !submitModifier) || event.shiftKey) return;
+    event.preventDefault();
+    if (status !== "streaming") {
+      event.currentTarget.form?.requestSubmit();
     }
   }
 
@@ -1565,8 +1644,38 @@ export function ChatPage() {
     setActiveConversation(null);
     setMessages([]);
     setMessageCursor(null);
+    setOlderLoadError(null);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setEditDraft("");
+    setMessageErrors({});
     setInput(readChatDraft(null));
     resetThreadFollow();
+  }
+
+  function enterIncognito(): void {
+    setHistoryOpen(false);
+    setIncognitoConfirmOpen(false);
+    setError(null);
+    setPendingSend(null);
+    setEditingId(null);
+    setEditDraft("");
+    setMessageErrors({});
+    setInput("");
+    setMessages([]);
+    setMessageCursor(null);
+    setOlderLoadError(null);
+    setActiveConversation(null);
+    setEphemeralConversationId(null);
+    setNewChatModel(null);
+    setNewChatThinkingLevel(null);
+    setContextStatus(null);
+    resetThreadFollow();
+    persistLastChatRef.current = false;
+    clearLastConversation();
+    setSearchParams({});
+    setIncognitoMode(true);
   }
 
   async function handleToggleIncognito(): Promise<void> {
@@ -1577,22 +1686,11 @@ export function ChatPage() {
       await discardEphemeralConversation(id);
       return;
     }
-    setHistoryOpen(false);
-    setError(null);
-    setPendingSend(null);
-    setEditingId(null);
-    setInput("");
-    setMessages([]);
-    setMessageCursor(null);
-    setActiveConversation(null);
-    setEphemeralConversationId(null);
-    setNewChatModel(null);
-    setNewChatThinkingLevel(null);
-    resetThreadFollow();
-    persistLastChatRef.current = false;
-    clearLastConversation();
-    setSearchParams({});
-    setIncognitoMode(true);
+    if (hasMessages || input.trim().length > 0 || pendingSend !== null) {
+      setIncognitoConfirmOpen(true);
+      return;
+    }
+    enterIncognito();
   }
 
   async function handleThinkingChange(value: string) {
@@ -1625,7 +1723,7 @@ export function ChatPage() {
         return;
       }
       setError(
-        chatErrorFromCause(cause, "Could not change the thinking level for this conversation."),
+        chatErrorFromCause(cause, "Could not change the reasoning effort for this conversation."),
       );
     } finally {
       setThinkingSaving(false);
@@ -1680,13 +1778,19 @@ export function ChatPage() {
           ),
         ),
       );
-      setContextStatus(result.message);
+      setContextStatus(
+        result.compacted
+          ? "Older messages were combined into a summary."
+          : result.message.includes("empty summary")
+            ? result.message
+            : "There are not enough older messages to summarize yet.",
+      );
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
         return;
       }
-      setError(chatErrorFromCause(cause, "Could not compact this conversation."));
+      setError(chatErrorFromCause(cause, "Could not summarize this conversation."));
     } finally {
       setCompacting(false);
     }
@@ -1741,9 +1845,9 @@ export function ChatPage() {
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
-        return;
+        throw new Error("Sign in to continue.");
       }
-      setHistoryError(messageFromCause(cause, "Could not rename this conversation."));
+      throw new Error(messageFromCause(cause, "Could not rename this conversation."));
     }
   }
 
@@ -1804,9 +1908,9 @@ export function ChatPage() {
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
-        return;
+        throw new Error("Sign in to continue.");
       }
-      setHistoryError(messageFromCause(cause, "Could not delete this conversation."));
+      throw new Error(messageFromCause(cause, "Could not delete this conversation."));
     }
   }
 
@@ -1996,14 +2100,29 @@ export function ChatPage() {
       <div className="thread-scroll" ref={threadRef} onScroll={handleThreadScroll}>
         <div className="thread" ref={threadContentRef}>
           {threadCursor && hasMessages ? (
-            <button
-              type="button"
-              className="button button--quiet load-older"
-              onClick={() => void loadOlderMessages()}
-              disabled={loadingMessages}
-            >
-              {loadingMessages ? "Loading…" : "Load older messages"}
-            </button>
+            olderLoadError ? (
+              <div className="load-older-error message-error" role="alert">
+                <AlertIcon />
+                <span>{olderLoadError}</span>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={() => void loadOlderMessages()}
+                  disabled={loadingMessages}
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="load-older button button--quiet"
+                onClick={() => void loadOlderMessages()}
+                disabled={loadingMessages}
+              >
+                {loadingMessages ? "Loading…" : "Load older messages"}
+              </button>
+            )
           ) : null}
 
           {selectionLoading && !hasMessages ? (
@@ -2026,9 +2145,7 @@ export function ChatPage() {
                     <span className="tool-guide__copy">
                       <strong className="tool-guide__title">Web search</strong>
                       <span className="tool-guide__text">
-                        {incognitoActive
-                          ? "Web pages; saved context off."
-                          : "Web pages; saved context paused."}
+                        Searches the web. Saved memories and notes are not used.
                       </span>
                     </span>
                   </li>
@@ -2040,8 +2157,8 @@ export function ChatPage() {
                       <strong className="tool-guide__title">Incognito</strong>
                       <span className="tool-guide__text">
                         {incognitoActive
-                          ? "On; memory, notes, history off."
-                          : "Nothing saved or used."}
+                          ? "On. Not saved in history, memory, or notes."
+                          : "Not saved in history, memory, or notes."}
                       </span>
                     </span>
                   </li>
@@ -2052,7 +2169,7 @@ export function ChatPage() {
                     <span className="tool-guide__copy">
                       <strong className="tool-guide__title">Notes &amp; memory</strong>
                       <span className="tool-guide__text">
-                        {incognitoActive ? "Off for this chat." : "Recalled when relevant; cited."}
+                        {incognitoActive ? "Off for this chat." : "Used when relevant and cited."}
                       </span>
                     </span>
                   </li>
@@ -2163,10 +2280,10 @@ export function ChatPage() {
                     onFeedback={handleFeedback}
                     onPropose={canRemember ? handleProposeMemory : undefined}
                     onRemember={canRemember ? handleRemember : undefined}
-                    onAcceptProposal={handleAcceptProposal}
-                    onDismissProposal={handleDismissProposal}
-                    onAcceptNoteProposal={handleAcceptNoteProposal}
-                    onDismissNoteProposal={handleDismissNoteProposal}
+                    onAcceptProposal={canRemember ? handleAcceptProposal : undefined}
+                    onDismissProposal={canRemember ? handleDismissProposal : undefined}
+                    onAcceptNoteProposal={canSaveNote ? handleAcceptNoteProposal : undefined}
+                    onDismissNoteProposal={canSaveNote ? handleDismissNoteProposal : undefined}
                     onDraftNote={canSaveNote ? handleDraftNote : undefined}
                     onSaveNote={canSaveNote ? handleSaveNote : undefined}
                   />
@@ -2176,14 +2293,19 @@ export function ChatPage() {
           )}
 
           {showLatest && hasMessages ? (
-            <button type="button" className="latest-jump" onClick={scrollToLatest}>
-              ↓ Latest
+            <button
+              type="button"
+              className="latest-jump"
+              aria-label="Jump to latest"
+              onClick={scrollToLatest}
+            >
+              <ChevronIcon />
             </button>
           ) : null}
 
           <InstallHint />
 
-          <div className="sr-only" role="status" aria-live="polite">
+          <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
             {status === "streaming"
               ? reconnecting
                 ? "Connection lost. Reconnecting."
@@ -2196,7 +2318,7 @@ export function ChatPage() {
       <div className="chat-notices">
         {reconnecting ? (
           <div className="chat-error-wrap">
-            <div className="reconnect-banner" role="status" aria-live="polite">
+            <div className="reconnect-banner">
               <AlertIcon />
               <p>Connection lost. Reconnecting…</p>
             </div>
@@ -2270,6 +2392,20 @@ export function ChatPage() {
           onSubmit={handleSubmit}
           aria-label="Message composer"
         >
+          {searchEnabled || incognitoActive ? (
+            <div className="composer__active-modes" role="status" aria-live="polite">
+              {searchEnabled ? (
+                <span className="composer__active-mode composer__active-mode--search">
+                  Web search on
+                </span>
+              ) : null}
+              {incognitoActive ? (
+                <span className="composer__active-mode composer__active-mode--incognito">
+                  Incognito: not saved
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="composer__row">
             <label className="sr-only" htmlFor="chat-message">
               Message
@@ -2287,29 +2423,25 @@ export function ChatPage() {
               disabled={selectionLoading || selectionUnavailable}
             />
             <LiquidButton
-              className={`composer__toggle${
+              className={`composer__toggle button--compact${
                 composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
               }`}
-              aria-label={composerCollapsed ? "Show chat tools" : "Hide chat tools"}
+              aria-label={toolsToggleLabel}
               aria-expanded={!composerCollapsed}
               aria-controls="composer-extra"
               icon={<ChevronIcon />}
-              iconOnly
+              iconPosition="end"
               size="md"
-              title={
-                composerCollapsed
-                  ? searchEnabled || incognitoActive
-                    ? "Show chat tools (a tool is active)"
-                    : "Show chat tools"
-                  : "Hide chat tools"
-              }
+              title={toolsToggleTitle}
               variant="quiet"
               onClick={() => {
                 const next = !composerCollapsed;
                 setComposerCollapsed(next);
                 saveComposerCollapsed(next);
               }}
-            />
+            >
+              <span className="composer__toggle-label">Tools</span>
+            </LiquidButton>
             {status === "streaming" ? (
               <LiquidButton
                 aria-label="Stop reply"
@@ -2347,7 +2479,7 @@ export function ChatPage() {
                   </span>
                 </LiquidButtonGroupItem>
                 <LiquidButtonGroupItem
-                  aria-label="Incognito chat"
+                  aria-label={incognitoActive ? "Turn off incognito chat" : "Start incognito chat"}
                   aria-pressed={incognitoActive}
                   className={`composer-tool composer-tool--incognito${incognitoActive ? " is-active" : ""}`}
                   disabled={composerDisabled}
@@ -2412,11 +2544,11 @@ export function ChatPage() {
                           <GlassMenuLabel>Account</GlassMenuLabel>
                           <GlassMenuRadioItem value="default" className="model-option">
                             <span className="model-option__text">
-                              <span className="model-option__name">Account default</span>
+                              <span className="model-option__name">Default model</span>
                               <span className="model-option__meta">
                                 {defaultModel
                                   ? `Uses ${defaultModel.provider}/${defaultModel.model}`
-                                  : "Uses the account default model"}
+                                  : "Uses your default model"}
                                 {defaultModelMeta
                                   ? ` · ${formatModelOptionMeta(defaultModelMeta)}`
                                   : ""}
@@ -2488,11 +2620,11 @@ export function ChatPage() {
                     <button
                       type="button"
                       className="thinking-chip"
-                      aria-label={`Change thinking level, current level ${effectiveThinkingLabel}`}
+                      aria-label={`Change reasoning, current ${effectiveThinkingLabel}`}
                       title={
                         effectiveThinkingLevel
-                          ? `Thinking level: ${thinkingLevelLabels[effectiveThinkingLevel]}`
-                          : "Thinking level: Auto (account default)"
+                          ? `Reasoning: ${thinkingLevelLabels[effectiveThinkingLevel]}`
+                          : "Reasoning: Auto (default)"
                       }
                       disabled={status === "streaming" || thinkingSaving || selectionLoading}
                     >
@@ -2506,10 +2638,10 @@ export function ChatPage() {
                       onValueChange={(value) => void handleThinkingChange(value)}
                     >
                       <GlassMenuGroup className="model-menu__group">
-                        <GlassMenuLabel>Thinking level</GlassMenuLabel>
+                        <GlassMenuLabel>Reasoning</GlassMenuLabel>
                         <GlassMenuRadioItem value="default" className="model-option">
                           <span className="model-option__text">
-                            <span className="model-option__name">Account default</span>
+                            <span className="model-option__name">Default</span>
                             <span className="model-option__meta">
                               Uses {formatThinkingLevel(defaultThinkingLevel)}
                             </span>
@@ -2531,7 +2663,7 @@ export function ChatPage() {
                 <GlassPopover tempo="quick">
                   <GlassPopoverTrigger
                     className="context-chip"
-                    aria-label={`Chat context usage, ${contextChipLabel}`}
+                    aria-label={`Conversation size, ${contextChipLabel}`}
                   >
                     <span className="context-chip__meter" aria-hidden="true">
                       <span
@@ -2547,13 +2679,13 @@ export function ChatPage() {
                     side="top"
                     align="end"
                   >
-                    <GlassPopoverTitle>Chat context</GlassPopoverTitle>
+                    <GlassPopoverTitle>Conversation size</GlassPopoverTitle>
                     <GlassPopoverDescription>{contextUsageDescription}</GlassPopoverDescription>
                     <div className="context-details">
                       <span className="context-details__model">
                         {effectiveModel
                           ? `${effectiveModel.provider}/${effectiveModel.model}`
-                          : "Account default"}
+                          : "Default model"}
                       </span>
                       <span className="context-details__meta">
                         {effectiveModelMeta
@@ -2563,12 +2695,12 @@ export function ChatPage() {
                     </div>
                     {activeConversation?.compacted ? (
                       <p className="context-details__note">
-                        This chat includes a compacted summary of older turns.
+                        This chat includes a summary of older messages.
                       </p>
                     ) : null}
                     <p className="form-hint">
-                      Older turns compact automatically as the chat grows. Manual compaction keeps
-                      the latest messages and stores a summary.
+                      Older messages are summarized automatically as the chat grows. Manual
+                      summarizing keeps the latest messages and stores a summary.
                     </p>
                     <div className="context-popover__actions">
                       <GlassPopoverClose>Close</GlassPopoverClose>
@@ -2580,7 +2712,7 @@ export function ChatPage() {
                         size="md"
                         variant="primary"
                       >
-                        {compacting ? "Compacting…" : "Compact context"}
+                        {compacting ? "Summarizing…" : "Summarize older messages"}
                       </LiquidButton>
                     </div>
                     {contextStatus ? (
@@ -2603,6 +2735,12 @@ export function ChatPage() {
         conversations={conversations}
         loading={historyLoading}
         error={historyError}
+        onRetry={() => {
+          setHistoryError(null);
+          setHistoryLoading(true);
+          setHistoryRefreshKey((current) => current + 1);
+        }}
+        loadMoreError={historyMoreError}
         query={historyQuery}
         onQueryChange={setHistoryQuery}
         archivedView={archivedView}
@@ -2615,8 +2753,19 @@ export function ChatPage() {
         onRename={handleRename}
         onTogglePin={(conversation) => void handleTogglePin(conversation)}
         onToggleArchive={(conversation) => void handleToggleArchive(conversation)}
-        onDelete={(id) => void handleDelete(id)}
+        onDelete={(id) => handleDelete(id)}
       />
+
+      {incognitoConfirmOpen ? (
+        <InlineConfirm
+          message={incognitoConfirmMessage}
+          confirmLabel="Start Incognito"
+          onConfirm={async () => {
+            enterIncognito();
+          }}
+          onCancel={() => setIncognitoConfirmOpen(false)}
+        />
+      ) : null}
     </section>
   );
 }

@@ -120,11 +120,4 @@ export function buildNoteProposalAcceptInput(
   return input;
 }
 
-export function reviewDateInputValue(reviewBy: string | null): string {
-  return reviewBy ? reviewBy.slice(0, 10) : "";
-}
-
-export function reviewByFromDateInput(value: string): string | null {
-  const trimmed = value.trim();
-  return trimmed ? `${trimmed}T00:00:00.000Z` : null;
-}
+export { reviewByFromDateInput, reviewDateInputValue } from "./reviewDates";

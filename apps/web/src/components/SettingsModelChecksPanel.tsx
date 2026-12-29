@@ -4,6 +4,7 @@ import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatTokenCount } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { getModelCatalog, getSettings, runModelChecks } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon } from "./Icons";
 import { GlassSelect } from "./liquid-glass/glass-select";
 import { modelOptionLabel, providerLabel, thinkingLevelOptions } from "./SettingsModelPanel";
@@ -63,11 +64,7 @@ export function SettingsModelChecksPanel() {
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
-        setLoadError(
-          cause instanceof Error && cause.message.length > 0
-            ? cause.message
-            : "Could not load model checks.",
-        );
+        setLoadError(userErrorMessage(cause, "Could not load model checks."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -86,7 +83,7 @@ export function SettingsModelChecksPanel() {
       setRun(response.run);
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "Model checks could not be completed.");
+      setError(userErrorMessage(cause, "Model checks could not be completed."));
     } finally {
       setRunning(false);
     }
@@ -133,7 +130,7 @@ export function SettingsModelChecksPanel() {
         <form className="settings-form" onSubmit={handleRun}>
           <div className="settings-form__grid">
             <GlassSelect
-              className="w-full"
+              className="settings-select w-full"
               disabled={running}
               label="Check provider"
               onValueChange={(value) => {
@@ -152,7 +149,7 @@ export function SettingsModelChecksPanel() {
               value={provider || null}
             />
             <GlassSelect
-              className="w-full"
+              className="settings-select w-full"
               disabled={running || modelOptions.length === 0}
               label="Check model"
               onValueChange={(value) => {
@@ -166,7 +163,7 @@ export function SettingsModelChecksPanel() {
               value={model || null}
             />
             <GlassSelect
-              className="model-thinking-select w-full"
+              className="model-thinking-select settings-select w-full"
               disabled={running}
               label="Check thinking level"
               onValueChange={(value) => {

@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { getSettings, saveSettings } from "../lib/settingsApi";
+import { userErrorMessage } from "../lib/userError";
 import { AccountIcon, AlertIcon, CheckIcon } from "./Icons";
 import { LiquidInput } from "./LiquidControls";
 import { GlassSelect } from "./liquid-glass/glass-select";
@@ -58,7 +59,7 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
   const zones = useMemo(() => timeZoneOptions(timezone), [timezone]);
   const zoneSelectOptions = useMemo(() => {
     const query = timeZoneSearchValue(zoneQuery.trim());
-    const matches = query
+    const base = query
       ? zones.filter((zone) => timeZoneSearchValue(zone).includes(query)).slice(0, 60)
       : [
           ...new Set(["UTC", localTimeZone(), timezone, ...FALLBACK_TIMEZONES].filter(Boolean)),
@@ -67,15 +68,12 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
           if (right === "UTC") return 1;
           return left.localeCompare(right);
         });
-    if (query && matches.length === 0) {
-      return [{ value: "__no-match", label: "No matching time zones", disabled: true }];
+    const options = base.map((zone) => ({ value: zone, label: zone }));
+    if (query && timezone && !options.some((option) => option.value === timezone)) {
+      options.unshift({ value: timezone, label: timezone });
     }
-    return matches.map((zone) => ({ value: zone, label: zone }));
+    return options;
   }, [timezone, zoneQuery, zones]);
-  const selectedZone =
-    zoneQuery.trim() && !zoneSelectOptions.some((option) => option.value === timezone)
-      ? null
-      : timezone;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
@@ -90,7 +88,7 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
-        setLoadError(cause instanceof Error ? cause.message : "Could not load profile settings.");
+        setLoadError(userErrorMessage(cause, "Could not load profile settings."));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -123,7 +121,7 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
       onSaved?.();
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
-      setError(cause instanceof Error ? cause.message : "Could not save profile settings.");
+      setError(userErrorMessage(cause, "Could not save profile settings."));
     } finally {
       setSaving(false);
     }
@@ -137,7 +135,10 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
         </span>
         <h3 id="profile-title">Profile</h3>
       </div>
-      <p>Set the name shown in Refrisson and the time zone for your account.</p>
+      <p>
+        Set the name shown in Refrisson and the time zone for your account. Changes apply after you
+        select Save profile.
+      </p>
 
       {loading ? (
         <div className="settings-loading" role="status" aria-label="Loading profile">
@@ -170,7 +171,10 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
                 id="profile-name"
                 maxLength={120}
                 name="name"
-                onValueChange={setName}
+                onValueChange={(value) => {
+                  setName(value);
+                  setStatus(null);
+                }}
                 required
                 type="text"
                 value={name}
@@ -194,20 +198,24 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
                   spellCheck={false}
                   type="text"
                   value={zoneQuery}
-                  onValueChange={setZoneQuery}
+                  onValueChange={(value) => {
+                    setZoneQuery(value);
+                    setStatus(null);
+                  }}
                 />
                 <GlassSelect
-                  className="settings-timezone-select w-full"
+                  className="settings-timezone-select settings-select w-full"
                   disabled={saving}
                   label={<span className="sr-only">Time zone</span>}
                   options={zoneSelectOptions}
                   placeholder="Choose a time zone"
                   tempo="quick"
-                  value={selectedZone}
+                  value={timezone}
                   onValueChange={(value) => {
                     if (value) {
                       setTimezone(value);
                       setZoneQuery("");
+                      setStatus(null);
                     }
                   }}
                 />
