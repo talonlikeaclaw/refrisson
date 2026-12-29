@@ -441,6 +441,43 @@ describe("note tools", () => {
     expect(resultText(exhausted)).toContain("call limit reached");
   });
 
+  it("defaults evidence and review-by when an accepted agent create omits them", async () => {
+    const fixture = await createTwoAccountFixture();
+    const conversationResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/conversations",
+      { method: "POST", body: {} },
+    );
+    expect(conversationResponse.status).toBe(201);
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
+    });
+    const emitted: NoteProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
+    const proposed = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      title: "Rain gauge log",
+      body: "Check the rain gauge weekly.",
+    });
+    expect(proposed.isError).toBe(false);
+    const accepted = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/note-proposals/${emitted[0]?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(accepted.status).toBe(200);
+    const note = noteProposalAcceptResponseSchema.parse(await accepted.json()).note;
+    expect(note?.epistemic).toBe("assumption");
+    expect(note).not.toBeNull();
+    expect(Date.parse(note?.reviewBy ?? "") - Date.parse(note?.createdAt ?? "")).toBe(
+      30 * 24 * 60 * 60 * 1000,
+    );
+  });
+
   it("proposes updates and deletes for existing notes without changing them", async () => {
     const fixture = await createTwoAccountFixture();
     const note = await postNote(fixture, fixture.owner, {

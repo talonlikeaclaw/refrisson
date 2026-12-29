@@ -475,7 +475,7 @@ export function createNoteTools(options: NoteToolOptions): NoteToolRun {
         name: NOTE_WRITE_TOOL_NAME,
         label: "Propose note change",
         description:
-          "Propose creating, updating, or deleting a note for user review. Use action create with title and body, action update with noteId and only the fields to change (including status, Evidence as epistemic, and reviewBy), or action delete with noteId. A proposal is not applied until the user confirms it. Never claim anything is saved, updated, or deleted.",
+          "Propose creating, updating, or deleting a note for user review. Use action create with title, body, and tags, plus epistemic (Evidence: verified only when sources support the note, otherwise assumption or opinion) and reviewBy (about 30 days out for time-sensitive notes, null only for evergreen reference). Use action update with noteId and only the fields to change (including status, Evidence as epistemic, and reviewBy), or action delete with noteId. A proposal is not applied until the user confirms it. Never claim anything is saved, updated, or deleted.",
         parameters: Type.Object({
           action: Type.Optional(
             Type.Union([Type.Literal("create"), Type.Literal("update"), Type.Literal("delete")]),

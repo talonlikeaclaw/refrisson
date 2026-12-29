@@ -1173,13 +1173,13 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
                 ? parsed.data.epistemic
                 : proposedEpistemic !== undefined
                   ? proposedEpistemic
-                  : null,
+                  : "assumption",
             reviewBy:
               parsed.data.reviewBy !== undefined
                 ? parsed.data.reviewBy
                 : proposedReviewBy !== undefined
                   ? proposedReviewBy
-                  : null,
+                  : new Date(Date.parse(timestamp) + NOTE_REVIEW_DAYS * DAY_MS).toISOString(),
             createdAt: timestamp,
             updatedAt: timestamp,
           });
