@@ -5,6 +5,7 @@ import {
   createMockApiState,
   installMockApi,
   type MockMessage,
+  type MockNote,
   type MockNoteProposal,
 } from "./mockApi";
 
@@ -1057,6 +1058,61 @@ test.describe("critical flows", () => {
     await expect(shortcut).toHaveAttribute("href", "/proposals?kind=memory");
     await page.goto("/notes");
     await expect(shortcut).toHaveCount(0);
+  });
+
+  test("RC3 filters notes by evidence", async ({ page }) => {
+    const baseTime = "2026-12-18T12:00:00.000Z";
+    function seedNote(id: string, title: string, epistemic: MockNote["epistemic"]): MockNote {
+      return {
+        id,
+        title,
+        body: `${title} body.`,
+        tags: [],
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic,
+        status: "active",
+        reviewBy: null,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      };
+    }
+    const state = createMockApiState({
+      notes: [
+        seedNote("note-verified", "Verified garden plan", "verified"),
+        seedNote("note-opinion", "Opinion garden idea", "opinion"),
+        seedNote("note-plain", "Plain garden note", null),
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    const openNote = (title: string) => page.getByRole("button", { name: new RegExp(title) });
+    await expect(openNote("Verified garden plan")).toBeVisible();
+    await expect(openNote("Plain garden note")).toBeVisible();
+
+    const evidence = page.locator(".notes-evidence-filters");
+    await evidence.getByRole("button", { name: "Verified" }).click();
+    await expect(page.getByRole("heading", { name: "Verified notes" })).toBeVisible();
+    await expect(openNote("Verified garden plan")).toBeVisible();
+    await expect(openNote("Opinion garden idea")).toHaveCount(0);
+    await expect(evidence.getByRole("button", { name: "Verified" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    await evidence.getByRole("button", { name: "No evidence set" }).click();
+    await expect(page.getByRole("heading", { name: "Notes with no evidence set" })).toBeVisible();
+    await expect(openNote("Plain garden note")).toBeVisible();
+    await expect(openNote("Verified garden plan")).toHaveCount(0);
+
+    await evidence.getByRole("button", { name: "Assumption" }).click();
+    await expect(page.getByText("No matching notes")).toBeVisible();
+
+    await evidence.getByRole("button", { name: "Assumption" }).click();
+    await expect(page.getByRole("heading", { name: "All notes" })).toBeVisible();
+    await expect(openNote("Opinion garden idea")).toBeVisible();
   });
 
   test("RC3 resizes while streaming both proposal types, confirms both, and keeps cards inside the thread", async ({

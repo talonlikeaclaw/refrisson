@@ -6,6 +6,7 @@ import {
   type NoteContradictionResolveResponse,
   type NoteCreateInput,
   type NoteDraftResponse,
+  type NoteEpistemicFilter,
   type NoteInboxItem,
   type NoteInboxListResponse,
   type NoteInboxPromoteInput,
@@ -76,12 +77,14 @@ export async function listNotes(
   query = "",
   tag?: string | null,
   status?: NoteStatus | null,
+  epistemic?: NoteEpistemicFilter | null,
   signal?: AbortSignal,
 ): Promise<NoteListResponse> {
   const params = new URLSearchParams();
   const trimmed = query.trim();
   if (trimmed) params.set("q", trimmed);
   if (tag) params.set("tag", tag);
+  if (epistemic) params.set("epistemic", epistemic);
   if (status) params.set("status", status);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   const json = await fetchJson(`/api/notes${suffix}`, { signal });

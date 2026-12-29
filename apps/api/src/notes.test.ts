@@ -418,6 +418,7 @@ describe("notes API", () => {
         title: "Garden plan",
         body: "Paint the fence.",
         tags: ["garden", "spring"],
+        epistemic: "verified",
       },
       {
         title: "Bins schedule",
@@ -428,6 +429,7 @@ describe("notes API", () => {
         title: "Reading list",
         body: "Notes about **tomatoes**.",
         tags: ["garden"],
+        epistemic: "opinion",
       },
     ].entries()) {
       fixture.harness.clock.now = new Date(base.getTime() + index * 60_000);
@@ -464,6 +466,16 @@ describe("notes API", () => {
     );
     expect(byTag.notes.map((note) => note.id)).toEqual([binsId]);
 
+    const byEvidence = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner, "?epistemic=verified")).json(),
+    );
+    expect(byEvidence.notes.map((note) => note.id)).toEqual([gardenId]);
+
+    const noEvidence = noteListResponseSchema.parse(
+      await (await listNotes(fixture, owner, "?epistemic=none")).json(),
+    );
+    expect(noEvidence.notes.map((note) => note.id)).toEqual([binsId]);
+
     const combined = noteListResponseSchema.parse(
       await (await listNotes(fixture, owner, "?tag=garden&q=fence")).json(),
     );
@@ -471,6 +483,7 @@ describe("notes API", () => {
 
     expect((await listNotes(fixture, owner, "?q=")).status).toBe(400);
     expect((await listNotes(fixture, owner, "?tag=a,b")).status).toBe(400);
+    expect((await listNotes(fixture, owner, "?epistemic=bogus")).status).toBe(400);
   });
 
   it("captures URL pages and text with derived titles and source URLs", async () => {

@@ -1494,6 +1494,7 @@ const noteCaptureTextSchema = z
 
 export const noteEpistemicSchema = z.enum(["verified", "assumption", "opinion"]);
 export type NoteEpistemic = z.infer<typeof noteEpistemicSchema>;
+export type NoteEpistemicFilter = NoteEpistemic | "none";
 
 export const noteStatusSchema = z.enum(["active", "stale", "archived"]);
 export type NoteStatus = z.infer<typeof noteStatusSchema>;
@@ -1584,6 +1585,7 @@ export type NoteDraftResponse = z.infer<typeof noteDraftResponseSchema>;
 export const noteListQuerySchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   tag: noteTagSchema.optional(),
+  epistemic: z.union([noteEpistemicSchema, z.literal("none")]).optional(),
   status: noteStatusSchema.optional(),
 });
 export type NoteListQuery = z.infer<typeof noteListQuerySchema>;

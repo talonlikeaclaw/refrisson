@@ -912,7 +912,7 @@ export function ChatPage() {
     try {
       const [queueItems, { notes }] = await Promise.all([
         listAllConversationPendingProposals(conversationId, signal),
-        listNotes("", null, null, signal),
+        listNotes("", null, null, null, signal),
       ]);
       const bySource = new Map<string, MemoryProposal[]>();
       const noteBySource = new Map<string, NoteProposal[]>();

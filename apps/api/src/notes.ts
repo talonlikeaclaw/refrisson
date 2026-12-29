@@ -686,9 +686,12 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       const query = parsedQuery.data.q?.toLowerCase();
       const tag = parsedQuery.data.tag;
       const status = parsedQuery.data.status;
+      const epistemic = parsedQuery.data.epistemic;
       const notes = (await readNotes(options.vaultRoot, userId))
         .filter(
           (note) =>
+            (!epistemic ||
+              (epistemic === "none" ? note.epistemic === null : note.epistemic === epistemic)) &&
             (!status || note.status === status) &&
             (!tag || note.tags.includes(tag)) &&
             (!query ||

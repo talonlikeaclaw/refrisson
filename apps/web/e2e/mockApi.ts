@@ -1214,8 +1214,14 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         const query = (url.searchParams.get("q") ?? "").trim().toLowerCase();
         const tag = url.searchParams.get("tag");
         const status = url.searchParams.get("status");
+        const epistemic = url.searchParams.get("epistemic");
         const notes = [...state.notes]
           .filter((note) => !status || note.status === status)
+          .filter(
+            (note) =>
+              !epistemic ||
+              (epistemic === "none" ? note.epistemic === null : note.epistemic === epistemic),
+          )
           .filter((note) => !tag || note.tags.includes(tag))
           .filter(
             (note) =>

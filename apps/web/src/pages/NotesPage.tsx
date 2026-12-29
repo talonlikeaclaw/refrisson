@@ -2,6 +2,7 @@ import type {
   Note,
   NoteContradiction,
   NoteEpistemic,
+  NoteEpistemicFilter,
   NoteInboxItem,
   NoteInboxSummary,
   NoteReviewResponse,
@@ -115,6 +116,13 @@ const statusTabs: Array<{ value: NoteStatus | "all"; label: string }> = [
   { value: "archived", label: "Archived" },
 ];
 
+const evidenceFilterTabs: Array<{ value: NoteEpistemicFilter; label: string }> = [
+  { value: "verified", label: "Verified" },
+  { value: "assumption", label: "Assumption" },
+  { value: "opinion", label: "Opinion" },
+  { value: "none", label: "No evidence set" },
+];
+
 const reviewKindLabels = {
   stale: "Review due",
   duplicate: "Duplicate",
@@ -128,10 +136,22 @@ type PendingSwitch =
   | { kind: "inbox"; item: NoteInboxSummary }
   | { kind: "close" };
 
-function listTitle(query: string, tag: string | null, status: NoteStatus | null): string {
+function listTitle(
+  query: string,
+  tag: string | null,
+  status: NoteStatus | null,
+  epistemic: NoteEpistemicFilter | null,
+): string {
   if (query.trim()) return "Search results";
   if (tag) return `Notes tagged ${tag}`;
-  if (status) return `${statusLabels[status]} notes`;
+  const statusPart = status ? statusLabels[status] : null;
+  if (epistemic === "none") {
+    return statusPart ? `${statusPart} notes with no evidence set` : "Notes with no evidence set";
+  }
+  const evidencePart = epistemic ? epistemicLabels[epistemic] : null;
+  if (statusPart && evidencePart) return `${statusPart} ${evidencePart.toLowerCase()} notes`;
+  if (statusPart) return `${statusPart} notes`;
+  if (evidencePart) return `${evidencePart} notes`;
   return "All notes";
 }
 
@@ -148,6 +168,7 @@ export function NotesPage() {
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
+  const [evidenceFilter, setEvidenceFilter] = useState<NoteEpistemicFilter | null>(null);
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
   const [reviewOpen, setReviewOpen] = useState(readNoteReviewOpen);
   const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
@@ -218,13 +239,13 @@ export function NotesPage() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    listNotes(debouncedQuery, tagFilter, statusFilter, controller.signal)
+    listNotes(debouncedQuery, tagFilter, statusFilter, evidenceFilter, controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;
         setNotes(response.notes);
         const fetchedTags = collectTags(response.notes);
         setAllTags((current) => {
-          if (!debouncedQuery && !tagFilter && !statusFilter) return fetchedTags;
+          if (!debouncedQuery && !tagFilter && !statusFilter && !evidenceFilter) return fetchedTags;
           return [...new Set([...current, ...fetchedTags])].sort((left, right) =>
             left.localeCompare(right),
           );
@@ -239,7 +260,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, debouncedQuery, tagFilter, statusFilter, refreshSignal]);
+  }, [reloadKey, debouncedQuery, tagFilter, statusFilter, evidenceFilter, refreshSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: noteReloadKey retries the fetch.
   useEffect(() => {
@@ -352,6 +373,7 @@ export function NotesPage() {
     setSearchResetKey((current) => current + 1);
     setTagFilter(null);
     setStatusFilter(null);
+    setEvidenceFilter(null);
     setConfirmDelete(false);
   }
 
@@ -362,6 +384,11 @@ export function NotesPage() {
 
   function selectStatusFilter(value: NoteStatus | null) {
     setStatusFilter(value);
+    setConfirmDelete(false);
+  }
+
+  function selectEvidenceFilter(value: NoteEpistemicFilter | null) {
+    setEvidenceFilter(value);
     setConfirmDelete(false);
   }
 
@@ -944,7 +971,11 @@ export function NotesPage() {
   }, [activePane]);
 
   const unsavedGuard = useUnsavedChanges(noteDirty || captureDirty || inboxDirty);
-  const filtered = appliedQuery.trim().length > 0 || tagFilter !== null || statusFilter !== null;
+  const filtered =
+    appliedQuery.trim().length > 0 ||
+    tagFilter !== null ||
+    statusFilter !== null ||
+    evidenceFilter !== null;
   const previewTags = allTags.slice(0, TAG_FILTER_LIMIT);
   const visibleTags =
     tagFilter && !previewTags.includes(tagFilter) ? [...previewTags, tagFilter] : previewTags;
@@ -1023,6 +1054,20 @@ export function NotesPage() {
                   size="lg"
                   value={statusFilter ?? "all"}
                 />
+                <fieldset className="notes-tag-filters notes-evidence-filters">
+                  <legend className="sr-only">Filter by evidence</legend>
+                  {evidenceFilterTabs.map(({ value, label }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className="notes-tag-filter"
+                      aria-pressed={evidenceFilter === value}
+                      onClick={() => selectEvidenceFilter(evidenceFilter === value ? null : value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </fieldset>
                 {allTags.length > 0 ? (
                   <fieldset className="notes-tag-filters">
                     <legend className="sr-only">Filter by tag</legend>
@@ -1070,7 +1115,7 @@ export function NotesPage() {
                 ) : null}
               </div>
               <h2 id="notes-list-title" className="memory-list-title">
-                {listTitle(appliedQuery, tagFilter, statusFilter)}
+                {listTitle(appliedQuery, tagFilter, statusFilter, evidenceFilter)}
               </h2>
               {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
                 <section className="panel memory-review" aria-labelledby="note-review-title">
