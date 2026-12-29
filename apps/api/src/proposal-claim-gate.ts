@@ -322,7 +322,6 @@ export class ProposalClaimGate {
 
   pushDelta(delta: string): string[] {
     this.raw += delta;
-    if (this.resurfaceEmpty) return [];
     this.buffer += delta;
     return this.processBuffer(false);
   }
@@ -332,14 +331,12 @@ export class ProposalClaimGate {
   }
 
   finish(): string[] {
-    if (this.resurfaceEmpty) {
-      this.buffer = "";
-      if (this.emitted.includes("There are no pending proposals.")) return [];
+    const outputs = this.processBuffer(true);
+    if (this.resurfaceEmpty && this.emitted.trim().length === 0) {
       const text = "There are no pending proposals.";
       this.emitted += text;
-      return [text];
+      outputs.push(text);
     }
-    const outputs = this.processBuffer(true);
     if (this.resurfacePositive && this.resurfaceListing) {
       const verified: ProposalProofEntry[] = [];
       for (const entry of this.resurfaceListing.entries) {
