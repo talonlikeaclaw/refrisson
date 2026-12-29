@@ -1,6 +1,12 @@
 import { toast } from "@ui-sdk/react/toast";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import {
+  createBrowserRouter,
+  createRoutesFromElements,
+  Navigate,
+  Route,
+  RouterProvider,
+} from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { RequireAuth } from "./components/RequireAuth";
 import {
@@ -64,26 +70,32 @@ function RouteFallback() {
   );
 }
 
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <>
+      <Route path="sign-in" element={<SignInPage />} />
+      <Route path="setup" element={<SetupPage />} />
+      <Route path="onboarding" element={<OnboardingPage />} />
+      <Route element={<RequireAuth />}>
+        <Route element={<AppShell />}>
+          <Route index element={<ChatPage />} />
+          <Route path="memory" element={<MemoryPage />} />
+          <Route path="notes" element={<NotesPage />} />
+          <Route path="proposals" element={<ProposalsPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/privacy" element={<PrivacyPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
+      </Route>
+    </>,
+  ),
+);
+
 export function App() {
   return (
     <>
       <Suspense fallback={<RouteFallback />}>
-        <Routes>
-          <Route path="sign-in" element={<SignInPage />} />
-          <Route path="setup" element={<SetupPage />} />
-          <Route path="onboarding" element={<OnboardingPage />} />
-          <Route element={<RequireAuth />}>
-            <Route element={<AppShell />}>
-              <Route index element={<ChatPage />} />
-              <Route path="memory" element={<MemoryPage />} />
-              <Route path="notes" element={<NotesPage />} />
-              <Route path="proposals" element={<ProposalsPage />} />
-              <Route path="settings" element={<SettingsPage />} />
-              <Route path="settings/privacy" element={<PrivacyPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Route>
-        </Routes>
+        <RouterProvider router={router} useTransitions={false} />
       </Suspense>
       <AppToaster />
     </>

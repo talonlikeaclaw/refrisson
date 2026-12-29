@@ -10,8 +10,8 @@ import type {
 } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { AlertIcon, CheckIcon } from "../components/Icons";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { AlertIcon, BackIcon, CheckIcon } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { GlassDateReel } from "../components/liquid-glass/glass-date-reel";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
@@ -129,6 +129,8 @@ function noteDraftDirty(proposal: NoteProposal, draft: NoteDraft, live: Note | n
 }
 
 export function ProposalsPage() {
+  const location = useLocation();
+  const fromNotes = (location.state as { from?: string } | null)?.from === "/notes";
   const refreshSignal = useAppRefreshSignal();
   const [searchParams] = useSearchParams();
   const deepKindParam = searchParams.get("kind");
@@ -484,6 +486,15 @@ export function ProposalsPage() {
   return (
     <div className="page-scroll">
       <div className="page-column">
+        <div className="proposals-back">
+          <Link
+            className="button button--quiet button--compact"
+            to={fromNotes ? "/notes" : "/memory"}
+          >
+            <BackIcon />
+            <span>{fromNotes ? "Back to Notes" : "Back to Memory"}</span>
+          </Link>
+        </div>
         <p className="page-intro">
           Review pending memory and note proposals in one place. Edit any text before you confirm
           it. Dismissing a proposal does not change memory or notes.

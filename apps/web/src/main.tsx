@@ -3,7 +3,6 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/work-sans";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { initInputModality } from "./lib/inputModality";
 import { initInstallPrompt } from "./lib/installPrompt";
@@ -31,8 +30,6 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <BrowserRouter useTransitions={false}>
-      <App />
-    </BrowserRouter>
+    <App />
   </StrictMode>,
 );

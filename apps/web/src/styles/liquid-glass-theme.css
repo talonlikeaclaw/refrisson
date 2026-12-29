@@ -750,7 +750,8 @@
     border-radius: var(--radius-pill);
   }
 
-  .side-link[aria-current="page"] {
+  .side-link[aria-current="page"],
+  .side-link[aria-current="location"] {
     border-color: color-mix(in srgb, var(--color-shell-ink) 20%, transparent);
     background: color-mix(in srgb, var(--color-shell-ink) 14%, transparent);
     box-shadow:
@@ -1022,7 +1023,6 @@ button[role="switch"][aria-checked="true"]:not(.liquid-switch-solid)::before {
 }
 
 /* Chat */
-
 .chat-empty {
   max-width: 560px;
   gap: 0;

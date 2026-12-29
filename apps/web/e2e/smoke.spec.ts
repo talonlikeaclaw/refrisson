@@ -867,19 +867,20 @@ test.describe("chat UI", () => {
 
     const geometry = await page.evaluate(() => {
       const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+      const toolbar = document.querySelector(".chat-toolbar")?.getBoundingClientRect();
       const empty = document.querySelector(".chat-empty")?.getBoundingClientRect();
       const composer = document.querySelector(".composer-wrap")?.getBoundingClientRect();
       const carafe = document.querySelector(".chat-empty__carafe");
       const thread = document.querySelector(".thread-scroll");
       const frame = document.querySelector(".app-frame");
-      if (!topbar || !empty || !composer || !carafe || !thread || !frame) {
+      if (!topbar || !toolbar || !empty || !composer || !carafe || !thread || !frame) {
         throw new Error("Missing empty chat layout elements");
       }
       const carafeStyle = getComputedStyle(carafe);
       const threadStyle = getComputedStyle(thread);
       return {
         emptyCenter: empty.top + empty.height / 2,
-        availableCenter: (topbar.bottom + composer.top) / 2,
+        availableCenter: (toolbar.bottom + composer.top) / 2,
         carafeFilter: carafeStyle.filter,
         threadMask: threadStyle.maskImage || threadStyle.webkitMaskImage,
         frameBackground: getComputedStyle(frame).backgroundColor,
@@ -1081,6 +1082,9 @@ test.describe("chat UI", () => {
     await expect(page).toHaveURL(/\/settings#provider-credentials$/);
     const providerPanel = page.locator("#provider-credentials");
     await expect(providerPanel).toBeInViewport();
+    await expect(
+      providerPanel.getByRole("heading", { name: "Provider credentials" }),
+    ).toBeFocused();
     await providerPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
     await providerPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
     await providerPanel.getByRole("button", { name: "Save credential" }).click();
@@ -2083,6 +2087,9 @@ test.describe("chat UI", () => {
     const row = shelf.locator(".source-row--web").first();
     await expect(row).toHaveClass(/is-active/);
     await expect(row).toBeInViewport();
+    await expect(row.locator(".source-row__toggle")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(row.getByRole("link", { name: "Open source" })).toBeFocused();
     expect(await thread.evaluate((element) => element.scrollTop)).toBeGreaterThan(200);
     await expect
       .poll(() =>
@@ -3109,6 +3116,34 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Review capture" })).toHaveCount(0);
   });
 
+  test("guards dirty notes against browser Back", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    // Link navigation (not goto) so Back is a same-document POP the blocker can intercept.
+    await page.locator(".side-rail").getByRole("link", { name: "Notes" }).click();
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "New note" }).click();
+    await page.getByLabel("Note title", { exact: true }).fill("Back guard draft");
+
+    await page.goBack();
+    const leaveDialog = page.getByRole("alertdialog");
+    await expect(leaveDialog).toContainText("Leave this page?");
+    await expect(page).toHaveURL(/\/notes$/);
+    await leaveDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Back guard draft");
+
+    await page.goBack();
+    await expect(page.getByRole("alertdialog")).toContainText("Leave this page?");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Leave page" }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+  });
+
   test("runs incognito chats without saving history or memory traces", async ({ page }) => {
     const state = createMockApiState({
       replyText: "Replied without saved sources.",
@@ -3598,9 +3633,9 @@ test.describe("chat UI", () => {
     await expect(page.locator(".model-chip")).toHaveText("claude-haiku-4-5");
     const showTools = page.getByRole("button", { name: "Show chat tools" });
     if (await showTools.isVisible()) await showTools.click();
-    await expect(page.getByRole("button", { name: /Change reasoning/ })).toHaveText("High");
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText("High");
     await page.getByRole("button", { name: /Change chat model/ }).click();
-    await expect(page.getByRole("menuitemradio", { name: /^Default model/ })).toBeVisible();
+    await expect(page.getByRole("menuitemradio", { name: /^Account default/ })).toBeVisible();
     await expect(page.getByRole("menuitemradio", { name: /^DeepSeek V4\.1 Flash/ })).toHaveCount(1);
     const providerToggle = page.getByRole("menuitem", { name: /OpenCode Go/ });
     await expect(providerToggle).toHaveAttribute("aria-expanded", "false");
@@ -3634,9 +3669,11 @@ test.describe("chat UI", () => {
     await overrideOption.click();
     await expect(overrideOption).toBeHidden();
     await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
-    await page.getByRole("button", { name: /Change reasoning/ }).click();
+    await page.getByRole("button", { name: /Change thinking level/ }).click();
     await page.getByRole("menuitemradio", { name: "Extra high", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Change reasoning/ })).toHaveText("Extra high");
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText(
+      "Extra high",
+    );
 
     await page
       .getByRole("textbox", { name: "Message", exact: true })
@@ -3644,7 +3681,7 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Send message" }).click();
     await expect(page.getByText("Here is a plan.")).toBeVisible({ timeout: 10_000 });
     await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
-    await expect(page.getByRole("button", { name: /Conversation size/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Chat context/ })).toBeVisible();
 
     const conversation = state.conversations[0];
     expect(conversation).toMatchObject({
@@ -3659,10 +3696,12 @@ test.describe("chat UI", () => {
 
     await page.reload();
     await expect(page.locator(".model-chip")).toHaveText("deepseek-v4.1-flash");
-    await expect(page.getByRole("button", { name: /Change reasoning/ })).toHaveText("Extra high");
-    await page.getByRole("button", { name: /Change reasoning/ }).click();
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText(
+      "Extra high",
+    );
+    await page.getByRole("button", { name: /Change thinking level/ }).click();
     await page.getByRole("menuitemradio", { name: "Low", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Change reasoning/ })).toHaveText("Low");
+    await expect(page.getByRole("button", { name: /Change thinking level/ })).toHaveText("Low");
     expect(conversation?.thinkingLevel).toBe("low");
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -3809,10 +3848,10 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
     const showTools = page.getByRole("button", { name: "Show chat tools" });
     if (await showTools.isVisible()) await showTools.click();
-    const contextChip = page.getByRole("button", { name: /Conversation size/ });
+    const contextChip = page.getByRole("button", { name: /Chat context/ });
     await expect(contextChip).toContainText("13% used");
     await contextChip.click();
-    await expect(page.getByRole("heading", { name: "Conversation size" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Chat context" })).toBeVisible();
     await expect(page.getByText("125K of 1M tokens used (13%).")).toBeVisible();
     await expect(
       page.locator(".context-popover").getByText(/\$0\.66 in \/ \$1\.98 out \/1M/),
@@ -3824,16 +3863,18 @@ test.describe("chat UI", () => {
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
 
-    await page.getByRole("button", { name: "Summarize older messages" }).click();
+    await page.getByRole("button", { name: "Compact context" }).click();
     await expect(page.getByText("Older messages were combined into a summary.")).toBeVisible();
     await expect(contextChip).toContainText("Summarized");
     await page.getByRole("button", { name: "Close", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Conversation size" })).toBeHidden();
+    await expect(page.getByRole("heading", { name: "Chat context" })).toBeHidden();
 
     await page.reload();
     const reloadTools = page.getByRole("button", { name: "Show chat tools" });
     if (await reloadTools.isVisible()) await reloadTools.click();
-    await expect(page.getByRole("button", { name: /Conversation size, Summarized/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Chat context usage, Summarized/ }),
+    ).toBeVisible();
     expect(conversation.compacted).toBe(true);
     expect(conversation.contextTokens).toBeNull();
   });

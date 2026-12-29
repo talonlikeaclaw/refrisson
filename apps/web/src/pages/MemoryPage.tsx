@@ -535,7 +535,11 @@ export function MemoryPage() {
               value={statusFilter}
             />
             {pendingProposalCount > 0 ? (
-              <Link className="button button--quiet button--compact" to="/proposals">
+              <Link
+                className="button button--quiet button--compact"
+                state={{ from: "/memory" }}
+                to="/proposals"
+              >
                 <span>Review pending proposals</span>
               </Link>
             ) : null}

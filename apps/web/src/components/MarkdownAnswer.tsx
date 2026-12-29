@@ -89,7 +89,7 @@ export function MarkdownAnswer({
             aria-pressed={isActive}
             onClick={() => onCitationSelect(citation.id)}
           >
-            {citation.index}
+            <span className="citation-bead__number">{citation.index}</span>
           </button>
         );
       }

@@ -262,7 +262,9 @@ export function ChatPage() {
   const [error, setError] = useState<ChatError | null>(null);
   const [olderLoadError, setOlderLoadError] = useState<string | null>(null);
   const [incognitoConfirmOpen, setIncognitoConfirmOpen] = useState(false);
-  const [providerConfigured, setProviderConfigured] = useState<boolean | null>(null);
+  const [configuredProviderIds, setConfiguredProviderIds] = useState<ReadonlySet<string> | null>(
+    null,
+  );
   const [providerReloadKey, setProviderReloadKey] = useState(0);
   const [timeZone, setTimeZone] = useState<string>(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
@@ -273,6 +275,7 @@ export function ChatPage() {
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
+  const [composerTall, setComposerTall] = useState(false);
   const [defaultModel, setDefaultModel] = useState<ModelSelection | null>(null);
   const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<ThinkingLevel | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelProvider[]>([]);
@@ -341,6 +344,26 @@ export function ChatPage() {
       : null;
   const selectedModel = activeConversation ? conversationModel : newChatModel;
   const effectiveModel = selectedModel ?? defaultModel;
+  const activeProviderId = effectiveModel?.provider ?? null;
+  const activeProviderMissing =
+    configuredProviderIds !== null &&
+    activeProviderId !== null &&
+    !configuredProviderIds.has(activeProviderId);
+  const activeProviderCatalog = activeProviderId
+    ? modelCatalog.find((provider) => provider.provider === activeProviderId)
+    : null;
+  const activeProviderName = activeProviderCatalog?.name || activeProviderId || "";
+  const useDefaultModelSetup =
+    activeProviderMissing &&
+    selectedModel === null &&
+    defaultModel !== null &&
+    configuredProviderIds !== null &&
+    modelCatalog.some(
+      (provider) =>
+        provider.provider !== activeProviderId &&
+        provider.models.length > 0 &&
+        configuredProviderIds.has(provider.provider),
+    );
   const selectedThinkingLevel = activeConversation
     ? activeConversation.thinkingLevel
     : newChatThinkingLevel;
@@ -441,6 +464,25 @@ export function ChatPage() {
     if (draftTarget === undefined) return;
     saveChatDraft(draftTarget, value);
   }
+
+  useEffect(() => {
+    const textarea = composerRef.current;
+    if (!textarea) return undefined;
+    const sync = () => {
+      const height = textarea.getBoundingClientRect().height;
+      setComposerTall((current) => {
+        // Explicit lines stack immediately; wrapped text uses hysteresis so widening
+        // the draft cannot oscillate between the two layouts.
+        if (input.includes("\n")) return true;
+        if (current) return height > 54;
+        return height >= 82;
+      });
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [input]);
 
   useEffect(() => {
     const handleScrollRequest = (event: Event) => {
@@ -553,15 +595,17 @@ export function ChatPage() {
     const thread = threadRef.current;
     const content = threadContentRef.current;
     if (!thread || !content) return undefined;
-    const pin = () => {
+    const pin = (entries: ResizeObserverEntry[]) => {
       if (!stickToBottomRef.current || suppressFollowRef.current || !hasMessages) return;
+      const contentOnly = entries.every((entry) => entry.target === content);
+      if (contentOnly && status !== "streaming" && !loadingMessages) return;
       scrollThreadToBottom(thread, lastThreadScrollTopRef);
     };
     const observer = new ResizeObserver(pin);
     observer.observe(content);
     observer.observe(thread);
     return () => observer.disconnect();
-  }, [hasMessages]);
+  }, [hasMessages, loadingMessages, status]);
 
   useEffect(() => {
     if (!targetMessageId || visibleMessages.length === 0) return;
@@ -703,10 +747,16 @@ export function ChatPage() {
     const controller = new AbortController();
     listProviderCredentials(controller.signal)
       .then((response) => {
-        if (!controller.signal.aborted) setProviderConfigured(response.credentials.length > 0);
+        if (!controller.signal.aborted) {
+          setConfiguredProviderIds(
+            new Set(response.credentials.map((credential) => credential.provider)),
+          );
+        }
       })
       .catch((cause: unknown) => {
-        if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
+        if (controller.signal.aborted) return;
+        setConfiguredProviderIds(null);
+        if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
         }
       });
@@ -1379,7 +1429,6 @@ export function ChatPage() {
           await reloadMessages(request.conversationId);
         }
         const replyError = chatErrorFromCause(cause, "The reply failed. Try again.");
-        if (replyError.code === "CREDENTIAL_REQUIRED") setProviderConfigured(false);
         setError(replyError);
       }
     } finally {
@@ -1617,10 +1666,17 @@ export function ChatPage() {
     const touchOrStandalone =
       isStandaloneDisplay() || window.matchMedia("(pointer: coarse)").matches;
     if ((touchOrStandalone && !submitModifier) || event.shiftKey) return;
-    event.preventDefault();
-    if (status !== "streaming") {
-      event.currentTarget.form?.requestSubmit();
+    if (
+      status === "streaming" ||
+      !online ||
+      selectionLoading ||
+      selectionUnavailable ||
+      event.currentTarget.value.trim().length === 0
+    ) {
+      return;
     }
+    event.preventDefault();
+    event.currentTarget.form?.requestSubmit();
   }
 
   async function discardEphemeralConversation(id: string | null): Promise<void> {
@@ -2334,9 +2390,13 @@ export function ChatPage() {
                 {isCredentialError(error) ? (
                   <Link
                     className="button button--primary button--compact"
-                    to="/settings#provider-credentials"
+                    to={
+                      useDefaultModelSetup
+                        ? "/settings#default-model"
+                        : "/settings#provider-credentials"
+                    }
                   >
-                    Configure provider
+                    {useDefaultModelSetup ? "Choose default model" : "Configure provider"}
                   </Link>
                 ) : pendingSend ? (
                   <button
@@ -2368,18 +2428,28 @@ export function ChatPage() {
               </div>
             </div>
           </div>
-        ) : providerConfigured === false ? (
+        ) : activeProviderMissing ? (
           <div className="chat-error-wrap">
             <div className="chat-onboarding" role="status">
               <p>
-                <strong>Connect a model provider</strong>
-                <span>Add a provider API key in Settings to start chatting.</span>
+                <strong>
+                  {useDefaultModelSetup ? "Choose a default model" : "Connect a model provider"}
+                </strong>
+                <span>
+                  {useDefaultModelSetup
+                    ? "Use a model from a provider you already connected."
+                    : `Add an API key for ${activeProviderName} in Settings to get replies.`}
+                </span>
               </p>
               <Link
                 className="button button--primary button--compact"
-                to="/settings#provider-credentials"
+                to={
+                  useDefaultModelSetup
+                    ? "/settings#default-model"
+                    : "/settings#provider-credentials"
+                }
               >
-                Set up provider
+                {useDefaultModelSetup ? "Choose default model" : "Set up provider"}
               </Link>
             </div>
           </div>
@@ -2388,7 +2458,9 @@ export function ChatPage() {
 
       <div className="composer-wrap">
         <form
-          className={`composer${composerCollapsed ? " composer--collapsed" : ""}`}
+          className={`composer${composerCollapsed ? " composer--collapsed" : ""}${
+            composerTall ? " composer--tall" : ""
+          }`}
           onSubmit={handleSubmit}
           aria-label="Message composer"
         >
@@ -2544,11 +2616,11 @@ export function ChatPage() {
                           <GlassMenuLabel>Account</GlassMenuLabel>
                           <GlassMenuRadioItem value="default" className="model-option">
                             <span className="model-option__text">
-                              <span className="model-option__name">Default model</span>
+                              <span className="model-option__name">Account default</span>
                               <span className="model-option__meta">
                                 {defaultModel
                                   ? `Uses ${defaultModel.provider}/${defaultModel.model}`
-                                  : "Uses your default model"}
+                                  : "Uses the account default model"}
                                 {defaultModelMeta
                                   ? ` · ${formatModelOptionMeta(defaultModelMeta)}`
                                   : ""}
@@ -2620,11 +2692,11 @@ export function ChatPage() {
                     <button
                       type="button"
                       className="thinking-chip"
-                      aria-label={`Change reasoning, current ${effectiveThinkingLabel}`}
+                      aria-label={`Change thinking level, current level ${effectiveThinkingLabel}`}
                       title={
                         effectiveThinkingLevel
-                          ? `Reasoning: ${thinkingLevelLabels[effectiveThinkingLevel]}`
-                          : "Reasoning: Auto (default)"
+                          ? `Thinking level: ${thinkingLevelLabels[effectiveThinkingLevel]}`
+                          : "Thinking level: Auto (account default)"
                       }
                       disabled={status === "streaming" || thinkingSaving || selectionLoading}
                     >
@@ -2638,10 +2710,10 @@ export function ChatPage() {
                       onValueChange={(value) => void handleThinkingChange(value)}
                     >
                       <GlassMenuGroup className="model-menu__group">
-                        <GlassMenuLabel>Reasoning</GlassMenuLabel>
+                        <GlassMenuLabel>Thinking level</GlassMenuLabel>
                         <GlassMenuRadioItem value="default" className="model-option">
                           <span className="model-option__text">
-                            <span className="model-option__name">Default</span>
+                            <span className="model-option__name">Account default</span>
                             <span className="model-option__meta">
                               Uses {formatThinkingLevel(defaultThinkingLevel)}
                             </span>
@@ -2663,7 +2735,7 @@ export function ChatPage() {
                 <GlassPopover tempo="quick">
                   <GlassPopoverTrigger
                     className="context-chip"
-                    aria-label={`Conversation size, ${contextChipLabel}`}
+                    aria-label={`Chat context usage, ${contextChipLabel}`}
                   >
                     <span className="context-chip__meter" aria-hidden="true">
                       <span
@@ -2679,13 +2751,13 @@ export function ChatPage() {
                     side="top"
                     align="end"
                   >
-                    <GlassPopoverTitle>Conversation size</GlassPopoverTitle>
+                    <GlassPopoverTitle>Chat context</GlassPopoverTitle>
                     <GlassPopoverDescription>{contextUsageDescription}</GlassPopoverDescription>
                     <div className="context-details">
                       <span className="context-details__model">
                         {effectiveModel
                           ? `${effectiveModel.provider}/${effectiveModel.model}`
-                          : "Default model"}
+                          : "Account default"}
                       </span>
                       <span className="context-details__meta">
                         {effectiveModelMeta
@@ -2695,12 +2767,12 @@ export function ChatPage() {
                     </div>
                     {activeConversation?.compacted ? (
                       <p className="context-details__note">
-                        This chat includes a summary of older messages.
+                        This chat includes a compacted summary of older turns.
                       </p>
                     ) : null}
                     <p className="form-hint">
-                      Older messages are summarized automatically as the chat grows. Manual
-                      summarizing keeps the latest messages and stores a summary.
+                      Older turns compact automatically as the chat grows. Manual compaction keeps
+                      the latest messages and stores a summary.
                     </p>
                     <div className="context-popover__actions">
                       <GlassPopoverClose>Close</GlassPopoverClose>
@@ -2712,7 +2784,7 @@ export function ChatPage() {
                         size="md"
                         variant="primary"
                       >
-                        {compacting ? "Summarizing…" : "Summarize older messages"}
+                        {compacting ? "Compacting…" : "Compact context"}
                       </LiquidButton>
                     </div>
                     {contextStatus ? (

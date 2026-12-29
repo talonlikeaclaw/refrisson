@@ -1,6 +1,6 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AccountIcon,
   AlertIcon,
@@ -113,6 +113,7 @@ function settingsSectionForHash(hash: string): SettingsSection | null {
 export function SettingsPage() {
   const { data: session, refetch } = authClient.useSession();
   const location = useLocation();
+  const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement>(null);
   const refreshSignal = useAppRefreshSignal();
   const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
@@ -153,22 +154,35 @@ export function SettingsPage() {
   }, [section]);
 
   useEffect(() => {
-    if (!location.hash) return undefined;
+    if (!location.hash) {
+      scrollRef.current?.scrollTo({ top: 0 });
+      return undefined;
+    }
     let id = "";
     try {
       id = decodeURIComponent(location.hash.slice(1));
     } catch {
       return undefined;
     }
+    const targetSection = sectionByPanelId[id];
+    if (!targetSection) return undefined;
+    if (id === "general" || id === "access" || id === "providers" || id === "data") {
+      scrollRef.current?.scrollTo({ top: 0 });
+      return undefined;
+    }
     const frame = window.requestAnimationFrame(() => {
-      const target =
-        document.getElementById(id) ??
-        document.getElementById(`${id}-title`) ??
-        (id === section ? document.getElementById(`settings-${section}`) : null);
-      target?.scrollIntoView({ block: "start" });
+      const target = document.getElementById(id);
+      if (!target) return;
+      target.scrollIntoView({ block: "start" });
+      const labelledBy = target.getAttribute("aria-labelledby")?.trim() ?? "";
+      const labelledIds = labelledBy ? labelledBy.split(/\s+/) : [];
+      const focusTarget = labelledIds.length === 1 ? document.getElementById(labelledIds[0]) : null;
+      const resolved = focusTarget ?? target;
+      if (!resolved.hasAttribute("tabindex")) resolved.setAttribute("tabindex", "-1");
+      resolved.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [location.hash, section]);
+  }, [location.hash]);
 
   useEffect(() => {
     if (refreshSignal === 0) return;
@@ -202,6 +216,11 @@ export function SettingsPage() {
     pendingHeadingFocus.current = value;
     setVisitedSections((current) => (current.includes(value) ? current : [...current, value]));
     setSection(value);
+    const nextHash = value === "general" ? "" : `#${value}`;
+    navigate(
+      { pathname: location.pathname, search: location.search, hash: nextHash },
+      { replace: true },
+    );
     scrollRef.current?.scrollTo({ top: 0 });
   }
 

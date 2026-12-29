@@ -425,6 +425,101 @@ test.describe("accessibility and state polish", () => {
       .toBe(true);
   });
 
+  test("preserves Enter for multiline chat drafts", async ({ page, context }) => {
+    const state = createMockApiState({ replyText: "Reply arrived" });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    const isPhone = test.info().project.name === "webkit-phone";
+
+    await composer.fill("composing");
+    const imeResult = await composer.evaluate((element) => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      });
+      const dispatched = element.dispatchEvent(event);
+      return { dispatched, defaultPrevented: event.defaultPrevented };
+    });
+    expect(imeResult).toEqual({ dispatched: true, defaultPrevented: false });
+    await expect(page.locator(".user-bubble")).toHaveCount(0);
+    await composer.fill("");
+
+    if (isPhone) {
+      await composer.focus();
+      await page.keyboard.type("one");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("two");
+      await expect(composer).toHaveValue("one\ntwo");
+      await expect(page.locator(".user-bubble")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+    } else {
+      await composer.focus();
+      await page.keyboard.type("one");
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.type("two");
+      await expect(composer).toHaveValue("one\ntwo");
+      await expect(page.locator(".user-bubble")).toHaveCount(0);
+      await page.keyboard.press("Enter");
+      await expect(composer).toHaveValue("");
+      await expect(page.locator(".assistant-answer")).toContainText("Reply arrived", {
+        timeout: 10_000,
+      });
+      await expect
+        .poll(
+          () =>
+            state.messages["conversation-1"]?.find((message) => message.role === "user")?.content,
+        )
+        .toBe("one\ntwo");
+    }
+
+    await page.getByRole("button", { name: "New chat" }).click();
+    await composer.fill("");
+    await context.setOffline(true);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+      window.dispatchEvent(new Event("offline"));
+    });
+    await expect(page.getByText("You are offline")).toBeVisible();
+    await composer.fill("offline draft");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second line");
+    await expect(composer).toHaveValue("offline draft\nsecond line");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+    await expect(page.locator(".user-bubble")).toHaveCount(0);
+
+    await context.setOffline(false);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+      window.dispatchEvent(new Event("online"));
+    });
+    await expect(page.getByText("You are offline")).toHaveCount(0);
+
+    await composer.fill("Streaming question");
+    state.gateNextSend = true;
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await composer.fill("draft line");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("second line");
+    await expect(composer).toHaveValue("draft line\nsecond line");
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await expect
+      .poll(
+        () => state.messages["conversation-1"]?.filter((message) => message.role === "user").length,
+      )
+      .toBe(1);
+    await page.getByRole("button", { name: "Stop reply" }).click();
+    await expect(page.getByText("Partial answer")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+    await expect(composer).toHaveValue("draft line\nsecond line");
+  });
+
   test("removes glass blur and highlights when solid surfaces are selected", async ({ page }) => {
     const state = createMockApiState();
     await installMockApi(page, state);

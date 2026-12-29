@@ -11,6 +11,7 @@ import type {
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertIcon,
   CheckIcon,
@@ -265,7 +266,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setNoteLoading(false);
       });
     return () => controller.abort();
-  }, [editingId, noteReloadKey, refreshSignal]);
+  }, [editingId, noteReloadKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
@@ -1049,6 +1050,13 @@ export function NotesPage() {
                   size="lg"
                   value={statusFilter ?? "all"}
                 />
+                <Link
+                  className="button button--quiet button--compact"
+                  state={{ from: "/notes" }}
+                  to="/proposals"
+                >
+                  <span>Review pending proposals</span>
+                </Link>
                 {allTags.length > 0 ? (
                   <fieldset className="notes-tag-filters">
                     <legend className="sr-only">Filter by tag</legend>
@@ -1115,8 +1123,8 @@ export function NotesPage() {
                   </span>
                   <h2 id="notes-empty-title">{emptyTitle}</h2>
                   <p>{emptyBody}</p>
-                  {filtered ? (
-                    <div className="empty-feature__action">
+                  <div className="empty-feature__action">
+                    {filtered ? (
                       <button
                         type="button"
                         className="button button--primary"
@@ -1124,8 +1132,17 @@ export function NotesPage() {
                       >
                         Clear filters
                       </button>
-                    </div>
-                  ) : null}
+                    ) : (
+                      <button
+                        type="button"
+                        className="button button--primary"
+                        onClick={() => requestStartCreate()}
+                      >
+                        <PlusIcon />
+                        <span>Create a note</span>
+                      </button>
+                    )}
+                  </div>
                 </section>
               ) : (
                 <section aria-labelledby="notes-list-title" aria-busy={loading}>

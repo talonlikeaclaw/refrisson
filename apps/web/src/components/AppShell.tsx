@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { requestAppRefresh } from "../lib/appRefresh";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
@@ -33,6 +33,15 @@ const navItems = [
   { to: "/notes", label: "Notes", Icon: NotesIcon, end: false },
   { to: "/settings", label: "Settings", Icon: SettingsIcon, end: false },
 ] as const;
+
+function activeNavSection(pathname: string): (typeof navItems)[number]["to"] {
+  if (pathname === "/proposals") return "/memory";
+  if (pathname === "/settings/privacy") return "/settings";
+  const active = navItems.find(({ to, end }) =>
+    end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`),
+  );
+  return active?.to ?? "/";
+}
 
 function pageTitle(pathname: string, chatMeta: ChatMeta): string {
   switch (pathname) {
@@ -84,10 +93,11 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
-  const firstRouteRef = useRef(true);
+  const lastPathnameRef = useRef(location.pathname);
   const dockSliderRef = useRef<HTMLSpanElement>(null);
   const lastDockIndexRef = useRef<number | null>(null);
   const documentTitle = pageTitle(location.pathname, chatMeta);
+  const activeSection = activeNavSection(location.pathname);
   const matchedDockIndex = navItems.findIndex(({ to, end }) =>
     end
       ? location.pathname === to
@@ -214,12 +224,9 @@ export function AppShell() {
     };
   }, [standalone]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: location.pathname triggers focus after navigation.
   useEffect(() => {
-    if (firstRouteRef.current) {
-      firstRouteRef.current = false;
-      return;
-    }
+    if (lastPathnameRef.current === location.pathname) return;
+    lastPathnameRef.current = location.pathname;
     mainRef.current?.focus({ preventScroll: true });
   }, [location.pathname]);
 
@@ -269,20 +276,26 @@ export function AppShell() {
             </button>
           </div>
           <nav className="side-nav" id="side-navigation" aria-label="Side navigation">
-            {navItems.map(({ to, label, Icon, end }) => (
-              <NavLink
+            {navItems.map(({ to, label, Icon }) => (
+              <Link
                 key={to}
                 to={to}
-                end={end}
                 className="side-link"
                 aria-label={label}
+                aria-current={
+                  to === activeSection
+                    ? location.pathname === to
+                      ? "page"
+                      : "location"
+                    : undefined
+                }
                 title={sidebarCollapsed ? label : undefined}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon />
                 <span>{label}</span>
-              </NavLink>
+              </Link>
             ))}
           </nav>
           <div className="side-rail__art" aria-hidden="true">
@@ -343,18 +356,24 @@ export function AppShell() {
                 style={{ "--dock-index": activeDockIndex } as CSSProperties}
               />
             ) : null}
-            {navItems.map(({ to, label, Icon, end }) => (
-              <NavLink
+            {navItems.map(({ to, label, Icon }) => (
+              <Link
                 key={to}
                 to={to}
-                end={end}
                 className="dock-link"
+                aria-current={
+                  to === activeSection
+                    ? location.pathname === to
+                      ? "page"
+                      : "location"
+                    : undefined
+                }
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon className="dock-icon" />
                 <span>{label}</span>
-              </NavLink>
+              </Link>
             ))}
           </nav>
         </div>

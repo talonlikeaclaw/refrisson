@@ -713,7 +713,10 @@ export function AssistantTurn({
   const citations = message.citations;
   const runningTool = message.tools.find((tool) => tool.status === "running") ?? null;
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
-  const [citationScroll, setCitationScroll] = useState<{ id: string; nonce: number } | null>(null);
+  const [citationScroll, setCitationScroll] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
   const [showAllSources, setShowAllSources] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(() =>
     typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
@@ -728,6 +731,7 @@ export function AssistantTurn({
     : citedCitations.length > 0
       ? citedCitations
       : citations.slice(0, 3);
+  const visibleCitationsKey = visibleCitations.map((citation) => citation.id).join("\u0000");
   const hiddenSourceCount = citations.length - visibleCitations.length;
   const [ribbonPaths, setRibbonPaths] = useState<RibbonPath[]>([]);
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
@@ -824,6 +828,8 @@ export function AssistantTurn({
       const row = turnRef.current?.querySelector<HTMLElement>(
         `[data-source-id="${CSS.escape(citationScroll.id)}"]`,
       );
+      if (!row) return;
+      row.querySelector<HTMLButtonElement>(".source-row__toggle")?.focus({ preventScroll: true });
       requestChatScroll(row);
     });
     return () => window.cancelAnimationFrame(frame);
@@ -853,10 +859,7 @@ export function AssistantTurn({
   useLayoutEffect(() => {
     const root = turnRef.current;
     const shelf = shelfRef.current;
-    if (!root || !shelf) {
-      return;
-    }
-    if (message.content.length === 0) {
+    if (!root || !shelf || citations.length === 0 || message.content.length === 0) {
       setRibbonPaths([]);
       return;
     }
@@ -864,15 +867,21 @@ export function AssistantTurn({
     const updatePaths = () => {
       const shelfRect = shelf.getBoundingClientRect();
       const nextPaths: RibbonPath[] = [];
+      const visibleIds = new Set(visibleCitationsKey ? visibleCitationsKey.split("\u0000") : []);
+      const tracing = sourcesOpen && activeCitationId !== null ? activeCitationId : null;
 
       for (const citation of citations) {
+        if (!visibleIds.has(citation.id) || (tracing !== null && citation.id !== tracing)) {
+          continue;
+        }
         const escapedId = CSS.escape(citation.id);
         const bead = root.querySelector<HTMLElement>(`[data-citation-id="${escapedId}"]`);
         const row = root.querySelector<HTMLElement>(`[data-source-id="${escapedId}"]`);
-        if (!bead || !row) {
+        const number = bead?.querySelector<HTMLElement>(".citation-bead__number");
+        if (!number || !row) {
           continue;
         }
-        const beadRect = bead.getBoundingClientRect();
+        const beadRect = number.getBoundingClientRect();
         const rowRect = row.getBoundingClientRect();
         if (beadRect.width === 0 || rowRect.width === 0) {
           continue;
@@ -903,7 +912,7 @@ export function AssistantTurn({
       observer.disconnect();
       window.removeEventListener("resize", updatePaths);
     };
-  }, [citations, message.content]);
+  }, [citations, message.content, sourcesOpen, activeCitationId, visibleCitationsKey]);
 
   async function handleCopy() {
     try {
@@ -1134,19 +1143,21 @@ export function AssistantTurn({
 
       {citations.length > 0 ? (
         <section
-          className={`provenance-shelf${sourcesOpen ? "" : " is-collapsed"}`}
+          className={`provenance-shelf${sourcesOpen ? "" : " is-collapsed"}${sourcesOpen && activeCitationId !== null ? " is-tracing" : ""}`}
           ref={shelfRef}
           aria-label="Sources used in this answer"
         >
           {ribbonPaths.length > 0 ? (
             <svg className="ribbon-layer" aria-hidden="true">
-              {ribbonPaths.map((path) => (
-                <path
-                  key={path.id}
-                  d={path.d}
-                  className={`ribbon ribbon--${path.kind}${path.id === activeCitationId ? " is-active" : ""}`}
-                />
-              ))}
+              {ribbonPaths.map((path) =>
+                sourcesOpen && activeCitationId !== null && path.id !== activeCitationId ? null : (
+                  <path
+                    key={path.id}
+                    d={path.d}
+                    className={`ribbon ribbon--${path.kind}${path.id === activeCitationId ? " is-active" : ""}`}
+                  />
+                ),
+              )}
             </svg>
           ) : null}
 
@@ -1212,23 +1223,23 @@ export function AssistantTurn({
                       <ChevronIcon className={`source-chevron${isActive ? " is-open" : ""}`} />
                     </button>
 
-                    {isActive ? (
-                      <div className="source-detail" id={detailId}>
-                        {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
-                        {citation.snippet ? <p>{citation.snippet}</p> : null}
-                        {sourceUrl ? (
-                          <a
-                            className="source-link"
-                            href={sourceUrl}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                          >
-                            <span>Open source</span>
-                            <ExternalLinkIcon />
-                          </a>
-                        ) : null}
-                      </div>
-                    ) : null}
+                    <div className="source-detail" id={detailId} hidden={!isActive}>
+                      {isActive && citation.quote ? (
+                        <blockquote>{citation.quote}</blockquote>
+                      ) : null}
+                      {isActive && citation.snippet ? <p>{citation.snippet}</p> : null}
+                      {isActive && sourceUrl ? (
+                        <a
+                          className="source-link"
+                          href={sourceUrl}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          <span>Open source</span>
+                          <ExternalLinkIcon />
+                        </a>
+                      ) : null}
+                    </div>
                   </li>
                 );
               })}

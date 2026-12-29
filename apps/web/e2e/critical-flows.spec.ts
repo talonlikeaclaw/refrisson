@@ -182,7 +182,7 @@ test.describe("critical flows", () => {
   });
 
   test("runs web search and keeps cited source cards after reload", async ({ page }) => {
-    const citation = {
+    const firstCitation = {
       id: "web-1",
       index: 1,
       kind: "web" as const,
@@ -192,9 +192,19 @@ test.describe("critical flows", () => {
       quote: "Light rain from early afternoon.",
       url: "https://example.com/weather/saturday",
     };
+    const secondCitation = {
+      id: "web-2",
+      index: 2,
+      kind: "web" as const,
+      title: "Example Weather — Sunday",
+      meta: "example.com",
+      snippet: "Bright and breezy all day.",
+      quote: "Dry with a light breeze.",
+      url: "https://example.com/weather/sunday",
+    };
     const state = createMockApiState({
-      replyText: "Forecast ready [1].",
-      citations: [citation],
+      replyText: "Forecast ready [1][2].",
+      citations: [firstCitation, secondCitation],
       toolEvents: [
         {
           toolCallId: "call-search",
@@ -219,19 +229,87 @@ test.describe("critical flows", () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await sendMessage(page, "Will it rain on Saturday?");
+    await expect(page.locator(".assistant-answer")).toHaveAttribute("aria-busy", "false");
 
     const shelf = page.getByRole("region", { name: "Sources used in this answer" });
     await expect(shelf).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".privacy-badge")).toHaveCount(0);
     const showSources = shelf.getByRole("button", { name: "Show sources" });
     if (await showSources.isVisible()) await showSources.click();
-    const webRow = shelf.locator(".source-row--web");
-    await expect(webRow).toContainText("Example Weather — Saturday");
-    await webRow.locator(".source-row__toggle").click();
-    await expect(webRow.getByText("Light rain from early afternoon.")).toBeVisible();
-    await expect(webRow.getByRole("link", { name: "Open source" })).toHaveAttribute(
-      "href",
-      "https://example.com/weather/saturday",
-    );
+
+    const firstBead = page.getByRole("button", { name: /Open source 1:/ });
+    const secondBead = page.getByRole("button", { name: /Open source 2:/ });
+    await expect(firstBead).toBeVisible();
+    await expect(secondBead).toBeVisible();
+    await expect
+      .poll(async () => {
+        const boxes = await page.locator(".citation-bead").evaluateAll((elements) =>
+          elements.map((element) => {
+            const rect = element.getBoundingClientRect();
+            return { x: rect.x, width: rect.width, height: rect.height };
+          }),
+        );
+        if (boxes.length !== 2) return false;
+        const [first, second] = boxes;
+        if (!first || !second) return false;
+        return (
+          first.width >= 44 &&
+          first.height >= 44 &&
+          second.width >= 44 &&
+          second.height >= 44 &&
+          first.x + first.width <= second.x + 0.5
+        );
+      })
+      .toBe(true);
+
+    await firstBead.click();
+    const firstRow = shelf.locator('[data-source-id="web-1"]');
+    const secondRow = shelf.locator('[data-source-id="web-2"]');
+    await expect(firstRow).toHaveClass(/is-active/);
+    await expect(secondRow).not.toHaveClass(/is-active/);
+    const firstRowToggle = firstRow.locator(".source-row__toggle");
+    await expect(firstRowToggle).toBeFocused();
+    await expect(firstRowToggle).toBeInViewport();
+    const firstSourceLink = firstRow.getByRole("link", { name: "Open source" });
+    await expect(firstSourceLink).toHaveAttribute("href", firstCitation.url);
+    await page.keyboard.press("Tab");
+    await expect(firstSourceLink).toBeFocused();
+    const scrollerState = await page.evaluate(() => {
+      const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+      return {
+        appScroll: document.querySelector(".app-frame")?.scrollTop ?? -1,
+        mainScroll: document.querySelector(".main")?.scrollTop ?? -1,
+        topbarTop: topbar?.top ?? -1,
+        topbarBottom: topbar?.bottom ?? Infinity,
+        rowTop: document.querySelector(".source-row.is-active")?.getBoundingClientRect().top ?? -1,
+      };
+    });
+    expect(scrollerState.appScroll).toBe(0);
+    expect(scrollerState.mainScroll).toBe(0);
+    expect(scrollerState.topbarTop).toBeGreaterThanOrEqual(0);
+    expect(scrollerState.rowTop).toBeGreaterThanOrEqual(scrollerState.topbarBottom);
+
+    await secondBead.focus();
+    await page.keyboard.press("Enter");
+    await expect(secondRow).toHaveClass(/is-active/);
+    await expect(firstRow).not.toHaveClass(/is-active/);
+    await expect(firstRow.locator(".source-detail")).toBeHidden();
+    await expect(secondRow.locator(".source-detail")).toBeVisible();
+    const secondRowToggle = secondRow.locator(".source-row__toggle");
+    await expect(secondRowToggle).toBeFocused();
+    await expect(secondRowToggle).toBeInViewport();
+    const secondSourceLink = secondRow.getByRole("link", { name: "Open source" });
+    await expect(secondSourceLink).toHaveAttribute("href", secondCitation.url);
+    await page.keyboard.press("Tab");
+    await expect(secondSourceLink).toBeFocused();
+    await expect(shelf).toHaveClass(/is-tracing/);
+    await expect(shelf.locator(".ribbon")).toHaveCount(1);
+    expect(
+      await shelf
+        .locator(".ribbon-layer")
+        .evaluate((element) => getComputedStyle(element).pointerEvents),
+    ).toBe("none");
+    expect(await shelf.evaluate((element) => getComputedStyle(element).overflow)).toBe("visible");
     expect(state.searchRequests.at(-1)).toEqual({
       path: "/api/conversations/conversation-1/messages",
       search: true,
@@ -244,7 +322,8 @@ test.describe("critical flows", () => {
       name: "Show sources",
     });
     if (await showSourcesAfterReload.isVisible()) await showSourcesAfterReload.click();
-    await expect(shelfAfterReload.getByText("Example Weather — Saturday")).toBeVisible();
+    await expect(shelfAfterReload.getByText(firstCitation.title)).toBeVisible();
+    await expect(shelfAfterReload.getByText(secondCitation.title)).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 
