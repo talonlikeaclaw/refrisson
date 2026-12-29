@@ -189,7 +189,7 @@ test.describe("chat UI", () => {
     await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
 
     await page.goto("/notes");
-    await page.getByRole("button", { name: "All tags" }).click();
+    await page.getByRole("button", { name: "Tags: All" }).click();
     await page.getByRole("menuitemradio", { name: "garden" }).click();
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "New note" }).click();
@@ -2736,19 +2736,21 @@ test.describe("chat UI", () => {
     await search.fill("");
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
 
-    await page.getByRole("button", { name: "All tags", exact: true }).click();
+    await page.getByRole("button", { name: "Tags: All" }).click();
     await page.getByRole("menuitemradio", { name: "home", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
     await page.getByRole("menuitemradio", { name: "All tags", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
-    const homePill = page.locator(".notes-tag-filter").filter({ hasText: /^home$/ });
-    await homePill.click();
-    await expect(homePill).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Tags: All" }).click();
+    await page.getByRole("menuitemradio", { name: "home", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Tags: home" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
-    await homePill.click();
-    await expect(homePill).toHaveAttribute("aria-pressed", "false");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Tags: home" }).click();
+    await page.getByRole("menuitemradio", { name: "All tags", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toBeVisible();
 
     await page.locator(".note-card").filter({ hasText: "Garden plan" }).click();

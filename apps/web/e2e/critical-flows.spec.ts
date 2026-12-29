@@ -1092,25 +1092,27 @@ test.describe("critical flows", () => {
     await expect(openNote("Verified garden plan")).toBeVisible();
     await expect(openNote("Plain garden note")).toBeVisible();
 
-    const evidence = page.locator(".notes-evidence-filters");
-    await evidence.getByRole("button", { name: "Verified" }).click();
+    const chooseEvidence = async (current: string, item: string) => {
+      await page.getByRole("button", { name: `Evidence: ${current}` }).click();
+      await page.getByRole("menuitemradio", { name: item }).click();
+      await page.keyboard.press("Escape");
+    };
+
+    await chooseEvidence("All", "Verified");
     await expect(page.getByRole("heading", { name: "Verified notes" })).toBeVisible();
     await expect(openNote("Verified garden plan")).toBeVisible();
     await expect(openNote("Opinion garden idea")).toHaveCount(0);
-    await expect(evidence.getByRole("button", { name: "Verified" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    await expect(page.getByRole("button", { name: "Evidence: Verified" })).toBeVisible();
 
-    await evidence.getByRole("button", { name: "No evidence set" }).click();
+    await chooseEvidence("Verified", "No evidence set");
     await expect(page.getByRole("heading", { name: "Notes with no evidence set" })).toBeVisible();
     await expect(openNote("Plain garden note")).toBeVisible();
     await expect(openNote("Verified garden plan")).toHaveCount(0);
 
-    await evidence.getByRole("button", { name: "Assumption" }).click();
+    await chooseEvidence("None", "Assumption");
     await expect(page.getByText("No matching notes")).toBeVisible();
 
-    await evidence.getByRole("button", { name: "Assumption" }).click();
+    await chooseEvidence("Assumption", "All evidence");
     await expect(page.getByRole("heading", { name: "All notes" })).toBeVisible();
     await expect(openNote("Opinion garden idea")).toBeVisible();
   });

@@ -89,8 +89,6 @@ function captureSourceLabel(sourceUrl: string): string {
   }
 }
 
-const TAG_FILTER_LIMIT = 10;
-
 type CaptureKind = "url" | "text";
 
 const epistemicLabels: Record<NoteEpistemic, string> = {
@@ -976,9 +974,6 @@ export function NotesPage() {
     tagFilter !== null ||
     statusFilter !== null ||
     evidenceFilter !== null;
-  const previewTags = allTags.slice(0, TAG_FILTER_LIMIT);
-  const visibleTags =
-    tagFilter && !previewTags.includes(tagFilter) ? [...previewTags, tagFilter] : previewTags;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
@@ -1054,36 +1049,40 @@ export function NotesPage() {
                   size="lg"
                   value={statusFilter ?? "all"}
                 />
-                <fieldset className="notes-tag-filters notes-evidence-filters">
-                  <legend className="sr-only">Filter by evidence</legend>
-                  {evidenceFilterTabs.map(({ value, label }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      className="notes-tag-filter"
-                      aria-pressed={evidenceFilter === value}
-                      onClick={() => selectEvidenceFilter(evidenceFilter === value ? null : value)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </fieldset>
-                {allTags.length > 0 ? (
-                  <fieldset className="notes-tag-filters">
-                    <legend className="sr-only">Filter by tag</legend>
-                    {visibleTags.map((tag) => (
-                      <button
-                        key={tag}
-                        type="button"
-                        className="notes-tag-filter"
-                        aria-pressed={tagFilter === tag}
-                        onClick={() => selectTag(tagFilter === tag ? null : tag)}
+                <div className="notes-filter-menus">
+                  <GlassMenu tempo="quick">
+                    <GlassMenuTrigger className="notes-tag-filter notes-filter-menu-trigger">
+                      Evidence:{" "}
+                      {evidenceFilter === null
+                        ? "All"
+                        : evidenceFilter === "none"
+                          ? "None"
+                          : epistemicLabels[evidenceFilter]}
+                    </GlassMenuTrigger>
+                    <GlassMenuContent align="start" className="max-h-72 overflow-y-auto">
+                      <GlassMenuRadioGroup
+                        onValueChange={(value) =>
+                          selectEvidenceFilter(
+                            value === "__all__" ? null : (value as NoteEpistemicFilter),
+                          )
+                        }
+                        value={evidenceFilter ?? "__all__"}
                       >
-                        {tag}
-                      </button>
-                    ))}
+                        <GlassMenuLabel>Filter by evidence</GlassMenuLabel>
+                        <GlassMenuRadioItem value="__all__">All evidence</GlassMenuRadioItem>
+                        {evidenceFilterTabs.map(({ value, label }) => (
+                          <GlassMenuRadioItem key={value} value={value}>
+                            {label}
+                          </GlassMenuRadioItem>
+                        ))}
+                      </GlassMenuRadioGroup>
+                    </GlassMenuContent>
+                  </GlassMenu>
+                  {allTags.length > 0 ? (
                     <GlassMenu tempo="quick">
-                      <GlassMenuTrigger className="notes-tag-filter">All tags</GlassMenuTrigger>
+                      <GlassMenuTrigger className="notes-tag-filter notes-filter-menu-trigger">
+                        Tags: {tagFilter ?? "All"}
+                      </GlassMenuTrigger>
                       <GlassMenuContent align="start" className="max-h-72 overflow-y-auto">
                         <GlassMenuRadioGroup
                           onValueChange={(value) => selectTag(value === "__all__" ? null : value)}
@@ -1099,8 +1098,8 @@ export function NotesPage() {
                         </GlassMenuRadioGroup>
                       </GlassMenuContent>
                     </GlassMenu>
-                  </fieldset>
-                ) : null}
+                  ) : null}
+                </div>
                 {inboxItems.length > 0 || inboxListError ? (
                   <div className="memory-actions">
                     <button

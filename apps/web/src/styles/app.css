@@ -442,6 +442,10 @@ html[data-standalone="true"] .app-frame {
 .standalone-controls {
   display: flex;
   gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
 
 .icon-button {
@@ -4084,6 +4088,22 @@ html[data-standalone="true"] .app-frame {
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.notes-filter-menus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.notes-filter-menus > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.notes-filter-menu-trigger {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .notes-tag-filter {

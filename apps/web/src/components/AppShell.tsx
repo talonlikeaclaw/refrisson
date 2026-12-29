@@ -15,7 +15,6 @@ import {
   SettingsIcon,
   SidebarIcon,
 } from "./Icons";
-import { LiquidButtonGroup, LiquidButtonGroupItem } from "./LiquidControls";
 import { SunlitCarafe } from "./SunlitCarafe";
 
 export interface ChatMeta {
@@ -317,16 +316,26 @@ export function AppShell() {
             </div>
             {standalone ? (
               <div className="topbar__meta">
-                <div className="standalone-controls">
-                  <LiquidButtonGroup aria-label="App controls" size="lg" tone="shell">
-                    <LiquidButtonGroupItem reveal="Back" onClick={handleBack}>
-                      <BackIcon />
-                    </LiquidButtonGroupItem>
-                    <LiquidButtonGroupItem reveal="Refresh" onClick={requestAppRefresh}>
-                      <RefreshIcon />
-                    </LiquidButtonGroupItem>
-                  </LiquidButtonGroup>
-                </div>
+                <fieldset className="standalone-controls" aria-label="App controls">
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Back"
+                    title="Back"
+                    onClick={handleBack}
+                  >
+                    <BackIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Refresh"
+                    title="Refresh"
+                    onClick={requestAppRefresh}
+                  >
+                    <RefreshIcon />
+                  </button>
+                </fieldset>
               </div>
             ) : null}
           </header>
