@@ -105,7 +105,8 @@ const SUBJECT_STOPWORDS = new Set([
   "dislikes",
 ]);
 
-const WEEKDAY_TAIL = /\bon (monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/;
+const WEEKDAY_TAIL =
+  /\bon (monday|tuesday|wednesday|thursday|friday|saturday|sunday)( (morning|afternoon|evening|night))?$/;
 
 function normalizeSubject(raw: string | undefined): string | null {
   if (raw === undefined) return "user";
@@ -439,6 +440,21 @@ export function prepareMemoryClaim(text: string, assertedAt: string): PreparedMe
 
 export function parseMemoryClaim(text: string, assertedAt: string): MemoryClaim | undefined {
   return prepareMemoryClaim(text, assertedAt).claim;
+}
+
+const WEEKDAY_PHRASE_TAIL =
+  /\s+on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)( (morning|afternoon|evening|night))?$/i;
+
+export function parseMemoryClaimStrippingWeekday(
+  text: string,
+  assertedAt: string,
+): MemoryClaim | undefined {
+  const trimmed = text
+    .trim()
+    .replace(/\.\s*$/, "")
+    .trimEnd();
+  if (!WEEKDAY_PHRASE_TAIL.test(trimmed)) return undefined;
+  return prepareMemoryClaim(trimmed.replace(WEEKDAY_PHRASE_TAIL, ""), assertedAt).claim;
 }
 
 export interface MemoryClaimInput {

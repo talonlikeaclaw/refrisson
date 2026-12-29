@@ -5,6 +5,7 @@ import {
   type MemoryClaim,
   memoryClaimSchema,
   type PreparedMemoryClaim,
+  parseMemoryClaimStrippingWeekday,
   windowsOverlap,
 } from "./memory-claims.js";
 
@@ -1149,12 +1150,51 @@ export function detectMemoryConflict(leftText: string, rightText: string): strin
 interface PreparedEntryComparison {
   prepared: PreparedMemoryStatement;
   effective: PreparedMemoryClaim;
+  text: string;
+  createdAt: string;
 }
 
 function windowsDiffer(left: PreparedMemoryClaim, right: PreparedMemoryClaim): boolean {
   const lw = left.claim?.window;
   const rw = right.claim?.window;
   return Boolean(lw && rw && JSON.stringify(lw) !== JSON.stringify(rw));
+}
+
+function mixedTypedConflictScore(
+  typed: MemoryClaim,
+  other: PreparedEntryComparison,
+  similarity: MemoryConflictScore,
+): MemoryConflictScore {
+  if (other.effective.invalidTemporal) return similarity;
+  const otherClaim = parseMemoryClaimStrippingWeekday(other.text, other.createdAt);
+  if (!otherClaim) return similarity;
+  if (
+    typed.subject !== otherClaim.subject ||
+    typed.predicate !== otherClaim.predicate ||
+    typed.value !== otherClaim.value ||
+    typed.context !== otherClaim.context ||
+    !claimTimeComparable(typed, otherClaim)
+  ) {
+    return similarity;
+  }
+  const planned = (c: MemoryClaim) => c.kind === "plan" && c.state === "planned";
+  const terminalPlan = (c: MemoryClaim) =>
+    c.kind === "plan" && (c.state === "done" || c.state === "cancelled");
+  const negativeHabit = (c: MemoryClaim) =>
+    c.kind === "habit" && (c.frequency === "never" || c.frequency === "stopped");
+  if (
+    (planned(typed) && terminalPlan(otherClaim)) ||
+    (terminalPlan(typed) && planned(otherClaim))
+  ) {
+    return { score: 0.9, flagged: true, reason: "Different plan states for the same activity." };
+  }
+  if (
+    (negativeHabit(typed) && planned(otherClaim)) ||
+    (planned(typed) && negativeHabit(otherClaim))
+  ) {
+    return { score: 1, flagged: true, reason: "Opposite frequencies for the same activity." };
+  }
+  return similarity;
 }
 
 function scorePreparedEntryConflict(
@@ -1189,8 +1229,7 @@ function scorePreparedEntryConflict(
         lc.slot === rc.slot &&
         lc.polarity === "for" &&
         rc.polarity === "for" &&
-        claimTimeComparable(lc, rc) &&
-        (lc.window || rc.window || lc.assertedAt === rc.assertedAt)
+        claimTimeComparable(lc, rc)
       ) {
         return {
           score: 0.85,
@@ -1235,7 +1274,9 @@ function scorePreparedEntryConflict(
     }
     return similarity;
   }
-  if (lc || rc) return similarity;
+  if (lc || rc) {
+    return mixedTypedConflictScore(lc ?? (rc as MemoryClaim), lc ? right : left, similarity);
+  }
   if (left.effective.invalidTemporal || right.effective.invalidTemporal) return similarity;
   return scorePreparedConflict(left.prepared, right.prepared);
 }
@@ -1245,8 +1286,18 @@ export function scoreMemoryEntryConflict(
   right: { text: string; createdAt: string; claim?: MemoryClaim },
 ): MemoryConflictScore {
   return scorePreparedEntryConflict(
-    { prepared: prepareMemoryStatement(left.text), effective: effectiveMemoryClaim(left) },
-    { prepared: prepareMemoryStatement(right.text), effective: effectiveMemoryClaim(right) },
+    {
+      prepared: prepareMemoryStatement(left.text),
+      effective: effectiveMemoryClaim(left),
+      text: left.text,
+      createdAt: left.createdAt,
+    },
+    {
+      prepared: prepareMemoryStatement(right.text),
+      effective: effectiveMemoryClaim(right),
+      text: right.text,
+      createdAt: right.createdAt,
+    },
   );
 }
 
@@ -1284,7 +1335,12 @@ export function buildMemoryReviewResponse(
   const entryCache = new Map<string, PreparedEntryComparison>(
     active.map((entry) => [
       entry.id,
-      { prepared: prepareMemoryStatement(entry.text), effective: effectiveMemoryClaim(entry) },
+      {
+        prepared: prepareMemoryStatement(entry.text),
+        effective: effectiveMemoryClaim(entry),
+        text: entry.text,
+        createdAt: entry.createdAt,
+      },
     ]),
   );
   const reviews: MemoryReview[] = [];
@@ -1307,6 +1363,8 @@ export function buildMemoryReviewResponse(
     const leftComparison = entryCache.get(left.id) ?? {
       prepared: prepareMemoryStatement(left.text),
       effective: effectiveMemoryClaim(left),
+      text: left.text,
+      createdAt: left.createdAt,
     };
     const leftTokens = leftComparison.prepared.tokens;
     if (leftTokens.length === 0) continue;
@@ -1316,6 +1374,8 @@ export function buildMemoryReviewResponse(
       const rightComparison = entryCache.get(right.id) ?? {
         prepared: prepareMemoryStatement(right.text),
         effective: effectiveMemoryClaim(right),
+        text: right.text,
+        createdAt: right.createdAt,
       };
       const rightTokens = rightComparison.prepared.tokens;
       if (rightTokens.length === 0) continue;

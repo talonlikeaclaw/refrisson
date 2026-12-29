@@ -104,9 +104,8 @@ const FROZEN_PAIRS: FrozenPair[] = [
   },
   {
     category: "preference-succession",
-    left: "Prefers oat milk",
-    right: "Prefers cow's milk",
-    rightAt: T1,
+    left: "Prefers oat milk as of 2026-12-29",
+    right: "Prefers cow's milk as of 2026-12-30",
     flagged: false,
   },
 ];
@@ -228,6 +227,72 @@ describe("memory conflict regression (legacy vs entry scorer)", () => {
         entryInput(guard.right, guard.rightAt ?? T0),
       );
       expect(result.flagged, guard.name).toBe(false);
+    }
+  });
+
+  it("flags the live manual cases in both orders", () => {
+    const liveCases: Array<{
+      name: string;
+      left: string;
+      right: string;
+      rightAt?: string;
+      flagged: boolean;
+    }> = [
+      {
+        name: "weekday-long-form",
+        left: "Plans to paint the garden fence on Saturday morning.",
+        right: "Plans to paint the garden fence on Sunday morning.",
+        flagged: true,
+      },
+      {
+        name: "substitution-minutes-apart",
+        left: "Prefers oat milk in coffee.",
+        right: "Prefers cow's milk in coffee.",
+        rightAt: "2026-12-29T12:03:00.000Z",
+        flagged: true,
+      },
+      {
+        name: "cancelled-vs-weekday-plan",
+        left: "Cancelled the garden fence painting plan.",
+        right: "Plans to paint the garden fence on Saturday morning.",
+        flagged: true,
+      },
+      {
+        name: "never-vs-weekday-plan",
+        left: "Never repaints the garden fence.",
+        right: "Plans to paint the garden fence on Saturday morning.",
+        flagged: true,
+      },
+      {
+        name: "cancelled-vs-weekday-cleaning-plan",
+        left: "Cancelled the garden fence painting plan.",
+        right: "Plans to clean the garden fence on Saturday morning.",
+        flagged: false,
+      },
+      {
+        name: "never-vs-weekday-cleaning-plan",
+        left: "Never repaints the garden fence.",
+        right: "Plans to clean the garden fence on Saturday morning.",
+        flagged: false,
+      },
+      {
+        name: "cancelled-vs-weekday-other-object",
+        left: "Cancelled the garden fence painting plan.",
+        right: "Plans to paint the shed on Saturday morning.",
+        flagged: false,
+      },
+    ];
+    for (const liveCase of liveCases) {
+      const forward = scoreMemoryEntryConflict(
+        entryInput(liveCase.left, T0),
+        entryInput(liveCase.right, liveCase.rightAt ?? T0),
+      );
+      expect(forward.flagged, liveCase.name).toBe(liveCase.flagged);
+      const reversed = scoreMemoryEntryConflict(
+        entryInput(liveCase.right, liveCase.rightAt ?? T0),
+        entryInput(liveCase.left, T0),
+      );
+      expect(reversed.flagged, `${liveCase.name} reversed`).toBe(liveCase.flagged);
     }
   });
 
