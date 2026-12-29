@@ -114,7 +114,7 @@ test.describe("PWA install onboarding and shortcuts", () => {
     const hint = page.getByRole("complementary", { name: "Install Refrisson" });
     await expect(hint).toBeVisible();
     await expect(
-      hint.getByText("Add Refrisson to your Home Screen for a standalone app and offline shell."),
+      hint.getByText("Add Refrisson to your Home Screen. The installed app works offline."),
     ).toBeVisible();
     await expect(hint.getByText("Tap Share.")).toBeVisible();
     await expect(hint.getByText("Tap Add to Home Screen.")).toBeVisible();
@@ -170,7 +170,7 @@ test.describe("PWA install onboarding and shortcuts", () => {
     await dispatchInstallPrompt(page);
     await expect(hint).toBeVisible();
     await expect(
-      hint.getByText("Add Refrisson to your device for a standalone app and offline shell."),
+      hint.getByText("Add Refrisson to your device. The installed app works offline."),
     ).toBeVisible();
     await hint.getByRole("button", { name: "Install app" }).click();
     await expect

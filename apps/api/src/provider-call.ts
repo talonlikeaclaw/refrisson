@@ -322,7 +322,10 @@ async function loadVaultContextFiles(
     if (name === "MEMORY.md") {
       const active = parseMemoryFile(content).filter((entry) => entry.status === "active");
       if (active.length > 0) {
-        files.push({ path: filePath, content: serializeMemoryFile(active) });
+        files.push({
+          path: filePath,
+          content: serializeMemoryFile(active, { includeClaims: false }),
+        });
       }
       continue;
     }

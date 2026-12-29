@@ -363,7 +363,7 @@ export function SettingsModelPanel() {
               {currentProvider && !currentProvider.credentialConfigured
                 ? `Add a credential for provider ${currentProvider.provider} in Provider credentials above to use it.`
                 : selectedModel?.cost
-                  ? "The selected model is used for new chats and account support calls. Prices are USD per 1M tokens. OpenCode Go and OpenCode Zen refresh from the provider API and fall back to bundled metadata when offline. Billed cost is recorded in Usage."
+                  ? "The selected model is used for new chats and account support calls. Prices are USD per 1M tokens. OpenCode Go and OpenCode Zen refresh metadata from the provider API. They fall back to bundled metadata when offline. Refrisson records billed cost in Usage."
                   : "The selected model is used for new chats and account support calls. This provider does not report pricing or context metadata in the model catalog."}
             </p>
             <div className="panel__actions">

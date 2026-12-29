@@ -1,6 +1,11 @@
 import type { Citation } from "@refrisson/shared";
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
-import { isValidElement, useRef, useState } from "react";
+import {
+  type ComponentPropsWithoutRef,
+  isValidElement,
+  type ReactNode,
+  useRef,
+  useState,
+} from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
@@ -9,6 +14,7 @@ import {
   citationIndexFromHref,
   expandCitationNodes,
   type MarkdownNode,
+  repairChatTableDelimiters,
   safeMarkdownUrl,
 } from "../lib/markdown";
 
@@ -117,7 +123,7 @@ export function MarkdownAnswer({
       components={components}
       skipHtml
     >
-      {content}
+      {repairChatTableDelimiters(content)}
     </ReactMarkdown>
   );
 }

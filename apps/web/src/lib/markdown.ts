@@ -69,3 +69,76 @@ export function expandCitationNodes(node: MarkdownNode): void {
   }
   node.children = next;
 }
+
+function splitTableRow(line: string): string[] | null {
+  const row = line.trimEnd();
+  if (!row.startsWith("|")) return null;
+  const cells: string[] = [];
+  let current = "";
+  let backslashes = 0;
+  let sawTrailingPipe = false;
+  for (let index = 1; index < row.length; index += 1) {
+    const char = row[index] as string;
+    if (char === "\\") {
+      backslashes += 1;
+      current += char;
+      sawTrailingPipe = false;
+      continue;
+    }
+    if (char === "|" && backslashes % 2 === 0) {
+      cells.push(current);
+      current = "";
+      sawTrailingPipe = true;
+    } else {
+      current += char;
+      sawTrailingPipe = false;
+    }
+    backslashes = 0;
+  }
+  if (!sawTrailingPipe || current !== "") return null;
+  return cells;
+}
+
+const DELIMITER_CELL = /^:?-{3,}:?$/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
+
+export function repairChatTableDelimiters(content: string): string {
+  const parts = content.split(/(\r\n|\n|\r)/);
+  const lines: Array<{ text: string; ending: string }> = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const ending = parts[index + 1] ?? "";
+    lines.push({ text: parts[index] as string, ending });
+    index += 1;
+  }
+  let changed = false;
+  let fence: { char: string; length: number } | null = null;
+  for (let index = 0; index + 2 < lines.length; index += 1) {
+    const line = lines[index]?.text ?? "";
+    const fenceMatch = FENCE_OPEN.exec(line);
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence.char === "`" ? "`" : "~"}{${fence.length},}\\s*$`);
+      if (close.test(line)) fence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      const marker = fenceMatch[1] as string;
+      fence = { char: marker[0] as string, length: marker.length };
+      continue;
+    }
+    const header = splitTableRow(line);
+    if (!header || header.length < 2) continue;
+    const delimiter = splitTableRow(lines[index + 1]?.text ?? "");
+    const body = splitTableRow(lines[index + 2]?.text ?? "");
+    if (!delimiter || !body) continue;
+    if (body.length !== header.length || delimiter.length !== header.length + 1) continue;
+    if (!delimiter.every((cell) => DELIMITER_CELL.test(cell.trim()))) continue;
+    const kept = delimiter.slice(0, header.length);
+    const target = lines[index + 1];
+    if (!target) continue;
+    target.text = `|${kept.join("|")}|`;
+    changed = true;
+    index += 2;
+  }
+  if (!changed) return content;
+  return lines.map((line) => `${line.text}${line.ending}`).join("");
+}

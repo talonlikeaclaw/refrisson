@@ -95,7 +95,7 @@ export function OnboardingPage() {
     return (
       <AuthLayout
         title="Already signed in"
-        intro="This browser already has an account session. If you did not save your recovery codes yet, open Settings, then Access, and generate new codes under Recovery codes."
+        intro="You are signed in in this browser. Did you save your recovery codes? Open Settings, then Access, then Recovery codes. Generate new codes there if you need them."
       >
         <div className="auth-actions">
           <Link className="button button--primary auth-submit" to="/">
@@ -114,7 +114,7 @@ export function OnboardingPage() {
     const token = normalizeInviteInput(inviteInput);
     if (!token) {
       setInviteError(
-        "Enter a valid invite link or the invite code from it. Paste the full link or the code.",
+        "Enter a valid invite link or invite code. Paste the full link, or paste only the code.",
       );
       return;
     }
@@ -158,7 +158,7 @@ export function OnboardingPage() {
     return (
       <AuthLayout
         title="Invite needed"
-        intro="Account setup needs an invite link. Ask the person who set up Refrisson for an invite, or paste your invite link or code below."
+        intro="Create an account with an invite link. Ask the person who set up Refrisson for an invite. Or paste your link or code below."
       >
         <form className="auth-form" onSubmit={handleInviteSubmit}>
           <div className="auth-field">
@@ -299,7 +299,7 @@ export function OnboardingPage() {
       title={step === "intro" ? "Set up your account" : "Save your recovery codes"}
       intro={
         step === "intro"
-          ? "Create a passkey for this account. It uses Face ID, Touch ID, Windows Hello, or your device unlock."
+          ? "Create a passkey for this account. Your device uses Face ID, Touch ID, Windows Hello, or your unlock method."
           : "These codes sign you in if you lose your passkey. Each code works once."
       }
     >

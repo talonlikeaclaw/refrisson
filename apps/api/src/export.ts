@@ -118,15 +118,18 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
     items: readonly MemoryImportItem[],
   ): Promise<{ imported: number; skipped: number }> {
     const existing = await readMemories(options.vaultRoot, userId);
-    const seen = new Set(existing.map((entry) => entry.text));
+    const dedupKey = (text: string, claim: MemoryImportItem["claim"]) =>
+      claim ? `${text}\n${JSON.stringify(claim)}` : text;
+    const seen = new Set(existing.map((entry) => dedupKey(entry.text, entry.claim)));
     const added: MemoryEntry[] = [];
     let skipped = 0;
     for (const item of items) {
-      if (seen.has(item.text)) {
+      const key = dedupKey(item.text, item.claim);
+      if (seen.has(key)) {
         skipped++;
         continue;
       }
-      seen.add(item.text);
+      seen.add(key);
       const createdAt = item.createdAt ?? now().toISOString();
       added.push(
         memoryEntrySchema.parse({
@@ -143,6 +146,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
           filePath: MEMORY_FILE_PATH,
           createdAt,
           updatedAt: createdAt,
+          ...(item.claim ? { claim: item.claim } : {}),
         }),
       );
     }
@@ -423,6 +427,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
             reviewBy: entry.reviewBy,
             epistemic: entry.epistemic,
             createdAt: entry.createdAt,
+            claim: entry.claim,
           }));
         } else {
           items = parsed.data.memories;
@@ -491,6 +496,7 @@ export function registerExportRoutes(app: Hono, options: ExportRoutesOptions): v
             reviewBy: entry.reviewBy,
             epistemic: entry.epistemic,
             createdAt: entry.createdAt,
+            claim: entry.claim,
           }));
           const memoryResult = await importMemories(userId, memoryItems);
           const noteResult = await importNotes(userId, input.notes);

@@ -693,6 +693,11 @@ test.describe("critical flows", () => {
       "| --- | --- |",
       "| cell one | cell two |",
       "",
+      "| # | Words |",
+      "|---|---|---|",
+      "| 1-10 | the, be, to |",
+      "| 11-20 | it, for, not |",
+      "",
       "```js",
       "const answer = 42;",
       "```",
@@ -738,7 +743,8 @@ test.describe("critical flows", () => {
     await page.goto(`/?conversation=${conversationId}`);
     const answer = page.locator(".assistant-answer--chat").first();
     await expect(answer).toBeVisible();
-
+    await expect(answer.locator("td", { hasText: "1-10" })).toBeVisible();
+    await expect(answer.locator("th", { hasText: "Words" })).toBeVisible();
     const sizes =
       testInfo.project.name === "webkit-phone"
         ? [
@@ -905,6 +911,137 @@ test.describe("critical flows", () => {
       await checkLayout();
       await captureScreen(page, testInfo.outputPath(`rc3-chat-${size.width}x${size.height}.png`));
     }
+  });
+
+  test("RC3 expands the composer without moving Send or Stop", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+
+    const geometry = () =>
+      page.evaluate(() => {
+        const box = (selector: string) => {
+          const rect = document.querySelector(selector)?.getBoundingClientRect();
+          return rect
+            ? {
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                right: rect.right,
+                height: rect.height,
+                width: rect.width,
+              }
+            : null;
+        };
+        return {
+          composer: box(".composer"),
+          toggle: box(".composer__toggle"),
+          send: box('[aria-label="Send message"]'),
+          stop: box('[aria-label="Stop reply"]'),
+          input: box("#chat-message"),
+          tall: document.querySelector(".composer")?.classList.contains("composer--tall") ?? false,
+          radius: (() => {
+            const el = document.querySelector(".composer__toggle");
+            return el ? getComputedStyle(el).borderTopLeftRadius : "";
+          })(),
+        };
+      });
+
+    const toggle = page.getByRole("button", { name: "Show chat tools" });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveText("");
+    const compact = await geometry();
+    expect(compact.toggle).not.toBeNull();
+    expect(Math.abs((compact.toggle?.width ?? 0) - 44)).toBeLessThanOrEqual(1);
+    expect(Math.abs((compact.toggle?.height ?? 0) - 44)).toBeLessThanOrEqual(1);
+    expect(Math.abs((compact.toggle?.top ?? 0) - (compact.send?.top ?? 0))).toBeLessThanOrEqual(2);
+    expect(compact.tall).toBe(false);
+
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await input.fill("line one\nline two\nline three\nline four\nline five");
+    await expect.poll(async () => (await geometry()).tall).toBe(true);
+    const tall = await geometry();
+    expect((tall.toggle?.bottom ?? 0) <= (tall.send?.top ?? 0) + 1).toBe(true);
+    expect(
+      Math.abs((tall.composer?.bottom ?? 0) - (compact.composer?.bottom ?? 0)),
+    ).toBeLessThanOrEqual(2);
+    expect(Math.abs((tall.send?.bottom ?? 0) - (compact.send?.bottom ?? 0))).toBeLessThanOrEqual(2);
+    await expect(input).toBeFocused();
+
+    await input.fill("x");
+    await expect.poll(async () => (await geometry()).tall).toBe(false);
+
+    await input.fill(
+      "A long wrapping draft about the garden fence paint colour and the watering rota for next week in the greenhouse",
+    );
+    await expect.poll(async () => (await geometry()).tall).toBe(true);
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect.poll(async () => (await geometry()).tall).toBe(true);
+    await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await input.fill(Array.from({ length: 40 }, (_, i) => `draft line ${i + 1}`).join("\n"));
+    await expect
+      .poll(async () => {
+        const g = await geometry();
+        return g.input?.height ?? 0;
+      })
+      .toBeGreaterThan(200);
+    const desktop = await geometry();
+    expect(desktop.input?.height ?? 999).toBeLessThanOrEqual(242);
+    expect(Math.abs((desktop.toggle?.top ?? 0) - (desktop.send?.top ?? 0))).toBeLessThanOrEqual(2);
+
+    state.gateNextSend = true;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await input.fill("Slow question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await input.fill("line one\nline two\nline three\nline four\nline five");
+    await expect.poll(async () => (await geometry()).tall).toBe(true);
+    const streamingTall = await geometry();
+    expect((streamingTall.toggle?.bottom ?? 0) <= (streamingTall.stop?.top ?? 0) + 1).toBe(true);
+    await page.getByRole("button", { name: "Stop reply" }).click();
+    await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
+  });
+
+  test("RC3 hides the shared proposal shortcut when the queue is empty", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    const shortcut = page.getByRole("link", { name: "Review pending proposals" });
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await expect(shortcut).toHaveCount(0);
+    await page.goto("/memory");
+    await expect(shortcut).toHaveCount(0);
+
+    state.pendingNoteProposals.push({
+      id: "note-prop-1",
+      action: "create",
+      title: "Garden plan",
+      body: "Paint the fence.",
+      tags: ["garden"],
+      reason: "User asked to save a note",
+      status: "pending",
+      createdAt: "2026-12-16T09:00:00.000Z",
+    });
+    await page.goto("/notes");
+    await expect(shortcut).toBeVisible();
+    await expect(shortcut).toHaveAttribute("href", "/proposals");
+    await page.goto("/memory");
+    await expect(shortcut).toBeVisible();
+
+    await page.goto("/proposals");
+    await page.getByRole("checkbox", { name: /^Create note · Garden plan$/ }).click();
+    await page.getByRole("button", { name: "Dismiss selected" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss selected" }).click();
+    await expect(page.locator("[data-proposal-id]")).toHaveCount(0);
+
+    await page.goto("/notes");
+    await expect(shortcut).toHaveCount(0);
   });
 
   test("RC3 resizes while streaming both proposal types, confirms both, and keeps cards inside the thread", async ({

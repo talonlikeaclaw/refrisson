@@ -496,8 +496,8 @@ export function ProposalsPage() {
           </Link>
         </div>
         <p className="page-intro">
-          Review pending memory and note proposals in one place. Edit any text before you confirm
-          it. Dismissing a proposal does not change memory or notes.
+          Review memory and note proposals here. Edit text before you confirm a proposal. Dismiss a
+          proposal to leave memory and notes unchanged.
         </p>
 
         {deepLinkNotice ? (

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MarkdownAnswer } from "../components/MarkdownAnswer";
+import { repairChatTableDelimiters } from "./markdown";
 
 function renderMarkdown(content: string): string {
   return renderToStaticMarkup(
@@ -72,5 +73,59 @@ describe("Markdown XSS safety", () => {
     expect(html).not.toContain('href="//evil.test');
     expect(html).not.toContain('href="/settings"');
     expect(html).not.toContain('target="_blank"');
+  });
+});
+
+describe("repairChatTableDelimiters", () => {
+  const malformed =
+    "| # | Words |\n|---|---|---|\n| 1-10 | the, be, to |\n| 11-20 | it, for, not |\n\nWant one word per row?";
+
+  it("repairs the observed three-cell delimiter and renders a two-column table", () => {
+    expect(repairChatTableDelimiters(malformed)).toContain("|---|---|");
+    expect(repairChatTableDelimiters(malformed)).not.toContain("|---|---|---|");
+    const html = renderMarkdown(malformed);
+    expect(html).toContain("<th>#</th>");
+    expect(html).toContain("<th>Words</th>");
+    expect(html).toContain("<td>1-10</td>");
+    expect(html).toContain("<td>11-20</td>");
+    expect(html.match(/<tr>/g)).toHaveLength(3);
+    expect(html).toContain("Want one word per row?");
+  });
+
+  it("keeps escaped pipes, alignment, and CRLF endings intact", () => {
+    const input = "| A \\| B | C |\r\n|:---|---:|---|\r\n| x \\| y | z |\r\n";
+    expect(repairChatTableDelimiters(input)).toBe(
+      "| A \\| B | C |\r\n|:---|---:|\r\n| x \\| y | z |\r\n",
+    );
+  });
+
+  it("leaves incomplete streams, valid tables, and lookalike prose unchanged", () => {
+    const incomplete = "| # | Words |\n|---|---|---|";
+    expect(repairChatTableDelimiters(incomplete)).toBe(incomplete);
+    const valid = "| A | B |\n|---|---|\n| 1 | 2 |";
+    expect(repairChatTableDelimiters(valid)).toBe(valid);
+    const prose = "Use a | b | c pattern in text.\n|---|---|---|\nplain line";
+    expect(repairChatTableDelimiters(prose)).toBe(prose);
+    const tooMany = "| A | B |\n|---|---|---|---|\n| 1 | 2 |";
+    expect(repairChatTableDelimiters(tooMany)).toBe(tooMany);
+    const quoted = "> | A | B |\n> |---|---|---|\n> | 1 | 2 |";
+    expect(repairChatTableDelimiters(quoted)).toBe(quoted);
+  });
+
+  it("does not repair fenced or indented code", () => {
+    const fenced = "```\n| A | B |\n|---|---|---|\n| 1 | 2 |\n```";
+    expect(repairChatTableDelimiters(fenced)).toBe(fenced);
+    const tildeFence = "~~~\n```\n| A | B |\n|---|---|---|\n| 1 | 2 |\n~~~";
+    expect(repairChatTableDelimiters(tildeFence)).toBe(tildeFence);
+    const shortClose = "````\n```\n| A | B |\n|---|---|---|\n| 1 | 2 |\n````";
+    expect(repairChatTableDelimiters(shortClose)).toBe(shortClose);
+    const indented = "    | A | B |\n    |---|---|---|\n    | 1 | 2 |";
+    expect(repairChatTableDelimiters(indented)).toBe(indented);
+  });
+
+  it("keeps citation markers inside repaired cells", () => {
+    const input = "| A | B |\n|---|---|---|\n| value [1] | 2 |";
+    expect(repairChatTableDelimiters(input)).toBe("| A | B |\n|---|---|\n| value [1] | 2 |");
+    expect(renderMarkdown(input)).toContain("[1]");
   });
 });

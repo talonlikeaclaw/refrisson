@@ -63,6 +63,7 @@ import {
   sameReviewDate,
 } from "../lib/reviewDates";
 import { useUnsavedChanges } from "../lib/unsavedChanges";
+import { usePendingProposalCount } from "../lib/usePendingProposalCount";
 
 function redirectIfUnauthorized(cause: unknown): boolean {
   if (cause instanceof ApiError && cause.status === 401) {
@@ -135,6 +136,7 @@ function listTitle(query: string, tag: string | null, status: NoteStatus | null)
 
 export function NotesPage() {
   const refreshSignal = useAppRefreshSignal();
+  const pendingProposalCount = usePendingProposalCount();
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -941,7 +943,7 @@ export function NotesPage() {
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
-    : "Use New note to keep plans, references, and details. Active notes can be used by the assistant when relevant. Archived notes are left out.";
+    : "Use New note to save plans, references, and details. The assistant can use active notes to answer you. It does not use archived notes.";
 
   return (
     <>
@@ -949,8 +951,8 @@ export function NotesPage() {
         <div className="page-column page-column--wide">
           <div className={`notes-top${editorOpen ? "" : " notes-top--single"}`}>
             <p className="page-intro">
-              Markdown notes you save here. The assistant can search and use active notes when they
-              help answer you. Archived notes and captures waiting for review are left out.
+              Save Markdown notes here. The assistant can use active notes to answer you. It does
+              not use archived notes or captures that you have not reviewed.
             </p>
           </div>
 
@@ -1050,13 +1052,15 @@ export function NotesPage() {
                   size="lg"
                   value={statusFilter ?? "all"}
                 />
-                <Link
-                  className="button button--quiet button--compact"
-                  state={{ from: "/notes" }}
-                  to="/proposals"
-                >
-                  <span>Review pending proposals</span>
-                </Link>
+                {pendingProposalCount > 0 ? (
+                  <Link
+                    className="button button--quiet button--compact"
+                    state={{ from: "/notes" }}
+                    to="/proposals"
+                  >
+                    <span>Review pending proposals</span>
+                  </Link>
+                ) : null}
                 {allTags.length > 0 ? (
                   <fieldset className="notes-tag-filters">
                     <legend className="sr-only">Filter by tag</legend>
@@ -1402,8 +1406,8 @@ export function NotesPage() {
                         <span className="memory-review-kind">Conflict</span>
                         <p className="memory-review-item__summary">{item.summary}</p>
                         <p className="memory-review-item__summary">
-                          Archive the note you do not want to keep, or keep both. Archived notes are
-                          left out of assistant answers and saved-note search.
+                          Archive one note to resolve the conflict, or keep both notes. The
+                          assistant does not use archived notes in answers or saved-note search.
                         </p>
                         <div className="memory-review-item__memories">
                           {[item.left, item.right].map((side) => (
@@ -1424,7 +1428,7 @@ export function NotesPage() {
                                 {archiveConfirm?.itemId === item.id &&
                                 archiveConfirm.noteId === side.id ? (
                                   <InlineConfirm
-                                    message={`Archive "${side.title}"? Archived notes are left out of assistant answers and saved-note search. You can restore it later by changing its status.`}
+                                    message={`Archive "${side.title}"? The assistant does not use archived notes in answers or saved-note search. Change the status to active to restore the note.`}
                                     confirmLabel="Archive note"
                                     busy={reviewWorkingId === item.id}
                                     onConfirm={() => handleResolveContradiction(item, side.id)}
@@ -1542,8 +1546,8 @@ export function NotesPage() {
                         value={captureUrl}
                       />
                       <p className="note-field__hint">
-                        Saves the main article as Markdown and cleans it up with your configured
-                        model. New captures wait for your review until you move them to a note.
+                        This saves the main article as Markdown. Your configured model cleans the
+                        text. New captures wait for your review. Move a capture to a note to use it.
                       </p>
                     </div>
                   ) : (
@@ -1636,8 +1640,8 @@ export function NotesPage() {
                         Review capture
                       </h2>
                       <p className="note-editor__meta">
-                        New captures wait here for your review. The assistant cannot use them until
-                        you move them to a note.
+                        New captures wait for your review here. Move a capture to a note before the
+                        assistant can use it.
                       </p>
                     </div>
                   </div>
@@ -1931,8 +1935,8 @@ export function NotesPage() {
                       value={status}
                     />
                     <p className="note-field__hint">
-                      Active notes can be used by the assistant when relevant. Archived notes are
-                      left out of assistant answers.
+                      The assistant can use active notes to answer you. It does not use archived
+                      notes.
                     </p>
                     <GlassSelect
                       className="w-full"

@@ -102,7 +102,7 @@ test.describe("chat UI", () => {
     await expect(page.getByRole("heading", { name: "Invite needed" })).toBeVisible();
     await expect(
       page.getByText(
-        "Account setup needs an invite link. Ask the person who set up Refrisson for an invite, or paste your invite link or code below.",
+        "Create an account with an invite link. Ask the person who set up Refrisson for an invite. Or paste your link or code below.",
       ),
     ).toBeVisible();
 
@@ -110,7 +110,7 @@ test.describe("chat UI", () => {
     await inviteInput.fill("not a valid invite!");
     await page.getByRole("button", { name: "Continue setup" }).click();
     await expect(page.getByRole("alert")).toContainText(
-      "Enter a valid invite link or the invite code from it.",
+      "Enter a valid invite link or invite code.",
     );
     await inviteInput.fill("https://refrisson.test/onboarding?invite=invite-abc123");
     await page.getByRole("button", { name: "Continue setup" }).click();
@@ -602,7 +602,7 @@ test.describe("chat UI", () => {
     await expect(page.locator(".composer")).toHaveClass(/composer--collapsed/);
     await expect(page.locator(".composer__extra")).toBeHidden();
     const toggle = page.locator(".composer__toggle");
-    await expect(toggle).toContainText("Tools");
+    await expect(toggle).toHaveText("");
     await expect(page.getByRole("button", { name: "Show chat tools" })).toHaveAttribute(
       "aria-expanded",
       "false",
@@ -623,7 +623,7 @@ test.describe("chat UI", () => {
     await expect(guide).toContainText("Web search");
     await expect(guide).toContainText("Incognito");
     await expect(guide).toContainText("Notes & memory");
-    await expect(guide).toContainText("Searches the web. Saved memories and notes are not used.");
+    await expect(guide).toContainText("Search the web for current information.");
     await expect(guide).toContainText("Not saved in history, memory, or notes.");
     await expect(guide).toContainText("Used when relevant and cited.");
 
@@ -3461,14 +3461,10 @@ test.describe("chat UI", () => {
     await expect(page).toHaveURL(/\/settings\/privacy$/);
     await expect(page.getByRole("heading", { name: "Data on this instance" })).toBeVisible();
     await expect(
-      page.getByText(
-        "Incognito chats stay in server memory temporarily and are not saved as conversation rows.",
-      ),
+      page.getByText("Incognito chats stay in server memory for a short time."),
     ).toBeVisible();
     await expect(
-      page.getByText(
-        "Prompts and replies are still sent to the model provider configured for your account so the provider can write a reply.",
-      ),
+      page.getByText("Prompts and replies still go to your model provider."),
     ).toBeVisible();
     await expect(page.getByText("Chat drafts can contain text you typed.")).toBeVisible();
     await expect(page.getByText("Refrisson has no analytics or telemetry.")).toBeVisible();

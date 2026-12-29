@@ -118,7 +118,7 @@ export function SetupPage() {
   return (
     <AuthLayout
       title="Set up Refrisson"
-      intro="Create the first account for this instance. You will add a passkey and save recovery codes next. After this, new accounts need an invite."
+      intro="Create the first account on this instance. Next, add a passkey and save your recovery codes. After setup, new accounts need an invite."
     >
       <form className="auth-form" onSubmit={handleSubmit}>
         <div className="auth-field">

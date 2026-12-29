@@ -43,9 +43,9 @@ import {
   updateMemory,
 } from "../lib/memoryApi";
 import { readMemoryReviewOpen, saveMemoryReviewOpen } from "../lib/preferences";
-import { listPendingProposals } from "../lib/proposalsApi";
 import { formatReviewDate } from "../lib/reviewDates";
 import { useUnsavedChanges } from "../lib/unsavedChanges";
+import { usePendingProposalCount } from "../lib/usePendingProposalCount";
 
 type StatusFilter = MemoryStatus | "all";
 
@@ -106,6 +106,7 @@ function listTitle(statusFilter: StatusFilter, query: string): string {
 }
 
 export function MemoryPage() {
+  const pendingProposalCount = usePendingProposalCount();
   const refreshSignal = useAppRefreshSignal();
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,7 +140,6 @@ export function MemoryPage() {
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(readMemoryReviewOpen);
-  const [pendingProposalCount, setPendingProposalCount] = useState(0);
 
   const editingVisible =
     editingEntry !== null && memories.some((entry) => entry.id === editingEntry.id);
@@ -194,21 +194,6 @@ export function MemoryPage() {
       });
     return () => controller.abort();
   }, [reviewsReloadKey, refreshSignal]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshSignal reloads pending proposal count.
-  useEffect(() => {
-    const controller = new AbortController();
-    listPendingProposals({ limit: 1, signal: controller.signal })
-      .then((response) => {
-        if (!controller.signal.aborted) setPendingProposalCount(response.count);
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        if (redirectIfUnauthorized(cause)) return;
-        setPendingProposalCount(0);
-      });
-    return () => controller.abort();
-  }, [refreshSignal]);
 
   function refreshReviews() {
     setReviewsReloadKey((current) => current + 1);
@@ -472,7 +457,7 @@ export function MemoryPage() {
     ? "Try a different search or clear the search."
     : statusFilter === "superseded"
       ? "Deleted memories stay here and can be restored later."
-      : "Open a chat reply and select Remember this to save a fact here. The assistant can use active memories when you chat.";
+      : "Saved memories appear here. Open a chat reply and select Remember this to save a fact. The assistant then uses active memories in chat.";
   const reviewFlags = new Map<string, Set<MemoryReviewKind>>();
   const reviewCounts = { stale: 0, duplicate: 0, conflict: 0, total: 0 };
   for (const review of reviewData?.reviews ?? []) {
@@ -497,8 +482,8 @@ export function MemoryPage() {
       <div className="page-scroll">
         <div className="page-column">
           <p className="page-intro">
-            The assistant uses active memories in chat. Delete moves a memory to Deleted and stops
-            its use until you restore it. Forget removes a memory and its history permanently.
+            The assistant uses active memories in chat. Delete stops use of a memory until you
+            restore it. Forget deletes a memory and its history permanently.
           </p>
 
           <section className="memory-toolbar" aria-label="Memory filters">
@@ -1027,7 +1012,7 @@ export function MemoryPage() {
                             </GlassPopover>
                             {confirmForgetId === entry.id ? (
                               <InlineConfirm
-                                message="Forget this memory permanently? It stops recall, removes its history, and cannot be undone."
+                                message="Forget this memory permanently? You cannot undo this. Recall stops and its history is deleted."
                                 confirmLabel="Forget permanently"
                                 slideInstruction="Slide to forget permanently"
                                 busy={workingId === entry.id}

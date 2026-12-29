@@ -37,13 +37,13 @@ export function SettingsDeleteAccountPanel() {
         <h3 id="delete-account-title">Delete account</h3>
       </div>
       <p>
-        Download a full account export first. Deleting your account removes its conversations,
-        memories, notes, credentials, settings, and vault. This action cannot be undone.
+        Download a full account export first. Deletion removes conversations, memories, notes,
+        credentials, settings, and the vault. You cannot undo this action.
       </p>
       <div className="panel__actions">
         {confirming ? (
           <InlineConfirm
-            message="Delete this account permanently? This removes all account data and cannot be undone."
+            message="Delete this account permanently? All account data is removed. You cannot undo this."
             confirmLabel="Delete account permanently"
             slideInstruction="Slide to delete account permanently"
             busy={deleting}

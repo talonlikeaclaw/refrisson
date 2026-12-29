@@ -309,7 +309,7 @@ test.describe("accessibility and state polish", () => {
     await expect(skipLink).toBeInViewport();
     await expectAccessiblePage(page, "chat empty");
     const toolsToggle = page.locator(".composer__toggle");
-    await expect(toolsToggle).toContainText("Tools");
+    await expect(toolsToggle).toHaveText("");
     await expect(page.getByRole("button", { name: "Show chat tools" })).toHaveAttribute(
       "aria-expanded",
       "false",

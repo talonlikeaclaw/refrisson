@@ -1,4 +1,27 @@
 import { z } from "zod";
+import {
+  claimTimeComparable,
+  effectiveMemoryClaim,
+  type MemoryClaim,
+  memoryClaimSchema,
+  type PreparedMemoryClaim,
+  windowsOverlap,
+} from "./memory-claims.js";
+
+export {
+  effectiveMemoryClaim,
+  findPlanTransitionTargets,
+  type MemoryClaim,
+  type MemoryClaimInput,
+  type MemoryHabitClaim,
+  type MemoryPlanClaim,
+  type MemoryPreferenceClaim,
+  memoryClaimSchema,
+  memoryClaimsEqualExceptAsserted,
+  type PreparedMemoryClaim,
+  parseMemoryClaim,
+  prepareMemoryClaim,
+} from "./memory-claims.js";
 
 export const APP_NAME = "Refrisson" as const;
 
@@ -375,6 +398,7 @@ export const memoryEntrySchema = z.object({
   filePath: z.string().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  claim: memoryClaimSchema.optional(),
 });
 export type MemoryEntry = z.infer<typeof memoryEntrySchema>;
 
@@ -499,6 +523,7 @@ const memoryImportItemSchema = z.object({
   reviewBy: z.iso.datetime().nullable().optional().default(null),
   epistemic: z.string().trim().min(1).max(64).nullable().optional().default(null),
   createdAt: z.iso.datetime().optional(),
+  claim: memoryClaimSchema.optional(),
 });
 
 export const memoryImportInputSchema = z.discriminatedUnion("format", [
@@ -1121,6 +1146,110 @@ export function detectMemoryConflict(leftText: string, rightText: string): strin
   return result.flagged ? result.reason : null;
 }
 
+interface PreparedEntryComparison {
+  prepared: PreparedMemoryStatement;
+  effective: PreparedMemoryClaim;
+}
+
+function windowsDiffer(left: PreparedMemoryClaim, right: PreparedMemoryClaim): boolean {
+  const lw = left.claim?.window;
+  const rw = right.claim?.window;
+  return Boolean(lw && rw && JSON.stringify(lw) !== JSON.stringify(rw));
+}
+
+function scorePreparedEntryConflict(
+  left: PreparedEntryComparison,
+  right: PreparedEntryComparison,
+): MemoryConflictScore {
+  const similarity: MemoryConflictScore = {
+    score: similarityScore(left.prepared.tokens, right.prepared.tokens),
+    flagged: false,
+    reason: "No contradiction signal for the same field or action.",
+  };
+  const identical = left.prepared.tokens.join(" ") === right.prepared.tokens.join(" ");
+  if (identical) {
+    if (windowsDiffer(left.effective, right.effective)) return similarity;
+    return { score: 0, flagged: false, reason: "Normalized statements are identical." };
+  }
+  const lc = left.effective.claim;
+  const rc = right.effective.claim;
+  if (lc && rc) {
+    if (lc.kind !== rc.kind || lc.subject !== rc.subject || lc.context !== rc.context) {
+      return similarity;
+    }
+    if (lc.kind === "preference" && rc.kind === "preference") {
+      if (lc.value === rc.value) {
+        if (lc.polarity !== rc.polarity && claimTimeComparable(lc, rc)) {
+          return { score: 1, flagged: true, reason: "Opposite preferences for the same value." };
+        }
+        return similarity;
+      }
+      if (
+        lc.slot &&
+        lc.slot === rc.slot &&
+        lc.polarity === "for" &&
+        rc.polarity === "for" &&
+        claimTimeComparable(lc, rc) &&
+        (lc.window || rc.window || lc.assertedAt === rc.assertedAt)
+      ) {
+        return {
+          score: 0.85,
+          flagged: true,
+          reason: "Different preferred values in the same time window.",
+        };
+      }
+      return similarity;
+    }
+    if (lc.kind === "habit" && rc.kind === "habit") {
+      if (lc.predicate === rc.predicate && lc.value === rc.value) {
+        const negative = (f: string) => f === "never" || f === "stopped";
+        const positive = (f: string) => f === "usual" || f === "always" || f === "sometimes";
+        if (
+          ((negative(lc.frequency) && positive(rc.frequency)) ||
+            (negative(rc.frequency) && positive(lc.frequency))) &&
+          claimTimeComparable(lc, rc)
+        ) {
+          return { score: 1, flagged: true, reason: "Opposite frequencies for the same activity." };
+        }
+      }
+      return similarity;
+    }
+    if (lc.kind === "plan" && rc.kind === "plan") {
+      if (
+        lc.predicate === rc.predicate &&
+        lc.value === rc.value &&
+        lc.state !== rc.state &&
+        lc.state !== "superseded" &&
+        rc.state !== "superseded" &&
+        lc.window &&
+        rc.window &&
+        windowsOverlap(lc.window, rc.window)
+      ) {
+        return {
+          score: 0.9,
+          flagged: true,
+          reason: "Different plan states in the same time window.",
+        };
+      }
+      return similarity;
+    }
+    return similarity;
+  }
+  if (lc || rc) return similarity;
+  if (left.effective.invalidTemporal || right.effective.invalidTemporal) return similarity;
+  return scorePreparedConflict(left.prepared, right.prepared);
+}
+
+export function scoreMemoryEntryConflict(
+  left: { text: string; createdAt: string; claim?: MemoryClaim },
+  right: { text: string; createdAt: string; claim?: MemoryClaim },
+): MemoryConflictScore {
+  return scorePreparedEntryConflict(
+    { prepared: prepareMemoryStatement(left.text), effective: effectiveMemoryClaim(left) },
+    { prepared: prepareMemoryStatement(right.text), effective: effectiveMemoryClaim(right) },
+  );
+}
+
 export function memoryConflictPairId(leftId: string, rightId: string): string {
   return [leftId, rightId].sort().join(":");
 }
@@ -1152,7 +1281,12 @@ export function buildMemoryReviewResponse(
       (left, right) =>
         left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
     );
-  const tokenCache = new Map(active.map((entry) => [entry.id, prepareMemoryStatement(entry.text)]));
+  const entryCache = new Map<string, PreparedEntryComparison>(
+    active.map((entry) => [
+      entry.id,
+      { prepared: prepareMemoryStatement(entry.text), effective: effectiveMemoryClaim(entry) },
+    ]),
+  );
   const reviews: MemoryReview[] = [];
 
   for (const entry of active) {
@@ -1170,17 +1304,26 @@ export function buildMemoryReviewResponse(
   for (let leftIndex = 0; leftIndex < active.length; leftIndex += 1) {
     const left = active[leftIndex];
     if (!left) continue;
-    const leftPrepared = tokenCache.get(left.id) ?? prepareMemoryStatement(left.text);
-    const leftTokens = leftPrepared.tokens;
+    const leftComparison = entryCache.get(left.id) ?? {
+      prepared: prepareMemoryStatement(left.text),
+      effective: effectiveMemoryClaim(left),
+    };
+    const leftTokens = leftComparison.prepared.tokens;
     if (leftTokens.length === 0) continue;
     for (let rightIndex = leftIndex + 1; rightIndex < active.length; rightIndex += 1) {
       const right = active[rightIndex];
       if (!right) continue;
-      const rightPrepared = tokenCache.get(right.id) ?? prepareMemoryStatement(right.text);
-      const rightTokens = rightPrepared.tokens;
+      const rightComparison = entryCache.get(right.id) ?? {
+        prepared: prepareMemoryStatement(right.text),
+        effective: effectiveMemoryClaim(right),
+      };
+      const rightTokens = rightComparison.prepared.tokens;
       if (rightTokens.length === 0) continue;
       const pairId = memoryConflictPairId(left.id, right.id);
-      if (leftTokens.join(" ") === rightTokens.join(" ")) {
+      if (
+        leftTokens.join(" ") === rightTokens.join(" ") &&
+        !windowsDiffer(leftComparison.effective, rightComparison.effective)
+      ) {
         reviews.push({
           id: `duplicate:${pairId}`,
           kind: "duplicate",
@@ -1189,7 +1332,7 @@ export function buildMemoryReviewResponse(
           reason: "Normalized statements are identical.",
         });
       } else {
-        const result = scorePreparedConflict(leftPrepared, rightPrepared);
+        const result = scorePreparedEntryConflict(leftComparison, rightComparison);
         if (!result.flagged) continue;
         const fingerprint = memoryConflictFingerprint(left.text, right.text);
         if (dismissedConflicts.get(pairId) === fingerprint) continue;

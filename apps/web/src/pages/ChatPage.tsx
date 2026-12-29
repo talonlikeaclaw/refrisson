@@ -468,21 +468,25 @@ export function ChatPage() {
   useEffect(() => {
     const textarea = composerRef.current;
     if (!textarea) return undefined;
+    const media = window.matchMedia("(width < 900px)");
     const sync = () => {
+      if (!media.matches) {
+        setComposerTall(false);
+        return;
+      }
       const height = textarea.getBoundingClientRect().height;
-      setComposerTall((current) => {
-        // Explicit lines stack immediately; wrapped text uses hysteresis so widening
-        // the draft cannot oscillate between the two layouts.
-        if (input.includes("\n")) return true;
-        if (current) return height > 54;
-        return height >= 82;
-      });
+      // Wrapped text uses hysteresis so widening the draft cannot oscillate.
+      setComposerTall((current) => (current ? height > 54 : height >= 94));
     };
     sync();
     const observer = new ResizeObserver(sync);
     observer.observe(textarea);
-    return () => observer.disconnect();
-  }, [input]);
+    media.addEventListener("change", sync);
+    return () => {
+      observer.disconnect();
+      media.removeEventListener("change", sync);
+    };
+  }, []);
 
   useEffect(() => {
     const handleScrollRequest = (event: Event) => {
@@ -2201,7 +2205,7 @@ export function ChatPage() {
                     <span className="tool-guide__copy">
                       <strong className="tool-guide__title">Web search</strong>
                       <span className="tool-guide__text">
-                        Searches the web. Saved memories and notes are not used.
+                        Search the web for current information.
                       </span>
                     </span>
                   </li>
@@ -2494,45 +2498,45 @@ export function ChatPage() {
               maxLength={20000}
               disabled={selectionLoading || selectionUnavailable}
             />
-            <LiquidButton
-              className={`composer__toggle button--compact${
-                composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
-              }`}
-              aria-label={toolsToggleLabel}
-              aria-expanded={!composerCollapsed}
-              aria-controls="composer-extra"
-              icon={<ChevronIcon />}
-              iconPosition="end"
-              size="md"
-              title={toolsToggleTitle}
-              variant="quiet"
-              onClick={() => {
-                const next = !composerCollapsed;
-                setComposerCollapsed(next);
-                saveComposerCollapsed(next);
-              }}
-            >
-              <span className="composer__toggle-label">Tools</span>
-            </LiquidButton>
-            {status === "streaming" ? (
+            <div className="composer__actions">
               <LiquidButton
-                aria-label="Stop reply"
-                icon={<StopIcon />}
-                iconOnly
-                onClick={() => void handleStop()}
-                size="md"
-                type="button"
-              />
-            ) : (
-              <LiquidButton
-                aria-label="Send message"
-                disabled={input.trim().length === 0 || composerDisabled}
-                icon={<SendIcon />}
+                className={`composer__toggle${
+                  composerCollapsed && (searchEnabled || incognitoActive) ? " is-active" : ""
+                }`}
+                aria-label={toolsToggleLabel}
+                aria-expanded={!composerCollapsed}
+                aria-controls="composer-extra"
+                icon={<ChevronIcon />}
                 iconOnly
                 size="md"
-                type="submit"
+                title={toolsToggleTitle}
+                variant="quiet"
+                onClick={() => {
+                  const next = !composerCollapsed;
+                  setComposerCollapsed(next);
+                  saveComposerCollapsed(next);
+                }}
               />
-            )}
+              {status === "streaming" ? (
+                <LiquidButton
+                  aria-label="Stop reply"
+                  icon={<StopIcon />}
+                  iconOnly
+                  onClick={() => void handleStop()}
+                  size="md"
+                  type="button"
+                />
+              ) : (
+                <LiquidButton
+                  aria-label="Send message"
+                  disabled={input.trim().length === 0 || composerDisabled}
+                  icon={<SendIcon />}
+                  iconOnly
+                  size="md"
+                  type="submit"
+                />
+              )}
+            </div>
           </div>
           <div className="composer__extra" id="composer-extra">
             <div className="composer__tools">

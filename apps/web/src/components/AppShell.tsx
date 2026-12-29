@@ -125,7 +125,7 @@ export function AppShell() {
   }, [activeDockIndex]);
 
   useEffect(() => {
-    document.title = `${documentTitle} — Refrisson`;
+    document.title = `${documentTitle}: Refrisson`;
   }, [documentTitle]);
 
   useEffect(() => {

@@ -140,7 +140,11 @@
   {
     "id": "rc3-conflict-validation",
     "status": "covered",
-    "tests": ["src/rc2-tools.test.ts", "src/conversations.test.ts"],
+    "tests": [
+      "src/rc2-tools.test.ts",
+      "src/conversations.test.ts",
+      "src/memory-conflict-regression.test.ts"
+    ],
     "note": "Covers RC3 conflict scoring, inspection, atomic batch dismissal with detector reasons in audit, conflict paging, resolution proposals, and SSE conflict tool round trips."
   },
   {

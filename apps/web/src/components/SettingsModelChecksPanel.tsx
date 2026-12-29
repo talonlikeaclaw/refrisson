@@ -180,8 +180,8 @@ export function SettingsModelChecksPanel() {
           <p className="model-checks-warning" role="note">
             <AlertIcon />
             <span>
-              A run makes six checks, and some use several tool steps. It can use a noticeable
-              number of tokens and may take a minute. Token usage is recorded in Usage.
+              Each run makes six checks. Some checks use several tool steps. A run can use many
+              tokens and take a minute. See Usage for token counts.
             </span>
           </p>
 

@@ -2536,28 +2536,23 @@ html[data-standalone="true"] .app-frame {
   align-self: flex-end;
 }
 
-.composer__row .composer__toggle {
-  width: auto;
-  min-height: 44px;
-  padding-inline: 12px;
-  gap: 5px;
-  white-space: nowrap;
-}
-
 .composer__toggle .liquid-button__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
-.composer__toggle-label {
-  line-height: 1.2;
-}
-
 .composer__row .liquid-button--icon-md,
 .composer__row .liquid-solid-icon-button {
   width: 44px;
   height: 44px;
+}
+
+@media (width < 900px) {
+  .composer--tall .composer__actions {
+    flex-direction: column;
+    align-items: center;
+  }
 }
 
 .composer__toggle svg {
@@ -6035,11 +6030,6 @@ ol.install-steps {
     padding: 8px 10px 6px;
   }
 
-  .composer--tall .composer__actions {
-    flex-direction: column;
-    align-items: center;
-  }
-
   .composer__extra {
     flex-direction: column-reverse;
     align-items: stretch;
@@ -6093,11 +6083,6 @@ ol.install-steps {
   .composer__active-mode {
     padding: 2px 7px;
     font-size: 0.76rem;
-  }
-
-  .composer__row .composer__toggle {
-    padding-inline: 8px;
-    gap: 4px;
   }
 
   .composer__toggle svg {
@@ -6267,6 +6252,10 @@ ol.install-steps {
 @media (min-width: 900px) {
   .app-frame {
     flex-direction: row;
+  }
+
+  .composer__input {
+    max-height: min(240px, 48dvh);
   }
 
   .bottom-dock {

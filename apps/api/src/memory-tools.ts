@@ -4,7 +4,7 @@ import {
   buildMemoryReviewResponse,
   type Citation,
   citationSchema,
-  detectMemoryConflict,
+  findPlanTransitionTargets,
   type MemoryEntry,
   type MemoryProposal,
   type MemoryReview,
@@ -12,9 +12,10 @@ import {
   memoryConflictPairId,
   memoryProposalSchema,
   memoryStatementKey,
+  parseMemoryClaim,
   proposalActionSchema,
   proposalReviewPath,
-  scoreMemoryConflict,
+  scoreMemoryEntryConflict,
 } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import { Type } from "typebox";
@@ -241,14 +242,14 @@ function normalizeProposalText(value: string): string {
 
 function findMemoryProposalConflicts(
   entries: readonly MemoryEntry[],
-  text: string,
+  candidate: { text: string; createdAt: string },
   excludeMemoryId?: string,
 ): Array<{ entry: MemoryEntry; reason: string }> {
   const conflicts: Array<{ entry: MemoryEntry; reason: string }> = [];
   for (const entry of entries) {
     if (entry.id === excludeMemoryId) continue;
-    const reason = detectMemoryConflict(text, entry.text);
-    if (reason) conflicts.push({ entry, reason });
+    const result = scoreMemoryEntryConflict(candidate, entry);
+    if (result.flagged) conflicts.push({ entry, reason: result.reason });
   }
   return conflicts;
 }
@@ -331,7 +332,8 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
         duplicates.push({ source: "memory", id: entry.id, text: entry.text });
       }
     }
-    for (const conflict of findMemoryProposalConflicts(entries, text, excludeMemoryId)) {
+    const candidate = { text, createdAt: now().toISOString() };
+    for (const conflict of findMemoryProposalConflicts(entries, candidate, excludeMemoryId)) {
       conflicts.push({
         source: "memory",
         id: conflict.entry.id,
@@ -345,7 +347,11 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
       if (memoryStatementKey(row.text) === key) {
         duplicates.push({ source: "pending_proposal", id: row.id, text: row.text });
       }
-      const reason = detectMemoryConflict(text, row.text);
+      const pendingResult = scoreMemoryEntryConflict(candidate, {
+        text: row.text,
+        createdAt: row.createdAt.toISOString(),
+      });
+      const reason = pendingResult.flagged ? pendingResult.reason : null;
       if (reason) {
         conflicts.push({
           source: "pending_proposal",
@@ -457,7 +463,30 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
       }
     }
 
+    let effectiveAction = action;
     return memoryUserLock(options.userId, async () => {
+      const freshEntries = await activeMemories();
+      if (!freshEntries) return { ok: false, error: "Memory is unavailable" };
+      if (effectiveAction === "create") {
+        const claim = parseMemoryClaim(text, now().toISOString());
+        if (claim) {
+          const targets = findPlanTransitionTargets(freshEntries, claim);
+          if (targets.length > 1) {
+            return {
+              ok: false,
+              error: `Which memory should this update? Multiple memories match this change: ${targets
+                .map((target) => target.id)
+                .join(", ")}. Ask the user to choose one, then propose an update for that memory.`,
+            };
+          }
+          const target = targets[0];
+          if (target) {
+            effectiveAction = "update";
+            targetMemoryId = target.id;
+            previousText = target.text;
+          }
+        }
+      }
       if (supersedesProposalId) {
         const old = store.db
           .select()
@@ -475,12 +504,12 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
         }
       }
       const signals: ProposalSignals =
-        action === "create" || action === "update"
-          ? checkProposalSignals(entries, text, targetMemoryId, supersedesProposalId)
+        effectiveAction === "create" || effectiveAction === "update"
+          ? checkProposalSignals(freshEntries, text, targetMemoryId, supersedesProposalId)
           : { duplicates: [], conflicts: [] };
       const proposal = memoryProposalSchema.parse({
         id: randomUUID(),
-        action,
+        action: effectiveAction,
         text,
         ...(targetMemoryId ? { targetMemoryId } : {}),
         ...(secondaryMemoryId ? { secondaryMemoryId } : {}),
@@ -1250,7 +1279,7 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
               const left = entries.find((entry) => entry.id === leftId);
               const right = entries.find((entry) => entry.id === rightId);
               if (!left || !right) return toolResult("Memory pair not found", true);
-              const result = scoreMemoryConflict(left.text, right.text);
+              const result = scoreMemoryEntryConflict(left, right);
               const pairId = memoryConflictPairId(left.id, right.id);
               const fingerprint = memoryConflictFingerprint(left.text, right.text);
               const dismissed =
@@ -1304,7 +1333,7 @@ export function createMemoryTools(options: MemoryToolOptions): MemoryToolRun {
                 const right = sorted[rightIndex];
                 if (!right) continue;
                 if (memoryStatementKey(left.text) === memoryStatementKey(right.text)) continue;
-                const result = scoreMemoryConflict(left.text, right.text);
+                const result = scoreMemoryEntryConflict(left, right);
                 if (result.flagged || result.score <= 0) continue;
                 const pairId = memoryConflictPairId(left.id, right.id);
                 const item = {

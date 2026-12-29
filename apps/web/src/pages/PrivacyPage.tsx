@@ -35,7 +35,7 @@ export function PrivacyPage() {
               Provider credentials are encrypted with the server master key. The browser receives
               only the last four characters and timestamps.
             </li>
-            <li>Recovery codes are stored as hashes, and the full codes are shown once.</li>
+            <li>Refrisson stores recovery codes as hashes. You see the full codes once.</li>
             <li>Refrisson has no analytics or telemetry.</li>
           </ul>
         </section>
@@ -49,13 +49,12 @@ export function PrivacyPage() {
           </div>
           <ul className="install-steps">
             <li>
-              Model replies send your prompt, recent conversation history, and permitted saved
-              context to the provider configured for your account. Their privacy terms apply to that
-              request.
+              When you chat, Refrisson sends your prompt, recent history, and permitted saved
+              context to your provider. That provider's privacy terms apply.
             </li>
             <li>
-              Web search sends queries to the configured search provider. Fetched page excerpts are
-              returned to the model to write a cited answer.
+              Web search sends queries to your search provider. The model gets excerpts from fetched
+              pages. The model uses them to write a cited answer.
             </li>
             <li>
               Provider keys stay on the server and are never included in prompts, responses, logs,
@@ -72,11 +71,10 @@ export function PrivacyPage() {
             <h2 id="privacy-incognito-title">Incognito conversations</h2>
           </div>
           <p>
-            Incognito chats stay in server memory temporarily and are not saved as conversation
-            rows. Prompts and replies are still sent to the model provider configured for your
-            account so the provider can write a reply. Incognito chats do not read or write memory,
-            notes, or conversation history, and they expose no memory or note tools. Reloading or
-            leaving acts like a fresh incognito chat.
+            Incognito chats stay in server memory for a short time. Refrisson does not save them as
+            conversation rows. Prompts and replies still go to your model provider. The provider
+            needs them to write a reply. Incognito chats do not read or write memories, notes, or
+            history. Reloading or leaving starts a fresh incognito chat.
           </p>
         </section>
 
@@ -89,25 +87,25 @@ export function PrivacyPage() {
           </div>
           <ul className="install-steps">
             <li>
-              The session cookie is HttpOnly, SameSite=Lax, and Secure over HTTPS. Local browser
-              storage holds interface preferences such as theme, text size, solid surfaces, sidebar
-              and composer state, memory review state, and install-hint dismissal. It also holds
-              favorite models, chat drafts, and the last conversation pointer. The last conversation
+              The session cookie is HttpOnly and SameSite=Lax. It is Secure over HTTPS. Local
+              browser storage holds interface preferences. Examples: theme, text size, solid
+              surfaces, sidebar and composer state, memory review state, and install-hint dismissal.
+              It also holds favorite models, chat drafts, and the last conversation pointer. The
               pointer expires after 15 minutes.
             </li>
             <li>
-              Chat drafts can contain text you typed. Drafts stay on this device, are not synced to
-              the server, and clear on explicit sign-out. Favorite models are stored on this device
-              only.
+              Chat drafts can contain text you typed. Drafts stay on this device. Refrisson does not
+              sync them to the server. Explicit sign-out clears them. Favorite models stay on this
+              device only.
             </li>
             <li>
               The service worker caches the app shell only. It does not cache API responses, auth
               data, or provider credentials.
             </li>
             <li>
-              Explicit sign-out clears local app data and cache storage. Settings lets you review
-              sessions and activity, export your data, forget memories, delete notes, and delete
-              your account.
+              Explicit sign-out clears local app data and cache storage. In Settings, you can review
+              sessions and activity, export data, forget memories, delete notes, and delete your
+              account.
             </li>
           </ul>
         </section>

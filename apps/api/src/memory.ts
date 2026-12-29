@@ -3,9 +3,12 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   buildMemoryReviewResponse,
+  findPlanTransitionTargets,
   type MemoryEntry,
   type MemoryHistoryAction,
   type MemoryHistoryEntry,
+  memoryClaimSchema,
+  memoryClaimsEqualExceptAsserted,
   memoryCreateInputSchema,
   memoryEntrySchema,
   memoryForgetResponseSchema,
@@ -22,6 +25,7 @@ import {
   memoryStatusSchema,
   memoryTextSchema,
   memoryUpdateInputSchema,
+  parseMemoryClaim,
   proposalActionSchema,
 } from "@refrisson/shared";
 import { and, desc, eq, notInArray } from "drizzle-orm";
@@ -42,7 +46,9 @@ import { ensureAccountVault, writeVaultFile } from "./vault.js";
 
 export const MEMORY_FILE_PATH = "MEMORY.md";
 export const MEMORY_FORMAT = "refrisson-memory-v1";
+export const MEMORY_FORMAT_V2 = "refrisson-memory-v2";
 export const MEMORY_HISTORY_FORMAT = "refrisson-memory-history-v1";
+export const MEMORY_HISTORY_FORMAT_V2 = "refrisson-memory-history-v2";
 export const MEMORY_REVIEW_DAYS = 180;
 
 const MEMORY_COLUMNS = [
@@ -60,10 +66,14 @@ const MEMORY_COLUMNS = [
   "epistemic",
 ] as const;
 
+const MEMORY_COLUMNS_V2 = [...MEMORY_COLUMNS, "claim"] as const;
 const MEMORY_HISTORY_COLUMNS = ["event_id", "action", "at", ...MEMORY_COLUMNS] as const;
+const MEMORY_HISTORY_COLUMNS_V2 = [...MEMORY_HISTORY_COLUMNS, "claim"] as const;
 const MEMORY_HISTORY_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}\.md$/;
 const TABLE_SEPARATOR = `| ${MEMORY_COLUMNS.map(() => "---").join(" | ")} |`;
+const TABLE_SEPARATOR_V2 = `| ${MEMORY_COLUMNS_V2.map(() => "---").join(" | ")} |`;
 const HISTORY_TABLE_SEPARATOR = `| ${MEMORY_HISTORY_COLUMNS.map(() => "---").join(" | ")} |`;
+const HISTORY_TABLE_SEPARATOR_V2 = `| ${MEMORY_HISTORY_COLUMNS_V2.map(() => "---").join(" | ")} |`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const memoryIdSchema = z.string().trim().min(1).max(128);
 
@@ -126,8 +136,8 @@ function splitRow(line: string): string[] {
   return cells;
 }
 
-function memoryValues(entry: MemoryEntry): string[] {
-  return [
+function memoryValues(entry: MemoryEntry, includeClaim = true): string[] {
+  const values = [
     entry.id,
     entry.scope,
     entry.text,
@@ -141,14 +151,16 @@ function memoryValues(entry: MemoryEntry): string[] {
     entry.privacy,
     entry.epistemic ?? "",
   ];
+  if (includeClaim) values.push(entry.claim ? JSON.stringify(entry.claim) : "");
+  return values;
 }
 
-function memoryRow(entry: MemoryEntry): string {
-  return `| ${memoryValues(entry).map(escapeCell).join(" | ")} |`;
+function memoryRow(entry: MemoryEntry, includeClaim = true): string {
+  return `| ${memoryValues(entry, includeClaim).map(escapeCell).join(" | ")} |`;
 }
 
 function parseMemoryCells(cells: readonly string[]): MemoryEntry {
-  if (cells.length !== MEMORY_COLUMNS.length) {
+  if (cells.length !== MEMORY_COLUMNS.length && cells.length !== MEMORY_COLUMNS_V2.length) {
     throw new MemoryFileError("Memory table row has the wrong number of columns");
   }
   const [
@@ -164,7 +176,20 @@ function parseMemoryCells(cells: readonly string[]): MemoryEntry {
     reviewBy,
     privacy,
     epistemic,
+    claimText,
   ] = cells;
+  let claim: MemoryEntry["claim"];
+  if (cells.length === MEMORY_COLUMNS_V2.length && claimText) {
+    let parsedClaim: unknown;
+    try {
+      parsedClaim = JSON.parse(claimText);
+    } catch {
+      throw new MemoryFileError("Memory claim is invalid JSON");
+    }
+    const claimParsed = memoryClaimSchema.safeParse(parsedClaim);
+    if (!claimParsed.success) throw new MemoryFileError("Memory claim is invalid");
+    claim = claimParsed.data;
+  }
   const confidence = Number(confidenceText);
   if (!Number.isFinite(confidence)) {
     throw new MemoryFileError("Memory confidence must be a number");
@@ -189,6 +214,7 @@ function parseMemoryCells(cells: readonly string[]): MemoryEntry {
     filePath: MEMORY_FILE_PATH,
     createdAt,
     updatedAt,
+    ...(claim ? { claim } : {}),
   });
   if (!parsed.success) {
     throw new MemoryFileError("Memory table row is invalid");
@@ -200,17 +226,22 @@ function parseMemoryRow(line: string): MemoryEntry {
   return parseMemoryCells(splitRow(line));
 }
 
-export function serializeMemoryFile(entries: readonly MemoryEntry[]): string {
+export function serializeMemoryFile(
+  entries: readonly MemoryEntry[],
+  options?: { includeClaims?: boolean },
+): string {
+  const includeClaims = options?.includeClaims ?? true;
+  const v2 = includeClaims && entries.some((entry) => entry.claim);
   const lines = [
     "---",
-    `format: ${MEMORY_FORMAT}`,
+    `format: ${v2 ? MEMORY_FORMAT_V2 : MEMORY_FORMAT}`,
     "---",
     "",
     "# Memory",
     "",
-    `| ${MEMORY_COLUMNS.join(" | ")} |`,
-    TABLE_SEPARATOR,
-    ...entries.map(memoryRow),
+    `| ${(v2 ? MEMORY_COLUMNS_V2 : MEMORY_COLUMNS).join(" | ")} |`,
+    v2 ? TABLE_SEPARATOR_V2 : TABLE_SEPARATOR,
+    ...entries.map((entry) => memoryRow(entry, v2)),
     "",
   ];
   return lines.join("\n");
@@ -221,6 +252,7 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
 
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   let index = 0;
+  let parsedFormat: string | undefined;
 
   if (lines[0]?.trim() === "---") {
     const closeIndex = lines.findIndex((line, lineIndex) => lineIndex > 0 && line.trim() === "---");
@@ -229,9 +261,11 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
       .slice(1, closeIndex)
       .map((line) => line.trim())
       .find((line) => line.startsWith("format:"));
-    if (formatLine && formatLine.slice("format:".length).trim() !== MEMORY_FORMAT) {
+    const formatValue = formatLine?.slice("format:".length).trim();
+    if (formatValue && formatValue !== MEMORY_FORMAT && formatValue !== MEMORY_FORMAT_V2) {
       throw new MemoryFileError("Memory file format is not supported");
     }
+    parsedFormat = formatValue || undefined;
     index = closeIndex + 1;
   }
 
@@ -245,9 +279,16 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
   }
 
   const header = splitRow(lines[headerIndex] ?? "");
-  if (header.join(",") !== MEMORY_COLUMNS.join(",")) {
+  const isV1Header = header.join(",") === MEMORY_COLUMNS.join(",");
+  const isV2Header = header.join(",") === MEMORY_COLUMNS_V2.join(",");
+  if (
+    (!isV1Header && !isV2Header) ||
+    (parsedFormat === MEMORY_FORMAT_V2 && !isV2Header) ||
+    (parsedFormat === MEMORY_FORMAT && !isV1Header)
+  ) {
     throw new MemoryFileError("Memory table header is not supported");
   }
+  const columnCount = header.length;
 
   const separator = lines[headerIndex + 1];
   if (!separator || !/^\|\s*-{3}/.test(separator.trim())) {
@@ -262,6 +303,9 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
     if (!line.trim().startsWith("|")) {
       throw new MemoryFileError("Unexpected content after the memory table");
     }
+    if (splitRow(line).length !== columnCount) {
+      throw new MemoryFileError("Memory table row has the wrong number of columns");
+    }
     const entry = parseMemoryRow(line);
     if (seen.has(entry.id)) {
       throw new MemoryFileError("Memory file contains a duplicate entry ID");
@@ -273,8 +317,13 @@ export function parseMemoryFile(content: string): MemoryEntry[] {
   return entries;
 }
 
-function historyRow(event: MemoryHistoryEntry): string {
-  const values = [event.eventId, event.action, event.at, ...memoryValues(event.snapshot)];
+function historyRow(event: MemoryHistoryEntry, includeClaim = true): string {
+  const values = [
+    event.eventId,
+    event.action,
+    event.at,
+    ...memoryValues(event.snapshot, includeClaim),
+  ];
   return `| ${values.map(escapeCell).join(" | ")} |`;
 }
 
@@ -282,17 +331,18 @@ export function serializeMemoryHistoryFile(
   date: string,
   events: readonly MemoryHistoryEntry[],
 ): string {
+  const v2 = events.some((event) => event.snapshot.claim);
   const lines = [
     "---",
-    `format: ${MEMORY_HISTORY_FORMAT}`,
+    `format: ${v2 ? MEMORY_HISTORY_FORMAT_V2 : MEMORY_HISTORY_FORMAT}`,
     `date: ${date}`,
     "---",
     "",
     `# Memory history - ${date}`,
     "",
-    `| ${MEMORY_HISTORY_COLUMNS.join(" | ")} |`,
-    HISTORY_TABLE_SEPARATOR,
-    ...events.map(historyRow),
+    `| ${(v2 ? MEMORY_HISTORY_COLUMNS_V2 : MEMORY_HISTORY_COLUMNS).join(" | ")} |`,
+    v2 ? HISTORY_TABLE_SEPARATOR_V2 : HISTORY_TABLE_SEPARATOR,
+    ...events.map((event) => historyRow(event, v2)),
     "",
   ];
   return lines.join("\n");
@@ -303,6 +353,7 @@ export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
 
   const lines = content.replace(/\r\n/g, "\n").split("\n");
   let index = 0;
+  let parsedFormat: string | undefined;
 
   if (lines[0]?.trim() === "---") {
     const closeIndex = lines.findIndex((line, lineIndex) => lineIndex > 0 && line.trim() === "---");
@@ -311,9 +362,15 @@ export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
       .slice(1, closeIndex)
       .map((line) => line.trim())
       .find((line) => line.startsWith("format:"));
-    if (formatLine && formatLine.slice("format:".length).trim() !== MEMORY_HISTORY_FORMAT) {
+    const formatValue = formatLine?.slice("format:".length).trim();
+    if (
+      formatValue &&
+      formatValue !== MEMORY_HISTORY_FORMAT &&
+      formatValue !== MEMORY_HISTORY_FORMAT_V2
+    ) {
       throw new MemoryFileError("Memory history file format is not supported");
     }
+    parsedFormat = formatValue || undefined;
     index = closeIndex + 1;
   }
 
@@ -327,9 +384,16 @@ export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
   }
 
   const header = splitRow(lines[headerIndex] ?? "");
-  if (header.join(",") !== MEMORY_HISTORY_COLUMNS.join(",")) {
+  const isV1Header = header.join(",") === MEMORY_HISTORY_COLUMNS.join(",");
+  const isV2Header = header.join(",") === MEMORY_HISTORY_COLUMNS_V2.join(",");
+  if (
+    (!isV1Header && !isV2Header) ||
+    (parsedFormat === MEMORY_HISTORY_FORMAT_V2 && !isV2Header) ||
+    (parsedFormat === MEMORY_HISTORY_FORMAT && !isV1Header)
+  ) {
     throw new MemoryFileError("Memory history table header is not supported");
   }
+  const columnCount = header.length;
 
   const separator = lines[headerIndex + 1];
   if (!separator || !/^\|\s*-{3}/.test(separator.trim())) {
@@ -345,7 +409,7 @@ export function parseMemoryHistoryFile(content: string): MemoryHistoryEntry[] {
       throw new MemoryFileError("Unexpected content after the memory history table");
     }
     const cells = splitRow(line);
-    if (cells.length !== MEMORY_HISTORY_COLUMNS.length) {
+    if (cells.length !== columnCount) {
       throw new MemoryFileError("Memory history row has the wrong number of columns");
     }
     const [eventId, action, at, ...snapshotCells] = cells;
@@ -606,6 +670,29 @@ function errorResponse(c: Context, error: unknown): Response {
 
 export const memoryUserLock = createKeyedMutex<string>();
 
+function claimForText(
+  text: string,
+  assertedAt: string,
+  previous?: MemoryEntry,
+): MemoryEntry["claim"] {
+  const derived = parseMemoryClaim(text, assertedAt);
+  if (!derived) return undefined;
+  if (previous?.claim && memoryClaimsEqualExceptAsserted(previous.claim, derived)) {
+    return previous.claim;
+  }
+  return derived;
+}
+
+function hasPlanTransitionTarget(
+  entries: readonly MemoryEntry[],
+  text: string,
+  assertedAt: string,
+): boolean {
+  const claim = parseMemoryClaim(text, assertedAt);
+  if (!claim) return false;
+  return findPlanTransitionTargets(entries, claim).length > 0;
+}
+
 export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const withUserLock = memoryUserLock;
@@ -863,6 +950,9 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       filePath: MEMORY_FILE_PATH,
       createdAt: timestamp.toISOString(),
       updatedAt: timestamp.toISOString(),
+      ...(parseMemoryClaim(text, timestamp.toISOString())
+        ? { claim: parseMemoryClaim(text, timestamp.toISOString()) }
+        : {}),
     });
     const nextEntries = [...entries, entry];
     await writeVaultFile(
@@ -917,8 +1007,20 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
         const action = proposalActionSchema.parse(row.action);
         let entry: MemoryEntry;
         if (action === "create") {
+          const createText = parsed.data.text ?? row.text;
+          const existingEntries = await readMemories(options.vaultRoot, userId);
+          if (hasPlanTransitionTarget(existingEntries, createText, now().toISOString())) {
+            return c.json(
+              {
+                error:
+                  "Open Memory and edit the existing plan, or dismiss this proposal and ask for an update.",
+                code: "MEMORY_CLAIM_TARGET_REQUIRED",
+              },
+              409,
+            );
+          }
           entry = (
-            await persistMemory(userId, parsed.data.text ?? row.text, {
+            await persistMemory(userId, createText, {
               sourceConversationId: row.conversationId,
               sourceMessageId: row.sourceMessageId,
             })
@@ -956,6 +1058,7 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
           const kept = memoryEntrySchema.parse({
             ...primary,
             text,
+            claim: claimForText(text, at, primary),
             updatedAt: at,
           });
           const removed = memoryEntrySchema.parse({
@@ -1042,7 +1145,12 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
             if (text === current.text) {
               entry = current;
             } else {
-              entry = memoryEntrySchema.parse({ ...current, text, updatedAt: at });
+              entry = memoryEntrySchema.parse({
+                ...current,
+                text,
+                claim: claimForText(text, at, current),
+                updatedAt: at,
+              });
               await appendMemoryHistory(options.vaultRoot, userId, {
                 action: "edited",
                 at,
@@ -1181,6 +1289,16 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       if ("error" in source) return source.error;
 
       try {
+        const existingEntries = await readMemories(options.vaultRoot, userId);
+        if (hasPlanTransitionTarget(existingEntries, parsed.data.text, now().toISOString())) {
+          return c.json(
+            {
+              error: "Open Memory and edit the existing plan.",
+              code: "MEMORY_CLAIM_TARGET_REQUIRED",
+            },
+            409,
+          );
+        }
         const { entry, created } = await persistMemory(userId, parsed.data.text, source);
         return c.json(entry, created ? 201 : 200);
       } catch (error) {
@@ -1235,6 +1353,7 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
         const updated = memoryEntrySchema.parse({
           ...current,
           text: parsed.data.text,
+          claim: claimForText(parsed.data.text, at, current),
           updatedAt: at,
         });
         await appendMemoryHistory(options.vaultRoot, userId, {
@@ -1455,6 +1574,10 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
           epistemic: target?.epistemic ?? current.epistemic,
           updatedAt: at,
         });
+        if (target) {
+          if (target.claim) updated.claim = target.claim;
+          else delete updated.claim;
+        }
         await appendMemoryHistory(options.vaultRoot, userId, {
           action: "restored",
           at,
