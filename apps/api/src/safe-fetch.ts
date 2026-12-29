@@ -382,7 +382,6 @@ function requestOnce(
 
     const cleanup = () => {
       signal.removeEventListener("abort", onAbort);
-      if (request) request.off("error", onError);
     };
     const fail = (error: SafeFetchError) => {
       if (settled) return;
@@ -429,8 +428,13 @@ function requestOnce(
       fail(new SafeFetchError("REQUEST_FAILED", "Fetch request failed"));
       return result.promise;
     }
+    // Keep the error listener for the request's lifetime: removing it when
+    // response headers arrive leaves a later socket reset (e.g. mid-body
+    // ECONNRESET) as an unhandled 'error' event that crashes the process.
+    // onError is a no-op once settled, so late errors are swallowed and the
+    // response stream remains the source of truth for the body.
+    request.on("error", onError);
     if (!settled) {
-      request.on("error", onError);
       signal.addEventListener("abort", onAbort, { once: true });
       request.end();
     }

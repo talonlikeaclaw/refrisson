@@ -455,4 +455,37 @@ describe("safeFetch URL and DNS checks", () => {
       "REQUEST_FAILED",
     );
   });
+
+  it("does not crash on a request error after response headers", async () => {
+    const lateError = makeTransport((_url, _options, respond, request) => {
+      const stream = new Readable({ read() {} }) as FetchResponseLike;
+      stream.statusCode = 200;
+      stream.headers = { "content-type": "text/plain" };
+      respond(stream);
+      request.emit("error", new Error("socket hang up"));
+      stream.push(Buffer.from("ok"));
+      stream.push(null);
+    });
+    const result = await safeFetch("https://public.test/", {
+      transport: lateError.transport,
+      lookup: publicLookup,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toBe("ok");
+  });
+
+  it("does not crash on a delayed request error after timeout destroy", async () => {
+    const hanging = makeTransport(() => undefined);
+    await expectFetchError(
+      safeFetch("https://public.test/", {
+        transport: hanging.transport,
+        lookup: publicLookup,
+        timeoutMs: 10,
+      }),
+      "TIMEOUT",
+    );
+    const request = hanging.requests[0]?.request;
+    expect(request?.destroyed).toBe(true);
+    request?.emit("error", new Error("socket hang up"));
+  });
 });
