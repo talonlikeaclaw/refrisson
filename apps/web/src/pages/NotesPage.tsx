@@ -136,7 +136,7 @@ function listTitle(query: string, tag: string | null, status: NoteStatus | null)
 
 export function NotesPage() {
   const refreshSignal = useAppRefreshSignal();
-  const pendingProposalCount = usePendingProposalCount();
+  const pendingProposalCount = usePendingProposalCount("note");
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1056,7 +1056,7 @@ export function NotesPage() {
                   <Link
                     className="button button--quiet button--compact"
                     state={{ from: "/notes" }}
-                    to="/proposals"
+                    to="/proposals?kind=note"
                   >
                     <span>Review pending proposals</span>
                   </Link>

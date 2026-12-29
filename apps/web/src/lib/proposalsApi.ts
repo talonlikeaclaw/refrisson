@@ -43,10 +43,8 @@ export async function listPendingProposals(
   const params = new URLSearchParams();
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   if (options.cursor) params.set("cursor", options.cursor);
-  if (options.kind && options.id) {
-    params.set("kind", options.kind);
-    params.set("id", options.id);
-  }
+  if (options.kind) params.set("kind", options.kind);
+  if (options.id) params.set("id", options.id);
   if (options.conversationId) params.set("conversationId", options.conversationId);
   const suffix = params.size > 0 ? `?${params.toString()}` : "";
   const json = await fetchJson(`/api/proposals/pending${suffix}`, { signal: options.signal });

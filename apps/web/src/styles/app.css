@@ -3804,6 +3804,16 @@ html[data-standalone="true"] .app-frame {
   accent-color: var(--color-accent);
 }
 
+.proposal-review-item__actions {
+  margin-top: 4px;
+}
+
+.proposals-kind-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .proposals-bulk-bar {
   display: flex;
   align-items: center;

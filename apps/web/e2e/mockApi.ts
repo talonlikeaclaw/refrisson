@@ -2145,7 +2145,12 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
             createdAtMs: Date.parse(proposal.createdAt),
           })),
         ].filter((entry) => entry.proposal.status === "pending");
-        const count = entries.length;
+        const kindFilter = url.searchParams.get("kind");
+        const kindScoped =
+          kindFilter === "memory" || kindFilter === "note"
+            ? entries.filter((entry) => entry.kind === kindFilter)
+            : entries;
+        const count = kindScoped.length;
         const compare = (
           left: { createdAtMs: number; kind: string; proposal: { id: string } },
           right: { createdAtMs: number; kind: string; proposal: { id: string } },
@@ -2155,10 +2160,11 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           return left.proposal.id.localeCompare(right.proposal.id);
         };
         entries.sort(compare);
+        kindScoped.sort(compare);
         const conversationFilter = url.searchParams.get("conversationId");
         let filtered = conversationFilter
-          ? entries.filter((entry) => entry.conversationId === conversationFilter)
-          : [...entries];
+          ? kindScoped.filter((entry) => entry.conversationId === conversationFilter)
+          : [...kindScoped];
         const cursor = url.searchParams.get("cursor");
         if (cursor) {
           try {

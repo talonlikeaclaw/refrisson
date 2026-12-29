@@ -1507,9 +1507,31 @@ describe("RC3 proposal lifecycle and queue", () => {
     const invalidPair = await requestAs(
       fixture.harness.app,
       owner,
-      "/api/proposals/pending?kind=memory",
+      `/api/proposals/pending?id=${encodeURIComponent(memoryId)}`,
     );
     expect(invalidPair.status).toBe(400);
+    const memoryOnly = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending?kind=memory",
+    );
+    expect(memoryOnly.status).toBe(200);
+    const memoryOnlyParsed = pendingProposalsResponseSchema.parse(await memoryOnly.json());
+    expect(memoryOnlyParsed.count).toBe(2);
+    expect(memoryOnlyParsed.items.every((item) => item.kind === "memory")).toBe(true);
+    expect(memoryOnlyParsed.items.map((item) => item.proposal.id)).toEqual([
+      secondMemoryId,
+      memoryId,
+    ]);
+    const noteOnly = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending?kind=note",
+    );
+    expect(noteOnly.status).toBe(200);
+    const noteOnlyParsed = pendingProposalsResponseSchema.parse(await noteOnly.json());
+    expect(noteOnlyParsed.count).toBe(1);
+    expect(noteOnlyParsed.items.map((item) => item.proposal.id)).toEqual([noteId]);
     expect((await apiRequest(fixture.harness.app, "/api/proposals/pending")).status).toBe(401);
 
     const deep = await requestAs(
@@ -1519,7 +1541,7 @@ describe("RC3 proposal lifecycle and queue", () => {
     );
     expect(deep.status).toBe(200);
     const deepParsed = pendingProposalsResponseSchema.parse(await deep.json());
-    expect(deepParsed.count).toBe(3);
+    expect(deepParsed.count).toBe(2);
     expect(deepParsed.items.map((item) => item.proposal.id)).toEqual([secondMemoryId]);
     expect(deepParsed.requestedItem?.proposal.id).toBe(memoryId);
     expect(deepParsed.requestedItem?.kind).toBe("memory");

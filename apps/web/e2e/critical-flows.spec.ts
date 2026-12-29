@@ -1007,7 +1007,7 @@ test.describe("critical flows", () => {
     await expect(page.getByRole("button", { name: "Send message" })).toBeVisible();
   });
 
-  test("RC3 hides the shared proposal shortcut when the queue is empty", async ({ page }) => {
+  test("RC3 hides each proposal shortcut when its own queue is empty", async ({ page }) => {
     const state = createMockApiState();
     await installMockApi(page, state);
     const shortcut = page.getByRole("link", { name: "Review pending proposals" });
@@ -1030,16 +1030,31 @@ test.describe("critical flows", () => {
     });
     await page.goto("/notes");
     await expect(shortcut).toBeVisible();
-    await expect(shortcut).toHaveAttribute("href", "/proposals");
+    await expect(shortcut).toHaveAttribute("href", "/proposals?kind=note");
     await page.goto("/memory");
-    await expect(shortcut).toBeVisible();
+    await expect(shortcut).toHaveCount(0);
 
-    await page.goto("/proposals");
+    await page.goto("/proposals?kind=note");
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
     await page.getByRole("checkbox", { name: /^Create note · Garden plan$/ }).click();
     await page.getByRole("button", { name: "Dismiss selected" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Dismiss selected" }).click();
     await expect(page.locator("[data-proposal-id]")).toHaveCount(0);
 
+    await page.goto("/notes");
+    await expect(shortcut).toHaveCount(0);
+
+    state.pendingProposals.push({
+      id: "memory-prop-1",
+      action: "create",
+      text: "The shed key is in the kitchen.",
+      reason: "User asked to remember",
+      status: "pending",
+      createdAt: "2026-12-16T10:00:00.000Z",
+    });
+    await page.goto("/memory");
+    await expect(shortcut).toBeVisible();
+    await expect(shortcut).toHaveAttribute("href", "/proposals?kind=memory");
     await page.goto("/notes");
     await expect(shortcut).toHaveCount(0);
   });
@@ -1213,11 +1228,13 @@ test.describe("critical flows", () => {
     await expect(page.locator(".bottom-dock .dock-link")).toHaveCount(4);
     await expect(page.getByRole("link", { name: /Proposals/ })).toHaveCount(0);
     await page.goto("/memory");
+    await expect(page.getByRole("link", { name: "Review pending proposals" })).toHaveCount(0);
+    await page.goto("/notes");
     await expect(page.getByRole("link", { name: "Review pending proposals" })).toHaveAttribute(
       "href",
-      "/proposals",
+      "/proposals?kind=note",
     );
-    await page.goto("/proposals");
+    await page.goto("/proposals?kind=note");
     await expect(page.locator("[data-proposal-id]")).toHaveCount(50);
     await page.getByRole("button", { name: "Load more" }).click();
     await expect(page.locator("[data-proposal-id]")).toHaveCount(53);

@@ -5,6 +5,7 @@ import type {
   NoteProposal,
   NoteStatus,
   PendingProposalItem,
+  PendingProposalKind,
   PendingProposalsResponse,
   ProposalAction,
 } from "@refrisson/shared";
@@ -38,6 +39,7 @@ import {
 import { acceptNoteProposal, dismissNoteProposal, getNote } from "../lib/notesApi";
 import { listPendingProposals } from "../lib/proposalsApi";
 import { useUnsavedChanges } from "../lib/unsavedChanges";
+import { usePendingProposalCount } from "../lib/usePendingProposalCount";
 
 interface MemoryDraft {
   selected: boolean;
@@ -139,6 +141,14 @@ export function ProposalsPage() {
     (deepKindParam === "memory" || deepKindParam === "note") && deepIdParam
       ? { kind: deepKindParam, id: deepIdParam }
       : null;
+  const activeKind: PendingProposalKind =
+    deepKindParam === "note" || deepKindParam === "memory"
+      ? deepKindParam
+      : fromNotes
+        ? "note"
+        : "memory";
+  const memoryProposalCount = usePendingProposalCount("memory");
+  const noteProposalCount = usePendingProposalCount("note");
   const [items, setItems] = useState<PendingProposalItem[]>([]);
   const itemsRef = useRef<PendingProposalItem[]>([]);
   const liveNotesRef = useRef<Map<string, Note | null>>(new Map());
@@ -279,7 +289,8 @@ export function ProposalsPage() {
       try {
         const response = await listPendingProposals({
           limit: PAGE_SIZE,
-          ...(deepLink ? { kind: deepLink.kind, id: deepLink.id } : {}),
+          kind: activeKind,
+          ...(deepLink ? { id: deepLink.id } : {}),
           signal: controller.signal,
         });
         if (controller.signal.aborted) return;
@@ -296,7 +307,7 @@ export function ProposalsPage() {
       }
     })();
     return () => controller.abort();
-  }, [reloadKey, refreshSignal, deepLink?.kind, deepLink?.id]);
+  }, [reloadKey, refreshSignal, activeKind, deepLink?.id]);
 
   const focusId = focusTargetId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: restart focus after the loaded items render.
@@ -321,6 +332,7 @@ export function ProposalsPage() {
     try {
       const response = await listPendingProposals({
         limit: PAGE_SIZE,
+        kind: activeKind,
         cursor: nextCursor,
       });
       await applyPage(response, false);
@@ -385,6 +397,23 @@ export function ProposalsPage() {
         return next;
       });
     }
+  }
+
+  function confirmOnly(kind: PendingProposalKind, id: string, type: ConfirmState["type"]) {
+    if (kind === "memory") {
+      setMemoryDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([key, draft]) => [key, { ...draft, selected: key === id }]),
+        ),
+      );
+    } else {
+      setNoteDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).map(([key, draft]) => [key, { ...draft, selected: key === id }]),
+        ),
+      );
+    }
+    setConfirmState({ type });
   }
 
   async function runBulkAction(action: "accept" | "dismiss") {
@@ -477,9 +506,10 @@ export function ProposalsPage() {
     deleteParts.push(`${memoryDeletes} ${memoryDeletes === 1 ? "memory" : "memories"}`);
   if (noteDeletes > 0) deleteParts.push(`${noteDeletes} ${noteDeletes === 1 ? "note" : "notes"}`);
   const deleteSentence = deleteParts.length > 0 ? ` This deletes ${joinList(deleteParts)}.` : "";
+  const kindNoun = activeKind === "note" ? "note" : "memory";
   const confirmMessage =
     confirmState?.type === "dismiss"
-      ? `Dismiss ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This removes ${selectionText} from the list. Memory and notes do not change.`
+      ? `Dismiss ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This removes ${selectionText} from the list. ${activeKind === "note" ? "Notes do" : "Memory does"} not change.`
       : `Confirm ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This applies ${selectionText}.${deleteSentence}`;
   const confirmLabel = confirmState?.type === "dismiss" ? "Dismiss selected" : "Confirm selected";
 
@@ -489,15 +519,32 @@ export function ProposalsPage() {
         <div className="proposals-back">
           <Link
             className="button button--quiet button--compact"
-            to={fromNotes ? "/notes" : "/memory"}
+            to={activeKind === "note" ? "/notes" : "/memory"}
           >
             <BackIcon />
-            <span>{fromNotes ? "Back to Notes" : "Back to Memory"}</span>
+            <span>{activeKind === "note" ? "Back to Notes" : "Back to Memory"}</span>
           </Link>
         </div>
+        <nav className="proposals-kind-tabs" aria-label="Proposal types">
+          <Link
+            className="button button--quiet button--compact"
+            to="/proposals?kind=memory"
+            aria-current={activeKind === "memory" ? "page" : undefined}
+          >
+            <span>Memory proposals ({memoryProposalCount})</span>
+          </Link>
+          <Link
+            className="button button--quiet button--compact"
+            to="/proposals?kind=note"
+            aria-current={activeKind === "note" ? "page" : undefined}
+          >
+            <span>Note proposals ({noteProposalCount})</span>
+          </Link>
+        </nav>
         <p className="page-intro">
-          Review memory and note proposals here. Edit text before you confirm a proposal. Dismiss a
-          proposal to leave memory and notes unchanged.
+          {activeKind === "note"
+            ? "Review note proposals here. Edit fields before you confirm a proposal. Dismiss a proposal to leave notes unchanged."
+            : "Review memory proposals here. Edit text before you confirm a proposal. Dismiss a proposal to leave memory unchanged."}
         </p>
 
         {deepLinkNotice ? (
@@ -524,7 +571,7 @@ export function ProposalsPage() {
               <span className="panel__icon" aria-hidden="true">
                 <AlertIcon />
               </span>
-              <h2>Proposals could not load</h2>
+              <h2>{activeKind === "note" ? "Note" : "Memory"} proposals could not load</h2>
             </div>
             <p>{error}</p>
             <div className="panel__actions">
@@ -539,8 +586,12 @@ export function ProposalsPage() {
           </section>
         ) : count === 0 && items.length === 0 ? (
           <section className="panel" aria-labelledby="proposals-empty-title">
-            <h2 id="proposals-empty-title">No pending proposals</h2>
-            <p>New memory and note proposals from chat appear here for review.</p>
+            <h2 id="proposals-empty-title">No pending {kindNoun} proposals</h2>
+            <p>
+              {activeKind === "note"
+                ? "New note proposals from chat appear here for review."
+                : "New memory proposals from chat appear here for review."}
+            </p>
           </section>
         ) : (
           <>
@@ -690,6 +741,27 @@ export function ProposalsPage() {
                                   />
                                 </>
                               )}
+                              <div className="memory-actions proposal-review-item__actions">
+                                <button
+                                  type="button"
+                                  className="button button--primary button--compact"
+                                  disabled={busy !== null}
+                                  aria-label={`Confirm this memory proposal: ${memoryContext}`}
+                                  onClick={() => confirmOnly("memory", proposal.id, "accept")}
+                                >
+                                  <CheckIcon />
+                                  <span>Confirm</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button--danger button--compact"
+                                  disabled={busy !== null}
+                                  aria-label={`Dismiss this memory proposal: ${memoryContext}`}
+                                  onClick={() => confirmOnly("memory", proposal.id, "dismiss")}
+                                >
+                                  <span>Dismiss</span>
+                                </button>
+                              </div>
                             </li>
                           );
                         })}
@@ -1011,6 +1083,27 @@ export function ProposalsPage() {
                                   </div>
                                 </>
                               )}
+                              <div className="memory-actions proposal-review-item__actions">
+                                <button
+                                  type="button"
+                                  className="button button--primary button--compact"
+                                  disabled={busy !== null}
+                                  aria-label={`Confirm this note proposal: ${noteContext}`}
+                                  onClick={() => confirmOnly("note", proposal.id, "accept")}
+                                >
+                                  <CheckIcon />
+                                  <span>Confirm</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="button button--danger button--compact"
+                                  disabled={busy !== null}
+                                  aria-label={`Dismiss this note proposal: ${noteContext}`}
+                                  onClick={() => confirmOnly("note", proposal.id, "dismiss")}
+                                >
+                                  <span>Dismiss</span>
+                                </button>
+                              </div>
                             </li>
                           );
                         })}

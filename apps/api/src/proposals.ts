@@ -201,7 +201,7 @@ export function pendingProposalQueue(
     .all();
   const memoryCount = memoryRows.length;
   const noteCount = noteRows.length;
-  const count = memoryCount + noteCount;
+  let count = memoryCount + noteCount;
   let entries: PendingProposalQueueEntry[] = [
     ...memoryRows.map(memoryEntry),
     ...noteRows.map(noteEntry),
@@ -211,6 +211,10 @@ export function pendingProposalQueue(
     if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
     return left.proposal.id.localeCompare(right.proposal.id);
   });
+  if (options.kind !== undefined) {
+    entries = entries.filter((entry) => entry.kind === options.kind);
+    count = entries.length;
+  }
   if (options.conversationId !== undefined) {
     entries = entries.filter((entry) => entry.conversationId === options.conversationId);
   }

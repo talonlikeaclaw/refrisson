@@ -1716,7 +1716,7 @@ test.describe("chat UI", () => {
     await expect(digest).toContainText("1 duplicates");
   });
 
-  test("reviews pending memory and note proposals in one bulk screen", async ({ page }) => {
+  test("reviews pending memory and note proposals in separate bulk screens", async ({ page }) => {
     const state = createMockApiState({
       pendingProposals: [
         {
@@ -1743,23 +1743,21 @@ test.describe("chat UI", () => {
     });
     await installMockApi(page, state);
 
-    await page.goto("/proposals");
+    await page.goto("/proposals?kind=memory");
     await expect(page.getByRole("heading", { name: "Memory proposals (1)" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
-    await expect(page.getByText("0 of 2 selected")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toHaveCount(0);
+    await expect(page.getByText("0 of 1 selected")).toBeVisible();
     await expect(page.getByRole("button", { name: "Confirm selected" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "Dismiss selected" })).toBeDisabled();
 
     const memoryCheckbox = page.getByRole("checkbox", {
       name: /^Create memory · The fence paint is sage green\.$/,
     });
-    const noteCheckbox = page.getByRole("checkbox", { name: /^Create note · Garden plan$/ });
     await expect(memoryCheckbox).not.toBeChecked();
-    await expect(noteCheckbox).not.toBeChecked();
     const memoryText = page.getByLabel(/^Proposed text \(/);
     await memoryText.fill("The fence paint is forest green.");
     await memoryCheckbox.check();
-    await expect(page.getByText("1 of 2 selected")).toBeVisible();
+    await expect(page.getByText("1 of 1 selected")).toBeVisible();
     await expect(page.getByRole("button", { name: "Confirm selected" })).toBeEnabled();
     await page.getByRole("button", { name: "Confirm selected" }).click();
     const confirmDialog = page.getByRole("alertdialog");
@@ -1775,21 +1773,22 @@ test.describe("chat UI", () => {
     await expect(
       notifications(page).getByText("Confirmed 1 proposal.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Memory proposals (1)" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No pending memory proposals" })).toBeVisible();
     expect(
       state.memories.some((memory) => memory.text === "The fence paint is forest green."),
     ).toBe(true);
     expect(state.notes).toHaveLength(0);
 
-    // The unchecked note draft keeps its selection state across the app refresh.
+    await page.getByRole("link", { name: "Note proposals (1)" }).click();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
+    const noteCheckbox = page.getByRole("checkbox", { name: /^Create note · Garden plan$/ });
     await expect(noteCheckbox).not.toBeChecked();
     await noteCheckbox.check();
     await page.getByRole("button", { name: "Dismiss selected" }).click();
     const dismissDialog = page.getByRole("alertdialog");
     await expect(dismissDialog).toContainText("Dismiss 1 selected proposal?");
     await expect(dismissDialog).toContainText("This removes 1 new note from the list.");
-    await expect(dismissDialog).toContainText("Memory and notes do not change.");
+    await expect(dismissDialog).toContainText("Notes do not change.");
     await dismissDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
     await page.getByRole("button", { name: "Dismiss selected" }).click();
@@ -1797,7 +1796,7 @@ test.describe("chat UI", () => {
     await expect(
       notifications(page).getByText("Dismissed 1 proposal.", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("heading", { name: "No pending proposals" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No pending note proposals" })).toBeVisible();
     expect(state.notes).toHaveLength(0);
   });
 
@@ -1891,10 +1890,10 @@ test.describe("chat UI", () => {
     });
     await installMockApi(page, state);
 
-    await page.goto("/proposals");
+    await page.goto("/proposals?kind=memory");
     await expect(page.getByRole("heading", { name: "Memory proposals (2)" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
-    await expect(page.getByText("0 of 3 selected")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toHaveCount(0);
+    await expect(page.getByText("0 of 2 selected")).toBeVisible();
 
     const updateRow = page.locator('[data-proposal-id="stale-update"]');
     await expect(updateRow.getByRole("checkbox", { name: /^Update memory ·/ })).not.toBeChecked();
@@ -1909,6 +1908,8 @@ test.describe("chat UI", () => {
     await expect(updateRow.getByLabel(/^Proposed text \(/)).toHaveValue(
       "The fence paint is navy blue.",
     );
+    await page.getByRole("link", { name: "Note proposals (1)" }).click();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
     const noteRow = page.locator('[data-proposal-id="note-update"]');
     await expect(noteRow.getByRole("checkbox", { name: /^Update note ·/ })).not.toBeChecked();
     await expect(noteRow).toContainText("Changes");
@@ -1918,10 +1919,12 @@ test.describe("chat UI", () => {
     );
     await expect(noteRow.getByLabel(/^Body \(/)).toHaveValue("Paint the fence sage green.");
     await expect(noteRow.getByRole("combobox", { name: /^Status \(/ })).toContainText("Active");
+    await page.getByRole("link", { name: "Memory proposals (2)" }).click();
+    await expect(page.getByRole("heading", { name: "Memory proposals (2)" })).toBeVisible();
 
     await updateRow.getByRole("checkbox").check();
     await page.locator('[data-proposal-id="memory-delete"]').getByRole("checkbox").check();
-    await expect(page.getByText("2 of 3 selected")).toBeVisible();
+    await expect(page.getByText("2 of 2 selected")).toBeVisible();
     await page.getByRole("button", { name: "Confirm selected" }).click();
     const confirmDialog = page.getByRole("alertdialog");
     await expect(confirmDialog).toContainText("Confirm 2 selected proposals?");
@@ -1950,6 +1953,8 @@ test.describe("chat UI", () => {
     expect(state.memories.find((memory) => memory.id === "memory-fence")?.text).toBe(
       "The fence paint is sage green.",
     );
+    await page.getByRole("link", { name: "Note proposals (1)" }).click();
+    await expect(page.getByRole("heading", { name: "Note proposals (1)" })).toBeVisible();
 
     await noteRow.getByLabel(/^Body \(/).fill("Paint the fence forest green.");
     const chatLink = page.locator(".side-rail").getByRole("link", { name: "Chat", exact: true });
@@ -1958,7 +1963,7 @@ test.describe("chat UI", () => {
     await expect(leaveDialog).toContainText("Leave this page?");
     await expect(leaveDialog).toContainText("Your unsaved changes will be lost.");
     await leaveDialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(/\/proposals$/);
+    await expect(page).toHaveURL(/\/proposals\?kind=note$/);
     await chatLink.click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Leave page" }).click();
     await expect(page).toHaveURL(/\/$/);

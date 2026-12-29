@@ -106,7 +106,7 @@ function listTitle(statusFilter: StatusFilter, query: string): string {
 }
 
 export function MemoryPage() {
-  const pendingProposalCount = usePendingProposalCount();
+  const pendingProposalCount = usePendingProposalCount("memory");
   const refreshSignal = useAppRefreshSignal();
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -523,7 +523,7 @@ export function MemoryPage() {
               <Link
                 className="button button--quiet button--compact"
                 state={{ from: "/memory" }}
-                to="/proposals"
+                to="/proposals?kind=memory"
               >
                 <span>Review pending proposals</span>
               </Link>

@@ -2151,8 +2151,8 @@ export const pendingProposalsQuerySchema = z
     id: z.string().trim().min(1).max(300).optional(),
     conversationId: z.string().trim().min(1).max(300).optional(),
   })
-  .refine((value) => (value.kind === undefined) === (value.id === undefined), {
-    message: "kind and id must be provided together",
+  .refine((value) => value.kind !== undefined || value.id === undefined, {
+    message: "id requires kind",
   });
 export type PendingProposalsQuery = z.infer<typeof pendingProposalsQuerySchema>;
 
