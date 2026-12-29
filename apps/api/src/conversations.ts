@@ -3,7 +3,6 @@ import {
   type ChatStreamEvent,
   type Citation,
   chatStreamEventSchema,
-  citationSchema,
   conversationCompactResponseSchema,
   conversationCreateInputSchema,
   conversationListQuerySchema,
@@ -25,19 +24,39 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   type NoteProposal,
+  proposalActionSchema,
+  proposalReviewPath,
   stopConversationResponseSchema,
   thinkingLevelSchema,
 } from "@refrisson/shared";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
 import { createChatTools } from "./chat-tools.js";
 import type { CredentialConfig, SearchConfig, UsageConfig } from "./config.js";
+import {
+  decodeConversationCursor as decodeConversationCursorHelper,
+  encodeConversationCursor as encodeConversationCursorHelper,
+  loadCitationsForMessages,
+  loadConversationMessagePage,
+} from "./conversation-data.js";
 import type { AppDatabase } from "./db/index.js";
-import { conversations, messageRequests, messageSources, messages } from "./db/schema.js";
-import { createCitationIndexAllocator, createMemoryTools } from "./memory-tools.js";
+import {
+  auditEvents,
+  conversations,
+  memoryProposals,
+  messageRequests,
+  messageSources,
+  messages,
+  noteProposals,
+} from "./db/schema.js";
+import {
+  createCitationIndexAllocator,
+  createMemoryTools,
+  type ProposalClosure,
+} from "./memory-tools.js";
 import {
   resolveAccountModelSelection,
   resolveAccountThinkingLevel,
@@ -46,6 +65,11 @@ import {
 } from "./model-defaults.js";
 import { validateModelSelection } from "./models.js";
 import { createNoteTools } from "./note-tools.js";
+import {
+  ProposalClaimGate,
+  type ProposalProofEntry,
+  type ToolOutcome,
+} from "./proposal-claim-gate.js";
 import {
   type AssistantHistoryMessage,
   type AssistantRunUsage,
@@ -62,19 +86,27 @@ import {
 import type { ProviderCatalog } from "./provider-catalog.js";
 import { SearchError } from "./search.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
-import { createWebTools, type PageFetcher, type WebToolRun } from "./web-tools.js";
+import {
+  createWebTools,
+  type PageFetcher,
+  type WebToolRun,
+  type WebTurnContextInput,
+} from "./web-tools.js";
 
 type TurnToolRun = Pick<WebToolRun, "tools" | "citations" | "setCitationEmitter"> & {
   prepareContext?: (query: string) => Promise<string>;
   setProposalEmitter?: (emitter: ((proposal: MemoryProposal) => void) | undefined) => void;
   setProposalSource?: (messageId: string | null) => void;
   setNoteProposalEmitter?: (emitter: ((proposal: NoteProposal) => void) | undefined) => void;
+  setProposalClosedEmitter?: (emitter: ((closure: ProposalClosure) => void) | undefined) => void;
+  setToolOutcomeEmitter?: (emitter: ((outcome: ToolOutcome) => void) | undefined) => void;
+  prepareWebContext?: (input: WebTurnContextInput) => void;
+  observeWebText?: (text: string) => void;
   setRenamedEmitter?: (emitter: ((title: string) => void) | undefined) => void;
 };
 type ConversationRow = typeof conversations.$inferSelect;
 type MessageRow = typeof messages.$inferSelect;
 type MessageRequestRow = typeof messageRequests.$inferSelect;
-type MessageSourceRow = typeof messageSources.$inferSelect;
 type RequestScope = "send" | "retry" | "edit";
 
 interface EphemeralMessage {
@@ -164,7 +196,7 @@ const PARTIAL_STREAM_FLUSH_MS = 100;
 
 const conversationIdSchema = z.uuid();
 const messageIdSchema = z.uuid();
-const conversationCursorSchema = z.object({
+const _conversationCursorSchema = z.object({
   u: z.iso.datetime(),
   i: z.string().min(1),
 });
@@ -250,22 +282,6 @@ function conversationFromEphemeral(record: EphemeralConversation) {
   });
 }
 
-function messageFromRow(row: MessageRow, citations: Citation[] = []) {
-  return conversationMessageSchema.parse({
-    id: row.id,
-    conversationId: row.conversationId,
-    role: row.role,
-    content: row.content,
-    status: row.status,
-    model: row.model,
-    sequence: row.sequence,
-    citations,
-    feedback: row.feedback,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  });
-}
-
 function messageFromEphemeral(message: EphemeralMessage) {
   return conversationMessageSchema.parse({
     id: message.id,
@@ -280,20 +296,6 @@ function messageFromEphemeral(message: EphemeralMessage) {
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
   });
-}
-
-function citationFromSourceRow(row: MessageSourceRow): Citation | null {
-  const parsed = citationSchema.safeParse({
-    id: row.refId ?? `source-${row.position}`,
-    index: Math.max(1, row.position),
-    kind: row.kind,
-    title: row.title,
-    ...(row.meta ? { meta: row.meta } : {}),
-    ...(row.snippet ? { snippet: row.snippet } : {}),
-    ...(row.quote ? { quote: row.quote } : {}),
-    ...(row.url ? { url: row.url } : {}),
-  });
-  return parsed.success ? parsed.data : null;
 }
 
 function buildConversationHistory(
@@ -402,29 +404,6 @@ function loadEphemeralModelContext(
   };
 }
 
-function loadCitationsForMessages(
-  db: AppDatabase,
-  userId: string,
-  messageIds: string[],
-): Map<string, Citation[]> {
-  const byMessage = new Map<string, Citation[]>();
-  if (messageIds.length === 0) return byMessage;
-  const rows = db
-    .select()
-    .from(messageSources)
-    .where(and(inArray(messageSources.messageId, messageIds), eq(messageSources.userId, userId)))
-    .orderBy(asc(messageSources.position))
-    .all();
-  for (const row of rows) {
-    const citation = citationFromSourceRow(row);
-    if (!citation) continue;
-    const list = byMessage.get(row.messageId) ?? [];
-    list.push(citation);
-    byMessage.set(row.messageId, list);
-  }
-  return byMessage;
-}
-
 function hasTrustedOrigin(origin: string | undefined, trustedOrigins: string[]): boolean {
   return origin !== undefined && trustedOrigins.includes(origin);
 }
@@ -435,24 +414,6 @@ function deriveTitle(content: string): string {
 
 function requestHash(parts: unknown[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-}
-
-function encodeConversationCursor(row: ConversationRow): string {
-  return Buffer.from(
-    JSON.stringify({ u: row.updatedAt.toISOString(), i: row.id }),
-    "utf8",
-  ).toString("base64url");
-}
-
-function decodeConversationCursor(value: string): { updatedAt: Date; id: string } | null {
-  try {
-    const decoded = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
-    const parsed = conversationCursorSchema.safeParse(decoded);
-    if (!parsed.success) return null;
-    return { updatedAt: new Date(parsed.data.u), id: parsed.data.i };
-  } catch {
-    return null;
-  }
 }
 
 function normalizeMemoryProposal(value: string): string {
@@ -762,13 +723,22 @@ export function registerConversationRoutes(
   ): TurnToolRun | undefined {
     if (incognito) {
       if (!search) return undefined;
-      return createWebTools({
+      const webRun = createWebTools({
         db: options.db,
         credentialConfig: options.credentialConfig,
         searchConfig: options.searchConfig,
         userId,
+        conversationId,
+        persistCache: false,
         fetchPage: options.fetchPage,
       });
+      return {
+        tools: webRun.tools,
+        citations: () => webRun.citations(),
+        setCitationEmitter: (emitter) => webRun.setCitationEmitter(emitter),
+        prepareWebContext: (input) => webRun.prepareTurnContext?.(input),
+        observeWebText: (text) => webRun.observeToolOutput?.("note_read", text),
+      };
     }
     const allocator = createCitationIndexAllocator();
     const memoryRun = createMemoryTools({
@@ -783,6 +753,7 @@ export function registerConversationRoutes(
       userId,
       citationAllocator: allocator,
       proposalStore: { db: options.db, conversationId },
+      now,
     });
     const chatRun = createChatTools({
       db: options.db,
@@ -796,12 +767,43 @@ export function registerConversationRoutes(
           credentialConfig: options.credentialConfig,
           searchConfig: options.searchConfig,
           userId,
+          conversationId,
+          persistCache: true,
           fetchPage: options.fetchPage,
           citationAllocator: allocator,
         })
       : undefined;
+    let toolOutcomeEmitter: ((outcome: ToolOutcome) => void) | undefined;
+    const baseTools = [
+      ...memoryRun.tools,
+      ...noteRun.tools,
+      ...(webRun?.tools ?? []),
+      ...chatRun.tools,
+    ];
+    const tools = baseTools.map((toolDef) => ({
+      ...toolDef,
+      execute: (async (...args: Parameters<typeof toolDef.execute>) => {
+        const result = await toolDef.execute(...args);
+        toolOutcomeEmitter?.({
+          toolName: toolDef.name,
+          isError: Boolean(result.isError),
+          details: result.details,
+        });
+        if (!result.isError && webRun) {
+          const output = (result.content ?? [])
+            .map((block) =>
+              block && typeof block === "object" && "type" in block && block.type === "text"
+                ? String((block as { text?: unknown }).text ?? "")
+                : "",
+            )
+            .join("");
+          webRun.observeToolOutput?.(toolDef.name, output);
+        }
+        return result;
+      }) as typeof toolDef.execute,
+    }));
     return {
-      tools: [...memoryRun.tools, ...noteRun.tools, ...(webRun?.tools ?? []), ...chatRun.tools],
+      tools,
       citations() {
         return [
           ...memoryRun.citations(),
@@ -832,6 +834,19 @@ export function registerConversationRoutes(
       },
       setNoteProposalEmitter(emitter) {
         noteRun.setProposalEmitter(emitter);
+      },
+      setProposalClosedEmitter(emitter) {
+        memoryRun.setProposalClosedEmitter(emitter);
+        noteRun.setProposalClosedEmitter(emitter);
+      },
+      setToolOutcomeEmitter(emitter) {
+        toolOutcomeEmitter = emitter;
+      },
+      prepareWebContext(input) {
+        webRun?.prepareTurnContext?.(input);
+      },
+      observeWebText(text) {
+        webRun?.observeToolOutput?.("note_read", text);
       },
       setRenamedEmitter(emitter) {
         chatRun.setRenamedEmitter(emitter);
@@ -1155,6 +1170,27 @@ export function registerConversationRoutes(
     }
   }
 
+  function citedWebDomains(content: string, citations: readonly Citation[]): string[] {
+    const withoutCode = content
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/`[^`]*`/g, " ")
+      .replace(/!?\[[^\]]*\]\([^)]*\)/g, " ");
+    const used = new Set<number>();
+    for (const match of withoutCode.matchAll(/\[(\d+)\]/g)) {
+      used.add(Number(match[1]));
+    }
+    const domains = new Set<string>();
+    for (const citation of citations) {
+      if (citation.kind !== "web" || !citation.url || !used.has(citation.index)) continue;
+      try {
+        domains.add(new URL(citation.url).hostname.toLowerCase());
+      } catch {
+        // Ignore malformed citation URLs.
+      }
+    }
+    return [...domains].sort();
+  }
+
   function persistTurn(
     requestId: string,
     userId: string,
@@ -1202,6 +1238,8 @@ export function registerConversationRoutes(
               snippet: citation.snippet ?? null,
               quote: citation.quote ?? null,
               url: citation.url ?? null,
+              contentHash: citation.contentHash ?? null,
+              excerptHash: citation.excerptHash ?? null,
               createdAt: timestamp,
             })),
           )
@@ -1219,6 +1257,18 @@ export function registerConversationRoutes(
       tx.update(conversations)
         .set(conversationUpdates)
         .where(and(eq(conversations.id, conversationId), eq(conversations.userId, userId)))
+        .run();
+      const domains = citedWebDomains(content, citations);
+      tx.insert(auditEvents)
+        .values({
+          id: randomUUID(),
+          userId,
+          action: "web.sources_used",
+          targetType: "message",
+          targetId: assistantMessageId,
+          metadataJson: JSON.stringify({ domains }),
+          createdAt: timestamp,
+        })
         .run();
     });
   }
@@ -1312,6 +1362,49 @@ export function registerConversationRoutes(
     let partialTimer: ReturnType<typeof setTimeout> | null = null;
     let lastPartialAt = 0;
     let lastPersistedContent = "";
+    const claimGate = new ProposalClaimGate({
+      incognito: Boolean(input.ephemeral),
+      verifyPending: (kind, id): ProposalProofEntry | null => {
+        if (kind === "memory") {
+          const row = options.db
+            .select()
+            .from(memoryProposals)
+            .where(eq(memoryProposals.id, id))
+            .get();
+          if (!row || row.userId !== input.userId || row.status !== "pending") return null;
+          return {
+            kind: "memory",
+            id: row.id,
+            action: proposalActionSchema.parse(row.action),
+            reviewPath: proposalReviewPath("memory", row.id),
+          };
+        }
+        const row = options.db.select().from(noteProposals).where(eq(noteProposals.id, id)).get();
+        if (!row || row.userId !== input.userId || row.status !== "pending") return null;
+        return {
+          kind: "note",
+          id: row.id,
+          action: proposalActionSchema.parse(row.action),
+          reviewPath: proposalReviewPath("note", row.id),
+        };
+      },
+      pendingCount: () => {
+        if (input.ephemeral) return 0;
+        const memoryCount = options.db
+          .select({ id: memoryProposals.id })
+          .from(memoryProposals)
+          .where(
+            and(eq(memoryProposals.userId, input.userId), eq(memoryProposals.status, "pending")),
+          )
+          .all().length;
+        const noteCount = options.db
+          .select({ id: noteProposals.id })
+          .from(noteProposals)
+          .where(and(eq(noteProposals.userId, input.userId), eq(noteProposals.status, "pending")))
+          .all().length;
+        return memoryCount + noteCount;
+      },
+    });
 
     const publish = (event: ChatStreamEvent): void => {
       live.events.push(event);
@@ -1411,10 +1504,29 @@ export function registerConversationRoutes(
       queueWrite({ type: "citation", citation });
     });
     input.toolRun?.setProposalEmitter?.((proposal) => {
+      claimGate.addProof({
+        kind: "memory",
+        id: proposal.id,
+        action: proposal.action,
+        reviewPath: proposalReviewPath("memory", proposal.id),
+      });
       queueWrite({ type: "memory.proposed", proposal });
     });
     input.toolRun?.setNoteProposalEmitter?.((proposal) => {
+      claimGate.addProof({
+        kind: "note",
+        id: proposal.id,
+        action: proposal.action,
+        reviewPath: proposalReviewPath("note", proposal.id),
+      });
       queueWrite({ type: "note.proposed", proposal });
+    });
+    input.toolRun?.setProposalClosedEmitter?.((closure) => {
+      claimGate.removeProof(closure.kind, closure.proposalId);
+      queueWrite({ type: "proposal.closed", ...closure });
+    });
+    input.toolRun?.setToolOutcomeEmitter?.((outcome) => {
+      claimGate.observeToolOutcome(outcome);
     });
     input.toolRun?.setRenamedEmitter?.((title) => {
       queueWrite({ type: "conversation.renamed", title });
@@ -1423,16 +1535,48 @@ export function registerConversationRoutes(
 
     try {
       let prompt = input.prompt;
+      let contextForWeb = "";
       if (input.toolRun?.prepareContext) {
         try {
           const context = await input.toolRun.prepareContext(input.prompt);
-          if (context.trim()) prompt = `${input.prompt}\n\n${context}`;
+          if (context.trim()) {
+            prompt = `${input.prompt}\n\n${context}`;
+            contextForWeb = context;
+          }
         } catch {
           // Saved-context lookup is best-effort; the original prompt still runs.
         }
       }
       try {
-        runUsage = await input.session.run(prompt, queueWrite, input.sentAt);
+        input.toolRun?.prepareWebContext?.({
+          prompt: input.prompt,
+          conversationId: input.conversationId,
+          ...(input.ephemeral
+            ? {
+                ephemeralMessages: input.ephemeral.messages.map((message) => ({
+                  role: message.role,
+                  content: message.content,
+                  citations: message.citations.map((citation) => ({
+                    ...(citation.url ? { url: citation.url } : {}),
+                  })),
+                })),
+              }
+            : {}),
+        });
+        if (contextForWeb.length > 0) input.toolRun?.observeWebText?.(contextForWeb);
+        runUsage = await input.session.run(
+          prompt,
+          (event) => {
+            if (event.type === "message.delta") {
+              for (const delta of claimGate.pushDelta(event.delta)) {
+                queueWrite({ type: "message.delta", delta });
+              }
+              return;
+            }
+            queueWrite(event);
+          },
+          input.sentAt,
+        );
       } catch {
         if (!sawError && !isStopped()) {
           sawError = true;
@@ -1441,6 +1585,13 @@ export function registerConversationRoutes(
         }
       }
       status = sawError ? "error" : isStopped() ? "stopped" : "complete";
+      if (status === "complete") {
+        for (const delta of claimGate.finish()) {
+          queueWrite({ type: "message.delta", delta });
+        }
+      } else {
+        claimGate.discard();
+      }
     } catch {
       if (!sawError && !isStopped()) {
         sawError = true;
@@ -1448,6 +1599,7 @@ export function registerConversationRoutes(
         queueWrite({ type: "error", message: errorMessage });
       }
       status = sawError ? "error" : isStopped() ? "stopped" : "complete";
+      claimGate.discard();
     } finally {
       clearPartialTimer();
       try {
@@ -1489,6 +1641,8 @@ export function registerConversationRoutes(
       input.toolRun?.setCitationEmitter(undefined);
       input.toolRun?.setProposalEmitter?.(undefined);
       input.toolRun?.setNoteProposalEmitter?.(undefined);
+      input.toolRun?.setProposalClosedEmitter?.(undefined);
+      input.toolRun?.setToolOutcomeEmitter?.(undefined);
       input.toolRun?.setRenamedEmitter?.(undefined);
       input.toolRun?.setProposalSource?.(null);
       turns.delete(input.userId, input.conversationId, live);
@@ -1558,7 +1712,7 @@ export function registerConversationRoutes(
       filters.push(sql`instr(lower(coalesce(${conversations.title}, '')), lower(${query.q})) > 0`);
     }
     if (query.cursor) {
-      const cursor = decodeConversationCursor(query.cursor);
+      const cursor = decodeConversationCursorHelper(query.cursor);
       if (!cursor) return c.json({ error: "Invalid cursor" }, 400);
       const cursorFilter = or(
         lt(conversations.updatedAt, cursor.updatedAt),
@@ -1578,7 +1732,7 @@ export function registerConversationRoutes(
     const hasMore = rows.length > query.limit;
     const page = rows.slice(0, query.limit);
     const lastPageRow = page[page.length - 1];
-    const nextCursor = hasMore && lastPageRow ? encodeConversationCursor(lastPageRow) : null;
+    const nextCursor = hasMore && lastPageRow ? encodeConversationCursorHelper(lastPageRow) : null;
     return c.json(
       conversationListResponseSchema.parse({
         conversations: page.map(conversationFromRow),
@@ -1827,31 +1981,14 @@ export function registerConversationRoutes(
         200,
       );
     }
-    const filters = [eq(messages.conversationId, parsedId.data), eq(messages.userId, userId)];
-    if (query.cursor !== undefined) {
-      filters.push(lt(messages.sequence, query.cursor));
-    }
-    const rowsDesc = options.db
-      .select()
-      .from(messages)
-      .where(and(...filters))
-      .orderBy(desc(messages.sequence))
-      .limit(query.limit + 1)
-      .all();
-    const hasMore = rowsDesc.length > query.limit;
-    const pageDesc = rowsDesc.slice(0, query.limit);
-    const oldestPageMessage = pageDesc[pageDesc.length - 1];
-    const nextCursor = hasMore && oldestPageMessage ? String(oldestPageMessage.sequence) : null;
-    const pageAsc = pageDesc.reverse();
-    const citationsByMessage = loadCitationsForMessages(
-      options.db,
-      userId,
-      pageAsc.map((row) => row.id),
-    );
+    const page = loadConversationMessagePage(options.db, userId, parsedId.data, {
+      ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+      limit: query.limit,
+    });
     return c.json(
       conversationMessageListResponseSchema.parse({
-        messages: pageAsc.map((row) => messageFromRow(row, citationsByMessage.get(row.id) ?? [])),
-        nextCursor,
+        messages: page.messages,
+        nextCursor: page.nextCursor,
       }),
       200,
     );

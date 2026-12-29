@@ -44,6 +44,15 @@ export function NotesIcon({ className }: IconProps) {
   );
 }
 
+export function ProposalsIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M8 5.5h11M8 12h11M8 18.5h7" />
+      <path d="m3.5 5.5 1.2 1.2 2-2.2M3.5 12l1.2 1.2 2-2.2M3.5 18.5l1.2 1.2 2-2.2" />
+    </svg>
+  );
+}
+
 export function SettingsIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>

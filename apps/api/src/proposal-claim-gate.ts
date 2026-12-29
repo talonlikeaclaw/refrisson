@@ -1,0 +1,514 @@
+import { proposalReviewPath } from "@refrisson/shared";
+
+export interface ProposalProofEntry {
+  kind: "memory" | "note";
+  id: string;
+  action: string;
+  reviewPath: string;
+}
+
+export interface ToolOutcome {
+  toolName: string;
+  isError: boolean;
+  details?: unknown;
+}
+
+export interface ProposalClaimGateOptions {
+  incognito: boolean;
+  verifyPending: (kind: "memory" | "note", id: string) => ProposalProofEntry | null;
+  pendingCount: () => number;
+}
+
+const TRIGGER_PATTERNS: RegExp[] = [
+  /\[\[proposal:/i,
+  /\b(?:proposals?|drafts?)\b/i,
+  /\b(?:pending|queue|queued|awaiting|waiting|ready|confirmation|confirm\w*|review\w*|proposed|proposing|drafted|drafting)\b/i,
+  /\b(?:memor(?:y|ies)|notes?)\b/i,
+  /\b(?:i['’]ve|i have)\b/i,
+  /\bthere\s+(?:are|is|'s)\b/i,
+  /\bkept\s+it\s+as\b/i,
+  /\bsaved\s+as\b/i,
+];
+
+const PARTIAL_TRIGGER_PHRASES = [
+  "[[proposal:",
+  "proposal",
+  "proposals",
+  "draft",
+  "drafts",
+  "pending",
+  "queue",
+  "queued",
+  "awaiting",
+  "waiting",
+  "ready",
+  "confirmation",
+  "confirm",
+  "review",
+  "proposed",
+  "proposing",
+  "drafted",
+  "drafting",
+  "memory",
+  "memories",
+  "note",
+  "notes",
+  "i've",
+  "i’ve",
+  "i have",
+  "there are",
+  "there is",
+  "there's",
+  "kept it as",
+  "saved as",
+];
+
+const MARKER_PATTERN = /\[\[proposal:(memory|note):([^\]\s]+)\]\]/gi;
+const OBJECT_TERM = /\b(?:proposals?|drafts?|memor(?:y|ies)|notes?)\b/i;
+const STATUS_TERM =
+  /\b(?:pending|queue|queued|awaiting|wait(?:ing)?|ready|review|confirmation|confirm\w*|proposed|proposing|drafted|drafting|created|kept|saved|added)\b/i;
+
+function normalize(text: string): string {
+  return text.normalize("NFKC").replace(/[’‘]/g, "'").toLowerCase();
+}
+
+function maskIgnoredSegments(text: string): string {
+  let masked = text;
+  masked = masked.replace(/```[\s\S]*?```/g, " ");
+  masked = masked.replace(/`[^`]*`/g, " ");
+  masked = masked.replace(/"[^"\n]*"/g, " ");
+  masked = masked.replace(/“[^”\n]*”/g, " ");
+  masked = masked.replace(/^\s*>.*$/gm, " ");
+  return masked;
+}
+
+function isNegativeOrNonClaim(clause: string): boolean {
+  const lower = normalize(clause);
+  if (/\?\s*$/.test(clause.trim())) return true;
+  if (
+    /\b(?:if|when|whenever|suppose|assuming|would|could|should|might|may|for example|e\.g\.|for instance|hypothetically|in case)\b/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^(?:open|check|visit|use|call|click|review|confirm|dismiss|ask|try|go to|see|look at|select|choose)\b/.test(
+      lower.trim(),
+    )
+  ) {
+    return true;
+  }
+  if (/\b(?:you can|you might|you should|ask me|let me know)\b/.test(lower)) return true;
+  if (
+    /\bno\s+(?:\w+\s+){0,3}(?:proposals?|drafts?|memor(?:y|ies)|notes?)\b/.test(lower) ||
+    /\b(?:proposals?|drafts?|memor(?:y|ies)|notes?)\b[^.!?\n]*\b(?:are|is|were|was)?\s*(?:not|never|no longer)\b/.test(
+      lower,
+    ) ||
+    /\bnothing\b[^.!?\n]*\b(?:pending|waiting|queued|awaiting|ready|review|proposal|draft)/.test(
+      lower,
+    ) ||
+    /\b(?:haven't|hasn't|have not|has not|did not|didn't|not yet|nothing)\b/.test(lower) ||
+    /\b(?:not|never)\s+(?:\w+\s+){0,3}(?:pending|waiting|queued|awaiting|ready|proposal|draft|notes?|memor)/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function looksLikeIdOrRawLink(clause: string): boolean {
+  if (/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(clause)) {
+    return true;
+  }
+  if (/\/proposals\?/i.test(clause)) return true;
+  if (/\b(?:memory|note)\s+[A-Za-z0-9_-]{12,}\b/i.test(clause)) return true;
+  return false;
+}
+
+function kindFilter(clause: string): "memory" | "note" | null {
+  const hasMemory = /\bmemor(?:y|ies)\b/i.test(clause);
+  const hasNote = /\bnotes?\b/i.test(clause);
+  if (hasNote && !hasMemory) return "note";
+  if (hasMemory && !hasNote) return "memory";
+  return null;
+}
+
+function serverEntryText(entry: ProposalProofEntry): string {
+  const label = entry.kind === "memory" ? "Memory" : "Note";
+  return `${label} proposal (${entry.action}, pending): ${entry.id}. [Review on Proposals](${entry.reviewPath})`;
+}
+
+function serverListText(entries: readonly ProposalProofEntry[]): string {
+  if (entries.length === 1 && entries[0]) return serverEntryText(entries[0]);
+  return [
+    `Pending proposals (${entries.length}):`,
+    ...entries.map((entry) => `- ${serverEntryText(entry)}`),
+  ].join("\n");
+}
+
+function dedupeProof(entries: readonly ProposalProofEntry[]): ProposalProofEntry[] {
+  const seen = new Set<string>();
+  const result: ProposalProofEntry[] = [];
+  for (const entry of entries) {
+    const key = `${entry.kind}:${entry.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(entry);
+  }
+  return result;
+}
+
+function spanStart(text: string, index: number): number {
+  let start = index;
+  while (start > 0) {
+    const ch = text[start - 1];
+    if (ch === "." || ch === "!" || ch === "?" || ch === "\n") break;
+    start -= 1;
+  }
+  while (start < index && /\s/.test(text[start] ?? "")) start += 1;
+  return start;
+}
+
+function clauseEnd(text: string, from: number): number {
+  for (let index = from; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === "\n" || ch === "!" || ch === "?") return index + 1;
+    if (ch === ".") {
+      const next = text[index + 1];
+      if (next === undefined || /\s/.test(next) || next === '"' || next === ")" || next === "]") {
+        return index + 1;
+      }
+    }
+  }
+  return -1;
+}
+
+function partialTriggerSuffixLength(text: string): number {
+  const lower = text.toLowerCase();
+  let max = 0;
+  for (const phrase of PARTIAL_TRIGGER_PHRASES) {
+    const phraseLower = phrase.toLowerCase();
+    for (let length = Math.min(phraseLower.length - 1, lower.length); length >= 1; length -= 1) {
+      const suffix = lower.slice(lower.length - length);
+      if (!phraseLower.startsWith(suffix)) continue;
+      // Only hold a suffix that starts at a word boundary.
+      const before = lower.length - length - 1;
+      if (before >= 0 && /[\p{L}\p{N}]/u.test(lower[before] ?? "")) continue;
+      if (length > max) max = length;
+      break;
+    }
+  }
+  return max;
+}
+
+export class ProposalClaimGate {
+  private readonly options: ProposalClaimGateOptions;
+  private readonly proof = new Map<string, ProposalProofEntry>();
+  private resurfaceListing:
+    | { entries: ProposalProofEntry[]; count: number; resurface: true }
+    | undefined;
+  private resurfaceEmpty = false;
+  private resurfacePositive = false;
+  private readonly trustedChatLinks = new Set<string>();
+  private raw = "";
+  private buffer = "";
+  private emitted = "";
+
+  constructor(options: ProposalClaimGateOptions) {
+    this.options = options;
+  }
+
+  rawText(): string {
+    return this.raw;
+  }
+
+  emittedText(): string {
+    return this.emitted;
+  }
+
+  addProof(entry: ProposalProofEntry): void {
+    const reviewPath = proposalReviewPath(entry.kind, entry.id);
+    this.proof.set(`${entry.kind}:${entry.id}`, {
+      kind: entry.kind,
+      id: entry.id,
+      action: entry.action,
+      reviewPath,
+    });
+  }
+
+  removeProof(kind: "memory" | "note", id: string): void {
+    this.proof.delete(`${kind}:${id}`);
+    if (this.resurfaceListing) {
+      this.resurfaceListing = {
+        ...this.resurfaceListing,
+        entries: this.resurfaceListing.entries.filter(
+          (entry) => !(entry.kind === kind && entry.id === id),
+        ),
+      };
+    }
+  }
+
+  observeToolOutcome(outcome: ToolOutcome): void {
+    if (outcome.isError) return;
+    const details = outcome.details;
+    if (!details || typeof details !== "object") return;
+    const record = details as Record<string, unknown>;
+    const rawItems = Array.isArray(record.items) ? record.items : [];
+    const parsed: ProposalProofEntry[] = [];
+    for (const item of rawItems) {
+      if (!item || typeof item !== "object") continue;
+      const entry = item as Record<string, unknown>;
+      const kind = entry.kind === "memory" || entry.kind === "note" ? entry.kind : null;
+      const id = typeof entry.id === "string" ? entry.id : null;
+      const action = typeof entry.action === "string" ? entry.action : null;
+      if (!kind || !id || !action) continue;
+      parsed.push({
+        kind,
+        id,
+        action,
+        reviewPath: proposalReviewPath(kind, id),
+      });
+    }
+    const topKind = record.kind === "memory" || record.kind === "note" ? record.kind : null;
+    const topId = typeof record.id === "string" ? record.id : null;
+    const topAction = typeof record.action === "string" ? record.action : null;
+    if (topKind && topId && topAction) {
+      parsed.push({
+        kind: topKind,
+        id: topId,
+        action: topAction,
+        reviewPath: proposalReviewPath(topKind, topId),
+      });
+    }
+    for (const entry of parsed) this.addProof(entry);
+    if (outcome.toolName === "conversation_search" || outcome.toolName === "conversation_read") {
+      for (const item of rawItems) {
+        if (!item || typeof item !== "object") continue;
+        const itemRecord = item as Record<string, unknown>;
+        if (typeof itemRecord.url === "string" && itemRecord.url.startsWith("/?conversation=")) {
+          this.trustedChatLinks.add(itemRecord.url);
+        }
+        if (typeof itemRecord.conversationId === "string") {
+          const base = `/?conversation=${encodeURIComponent(itemRecord.conversationId)}`;
+          if (typeof itemRecord.messageId === "string") {
+            this.trustedChatLinks.add(
+              `${base}&message=${encodeURIComponent(itemRecord.messageId)}`,
+            );
+          } else {
+            this.trustedChatLinks.add(base);
+          }
+        }
+      }
+      if (typeof record.conversationId === "string") {
+        this.trustedChatLinks.add(`/?conversation=${encodeURIComponent(record.conversationId)}`);
+      }
+    }
+    if (outcome.toolName === "pending_proposals_list" && record.resurface === true) {
+      const count =
+        typeof record.count === "number" && Number.isFinite(record.count)
+          ? Math.max(0, Math.trunc(record.count))
+          : parsed.length;
+      this.resurfaceListing = {
+        entries: dedupeProof(parsed),
+        count,
+        resurface: true,
+      };
+      if (count === 0) this.resurfaceEmpty = true;
+      else this.resurfacePositive = true;
+    }
+  }
+
+  pushDelta(delta: string): string[] {
+    this.raw += delta;
+    if (this.resurfaceEmpty) return [];
+    this.buffer += delta;
+    return this.processBuffer(false);
+  }
+
+  discard(): void {
+    this.buffer = "";
+  }
+
+  finish(): string[] {
+    if (this.resurfaceEmpty) {
+      this.buffer = "";
+      if (this.emitted.includes("There are no pending proposals.")) return [];
+      const text = "There are no pending proposals.";
+      this.emitted += text;
+      return [text];
+    }
+    const outputs = this.processBuffer(true);
+    if (this.resurfacePositive && this.resurfaceListing) {
+      const verified: ProposalProofEntry[] = [];
+      for (const entry of this.resurfaceListing.entries) {
+        const current = this.options.verifyPending(entry.kind, entry.id);
+        if (current) verified.push(current);
+      }
+      if (
+        verified.length > 0 &&
+        verified.some((entry) => !this.emitted.includes(entry.reviewPath))
+      ) {
+        const block = `\n\n${serverListText(verified)}`;
+        this.emitted += block;
+        outputs.push(block);
+      }
+    }
+    return outputs;
+  }
+
+  private sanitizeLinks(text: string): string {
+    return text.replace(/\[([^\]\n]*)\]\(([^)\s]+)\)/g, (match, label: string, target: string) => {
+      if (target.startsWith("/proposals?")) {
+        const proposal = /^\/proposals\?kind=(memory|note)&id=([A-Za-z0-9._-]{1,128})$/.exec(
+          target,
+        );
+        if (!proposal) return label;
+        const kind = proposal[1] === "memory" ? "memory" : "note";
+        const id = proposal[2] ?? "";
+        if (!this.proof.has(`${kind}:${id}`)) return label;
+        if (!this.options.verifyPending(kind, id)) return label;
+        return match;
+      }
+      if (target.startsWith("/?conversation=")) {
+        return this.trustedChatLinks.has(target) ? match : label;
+      }
+      return match;
+    });
+  }
+
+  private emit(text: string): string[] {
+    if (text.length === 0) return [];
+    const safe = this.sanitizeLinks(text);
+    if (safe.length === 0) return [];
+    this.emitted += safe;
+    return [safe];
+  }
+
+  private processBuffer(final: boolean): string[] {
+    const outputs: string[] = [];
+    while (this.buffer.length > 0) {
+      const trigger = this.findTrigger(this.buffer);
+      if (trigger === -1) {
+        if (final) {
+          outputs.push(...this.emit(this.buffer));
+          this.buffer = "";
+          break;
+        }
+        const hold = partialTriggerSuffixLength(this.buffer);
+        const safeLength = this.buffer.length - hold;
+        if (safeLength > 0) {
+          outputs.push(...this.emit(this.buffer.slice(0, safeLength)));
+          this.buffer = this.buffer.slice(safeLength);
+        }
+        break;
+      }
+      const start = spanStart(this.buffer, trigger);
+      if (start > 0) {
+        outputs.push(...this.emit(this.buffer.slice(0, start)));
+        this.buffer = this.buffer.slice(start);
+        continue;
+      }
+      const end = clauseEnd(this.buffer, Math.max(trigger, 0));
+      if (end === -1) {
+        if (!final) break;
+        const clause = this.buffer;
+        this.buffer = "";
+        outputs.push(...this.emit(this.evaluateClause(clause)));
+        break;
+      }
+      const clause = this.buffer.slice(0, end);
+      this.buffer = this.buffer.slice(end);
+      outputs.push(...this.emit(this.evaluateClause(clause)));
+    }
+    return outputs;
+  }
+
+  private findTrigger(text: string): number {
+    // Mask quotes for trigger detection so quoted text does not start a claim,
+    // but keep the original indices by replacing masked characters with spaces.
+    let masked = text;
+    const mask = (pattern: RegExp) => {
+      masked = masked.replace(pattern, (match) => " ".repeat(match.length));
+    };
+    mask(/```[\s\S]*?```/g);
+    mask(/`[^`]*`/g);
+    mask(/"[^"\n]*"/g);
+    mask(/“[^”\n]*”/g);
+    let earliest = -1;
+    for (const pattern of TRIGGER_PATTERNS) {
+      const match = pattern.exec(masked);
+      if (!match || match.index === undefined) continue;
+      if (earliest === -1 || match.index < earliest) earliest = match.index;
+    }
+    return earliest;
+  }
+
+  private verifyMarkerEntries(clause: string): ProposalProofEntry[] | null {
+    const markers: Array<{ kind: "memory" | "note"; id: string }> = [];
+    for (const match of clause.matchAll(MARKER_PATTERN)) {
+      const kind = match[1];
+      const id = match[2];
+      if ((kind === "memory" || kind === "note") && id) {
+        markers.push({ kind, id });
+      }
+    }
+    if (markers.length === 0) return null;
+    const verified: ProposalProofEntry[] = [];
+    for (const marker of markers) {
+      if (!this.proof.has(`${marker.kind}:${marker.id}`)) return [];
+      const current = this.options.verifyPending(marker.kind, marker.id);
+      if (!current) return [];
+      verified.push(current);
+    }
+    return dedupeProof(verified);
+  }
+
+  private eligibleProof(clause: string): ProposalProofEntry[] {
+    const filter = kindFilter(clause);
+    const source =
+      this.resurfaceListing !== undefined
+        ? this.resurfaceListing.entries
+        : [...this.proof.values()];
+    const filtered = filter ? source.filter((entry) => entry.kind === filter) : source;
+    const verified: ProposalProofEntry[] = [];
+    for (const entry of filtered) {
+      const current = this.options.verifyPending(entry.kind, entry.id);
+      if (current) verified.push(current);
+    }
+    return dedupeProof(verified);
+  }
+
+  private suppressionText(): string {
+    if (this.options.incognito) return "Proposals are unavailable in incognito.";
+    let count = 0;
+    try {
+      count = Math.max(0, this.options.pendingCount());
+    } catch {
+      count = 0;
+    }
+    return count === 0
+      ? "There are no pending proposals."
+      : "I could not verify that proposal. Open Proposals to check the queue.";
+  }
+
+  private evaluateClause(clause: string): string {
+    const masked = maskIgnoredSegments(clause);
+    const markers = [...masked.matchAll(MARKER_PATTERN)];
+    const hasClaimTerms = OBJECT_TERM.test(masked) && STATUS_TERM.test(masked);
+    if (markers.length === 0 && !hasClaimTerms) return clause;
+    if (markers.length === 0 && isNegativeOrNonClaim(masked)) return clause;
+    if (markers.length > 0) {
+      const verified = this.verifyMarkerEntries(masked);
+      if (verified && verified.length > 0) {
+        return `${serverListText(verified)}${clause.trimEnd().endsWith(".") ? "" : ""}`;
+      }
+      return this.suppressionText();
+    }
+    if (looksLikeIdOrRawLink(masked)) return this.suppressionText();
+    const verified = this.eligibleProof(masked);
+    if (verified.length > 0) return serverListText(verified);
+    return this.suppressionText();
+  }
+}

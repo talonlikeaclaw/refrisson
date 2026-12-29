@@ -75,6 +75,8 @@ export type FetchTransport = (
   onResponse: (response: FetchResponseLike) => void,
 ) => FetchRequestLike;
 
+export type SafeFetchPolicy = (url: URL) => boolean;
+
 export interface SafeFetchOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -82,6 +84,7 @@ export interface SafeFetchOptions {
   maxRedirects?: number;
   lookup?: HostLookup;
   transport?: FetchTransport;
+  policy?: SafeFetchPolicy;
 }
 
 export interface SafeFetchResult {
@@ -544,6 +547,9 @@ export async function safeFetch(
     let redirects = 0;
 
     for (;;) {
+      if (options.policy && !options.policy(currentUrl)) {
+        throw new SafeFetchError("BLOCKED_HOST", "Web fetch blocked by domain policy");
+      }
       const address = await withAbort(resolveSafeAddress(currentUrl, lookup), controller.signal);
       const response = await requestOnce(currentUrl, address, transport, controller.signal);
 

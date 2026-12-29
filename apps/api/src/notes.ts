@@ -28,6 +28,7 @@ import {
   noteListResponseSchema,
   noteProposalAcceptInputSchema,
   noteProposalAcceptResponseSchema,
+  noteProposalChangesSchema,
   noteProposalDismissResponseSchema,
   noteProposalListResponseSchema,
   noteProposalStatusSchema,
@@ -541,7 +542,18 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     }
   }
 
+  function parseProposalChanges(changesJson: string | null) {
+    if (changesJson === null) return null;
+    try {
+      const parsed = noteProposalChangesSchema.safeParse(JSON.parse(changesJson));
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  }
+
   function toStoredNoteProposal(row: NoteProposalRow) {
+    const changes = parseProposalChanges(row.changesJson);
     return {
       id: row.id,
       action: proposalActionSchema.parse(row.action),
@@ -550,6 +562,10 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       title: row.title,
       body: row.body,
       tags: rowTags(row),
+      ...(changes?.changedFields !== undefined ? { changedFields: changes.changedFields } : {}),
+      ...(changes?.noteStatus !== undefined ? { noteStatus: changes.noteStatus } : {}),
+      ...(changes?.epistemic !== undefined ? { epistemic: changes.epistemic } : {}),
+      ...(changes?.reviewBy !== undefined ? { reviewBy: changes.reviewBy } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
       ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
       status: noteProposalStatusSchema.parse(row.status),
@@ -1095,18 +1111,38 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         const action = proposalActionSchema.parse(row.action);
         const existing = await readNotes(options.vaultRoot, userId);
         const timestamp = now().toISOString();
+        const changes = parseProposalChanges(row.changesJson);
+        const legacy = changes === null;
+        const changedContent = new Set(
+          legacy ? (["title", "body", "tags"] as const) : (changes.changedFields ?? []),
+        );
         let note: Note | null = null;
         if (action === "create") {
           const sourceMessageId =
             row.sourceMessageId && ownsNonIncognitoMessage(options.db, userId, row.sourceMessageId)
               ? row.sourceMessageId
               : null;
+          const proposedEpistemic = changes?.epistemic;
+          const proposedReviewBy = changes?.reviewBy;
           note = noteSchema.parse({
             id: randomUUID(),
             title: parsed.data.title ?? row.title,
             body: parsed.data.body ?? row.body,
             tags: parsed.data.tags ?? rowTags(row),
             sourceMessageId,
+            status: parsed.data.status ?? changes?.noteStatus ?? "active",
+            epistemic:
+              parsed.data.epistemic !== undefined
+                ? parsed.data.epistemic
+                : proposedEpistemic !== undefined
+                  ? proposedEpistemic
+                  : null,
+            reviewBy:
+              parsed.data.reviewBy !== undefined
+                ? parsed.data.reviewBy
+                : proposedReviewBy !== undefined
+                  ? proposedReviewBy
+                  : null,
             createdAt: timestamp,
             updatedAt: timestamp,
           });
@@ -1124,11 +1160,47 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
             syncNoteIndex(options.db, userId, nextNotes);
             syncNoteContradictions(options.db, userId, nextNotes, now());
           } else {
+            const proposedNoteStatus = changes?.noteStatus;
+            const proposedEpistemic = changes?.epistemic;
+            const proposedReviewBy = changes?.reviewBy;
             const updatedNote = noteSchema.parse({
               ...current,
-              title: parsed.data.title ?? row.title,
-              body: parsed.data.body ?? row.body,
-              tags: parsed.data.tags ?? rowTags(row),
+              title:
+                parsed.data.title !== undefined
+                  ? parsed.data.title
+                  : changedContent.has("title")
+                    ? row.title
+                    : current.title,
+              body:
+                parsed.data.body !== undefined
+                  ? parsed.data.body
+                  : changedContent.has("body")
+                    ? row.body
+                    : current.body,
+              tags:
+                parsed.data.tags !== undefined
+                  ? parsed.data.tags
+                  : changedContent.has("tags")
+                    ? rowTags(row)
+                    : current.tags,
+              status:
+                parsed.data.status !== undefined
+                  ? parsed.data.status
+                  : proposedNoteStatus !== undefined
+                    ? proposedNoteStatus
+                    : current.status,
+              epistemic:
+                parsed.data.epistemic !== undefined
+                  ? parsed.data.epistemic
+                  : proposedEpistemic !== undefined
+                    ? proposedEpistemic
+                    : current.epistemic,
+              reviewBy:
+                parsed.data.reviewBy !== undefined
+                  ? parsed.data.reviewBy
+                  : proposedReviewBy !== undefined
+                    ? proposedReviewBy
+                    : current.reviewBy,
               updatedAt: timestamp,
             });
             note = updatedNote;
@@ -1145,8 +1217,16 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
             ...(note
               ? {
                   title: note.title,
-                  body: note.body,
-                  tagsJson: JSON.stringify(note.tags),
+                  ...(action === "create" ||
+                  changedContent.has("body") ||
+                  parsed.data.body !== undefined
+                    ? { body: note.body }
+                    : {}),
+                  ...(action === "create" ||
+                  changedContent.has("tags") ||
+                  parsed.data.tags !== undefined
+                    ? { tagsJson: JSON.stringify(note.tags) }
+                    : {}),
                 }
               : {}),
             updatedAt: now(),

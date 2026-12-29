@@ -3,6 +3,7 @@ import {
   conversationSchema,
   type NoteProposal,
   noteListResponseSchema,
+  noteProposalAcceptResponseSchema,
   noteSchema,
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
@@ -15,6 +16,7 @@ import {
 } from "./memory-tools.js";
 import {
   createNoteTools,
+  NOTE_LIST_TOOL_NAME,
   NOTE_READ_TOOL_NAME,
   NOTE_SEARCH_MAX_CALLS,
   NOTE_SEARCH_MAX_LIMIT,
@@ -476,7 +478,8 @@ describe("note tools", () => {
       targetTitle: "Garden plan",
       title: "Garden plan",
       body: "Paint the fence sage green.",
-      tags: ["garden"],
+      tags: [],
+      changedFields: ["body"],
     });
 
     const deleteResult = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
@@ -490,8 +493,9 @@ describe("note tools", () => {
       targetNoteId: note.id,
       targetTitle: "Garden plan",
       title: "Garden plan",
-      body: "Paint the fence.",
-      tags: ["garden"],
+      body: "",
+      tags: [],
+      changedFields: [],
     });
 
     const missing = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
@@ -613,5 +617,280 @@ describe("note tools", () => {
       userId: fixture.other.id,
     });
     expect(await otherRun.prepareContext("What should I plant?")).toBe("");
+  });
+
+  it("proposes note metadata without including untouched bodies and applies clears on accept", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const longBody = `${"Long note paragraph. ".repeat(1500)}END`;
+    expect(longBody.length).toBeGreaterThan(20_000);
+    const longNote = await postNote(fixture, owner, {
+      title: "Long garden note",
+      body: longBody,
+      tags: ["garden"],
+    });
+    const emptyNote = await postNote(fixture, owner, {
+      title: "Empty garden note",
+      body: "",
+      tags: ["garden"],
+    });
+    const conversationResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: {},
+    });
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: owner.id,
+      proposalStore: { db: fixture.harness.db.db, conversationId: conversation.id },
+    });
+    const emitted: NoteProposal[] = [];
+    run.setProposalEmitter((proposal) => emitted.push(proposal));
+
+    const archive = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      status: "archived",
+      epistemic: "verified",
+      reviewBy: "2027-02-10T00:00:00.000Z",
+    });
+    expect(archive.isError).toBe(false);
+    expect(archive.details).toMatchObject({
+      kind: "note",
+      action: "update",
+      status: "pending",
+    });
+    const reviewPath = (archive.details as { reviewPath: string }).reviewPath;
+    expect(reviewPath).toBe(
+      `/proposals?kind=note&id=${encodeURIComponent((archive.details as { id: string }).id)}`,
+    );
+    expect(resultText(archive)).toContain((archive.details as { id: string }).id);
+    expect(resultText(archive)).toContain(reviewPath);
+    expect(emitted[0]).toMatchObject({
+      action: "update",
+      targetNoteId: longNote.id,
+      title: "Long garden note",
+      body: "",
+      tags: [],
+      changedFields: [],
+      noteStatus: "archived",
+      epistemic: "verified",
+      reviewBy: "2027-02-10T00:00:00.000Z",
+    });
+    expect(resultText(archive).length).toBeLessThan(1000);
+    const row = fixture.harness.db.db
+      .select()
+      .from(noteProposals)
+      .where(eq(noteProposals.id, emitted[0]?.id ?? ""))
+      .get();
+    expect(row?.body).toBe("");
+    expect(row?.changesJson).toContain("changedFields");
+
+    const notesBefore = noteListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/notes")).json(),
+    );
+    expect(notesBefore.notes.find((note) => note.id === longNote.id)).toMatchObject({
+      status: "active",
+      epistemic: null,
+      reviewBy: null,
+    });
+
+    // Concurrent body edit must survive a metadata-only proposal acceptance.
+    const concurrentBody = "Concurrent edit preserved.";
+    const patched = await requestAs(fixture.harness.app, owner, `/api/notes/${longNote.id}`, {
+      method: "PATCH",
+      body: { body: concurrentBody },
+    });
+    expect(patched.status).toBe(200);
+    const accepted = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${emitted[0]?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(accepted.status).toBe(200);
+    const acceptedBody = noteProposalAcceptResponseSchema.parse(await accepted.json());
+    expect(acceptedBody.note).toMatchObject({
+      id: longNote.id,
+      status: "archived",
+      epistemic: "verified",
+      reviewBy: "2027-02-10T00:00:00.000Z",
+      body: concurrentBody,
+    });
+
+    const clear = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      epistemic: null,
+      reviewBy: null,
+    });
+    expect(clear.isError).toBe(false);
+    const clearProposalId = emitted.at(-1)?.id;
+    expect(emitted.at(-1)).toMatchObject({
+      epistemic: null,
+      reviewBy: null,
+      changedFields: [],
+    });
+    const cleared = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${clearProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(cleared.status).toBe(200);
+    expect(noteProposalAcceptResponseSchema.parse(await cleared.json()).note).toMatchObject({
+      epistemic: null,
+      reviewBy: null,
+      body: concurrentBody,
+    });
+
+    const emptyProposal = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: emptyNote.id,
+      status: "stale",
+    });
+    expect(emptyProposal.isError).toBe(false);
+    const emptyAccepted = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${emitted.at(-1)?.id}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(emptyAccepted.status).toBe(200);
+    expect(noteProposalAcceptResponseSchema.parse(await emptyAccepted.json()).note).toMatchObject({
+      id: emptyNote.id,
+      status: "stale",
+      body: "",
+    });
+
+    const noChanges = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      status: "archived",
+    });
+    expect(noChanges.isError).toBe(true);
+    const emptyFields = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+    });
+    expect(emptyFields.isError).toBe(true);
+    const deleteWithChange = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "delete",
+      noteId: longNote.id,
+      status: "archived",
+    });
+    expect(deleteWithChange.isError).toBe(true);
+    const invalidReviewBy = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      reviewBy: "not-a-date",
+    });
+    expect(invalidReviewBy.isError).toBe(true);
+    const otherResponse = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/note-proposals/${emitted[0]?.id}/accept`,
+      {
+        method: "POST",
+        body: {},
+      },
+    );
+    expect(otherResponse.status).toBe(403);
+    const rejected = await invokeTool(run, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      title: "Rejected title",
+    });
+    const rejectedId = emitted.at(-1)?.id;
+    const dismiss = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${rejectedId}/dismiss`,
+      { method: "POST" },
+    );
+    expect(dismiss.status).toBe(200);
+    const finalNote = noteSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, `/api/notes/${longNote.id}`)).json(),
+    );
+    expect(finalNote.title).toBe("Long garden note");
+    void rejected;
+  });
+
+  it("counts normalized tags before note paging and varies them by status filter", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    await postNote(fixture, owner, {
+      title: "Garden one",
+      body: "Body one",
+      tags: ["Garden", "Home"],
+    });
+    await postNote(fixture, owner, { title: "Garden two", body: "Body two", tags: ["garden"] });
+    const archivedResponse = await requestAs(fixture.harness.app, owner, "/api/notes", {
+      method: "POST",
+      body: {
+        title: "Archived garden",
+        body: "Archived body",
+        tags: ["GARDEN", "Archive"],
+        status: "archived",
+      },
+    });
+    expect(archivedResponse.status).toBe(201);
+    await postNote(fixture, other, { title: "Other garden", body: "Other", tags: ["garden"] });
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: owner.id,
+    });
+    const activePage = await invokeTool(run, NOTE_LIST_TOOL_NAME, { limit: 1, offset: 0 });
+    expect(activePage.isError).toBe(false);
+    const activeDetails = activePage.details as {
+      total: number;
+      tags: Array<{ tag: string; count: number }>;
+      nextOffset: number | null;
+    };
+    expect(activeDetails.total).toBe(2);
+    expect(activeDetails.tags).toEqual([
+      { tag: "garden", count: 2 },
+      { tag: "home", count: 1 },
+    ]);
+    expect(activeDetails.nextOffset).toBe(1);
+    expect(resultText(activePage)).toContain("garden (2)");
+    expect(resultText(activePage)).not.toContain("Archive (");
+    expect(resultText(activePage)).not.toContain("other");
+
+    const emptyPage = await invokeTool(run, NOTE_LIST_TOOL_NAME, { limit: 1, offset: 40 });
+    expect(emptyPage.isError).toBe(false);
+    expect(emptyPage.details).toMatchObject({
+      tags: [
+        { tag: "garden", count: 2 },
+        { tag: "home", count: 1 },
+      ],
+    });
+    expect(resultText(emptyPage)).toContain("garden (2)");
+
+    const allPage = await invokeTool(run, NOTE_LIST_TOOL_NAME, {
+      status: "all",
+      limit: 1,
+      offset: 0,
+    });
+    const allDetails = allPage.details as {
+      total: number;
+      tags: Array<{ tag: string; count: number }>;
+    };
+    expect(allDetails.total).toBe(3);
+    expect(allDetails.tags).toEqual([
+      { tag: "garden", count: 3 },
+      { tag: "archive", count: 1 },
+      { tag: "home", count: 1 },
+    ]);
+    expect(resultText(allPage)).toContain("archive (1)");
+
+    const filteredTag = await invokeTool(run, NOTE_LIST_TOOL_NAME, { tag: "home" });
+    const filteredDetails = filteredTag.details as { tags: Array<{ tag: string; count: number }> };
+    expect(filteredDetails.tags).toEqual([
+      { tag: "garden", count: 1 },
+      { tag: "home", count: 1 },
+    ]);
   });
 });

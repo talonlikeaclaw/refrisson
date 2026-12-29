@@ -1,9 +1,11 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   addMockConversation,
+  completeMockPendingStream,
   createMockApiState,
   installMockApi,
   type MockMessage,
+  type MockNoteProposal,
 } from "./mockApi";
 
 declare global {
@@ -54,6 +56,32 @@ async function openHistoryActions(page: Page, title: string): Promise<void> {
 async function sendMessage(page: Page, text: string): Promise<void> {
   await page.getByRole("textbox", { name: "Message", exact: true }).fill(text);
   await page.getByRole("button", { name: "Send message" }).click();
+}
+
+// Playwright WebKit injects a transient inline style for screenshots, which our strict CSP blocks.
+// Capture visual artifacts after assertions and clear that harness-only violation entry.
+async function requiredBox(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error("Element has no bounding box");
+  return box;
+}
+
+function requiredValue<T>(value: T | null | undefined, message: string): T {
+  if (value === null || value === undefined) throw new Error(message);
+  return value;
+}
+
+async function captureScreen(page: Page, path: string): Promise<void> {
+  await page.screenshot({ path, caret: "initial" });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          window.__cspViolations = [];
+          resolve();
+        });
+      }),
+  );
 }
 
 test.beforeEach(async ({ page }) => {
@@ -469,6 +497,626 @@ test.describe("critical flows", () => {
     expect(state.signedIn).toBe(false);
     expect(await page.evaluate(() => localStorage.getItem("refrisson.delete-test"))).toBeNull();
     await expectNoHorizontalOverflow(page);
+  });
+
+  test("RC3 keeps chat Markdown ink/regular weight and chat chrome clear across themes and viewports", async ({
+    page,
+  }, testInfo) => {
+    const conversationId = "conversation-rc3-markdown";
+    const markdown = [
+      "## Heading level two",
+      "",
+      "Body paragraph with **strong**, *emphasis*, ~~deleted~~, `inline code`, and [a link](https://example.test/doc).",
+      "",
+      "- Bullet one",
+      "  - Nested bullet",
+      "- Bullet two",
+      "",
+      "1. First ordered item",
+      "2. Second ordered item",
+      "",
+      "> Quoted paragraph stays reading ink.",
+      "",
+      "| Column A | Column B |",
+      "| --- | --- |",
+      "| cell one | cell two |",
+      "",
+      "```js",
+      "const answer = 42;",
+      "```",
+      "",
+      ...Array.from({ length: 18 }, (_, index) => `Long paragraph ${index + 1} for thread scroll.`),
+    ].join("\n");
+    const message: MockMessage = {
+      id: "assistant-rc3-markdown",
+      conversationId,
+      role: "assistant",
+      content: markdown,
+      status: "complete",
+      model: "opencode-go/test",
+      sequence: 2,
+      citations: [],
+      feedback: null,
+      createdAt: "2026-12-16T09:00:00.000Z",
+      updatedAt: "2026-12-16T09:00:00.000Z",
+    };
+    const state = createMockApiState();
+    state.conversations.push({
+      id: conversationId,
+      title: "RC3 markdown",
+      incognito: false,
+      provider: null,
+      model: null,
+      thinkingLevel: null,
+      contextTokens: null,
+      contextWindow: null,
+      compacted: false,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-12-16T09:00:00.000Z",
+      updatedAt: "2026-12-16T09:00:00.000Z",
+    });
+    state.messages[conversationId] = [message];
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      if (!window.localStorage.getItem("refrisson.theme")) {
+        window.localStorage.setItem("refrisson.theme", "light");
+      }
+    });
+    await page.goto(`/?conversation=${conversationId}`);
+    const answer = page.locator(".assistant-answer--chat").first();
+    await expect(answer).toBeVisible();
+
+    const sizes =
+      testInfo.project.name === "webkit-phone"
+        ? [
+            { width: 390, height: 844 },
+            { width: 844, height: 390 },
+          ]
+        : [
+            { width: 1280, height: 800 },
+            { width: 900, height: 650 },
+            { width: 640, height: 400 },
+          ];
+    await page.setViewportSize(requiredValue(sizes[0], "viewport size"));
+
+    const checkMarkdown = async (theme: "light" | "dark") => {
+      expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      const computed = await answer.evaluate((root) => {
+        const rootStyle = getComputedStyle(root);
+        const selector =
+          "p, li, h1, h2, h3, h4, h5, h6, blockquote, th, td, a, strong, em, del, s, code, pre, span, mark";
+        const leaves = [root, ...root.querySelectorAll(selector)].map((element) => {
+          const style = getComputedStyle(element);
+          return {
+            tag: element.tagName,
+            className: element.className,
+            color: style.color,
+            fontWeight: style.fontWeight,
+            opacity: style.opacity,
+          };
+        });
+        const markers = [...root.querySelectorAll("li")].map((element) => {
+          const style = getComputedStyle(element, "::marker");
+          return {
+            color: style.color,
+            fontWeight: style.fontWeight || "400",
+          };
+        });
+        const headingSizes = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")].map(
+          (element) => getComputedStyle(element).fontSize,
+        );
+        return {
+          color: rootStyle.color,
+          fontWeight: rootStyle.fontWeight,
+          leaves,
+          markers,
+          headingSizes,
+          linkUnderline: root.querySelector("a")
+            ? getComputedStyle(root.querySelector("a") as Element).textDecorationLine
+            : "",
+        };
+      });
+      expect(computed.fontWeight).toBe("400");
+      const offenders = computed.leaves.filter(
+        (leaf) =>
+          leaf.color !== computed.color ||
+          leaf.fontWeight !== "400" ||
+          Number(leaf.opacity) < 0.999,
+      );
+      expect(offenders, `${theme} leaves`).toEqual([]);
+      const markerOffenders = computed.markers.filter(
+        (marker) => marker.color !== computed.color || marker.fontWeight !== "400",
+      );
+      expect(markerOffenders, `${theme} markers`).toEqual([]);
+      expect(computed.linkUnderline).toContain("underline");
+      expect(computed.headingSizes.length).toBeGreaterThan(0);
+    };
+
+    const checkLayout = async () => {
+      const layout = await page.evaluate(() => {
+        const toolbar = document.querySelector(".chat-toolbar");
+        const topbar = document.querySelector(".topbar");
+        const thread = document.querySelector(".thread-scroll");
+        if (!toolbar || !thread) return null;
+        const buttons = [...toolbar.querySelectorAll("button, [role='button'], a")].filter(
+          (element) => {
+            const rect = element.getBoundingClientRect();
+            return rect.width > 0 && rect.height > 0;
+          },
+        );
+        const threadStyle = getComputedStyle(thread);
+        return {
+          topbarBottom: topbar ? topbar.getBoundingClientRect().bottom : 0,
+          toolbarRect: toolbar.getBoundingClientRect().toJSON(),
+          buttons: buttons.map((element) => {
+            const rect = element.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2,
+            );
+            return {
+              label: element.textContent?.trim() ?? "",
+              top: rect.top,
+              bottom: rect.bottom,
+              height: rect.height,
+              width: rect.width,
+              hit: hit === element || element.contains(hit) || Boolean(hit?.contains(element)),
+            };
+          }),
+          threadMask: threadStyle.maskImage || threadStyle.webkitMaskImage,
+          toolbarMask:
+            getComputedStyle(toolbar).maskImage || getComputedStyle(toolbar).webkitMaskImage,
+          documentScrollHeight: document.documentElement.scrollHeight,
+          bodyScrollHeight: document.body.scrollHeight,
+          innerHeight: window.innerHeight,
+          scrollY: window.scrollY,
+          threadScrollHeight: thread.scrollHeight,
+          threadClientHeight: thread.clientHeight,
+        };
+      });
+      expect(layout).not.toBeNull();
+      if (!layout) return;
+      expect(layout.topbarBottom).toBeLessThanOrEqual(layout.toolbarRect.top + 0.5);
+      expect(layout.buttons.length).toBeGreaterThanOrEqual(2);
+      for (const button of layout.buttons) {
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.top).toBeGreaterThanOrEqual(layout.topbarBottom - 0.5);
+        expect(button.hit, button.label).toBe(true);
+      }
+      expect(layout.threadMask).toContain("gradient");
+      expect(layout.toolbarMask).toBe("none");
+      expect(layout.documentScrollHeight).toBeLessThanOrEqual(layout.innerHeight + 1);
+      expect(layout.bodyScrollHeight).toBeLessThanOrEqual(layout.innerHeight + 1);
+      expect(layout.scrollY).toBe(0);
+      expect(layout.threadScrollHeight).toBeGreaterThan(layout.threadClientHeight);
+      const threadScrollTop = await page.locator(".thread-scroll").evaluate((element) => {
+        element.scrollTop = 140;
+        return element.scrollTop;
+      });
+      expect(threadScrollTop).toBeGreaterThan(0);
+      const rootStill = await page.evaluate(() => ({
+        scrollY: window.scrollY,
+        documentTop: document.documentElement.scrollTop,
+        bodyTop: document.body.scrollTop,
+      }));
+      expect(rootStill).toEqual({ scrollY: 0, documentTop: 0, bodyTop: 0 });
+    };
+
+    await checkMarkdown("light");
+    await checkLayout();
+    await captureScreen(page, testInfo.outputPath("rc3-chat-light.png"));
+    await page.evaluate(() => window.localStorage.setItem("refrisson.theme", "dark"));
+    await page.reload();
+    await expect(answer).toBeVisible();
+    await checkMarkdown("dark");
+    await checkLayout();
+    await captureScreen(page, testInfo.outputPath("rc3-chat-dark.png"));
+    for (const size of sizes.slice(1)) {
+      await page.setViewportSize(size);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      await checkLayout();
+      await captureScreen(page, testInfo.outputPath(`rc3-chat-${size.width}x${size.height}.png`));
+    }
+  });
+
+  test("RC3 resizes while streaming both proposal types, confirms both, and keeps cards inside the thread", async ({
+    page,
+  }, testInfo) => {
+    const state = createMockApiState();
+    const conversation = addMockConversation(state, "RC3 proposal layout");
+    state.replyText = Array.from(
+      { length: 60 },
+      (_, index) => `Streaming reply paragraph ${index + 1} with enough text to scroll the thread.`,
+    ).join("\n\n");
+    state.memoryToolProposal = {
+      action: "create",
+      text: "The guest room curtain is linen.",
+      reason: "Confirmed in chat",
+    };
+    state.noteToolProposal = {
+      action: "create",
+      title: "Curtain care",
+      body: "Wash the linen curtain cold and line dry.",
+      tags: ["home"],
+      reason: "Worth keeping",
+    };
+    state.gateNextSend = true;
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${conversation.id}`);
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+    const viewport = requiredValue(page.viewportSize(), "viewport");
+    await sendMessage(page, "Remember the curtain and save a care note.");
+    await expect.poll(() => state.pendingStream !== null).toBe(true);
+    await page.setViewportSize({
+      width: Math.max(360, viewport.width - 70),
+      height: Math.max(360, viewport.height - 90),
+    });
+    completeMockPendingStream(state);
+    const memoryCard = page.locator('.thread-scroll [data-proposal-id="proposal-1"]');
+    const noteCard = page.locator('.thread-scroll [data-proposal-id="note-proposal-1"]');
+    await expect(memoryCard).toBeVisible();
+    await expect(noteCard).toBeVisible();
+    await expect(memoryCard.getByRole("link", { name: "Review in Proposals" })).toHaveAttribute(
+      "href",
+      /kind=memory/,
+    );
+    await expect(noteCard.getByRole("link", { name: "Review in Proposals" })).toHaveAttribute(
+      "href",
+      /kind=note/,
+    );
+    expect(await page.locator('.thread-scroll [data-proposal-id="proposal-1"]').count()).toBe(1);
+    expect(await page.locator('.thread-scroll [data-proposal-id="note-proposal-1"]').count()).toBe(
+      1,
+    );
+    expect(
+      await page.evaluate(() => {
+        const thread = document.querySelector(".thread-scroll");
+        const cards = [...document.querySelectorAll("[data-proposal-id]")];
+        return cards.length >= 2 && cards.every((card) => thread?.contains(card));
+      }),
+    ).toBe(true);
+
+    const checkChrome = async () => {
+      const result = await page.evaluate(() => {
+        const topbar = document.querySelector(".topbar");
+        const toolbar = document.querySelector(".chat-toolbar");
+        if (!toolbar) return null;
+        const buttons = [...toolbar.querySelectorAll("button, [role='button'], a")].filter(
+          (element) => element.getBoundingClientRect().height > 0,
+        );
+        const topbarBottom = topbar ? topbar.getBoundingClientRect().bottom : 0;
+        return {
+          topbarBottom,
+          buttons: buttons.map((button) => {
+            const rect = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(
+              rect.left + rect.width / 2,
+              rect.top + rect.height / 2,
+            );
+            return {
+              top: rect.top,
+              height: rect.height,
+              hit: hit === button || button.contains(hit) || Boolean(hit?.contains(button)),
+            };
+          }),
+          doc: document.documentElement.scrollHeight,
+          body: document.body.scrollHeight,
+          inner: window.innerHeight,
+          scrollY: window.scrollY,
+        };
+      });
+      expect(result).not.toBeNull();
+      if (!result) return;
+      for (const button of result.buttons) {
+        expect(button.top).toBeGreaterThanOrEqual(result.topbarBottom - 0.5);
+        expect(button.height).toBeGreaterThanOrEqual(44);
+        expect(button.hit).toBe(true);
+      }
+      expect(result.doc).toBeLessThanOrEqual(result.inner + 1);
+      expect(result.body).toBeLessThanOrEqual(result.inner + 1);
+      expect(result.scrollY).toBe(0);
+    };
+    await checkChrome();
+    await memoryCard.getByRole("button", { name: "Save memory" }).click();
+    await noteCard.getByRole("button", { name: "Save note" }).click();
+    await expect.poll(() => state.memories.length).toBe(1);
+    await expect.poll(() => state.notes.length).toBe(1);
+    expect(state.memories[0]?.text).toBe("The guest room curtain is linen.");
+    expect(state.notes[0]?.title).toBe("Curtain care");
+    await page.setViewportSize(viewport);
+    await checkChrome();
+    await captureScreen(page, testInfo.outputPath(`rc3-proposals-${testInfo.project.name}.png`));
+  });
+
+  test("RC3 reviews proposal deep links, load more, sparse metadata, failures, drafts, and badges", async ({
+    page,
+  }) => {
+    const baseTime = Date.parse("2026-12-16T09:00:00.000Z");
+    const noteProposals: MockNoteProposal[] = Array.from({ length: 52 }, (_, index) => ({
+      id: `note-pending-${index}`,
+      action: "create" as const,
+      title: `Proposal ${index}`,
+      body: `Body ${index}`,
+      tags: ["rc3"],
+      reason: "Batch fixture",
+      status: "pending" as const,
+      createdAt: new Date(baseTime + index * 60_000).toISOString(),
+    }));
+    noteProposals.push({
+      id: "note-meta-only",
+      action: "update" as const,
+      targetNoteId: "note-meta-target",
+      targetTitle: "Meta target",
+      title: "Meta target",
+      body: "Existing body",
+      tags: ["existing"],
+      changedFields: [],
+      noteStatus: "archived",
+      epistemic: "verified",
+      reviewBy: "2027-02-01T00:00:00.000Z",
+      reason: "Archive with evidence",
+      status: "pending" as const,
+      createdAt: new Date(baseTime + 100 * 60_000).toISOString(),
+    });
+    const state = createMockApiState({ pendingNoteProposals: noteProposals });
+    state.notes.push({
+      id: "note-meta-target",
+      title: "Meta target",
+      body: "Existing body",
+      tags: ["existing"],
+      sourceUrl: null,
+      sourceMessageId: null,
+      epistemic: "assumption",
+      status: "active",
+      reviewBy: null,
+      createdAt: "2026-12-16T08:00:00.000Z",
+      updatedAt: "2026-12-16T08:00:00.000Z",
+    });
+    state.failProposalIds = ["note-pending-51"];
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const proposalsLink = page.getByRole("link", { name: /Proposals/ });
+    await expect(proposalsLink).toContainText("53");
+    await expect(proposalsLink).toHaveAttribute("aria-label", "Proposals, 53 pending");
+    await page.goto("/proposals");
+    await expect(page.locator("[data-proposal-id]")).toHaveCount(50);
+    await page.getByRole("button", { name: "Load more" }).click();
+    await expect(page.locator("[data-proposal-id]")).toHaveCount(53);
+    const metaRow = page.locator('[data-proposal-id="note-meta-only"]');
+    await expect(metaRow).toBeVisible();
+    await expect(metaRow.locator("input[id^='proposal-note-title-']")).toHaveCount(0);
+    await expect(metaRow.locator("textarea[id^='proposal-note-body-']")).toHaveCount(0);
+    await expect(metaRow.getByRole("combobox", { name: "Status", exact: true })).toContainText(
+      "Archived",
+    );
+    await expect(metaRow.getByRole("combobox", { name: "Evidence", exact: true })).toContainText(
+      "Verified",
+    );
+    // The oldest pending row is on page two; the deep link requests it directly and focuses it.
+    await page.goto("/proposals?kind=note&id=note-pending-0");
+    const oldestRow = page.locator('[data-proposal-id="note-pending-0"]');
+    await expect(oldestRow).toBeVisible();
+    await expect(oldestRow).toBeFocused();
+
+    // A draft on a still-pending row survives a refresh signal while an independent failure is shown.
+    const failingRow = page.locator('[data-proposal-id="note-pending-51"]');
+    await expect(failingRow).toBeVisible();
+    const failingTitle = failingRow.locator("input[id^='proposal-note-title-']");
+    await failingTitle.fill("Draft kept after failure");
+    await failingRow.getByRole("combobox", { name: "Status", exact: true }).click();
+    await page.getByRole("option", { name: "Stale", exact: true }).click();
+    await page
+      .locator(
+        '[data-proposal-id="note-meta-only"] .proposal-review-item__select input[type="checkbox"]',
+      )
+      .uncheck();
+    await page.getByRole("button", { name: "Confirm selected" }).click();
+    await expect(failingRow.getByRole("alert")).toContainText("failed to save");
+    await expect(failingRow.locator("input[id^='proposal-note-title-']")).toHaveValue(
+      "Draft kept after failure",
+    );
+    await expect(page.locator('[data-proposal-id="note-pending-50"]')).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("refrisson:refresh")));
+    await expect(failingRow.locator("input[id^='proposal-note-title-']")).toHaveValue(
+      "Draft kept after failure",
+    );
+    state.failProposalIds = [];
+    await page.goto("/proposals?kind=note&id=note-meta-only");
+    const metaDeep = page.locator('[data-proposal-id="note-meta-only"]');
+    await expect(metaDeep).toBeVisible();
+    await metaDeep.getByRole("combobox", { name: "Status", exact: true }).click();
+    await page.getByRole("option", { name: "Stale", exact: true }).click();
+    await metaDeep.getByRole("combobox", { name: "Evidence", exact: true }).click();
+    await page.getByRole("option", { name: "Opinion", exact: true }).click();
+    await page.getByRole("button", { name: "Confirm selected" }).click();
+    await expect(metaDeep).toHaveCount(0);
+    await expect
+      .poll(() => state.notes.find((note) => note.id === "note-meta-target")?.status)
+      .toBe("stale");
+    const updatedMeta = state.notes.find((note) => note.id === "note-meta-target");
+    expect(updatedMeta?.epistemic).toBe("opinion");
+    expect(updatedMeta?.reviewBy).toBe("2027-02-01T00:00:00.000Z");
+    expect(updatedMeta?.body).toBe("Existing body");
+
+    // A missing deep link shows the reviewed/finished notice and keeps the queue usable.
+    await page.goto("/proposals?kind=memory&id=missing-proposal");
+    await expect(page.getByText(/no longer pending/i)).toBeVisible();
+  });
+
+  test("RC3 syncs standalone frame height, offset, and toast inset on visual viewport shrink and grow", async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+      const target = new EventTarget();
+      const fake = Object.assign(target, {
+        scale: 1,
+        height: window.innerHeight,
+        width: window.innerWidth,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+      });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: fake });
+      (window as unknown as { __fakeVisualViewport?: typeof fake }).__fakeVisualViewport = fake;
+    });
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.goto("/");
+    const frame = page.locator(".app-frame");
+    await expect(frame).toBeVisible();
+    const layoutHeight = await page.evaluate(() => {
+      const fake = (
+        window as unknown as {
+          __fakeVisualViewport: EventTarget & { height: number; width: number; offsetTop: number };
+        }
+      ).__fakeVisualViewport;
+      fake.height = window.innerHeight;
+      fake.width = window.innerWidth;
+      fake.offsetTop = 0;
+      fake.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+      return window.innerHeight;
+    });
+    await expect
+      .poll(() =>
+        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
+      )
+      .toBe(`${Math.round(layoutHeight)}px`);
+    const initialFrame = await requiredBox(frame);
+    const dock =
+      testInfo.project.name === "webkit-phone"
+        ? page.locator(".bottom-dock")
+        : page.locator(".side-rail");
+    await expect(dock).toBeVisible();
+    const initialDock = await requiredBox(dock);
+
+    await page.evaluate(() => {
+      const fake = (
+        window as unknown as {
+          __fakeVisualViewport: EventTarget & { height: number; offsetTop: number };
+        }
+      ).__fakeVisualViewport;
+      fake.height = Math.max(320, window.innerHeight - 230);
+      fake.offsetTop = 36;
+      fake.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    const shrunk = await page.evaluate(() => ({
+      height: (window as unknown as { __fakeVisualViewport: { height: number } })
+        .__fakeVisualViewport.height,
+      offsetTop: (window as unknown as { __fakeVisualViewport: { offsetTop: number } })
+        .__fakeVisualViewport.offsetTop,
+    }));
+    await expect
+      .poll(() =>
+        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
+      )
+      .toBe(`${Math.round(shrunk.height)}px`);
+    await expect
+      .poll(() => frame.evaluate((element) => element.style.getPropertyValue("--app-visible-top")))
+      .toBe(`${shrunk.offsetTop}px`);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--keyboard-inset").trim(),
+        ),
+      )
+      .toBe(`${Math.round(layoutHeight - shrunk.offsetTop - shrunk.height)}px`);
+    const shrunkFrame = await requiredBox(frame);
+    expect(Math.round(shrunkFrame.height)).toBe(Math.round(shrunk.height));
+    expect(Math.round(shrunkFrame.y)).toBe(Math.round(initialFrame.y + shrunk.offsetTop));
+
+    await page.evaluate(() => {
+      const fake = (
+        window as unknown as {
+          __fakeVisualViewport: EventTarget & { height: number; offsetTop: number };
+        }
+      ).__fakeVisualViewport;
+      fake.height = window.innerHeight;
+      fake.offsetTop = 0;
+      fake.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect
+      .poll(() =>
+        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
+      )
+      .toBe(`${Math.round(layoutHeight)}px`);
+    await expect
+      .poll(() => frame.evaluate((element) => element.style.getPropertyValue("--app-visible-top")))
+      .toBe("0px");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--keyboard-inset").trim(),
+        ),
+      )
+      .toBe("0px");
+    const restoredFrame = await requiredBox(frame);
+    const restoredDock = await requiredBox(dock);
+    expect(Math.round(restoredFrame.height)).toBe(Math.round(initialFrame.height));
+    expect(Math.round(restoredFrame.y)).toBe(Math.round(initialFrame.y));
+    expect(Math.round(restoredDock.y)).toBe(Math.round(initialDock.y));
+    expect(Math.round(restoredDock.height)).toBe(Math.round(initialDock.height));
+
+    await page.evaluate(() => {
+      const fake = (window as unknown as { __fakeVisualViewport: EventTarget & { scale: number } })
+        .__fakeVisualViewport;
+      fake.scale = 2;
+      fake.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect
+      .poll(() =>
+        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
+      )
+      .toBe("");
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--keyboard-inset").trim(),
+        ),
+      )
+      .toBe("");
+  });
+
+  test("RC3 opens canonical saved chat links from Markdown in WebKit", async ({ page }) => {
+    const state = createMockApiState();
+    const current = addMockConversation(state, "Current chat", []);
+    const saved = addMockConversation(state, "Saved kitchen chat", [
+      {
+        id: "assistant-saved-1",
+        conversationId: "conversation-2",
+        role: "assistant",
+        content: "The kitchen pantry shelf is oak.",
+        status: "complete",
+        model: "opencode-go/test",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ]);
+    state.replyText = `Open [the saved kitchen chat](/?conversation=${saved.id}) again.`;
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${current.id}`);
+    await sendMessage(page, "Link back to the pantry chat.");
+    const link = page.getByRole("link", { name: "the saved kitchen chat" }).first();
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`conversation=${saved.id}`));
+    await expect(page.getByText("The kitchen pantry shelf is oak.")).toBeVisible();
   });
 });
 

@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import {
+  canonicalAppPath,
   citationIndexFromHref,
   expandCitationNodes,
   type MarkdownNode,
@@ -93,6 +94,13 @@ export function MarkdownAnswer({
         );
       }
       if (!href) return <span>{children}</span>;
+      if (canonicalAppPath(href) !== null) {
+        return (
+          <a href={href} className="markdown-app-link">
+            {children}
+          </a>
+        );
+      }
       return (
         <a href={href} target="_blank" rel="noreferrer noopener">
           {children}

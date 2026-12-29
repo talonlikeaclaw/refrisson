@@ -1,9 +1,10 @@
 import type { CSSProperties } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { requestAppRefresh } from "../lib/appRefresh";
+import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
+import { listPendingProposals } from "../lib/proposalsApi";
 import { isStandaloneDisplay } from "../lib/pwa";
 import { prefetchRoute } from "../lib/routePages";
 import {
@@ -13,6 +14,7 @@ import {
   LockIcon,
   MemoryIcon,
   NotesIcon,
+  ProposalsIcon,
   RefreshIcon,
   SettingsIcon,
   SidebarIcon,
@@ -23,6 +25,7 @@ import { SunlitCarafe } from "./SunlitCarafe";
 export interface ChatMeta {
   title: string;
   incognito: boolean;
+  ready?: boolean;
 }
 
 export interface ShellContext {
@@ -33,6 +36,7 @@ const navItems = [
   { to: "/", label: "Chat", Icon: ChatIcon, end: true },
   { to: "/memory", label: "Memory", Icon: MemoryIcon, end: false },
   { to: "/notes", label: "Notes", Icon: NotesIcon, end: false },
+  { to: "/proposals", label: "Proposals", Icon: ProposalsIcon, end: false },
   { to: "/settings", label: "Settings", Icon: SettingsIcon, end: false },
 ] as const;
 
@@ -58,12 +62,16 @@ export function AppShell() {
   const navigate = useNavigate();
   const online = useOnlineStatus();
   const standalone = isStandaloneDisplay();
+  const refreshSignal = useAppRefreshSignal();
   const [chatMeta, setChatMeta] = useState<ChatMeta>({
     title: "New chat",
     incognito: false,
+    ready: false,
   });
+  const [proposalCount, setProposalCount] = useState<number | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
   const firstRouteRef = useRef(true);
   const dockSliderRef = useRef<HTMLSpanElement>(null);
   const lastDockIndexRef = useRef<number | null>(null);
@@ -98,6 +106,95 @@ export function AppShell() {
     document.title = `${documentTitle} — Refrisson`;
   }, [documentTitle]);
 
+  useEffect(() => {
+    const frame = frameRef.current;
+    const clear = () => {
+      frame?.style.removeProperty("--app-visible-height");
+      frame?.style.removeProperty("--app-visible-top");
+      document.documentElement.style.removeProperty("--keyboard-inset");
+    };
+    const viewport = typeof window === "undefined" ? undefined : window.visualViewport;
+    const coarse =
+      typeof window !== "undefined" &&
+      (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0);
+    if (!standalone || !coarse || !viewport) {
+      clear();
+      return undefined;
+    }
+    let frameRequest: number | null = null;
+    let focusTimer: number | null = null;
+    const applyViewport = () => {
+      frameRequest = null;
+      const current = window.visualViewport;
+      if (!current || !frame || Math.abs(current.scale - 1) > 0.01 || current.height <= 0) {
+        clear();
+        return;
+      }
+      const visibleHeight = Math.round(current.height);
+      const visibleTop = Math.max(0, Math.round(current.offsetTop));
+      frame.style.setProperty("--app-visible-height", `${visibleHeight}px`);
+      frame.style.setProperty("--app-visible-top", `${visibleTop}px`);
+      const visualBottom = current.offsetTop + current.height;
+      const keyboardInset = Math.max(0, Math.round(window.innerHeight - visualBottom));
+      document.documentElement.style.setProperty("--keyboard-inset", `${keyboardInset}px`);
+    };
+    const schedule = () => {
+      if (frameRequest !== null) return;
+      frameRequest = window.requestAnimationFrame(applyViewport);
+    };
+    const handleFocusOut = () => {
+      schedule();
+      window.requestAnimationFrame(() => schedule());
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+      focusTimer = window.setTimeout(() => {
+        focusTimer = null;
+        schedule();
+      }, 350);
+    };
+    viewport.addEventListener("resize", schedule);
+    viewport.addEventListener("scroll", schedule);
+    window.addEventListener("resize", schedule);
+    window.addEventListener("orientationchange", schedule);
+    window.addEventListener("pageshow", schedule);
+    window.addEventListener("focusout", handleFocusOut, true);
+    schedule();
+    return () => {
+      viewport.removeEventListener("resize", schedule);
+      viewport.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("orientationchange", schedule);
+      window.removeEventListener("pageshow", schedule);
+      window.removeEventListener("focusout", handleFocusOut, true);
+      if (frameRequest !== null) window.cancelAnimationFrame(frameRequest);
+      if (focusTimer !== null) window.clearTimeout(focusTimer);
+      clear();
+    };
+  }, [standalone]);
+
+  const onChat = location.pathname === "/";
+  const incognitoChat = onChat && chatMeta.incognito;
+  const chatMetaNotReady = onChat && chatMeta.ready !== true;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch the badge on route and app refresh changes.
+  useEffect(() => {
+    if (incognitoChat || chatMetaNotReady) return undefined;
+    const controller = new AbortController();
+    listPendingProposals({ limit: 1, signal: controller.signal })
+      .then((response) => {
+        if (!controller.signal.aborted) setProposalCount(response.count);
+      })
+      .catch(() => {
+        // Keep the last count when the transport fails.
+      });
+    return () => controller.abort();
+  }, [location.pathname, refreshSignal, incognitoChat, chatMetaNotReady]);
+  const proposalBadge = proposalCount !== null && proposalCount > 0 ? proposalCount : 0;
+  function navAriaLabel(to: string, label: string): string | undefined {
+    if (to === "/proposals" && proposalBadge > 0) {
+      return `${label}, ${proposalBadge} pending`;
+    }
+    return undefined;
+  }
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: location.pathname triggers focus after navigation.
   useEffect(() => {
     if (firstRouteRef.current) {
@@ -128,7 +225,10 @@ export function AppShell() {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
-      <div className={`app-frame${sidebarCollapsed ? " app-frame--rail-collapsed" : ""}`}>
+      <div
+        ref={frameRef}
+        className={`app-frame${sidebarCollapsed ? " app-frame--rail-collapsed" : ""}`}
+      >
         <aside className="side-rail">
           <div className="side-rail__head">
             <Link className="side-brand" to="/" aria-label="Refrisson home">
@@ -156,13 +256,18 @@ export function AppShell() {
                 to={to}
                 end={end}
                 className="side-link"
-                aria-label={label}
+                aria-label={navAriaLabel(to, label) ?? label}
                 title={sidebarCollapsed ? label : undefined}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon />
                 <span>{label}</span>
+                {to === "/proposals" && proposalBadge > 0 ? (
+                  <span className="nav-badge" aria-hidden="true">
+                    {proposalBadge}
+                  </span>
+                ) : null}
               </NavLink>
             ))}
           </nav>
@@ -213,15 +318,17 @@ export function AppShell() {
             </div>
           ) : null}
 
-          <div
-            className={`app-body${location.pathname === "/" && online ? " app-body--chat" : ""}`}
-          >
+          <div className="app-body">
             <main className="main" id="main" ref={mainRef} tabIndex={-1}>
               <Outlet context={{ setChatMeta } satisfies ShellContext} />
             </main>
           </div>
 
-          <nav className="bottom-dock" aria-label="Primary navigation">
+          <nav
+            className="bottom-dock"
+            aria-label="Primary navigation"
+            style={{ "--dock-count": navItems.length } as CSSProperties}
+          >
             <span
               ref={dockSliderRef}
               className="dock-slider"
@@ -234,11 +341,17 @@ export function AppShell() {
                 to={to}
                 end={end}
                 className="dock-link"
+                aria-label={navAriaLabel(to, label)}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
               >
                 <Icon className="dock-icon" />
                 <span>{label}</span>
+                {to === "/proposals" && proposalBadge > 0 ? (
+                  <span className="nav-badge" aria-hidden="true">
+                    {proposalBadge}
+                  </span>
+                ) : null}
               </NavLink>
             ))}
           </nav>

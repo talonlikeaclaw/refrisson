@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import path from "node:path";
+import { parseDomainEnvList } from "./domains.js";
 
 export interface DataConfig {
   dataDir: string;
@@ -40,6 +41,8 @@ export type SearchProviderName = "brave" | "searxng";
 export interface SearchConfig {
   provider: SearchProviderName;
   baseUrl: string;
+  webFetchAllowDomains?: string[];
+  webFetchBlockDomains?: string[];
 }
 
 const DEFAULT_SEARCH_BASE_URLS: Record<SearchProviderName, string | null> = {
@@ -240,7 +243,14 @@ export function loadSearchConfig(env: NodeJS.ProcessEnv = process.env): SearchCo
   if (url.username || url.password || url.search || url.hash) {
     throw new Error("SEARCH_BASE_URL must not have credentials, query, or hash");
   }
-  return { provider, baseUrl: url.toString().replace(/\/+$/, "") };
+  const allowDomains = parseDomainEnvList(env.WEB_FETCH_ALLOW_DOMAINS);
+  const blockDomains = parseDomainEnvList(env.WEB_FETCH_BLOCK_DOMAINS);
+  return {
+    provider,
+    baseUrl: url.toString().replace(/\/+$/, ""),
+    ...(allowDomains.length > 0 ? { webFetchAllowDomains: allowDomains } : {}),
+    ...(blockDomains.length > 0 ? { webFetchBlockDomains: blockDomains } : {}),
+  };
 }
 
 function normalizeOrigin(value: string, label: string): string {

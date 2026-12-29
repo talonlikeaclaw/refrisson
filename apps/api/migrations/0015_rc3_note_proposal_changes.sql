@@ -1,0 +1,1 @@
+ALTER TABLE `note_proposals` ADD `changes_json` text;

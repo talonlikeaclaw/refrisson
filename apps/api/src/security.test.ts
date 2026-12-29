@@ -18,6 +18,7 @@ import {
 import {
   createWebTools,
   type PageFetcher,
+  WEB_FETCH_MANY_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME,
   type WebToolRun,
@@ -442,7 +443,11 @@ describe("SSRF and prompt injection", () => {
       ],
       fetchPage,
     });
-    expect(run.tools.map((tool) => tool.name)).toEqual([WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME]);
+    expect(run.tools.map((tool) => tool.name)).toEqual([
+      WEB_SEARCH_TOOL_NAME,
+      WEB_FETCH_TOOL_NAME,
+      WEB_FETCH_MANY_TOOL_NAME,
+    ]);
 
     const search = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "hostile" });
     expect(search.isError).toBe(false);

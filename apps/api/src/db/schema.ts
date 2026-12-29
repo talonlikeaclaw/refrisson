@@ -1,4 +1,12 @@
-import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  primaryKey,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 const timestamps = {
   createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
@@ -151,9 +159,59 @@ export const messageSources = sqliteTable(
     snippet: text("snippet"),
     quote: text("quote"),
     url: text("url"),
+    contentHash: text("content_hash"),
+    excerptHash: text("excerpt_hash"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [index("message_sources_message_idx").on(table.messageId, table.position)],
+);
+
+export const webPageCache = sqliteTable(
+  "web_page_cache",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    contentHash: text("content_hash").notNull(),
+    markdown: text("markdown").notNull(),
+    lastAccessedAt: integer("last_accessed_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.conversationId, table.contentHash] }),
+    index("web_page_cache_user_conversation_idx").on(
+      table.userId,
+      table.conversationId,
+      table.lastAccessedAt,
+    ),
+  ],
+);
+
+export const webPageUrls = sqliteTable(
+  "web_page_urls",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    requestedUrl: text("requested_url").notNull(),
+    finalUrl: text("final_url").notNull(),
+    title: text("title").notNull(),
+    contentHash: text("content_hash").notNull(),
+    fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.conversationId, table.requestedUrl] }),
+    index("web_page_urls_user_conversation_idx").on(
+      table.userId,
+      table.conversationId,
+      table.fetchedAt,
+    ),
+  ],
 );
 
 export const notes = sqliteTable(
@@ -343,6 +401,7 @@ export const noteProposals = sqliteTable(
     title: text("title").notNull(),
     body: text("body").notNull(),
     tagsJson: text("tags_json").notNull().default("[]"),
+    changesJson: text("changes_json"),
     reason: text("reason"),
     status: text("status").notNull().default("pending"),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),

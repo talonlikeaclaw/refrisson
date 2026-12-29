@@ -167,6 +167,10 @@ export async function createHarness(
       fetchPage: options.fetchPage,
       now: () => clock.now,
     },
+    proposals: {
+      db: db.db,
+      now: () => clock.now,
+    },
     audit: {
       db: db.db,
     },

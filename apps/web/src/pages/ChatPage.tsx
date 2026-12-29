@@ -9,6 +9,7 @@ import type {
   Note,
   NoteDraftResponse,
   NoteProposal,
+  NoteProposalAcceptInput,
   NoteSummary,
   ThinkingLevel,
 } from "@refrisson/shared";
@@ -57,7 +58,7 @@ import {
   GlassPopoverTrigger,
 } from "../components/liquid-glass/glass-popover";
 import { SunlitCarafe } from "../components/SunlitCarafe";
-import { useAppRefreshSignal } from "../lib/appRefresh";
+import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import {
   CHAT_SCROLL_TO_EVENT,
   contextUsagePercent,
@@ -74,7 +75,12 @@ import {
   toUiMessage,
   type UiMessage,
 } from "../lib/chat";
-import { isNearThreadBottom, nextThreadFollowState, scrollTopForBottom } from "../lib/chatScroll";
+import {
+  isNearThreadBottom,
+  nextThreadFollowState,
+  scrollElementInThread,
+  scrollTopForBottom,
+} from "../lib/chatScroll";
 import {
   ApiError,
   attachConversationStream,
@@ -97,7 +103,6 @@ import {
   acceptMemoryProposal,
   createMemory,
   dismissMemoryProposal,
-  listPendingMemoryProposals,
   proposeMemory,
 } from "../lib/memoryApi";
 import {
@@ -106,7 +111,6 @@ import {
   dismissNoteProposal,
   draftNote,
   listNotes,
-  listPendingNoteProposals,
 } from "../lib/notesApi";
 import { useOnlineStatus, waitForOnline } from "../lib/online";
 import {
@@ -120,6 +124,7 @@ import {
   saveComposerCollapsed,
   saveLastConversation,
 } from "../lib/preferences";
+import { listAllConversationPendingProposals } from "../lib/proposalsApi";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
 
 interface PendingSend {
@@ -424,14 +429,13 @@ export function ChatPage() {
   useEffect(() => {
     const handleScrollRequest = (event: Event) => {
       const element = (event as CustomEvent<{ element?: unknown }>).detail?.element;
-      if (!(element instanceof HTMLElement)) return;
+      const thread = threadRef.current;
+      if (!(element instanceof HTMLElement) || !thread?.contains(element)) return;
       stickToBottomRef.current = false;
       setShowLatest(true);
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      element.scrollIntoView({
-        block: "start",
-        behavior: reduceMotion ? "auto" : "smooth",
-      });
+      const block = element.id.startsWith("message-") ? "center" : "start";
+      scrollElementInThread(thread, element, block, reduceMotion ? "auto" : "smooth");
     };
     window.addEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
     return () => window.removeEventListener(CHAT_SCROLL_TO_EVENT, handleScrollRequest);
@@ -461,6 +465,7 @@ export function ChatPage() {
     setChatMeta({
       title: activeConversation?.title ?? (incognitoActive ? "Incognito chat" : "New chat"),
       incognito: incognitoActive,
+      ready: true,
     });
   }, [activeConversation?.title, incognitoActive, setChatMeta]);
 
@@ -511,11 +516,11 @@ export function ChatPage() {
     stickToBottomRef.current = false;
     setShowLatest(true);
     const frame = window.requestAnimationFrame(() => {
+      const thread = threadRef.current;
+      const element = document.getElementById(`message-${targetMessageId}`);
+      if (!thread || !element || !thread.contains(element)) return;
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      document.getElementById(`message-${targetMessageId}`)?.scrollIntoView({
-        block: "center",
-        behavior: reduceMotion ? "auto" : "smooth",
-      });
+      scrollElementInThread(thread, element, "center", reduceMotion ? "auto" : "smooth");
     });
     return () => window.cancelAnimationFrame(frame);
   }, [targetMessageId, visibleMessages.length]);
@@ -598,6 +603,7 @@ export function ChatPage() {
         }
         const loaded = await withPendingProposals(
           page.messages.map(toUiMessage),
+          conversation.incognito ? null : selectedId,
           controller.signal,
         );
         if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
@@ -759,7 +765,10 @@ export function ChatPage() {
     setLoadingMessages(true);
     try {
       const page = await listMessages(selectedId, { cursor: messageCursor, limit: 100 });
-      const older = await withPendingProposals(page.messages.map(toUiMessage));
+      const older = await withPendingProposals(
+        page.messages.map(toUiMessage),
+        incognitoMode ? null : selectedId,
+      );
       setMessages((current) => [...older, ...current]);
       setMessageCursor(page.nextCursor);
     } catch (cause) {
@@ -775,33 +784,34 @@ export function ChatPage() {
 
   async function withPendingProposals(
     list: UiMessage[],
+    conversationId: string | null,
     signal?: AbortSignal,
   ): Promise<UiMessage[]> {
+    if (conversationId === null) return list;
     try {
-      const [{ proposals }, { proposals: noteProposals }, { notes }] = await Promise.all([
-        listPendingMemoryProposals(signal),
-        listPendingNoteProposals(signal),
+      const [queueItems, { notes }] = await Promise.all([
+        listAllConversationPendingProposals(conversationId, signal),
         listNotes("", null, null, signal),
       ]);
       const bySource = new Map<string, MemoryProposal[]>();
-      for (const proposal of proposals) {
-        if (!proposal.sourceMessageId) continue;
-        const group = bySource.get(proposal.sourceMessageId) ?? [];
-        group.push(proposal);
-        bySource.set(proposal.sourceMessageId, group);
-      }
       const noteBySource = new Map<string, NoteProposal[]>();
-      for (const proposal of noteProposals) {
-        if (!proposal.sourceMessageId) continue;
-        const group = noteBySource.get(proposal.sourceMessageId) ?? [];
-        group.push(proposal);
-        noteBySource.set(proposal.sourceMessageId, group);
+      for (const item of queueItems) {
+        if (!item.proposal.sourceMessageId) continue;
+        if (item.kind === "memory") {
+          const group = bySource.get(item.proposal.sourceMessageId) ?? [];
+          group.push(item.proposal);
+          bySource.set(item.proposal.sourceMessageId, group);
+        } else {
+          const group = noteBySource.get(item.proposal.sourceMessageId) ?? [];
+          group.push(item.proposal);
+          noteBySource.set(item.proposal.sourceMessageId, group);
+        }
       }
       const savedNoteBySource = new Map<string, NoteSummary>();
       for (const note of notes) {
         if (note.sourceMessageId) savedNoteBySource.set(note.sourceMessageId, note);
       }
-      if (proposals.length === 0 && noteProposals.length === 0 && savedNoteBySource.size === 0) {
+      if (bySource.size === 0 && noteBySource.size === 0 && savedNoteBySource.size === 0) {
         return list;
       }
       return list.map((message) => {
@@ -978,6 +988,7 @@ export function ChatPage() {
             : message,
         ),
       );
+      requestAppRefresh();
     } else if (event.type === "note.proposed") {
       setMessages((current) =>
         current.map((message) =>
@@ -987,6 +998,22 @@ export function ChatPage() {
             : message,
         ),
       );
+      requestAppRefresh();
+    } else if (event.type === "proposal.closed") {
+      setMessages((current) =>
+        current.map((message) => ({
+          ...message,
+          proposals:
+            event.kind === "memory"
+              ? message.proposals.filter((proposal) => proposal.id !== event.proposalId)
+              : message.proposals,
+          noteProposals:
+            event.kind === "note"
+              ? message.noteProposals.filter((proposal) => proposal.id !== event.proposalId)
+              : message.noteProposals,
+        })),
+      );
+      requestAppRefresh();
     } else if (event.type === "conversation.renamed") {
       setActiveConversation((current) =>
         current && current.id === conversationId ? { ...current, title: event.title } : current,
@@ -1843,6 +1870,7 @@ export function ChatPage() {
     try {
       await dismissMemoryProposal(proposal.id);
       removeProposal(message.id, proposal.id);
+      requestAppRefresh();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -1867,11 +1895,12 @@ export function ChatPage() {
   async function handleAcceptNoteProposal(
     message: UiMessage,
     proposal: NoteProposal,
-    input: { title: string; body: string; tags: string[] },
+    input: NoteProposalAcceptInput,
   ): Promise<Note | null> {
     try {
       const { note } = await acceptNoteProposal(proposal.id, input);
       removeNoteProposal(message.id, proposal.id);
+      requestAppRefresh();
       return note;
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -1888,6 +1917,7 @@ export function ChatPage() {
     try {
       await dismissNoteProposal(proposal.id);
       removeNoteProposal(message.id, proposal.id);
+      requestAppRefresh();
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -2163,74 +2193,76 @@ export function ChatPage() {
         </div>
       </div>
 
-      {reconnecting ? (
-        <div className="chat-error-wrap">
-          <div className="reconnect-banner" role="status" aria-live="polite">
-            <AlertIcon />
-            <p>Connection lost. Reconnecting…</p>
-          </div>
-        </div>
-      ) : error ? (
-        <div className="chat-error-wrap">
-          <div className="stream-error" role="alert">
-            <div className="stream-error__copy">
+      <div className="chat-notices">
+        {reconnecting ? (
+          <div className="chat-error-wrap">
+            <div className="reconnect-banner" role="status" aria-live="polite">
               <AlertIcon />
-              <p>{error.message}</p>
+              <p>Connection lost. Reconnecting…</p>
             </div>
-            <div className="stream-error__actions">
-              {isCredentialError(error) ? (
-                <Link
-                  className="button button--primary button--compact"
-                  to="/settings#provider-credentials"
-                >
-                  Configure provider
-                </Link>
-              ) : pendingSend ? (
+          </div>
+        ) : error ? (
+          <div className="chat-error-wrap">
+            <div className="stream-error" role="alert">
+              <div className="stream-error__copy">
+                <AlertIcon />
+                <p>{error.message}</p>
+              </div>
+              <div className="stream-error__actions">
+                {isCredentialError(error) ? (
+                  <Link
+                    className="button button--primary button--compact"
+                    to="/settings#provider-credentials"
+                  >
+                    Configure provider
+                  </Link>
+                ) : pendingSend ? (
+                  <button
+                    type="button"
+                    className="button button--primary button--compact"
+                    onClick={handleRetryFailedSend}
+                    disabled={status === "streaming" || !online}
+                  >
+                    Try again
+                  </button>
+                ) : selectedId && loadFailed ? (
+                  <button
+                    type="button"
+                    className="button button--primary button--compact"
+                    onClick={() => setConversationReloadKey((current) => current + 1)}
+                    disabled={status === "streaming"}
+                  >
+                    Try again
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  className="button button--primary button--compact"
-                  onClick={handleRetryFailedSend}
-                  disabled={status === "streaming" || !online}
+                  className="button button--quiet button--compact"
+                  onClick={() => setError(null)}
                 >
-                  Try again
+                  <CloseIcon />
+                  <span>Dismiss</span>
                 </button>
-              ) : selectedId && loadFailed ? (
-                <button
-                  type="button"
-                  className="button button--primary button--compact"
-                  onClick={() => setConversationReloadKey((current) => current + 1)}
-                  disabled={status === "streaming"}
-                >
-                  Try again
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="button button--quiet button--compact"
-                onClick={() => setError(null)}
+              </div>
+            </div>
+          </div>
+        ) : providerConfigured === false ? (
+          <div className="chat-error-wrap">
+            <div className="chat-onboarding" role="status">
+              <p>
+                <strong>Connect a model provider</strong>
+                <span>Add a provider API key in Settings to start chatting.</span>
+              </p>
+              <Link
+                className="button button--primary button--compact"
+                to="/settings#provider-credentials"
               >
-                <CloseIcon />
-                <span>Dismiss</span>
-              </button>
+                Set up provider
+              </Link>
             </div>
           </div>
-        </div>
-      ) : providerConfigured === false ? (
-        <div className="chat-error-wrap">
-          <div className="chat-onboarding" role="status">
-            <p>
-              <strong>Connect a model provider</strong>
-              <span>Add a provider API key in Settings to start chatting.</span>
-            </p>
-            <Link
-              className="button button--primary button--compact"
-              to="/settings#provider-credentials"
-            >
-              Set up provider
-            </Link>
-          </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       <div className="composer-wrap">
         <form

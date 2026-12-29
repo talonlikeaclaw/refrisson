@@ -330,6 +330,40 @@ describe("safeFetch URL and DNS checks", () => {
     expect(loop.requests).toHaveLength(3);
   });
 
+  it("runs an optional domain policy callback before DNS and connect on the initial host and redirects", async () => {
+    let lookupCalls = 0;
+    const lookup = async (): Promise<LookupAddress[]> => {
+      lookupCalls += 1;
+      return [{ address: "93.184.216.34", family: 4 }];
+    };
+    const { transport, requests } = makeTransport((_url, _options, respond) => {
+      respond(fakeResponse(302, { location: "https://blocked.test/secret" }));
+    });
+    const initialBlocked = await expectFetchError(
+      safeFetch("https://public.test/start", {
+        transport,
+        lookup,
+        policy: (url) => url.hostname !== "public.test",
+      }),
+      "BLOCKED_HOST",
+    );
+    expect(initialBlocked.message).toBe("Web fetch blocked by domain policy");
+    expect(lookupCalls).toBe(0);
+    expect(requests).toHaveLength(0);
+
+    const redirectBlocked = await expectFetchError(
+      safeFetch("https://public.test/start", {
+        transport,
+        lookup,
+        policy: (url) => url.hostname === "public.test",
+      }),
+      "BLOCKED_HOST",
+    );
+    expect(redirectBlocked.message).toBe("Web fetch blocked by domain policy");
+    expect(lookupCalls).toBe(1);
+    expect(requests.map((request) => request.url.hostname)).toEqual(["public.test"]);
+  });
+
   it("enforces status, content type, size limit, timeout, abort, and transport errors", async () => {
     const statusFailure = makeTransport((_url, _options, respond) => {
       respond(fakeResponse(500, { "content-type": "text/plain" }));

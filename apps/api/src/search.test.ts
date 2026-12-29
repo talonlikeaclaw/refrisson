@@ -112,6 +112,29 @@ describe("search config", () => {
       "query",
     );
   });
+
+  it("parses and validates operator web fetch domain lists from the environment", () => {
+    expect(
+      loadSearchConfig({
+        WEB_FETCH_ALLOW_DOMAINS: " Example.COM, docs.example.com ",
+        WEB_FETCH_BLOCK_DOMAINS: "blocked.test",
+      }),
+    ).toEqual({
+      provider: "brave",
+      baseUrl: "https://api.search.brave.com/res/v1",
+      webFetchAllowDomains: ["example.com", "docs.example.com"],
+      webFetchBlockDomains: ["blocked.test"],
+    });
+    expect(() => loadSearchConfig({ WEB_FETCH_ALLOW_DOMAINS: "https://example.com/path" })).toThrow(
+      "Invalid domain name",
+    );
+    expect(() => loadSearchConfig({ WEB_FETCH_BLOCK_DOMAINS: "example.com:443" })).toThrow(
+      "Invalid domain name",
+    );
+    expect(() => loadSearchConfig({ WEB_FETCH_ALLOW_DOMAINS: "user@example.com" })).toThrow(
+      "Invalid domain name",
+    );
+  });
 });
 
 describe("search client", () => {
@@ -171,7 +194,7 @@ describe("search client", () => {
 
     await client({ query: "first", count: 100, apiKey: "key" });
     await client({ query: "second", count: 0, apiKey: "key" });
-    expect(server.requests[0]?.url.searchParams.get("count")).toBe("10");
+    expect(server.requests[0]?.url.searchParams.get("count")).toBe("20");
     expect(server.requests[1]?.url.searchParams.get("count")).toBe("1");
   });
 
@@ -282,5 +305,102 @@ describe("search client", () => {
       redirectClient({ query: "redirect", apiKey: "key" }),
       "SEARCH_UNAVAILABLE",
     );
+  });
+});
+
+describe("RC3 search options", () => {
+  it("maps pagination, engine, language, time range, and site filters for Brave and SearXNG", async () => {
+    const brave = await startSearchServer((_request, response) => {
+      jsonResponse(response, {
+        web: {
+          results: [
+            { title: "One", url: "https://www.example.com/a", description: "first" },
+            { title: "Dup", url: "https://example.com/b", description: "same host" },
+            { title: "Excluded", url: "https://blocked.example.com/a", description: "no" },
+            { title: "Other", url: "https://other.test/a", description: "other" },
+          ],
+        },
+      });
+    });
+    const braveClient = createSearchClient({ provider: "brave", baseUrl: brave.baseUrl });
+    const braveResults = await braveClient({
+      query: "garden",
+      count: 2,
+      page: 3,
+      engine: "brave",
+      language: "EN-us",
+      timeRange: "week",
+      includeDomains: ["example.com"],
+      excludeDomains: ["blocked.example.com"],
+      apiKey: "key",
+    });
+    expect(braveResults).toEqual([
+      { title: "One", url: "https://www.example.com/a", snippet: "first" },
+    ]);
+    const braveRequest = brave.requests[0]?.url;
+    expect(braveRequest?.searchParams.get("q")).toBe(
+      "garden site:example.com -site:blocked.example.com",
+    );
+    expect(braveRequest?.searchParams.get("count")).toBe("2");
+    expect(braveRequest?.searchParams.get("offset")).toBe("2");
+    expect(braveRequest?.searchParams.get("search_lang")).toBe("en");
+    expect(braveRequest?.searchParams.get("freshness")).toBe("pw");
+
+    await expectSearchError(
+      braveClient({ query: "x", engine: "bing", apiKey: "key" }),
+      "SEARCH_INVALID_QUERY",
+    );
+    await expectSearchError(
+      braveClient({ query: "x", page: 11, apiKey: "key" }),
+      "SEARCH_INVALID_QUERY",
+    );
+    await expectSearchError(
+      braveClient({ query: "x", language: "english", apiKey: "key" }),
+      "SEARCH_INVALID_QUERY",
+    );
+    await expectSearchError(
+      braveClient({ query: "x", includeDomains: ["https://example.com"], apiKey: "key" }),
+      "SEARCH_INVALID_QUERY",
+    );
+
+    const searx = await startSearchServer((_request, response) => {
+      jsonResponse(response, {
+        results: [
+          { title: "S1", url: "https://one.test/a", content: "s1" },
+          { title: "S2", url: "https://two.test/a", content: "s2" },
+        ],
+      });
+    });
+    const searxClient = createSearchClient({ provider: "searxng", baseUrl: searx.baseUrl });
+    const searxResults = await searxClient({
+      query: "news",
+      count: 5,
+      page: 2,
+      engine: "duckduckgo",
+      language: "de-DE",
+      timeRange: "month",
+    });
+    expect(searxResults).toHaveLength(2);
+    const searxRequest = searx.requests[0]?.url;
+    expect(searxRequest?.searchParams.get("pageno")).toBe("2");
+    expect(searxRequest?.searchParams.get("engines")).toBe("duckduckgo");
+    expect(searxRequest?.searchParams.get("language")).toBe("de-DE");
+    expect(searxRequest?.searchParams.get("time_range")).toBe("month");
+
+    const unavailable = await startSearchServer((_request, response) => {
+      jsonResponse(response, {
+        results: [{ title: "S1", url: "https://one.test/a", content: "s1" }],
+        unresponsive_engines: [["duckduckgo", "timeout"]],
+      });
+    });
+    const unavailableClient = createSearchClient({
+      provider: "searxng",
+      baseUrl: unavailable.baseUrl,
+    });
+    const error = await expectSearchError(
+      unavailableClient({ query: "news", engine: "duckduckgo" }),
+      "SEARCH_UNAVAILABLE",
+    );
+    expect(error.message).toContain("duckduckgo");
   });
 });

@@ -1600,6 +1600,8 @@ test.describe("chat UI", () => {
     ).toBe(true);
     expect(state.notes).toHaveLength(0);
 
+    // The unchecked note draft keeps its selection state across the app refresh.
+    await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "Dismiss selected" }).click();
     await expect(
       notifications(page).getByText("Dismissed 1 proposal.", { exact: true }),

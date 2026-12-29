@@ -5,9 +5,13 @@ import type {
   MessageFeedback,
   Note,
   NoteDraftResponse,
+  NoteEpistemic,
   NoteProposal,
+  NoteProposalAcceptInput,
+  NoteStatus,
   ProposalAction,
 } from "@refrisson/shared";
+import { proposalReviewPath } from "@refrisson/shared";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -20,6 +24,21 @@ import {
   type UiToolStep,
   type UiToolStepStatus,
 } from "../lib/chat";
+import {
+  buildNoteProposalAcceptInput,
+  initialNoteProposalDraft,
+  type NoteProposalDraft,
+  noteEpistemicLabels,
+  noteEpistemicValues,
+  noteProposalContentChanged,
+  noteProposalRequiresBody,
+  noteProposalRequiresTitle,
+  noteStatusLabels,
+  noteStatusValues,
+  reviewByFromDateInput,
+  reviewDateInputValue,
+  withLiveNoteDefaults,
+} from "../lib/noteProposal";
 import { getNote } from "../lib/notesApi";
 import {
   AlertIcon,
@@ -40,12 +59,14 @@ import {
   GlassAccordionItem,
   GlassAccordionTrigger,
 } from "./liquid-glass/glass-accordion";
+import { GlassDateReel } from "./liquid-glass/glass-date-reel";
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
   GlassDropdownMenuItem,
   GlassDropdownMenuTrigger,
 } from "./liquid-glass/glass-dropdown-menu";
+import { GlassSelect } from "./liquid-glass/glass-select";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 import { NotePreview } from "./NotePreview";
 import { TextDiff } from "./TextDiff";
@@ -62,13 +83,18 @@ const kindLabels: Record<Citation["kind"], string> = {
   note: "Note",
 };
 
-const webToolNames: Record<string, true> = { web_search: true, web_fetch: true };
+const webToolNames: Record<string, true> = {
+  web_search: true,
+  web_fetch: true,
+  web_fetch_many: true,
+};
 const memoryToolNames: Record<string, true> = {
   memory_search: true,
   memory_get: true,
   memory_list: true,
   memory_propose: true,
   pending_proposals_list: true,
+  pending_proposal_withdraw: true,
   memory_conflicts_list: true,
   memory_conflict_dismiss: true,
   memory_conflict_resolve: true,
@@ -80,12 +106,17 @@ const noteToolNames: Record<string, true> = {
   note_list: true,
   note_write: true,
 };
+const chatToolNames: Record<string, true> = {
+  conversation_search: true,
+  conversation_read: true,
+};
 const toolLabels: Record<string, string> = {
   memory_search: "Search memory",
   memory_get: "Read memory",
   memory_list: "Browse memories",
   memory_propose: "Propose memory",
   pending_proposals_list: "List pending proposals",
+  pending_proposal_withdraw: "Withdraw proposal",
   memory_conflicts_list: "List memory conflicts",
   memory_conflict_dismiss: "Dismiss memory conflict",
   memory_conflict_resolve: "Propose conflict resolution",
@@ -95,8 +126,11 @@ const toolLabels: Record<string, string> = {
   note_list: "List notes",
   note_write: "Propose note",
   rename_chat: "Rename chat",
+  conversation_search: "Search past chats",
+  conversation_read: "Read past chat",
   web_search: "Web search",
   web_fetch: "Read page",
+  web_fetch_many: "Read web pages",
 };
 
 const toolActivityLabels: Record<string, string> = {
@@ -105,6 +139,7 @@ const toolActivityLabels: Record<string, string> = {
   memory_list: "Browsing saved memories",
   memory_propose: "Drafting a memory proposal",
   pending_proposals_list: "Checking pending proposals",
+  pending_proposal_withdraw: "Withdrawing a proposal",
   memory_conflicts_list: "Reviewing memory conflicts",
   memory_conflict_dismiss: "Dismissing a memory conflict",
   memory_conflict_resolve: "Drafting a conflict resolution",
@@ -114,8 +149,11 @@ const toolActivityLabels: Record<string, string> = {
   note_list: "Listing notes",
   note_write: "Drafting a note proposal",
   rename_chat: "Renaming the chat",
+  conversation_search: "Searching past chats",
+  conversation_read: "Reading a past chat",
   web_search: "Searching the web",
   web_fetch: "Reading a web page",
+  web_fetch_many: "Reading web pages",
 };
 
 function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
@@ -124,6 +162,7 @@ function toolsSummaryLabel(tools: readonly UiToolStep[]): string {
     if (tools.every((tool) => webToolNames[tool.toolName])) return "Web tools";
     if (tools.every((tool) => memoryToolNames[tool.toolName])) return "Memory tools";
     if (tools.every((tool) => noteToolNames[tool.toolName])) return "Note tools";
+    if (tools.every((tool) => chatToolNames[tool.toolName])) return "Past chat tools";
     if (tools.every((tool) => memoryToolNames[tool.toolName] || noteToolNames[tool.toolName])) {
       return "Saved context tools";
     }
@@ -191,7 +230,7 @@ interface AssistantTurnProps {
   onAcceptNoteProposal?: (
     message: UiMessage,
     proposal: NoteProposal,
-    input: { title: string; body: string; tags: string[] },
+    input: NoteProposalAcceptInput,
   ) => Promise<Note | null>;
   onDismissNoteProposal?: (message: UiMessage, proposal: NoteProposal) => Promise<void>;
   onDraftNote?: (message: UiMessage) => Promise<NoteDraftResponse>;
@@ -252,6 +291,9 @@ function AutoProposalCard({
     <div className="memory-proposal memory-proposal--auto" data-proposal-id={proposal.id}>
       <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
+      <Link className="proposal-review-link" to={proposalReviewPath("memory", proposal.id)}>
+        Review in Proposals
+      </Link>
       {(isUpdate || isMerge) && proposal.previousText ? (
         proposal.previousText.trim() === text.trim() ? (
           <p className="memory-proposal__reason">No changes yet.</p>
@@ -326,18 +368,12 @@ function NoteProposalCard({
   onDismiss,
 }: {
   proposal: NoteProposal;
-  onAccept: (input: { title: string; body: string; tags: string[] }) => Promise<void>;
+  onAccept: (input: NoteProposalAcceptInput) => Promise<void>;
   onDismiss: () => Promise<void>;
 }) {
-  const [title, setTitle] = useState(proposal.title);
-  const [body, setBody] = useState(proposal.body);
-  const [tags, setTags] = useState(proposal.tags.join(", "));
+  const [draft, setDraft] = useState<NoteProposalDraft>(() => initialNoteProposalDraft(proposal));
   const [bodyOpen, setBodyOpen] = useState(false);
-  const [previousNote, setPreviousNote] = useState<{
-    title: string;
-    body: string;
-    tags: string[];
-  } | null>(null);
+  const [previousNote, setPreviousNote] = useState<Note | null>(null);
   const [previousLoading, setPreviousLoading] = useState(false);
   const [previousError, setPreviousError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
@@ -351,7 +387,8 @@ function NoteProposalCard({
     getNote(proposal.targetNoteId, controller.signal)
       .then((note) => {
         if (controller.signal.aborted) return;
-        setPreviousNote({ title: note.title, body: note.body, tags: note.tags });
+        setPreviousNote(note);
+        setDraft((current) => withLiveNoteDefaults(proposal, current, note));
       })
       .catch(() => {
         if (controller.signal.aborted) return;
@@ -361,14 +398,14 @@ function NoteProposalCard({
         if (!controller.signal.aborted) setPreviousLoading(false);
       });
     return () => controller.abort();
-  }, [proposal.action, proposal.targetNoteId]);
+  }, [proposal.action, proposal.targetNoteId, proposal]);
 
   async function save() {
     if (busy) return;
     setBusy("save");
     setError(null);
     try {
-      await onAccept({ title: title.trim(), body: body.trim(), tags: parseNoteTags(tags) });
+      await onAccept(buildNoteProposalAcceptInput(proposal, draft));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this note.");
       setBusy(null);
@@ -387,20 +424,43 @@ function NoteProposalCard({
     }
   }
 
+  function updateDraft(patch: Partial<NoteProposalDraft>) {
+    setDraft((current) => ({ ...current, ...patch }));
+  }
+
+  function touchMetadata(
+    patch: Partial<NoteProposalDraft>,
+    key: keyof NoteProposalDraft["touched"],
+  ) {
+    setDraft((current) => ({
+      ...current,
+      ...patch,
+      touched: { ...current.touched, [key]: true },
+    }));
+  }
+
   const isDelete = proposal.action === "delete";
   const isUpdate = proposal.action === "update";
+  const showTitle = noteProposalContentChanged(proposal, "title");
+  const showBody = noteProposalContentChanged(proposal, "body");
+  const showTags = noteProposalContentChanged(proposal, "tags");
+  const titleRequired = noteProposalRequiresTitle(proposal);
+  const bodyRequired = noteProposalRequiresBody(proposal);
   const actionLabel = isDelete
     ? "Delete this note?"
     : isUpdate
       ? "Update this note?"
       : "Save this as a note?";
-  const draftTitle = title.trim();
-  const parsedTags = parseNoteTags(tags);
+  const draftTitle = draft.title.trim().replace(/\s+/g, " ");
+  const parsedTags = parseNoteTags(draft.tags);
   const parsedTagsText = parsedTags.join(", ");
   const previousTagsText = previousNote?.tags.join(", ") ?? "";
-  const hasTitleDiff = previousNote !== null && previousNote.title !== draftTitle;
-  const hasTagsDiff = previousNote !== null && previousTagsText !== parsedTagsText;
-  const hasBodyDiff = previousNote !== null && previousNote.body !== body;
+  const hasTitleDiff = showTitle && previousNote !== null && previousNote.title !== draftTitle;
+  const hasTagsDiff = showTags && previousNote !== null && previousTagsText !== parsedTagsText;
+  const hasBodyDiff = showBody && previousNote !== null && previousNote.body !== draft.body;
+  const canSave =
+    isDelete ||
+    ((!titleRequired || draftTitle.length > 0) && (!bodyRequired || draft.body.trim().length > 0));
   return (
     <div
       className="memory-proposal memory-proposal--auto note-capture"
@@ -408,6 +468,9 @@ function NoteProposalCard({
     >
       <p className="memory-proposal__label">{actionLabel}</p>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
+      <Link className="proposal-review-link" to={proposalReviewPath("note", proposal.id)}>
+        Review in Proposals
+      </Link>
       {isDelete ? (
         <>
           <p className="memory-proposal__reason">{proposal.title}</p>
@@ -450,7 +513,7 @@ function NoteProposalCard({
                         <span className="proposal-diff__label">Body</span>
                         <TextDiff
                           before={previousNote.body}
-                          after={body}
+                          after={draft.body}
                           label="Body changes"
                           mode="lines"
                         />
@@ -458,76 +521,138 @@ function NoteProposalCard({
                     ) : null}
                   </>
                 ) : (
-                  <p className="memory-proposal__reason">No changes yet.</p>
+                  <p className="memory-proposal__reason">No content changes.</p>
                 )
               ) : previousError ? (
                 <p className="memory-proposal__reason">{previousError}</p>
               ) : null}
             </div>
           ) : null}
-          <div className="note-field">
-            <label
-              className="memory-proposal__label"
-              htmlFor={`note-proposal-title-${proposal.id}`}
-            >
-              Note title
-            </label>
-            <input
-              id={`note-proposal-title-${proposal.id}`}
-              className="note-field__input"
-              aria-label="Proposed note title"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              maxLength={200}
-              disabled={busy !== null}
-            />
-          </div>
-          <div className="note-field">
-            <label className="memory-proposal__label" htmlFor={`note-proposal-tags-${proposal.id}`}>
-              Tags
-            </label>
-            <input
-              id={`note-proposal-tags-${proposal.id}`}
-              className="note-field__input"
-              aria-label="Proposed note tags"
-              value={tags}
-              onChange={(event) => setTags(event.target.value)}
-              placeholder="garden, home"
-              disabled={busy !== null}
-            />
-          </div>
-          {!isUpdate && body.trim().length > 0 ? (
+          {showTitle ? (
             <div className="note-field">
-              <span className="memory-proposal__label">Preview</span>
-              <NotePreview content={body} />
+              <label
+                className="memory-proposal__label"
+                htmlFor={`note-proposal-title-${proposal.id}`}
+              >
+                Note title
+              </label>
+              <input
+                id={`note-proposal-title-${proposal.id}`}
+                className="note-field__input"
+                aria-label="Proposed note title"
+                value={draft.title}
+                onChange={(event) => updateDraft({ title: event.target.value })}
+                maxLength={200}
+                disabled={busy !== null}
+              />
             </div>
           ) : null}
+          {showTags ? (
+            <div className="note-field">
+              <label
+                className="memory-proposal__label"
+                htmlFor={`note-proposal-tags-${proposal.id}`}
+              >
+                Tags
+              </label>
+              <input
+                id={`note-proposal-tags-${proposal.id}`}
+                className="note-field__input"
+                aria-label="Proposed note tags"
+                value={draft.tags}
+                onChange={(event) => updateDraft({ tags: event.target.value })}
+                placeholder="garden, home"
+                disabled={busy !== null}
+              />
+            </div>
+          ) : null}
+          {!isUpdate && showBody && draft.body.trim().length > 0 ? (
+            <div className="note-field">
+              <span className="memory-proposal__label">Preview</span>
+              <NotePreview content={draft.body} />
+            </div>
+          ) : null}
+          {showBody ? (
+            <div className="note-field">
+              <details
+                className="note-disclosure note-body-disclosure"
+                open={bodyOpen}
+                onToggle={(event) => setBodyOpen(event.currentTarget.open)}
+              >
+                <summary className="note-disclosure__summary">
+                  <span className="memory-proposal__label">Note body</span>
+                  <ChevronIcon className="note-disclosure__chevron" />
+                </summary>
+                <div className="note-disclosure__body">
+                  <label className="sr-only" htmlFor={`note-proposal-body-${proposal.id}`}>
+                    Proposed note body
+                  </label>
+                  <textarea
+                    id={`note-proposal-body-${proposal.id}`}
+                    className="note-field__textarea note-capture__textarea"
+                    aria-label="Proposed note body"
+                    value={draft.body}
+                    onChange={(event) => updateDraft({ body: event.target.value })}
+                    maxLength={20_000}
+                    rows={6}
+                    disabled={busy !== null}
+                  />
+                </div>
+              </details>
+            </div>
+          ) : null}
+          <GlassSelect
+            className="w-full"
+            tempo="quick"
+            disabled={busy !== null}
+            label="Status"
+            onValueChange={(value) => {
+              if (value) touchMetadata({ status: value as NoteStatus }, "status");
+            }}
+            options={noteStatusValues.map((value) => ({ value, label: noteStatusLabels[value] }))}
+            value={draft.status}
+          />
+          <GlassSelect
+            className="w-full"
+            tempo="quick"
+            disabled={busy !== null}
+            label="Evidence"
+            onValueChange={(value) =>
+              touchMetadata(
+                { epistemic: value && value !== "none" ? (value as NoteEpistemic) : null },
+                "epistemic",
+              )
+            }
+            options={[
+              { value: "none", label: "Not specified" },
+              ...noteEpistemicValues.map((value) => ({
+                value,
+                label: noteEpistemicLabels[value],
+              })),
+            ]}
+            value={draft.epistemic ?? "none"}
+          />
           <div className="note-field">
-            <details
-              className="note-disclosure note-body-disclosure"
-              open={bodyOpen}
-              onToggle={(event) => setBodyOpen(event.currentTarget.open)}
+            <span
+              className="note-field__label"
+              id={`note-proposal-review-date-label-${proposal.id}`}
             >
-              <summary className="note-disclosure__summary">
-                <span className="memory-proposal__label">Note body</span>
-                <ChevronIcon className="note-disclosure__chevron" />
-              </summary>
-              <div className="note-disclosure__body">
-                <label className="sr-only" htmlFor={`note-proposal-body-${proposal.id}`}>
-                  Proposed note body
-                </label>
-                <textarea
-                  id={`note-proposal-body-${proposal.id}`}
-                  className="note-field__textarea note-capture__textarea"
-                  aria-label="Proposed note body"
-                  value={body}
-                  onChange={(event) => setBody(event.target.value)}
-                  maxLength={20_000}
-                  rows={6}
-                  disabled={busy !== null}
-                />
-              </div>
-            </details>
+              Review by
+            </span>
+            <GlassDateReel
+              aria-labelledby={`note-proposal-review-date-label-${proposal.id}`}
+              className="note-review-reel"
+              disabled={busy !== null}
+              intro={false}
+              mode="date"
+              onValueChange={(value) =>
+                touchMetadata(
+                  { reviewBy: reviewByFromDateInput(typeof value === "string" ? value : "") },
+                  "reviewBy",
+                )
+              }
+              value={reviewDateInputValue(draft.reviewBy) || null}
+            />
           </div>
         </>
       )}
@@ -550,9 +675,7 @@ function NoteProposalCard({
           type="button"
           className={`button ${isDelete ? "button--danger" : "button--primary"} button--compact`}
           onClick={() => void save()}
-          disabled={
-            busy !== null || (!isDelete && (title.trim().length === 0 || body.trim().length === 0))
-          }
+          disabled={busy !== null || !canSave}
         >
           {busy === "save"
             ? isDelete
@@ -977,7 +1100,7 @@ export function AssistantTurn({
           <span>{toolActivityLabel(runningTool)}</span>
         </p>
       ) : null}
-      <div className="assistant-answer" aria-busy={streaming}>
+      <div className="assistant-answer assistant-answer--chat" aria-busy={streaming}>
         {message.content.length > 0 ? (
           <MarkdownAnswer
             content={message.content}
@@ -1057,6 +1180,8 @@ export function AssistantTurn({
                     key={citation.id}
                     className={`source-row source-row--${citation.kind}${isActive ? " is-active" : ""}`}
                     data-source-id={citation.id}
+                    data-content-hash={citation.contentHash}
+                    data-excerpt-hash={citation.excerptHash}
                   >
                     <button
                       type="button"

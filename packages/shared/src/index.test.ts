@@ -52,6 +52,7 @@ import {
   memoryProposalStatusSchema,
   memoryRestoreInputSchema,
   memoryReviewResponseSchema,
+  memoryReviewSchema,
   memoryUpdateInputSchema,
   messageEditInputSchema,
   messageFeedbackInputSchema,
@@ -90,6 +91,7 @@ import {
   noteUpdateInputSchema,
   providerCredentialInputSchema,
   providerCredentialMetadataSchema,
+  scoreMemoryConflict,
   storedMemoryProposalSchema,
   timeZoneSchema,
   webSearchResultSchema,
@@ -1039,6 +1041,161 @@ describe("shared contracts", () => {
       new Map([[pairId, memoryConflictFingerprint(numericLeft.text, numericRight.text)]]),
     );
     expect(dismissed.counts.conflict).toBe(0);
+  });
+
+  it("scores RC3 conflicts, negations, structured fields, and unflagged similarity", () => {
+    const seven = scoreMemoryConflict(
+      "Talon's test favorite number is 7.",
+      "Talon's test favorite number is 9.",
+    );
+    expect(seven).toEqual({
+      score: 0.95,
+      flagged: true,
+      reason: "Different numeric value for the same field: 7 vs 9.",
+    });
+    expect(
+      scoreMemoryConflict(
+        "Talon's test favorite number is 9.",
+        "Talon's test favorite number is 7.",
+      ),
+    ).toMatchObject({ flagged: true, score: 0.95 });
+    expect(
+      scoreMemoryConflict(
+        "Talon's test favorite number is 7.",
+        "Talon's test favorite number is 7.0",
+      ),
+    ).toMatchObject({ flagged: false, score: expect.any(Number) });
+    expect(
+      scoreMemoryConflict("Talon's favorite number is -7.", "Talon's favorite number is 7."),
+    ).toMatchObject({
+      flagged: true,
+      reason: "Different numeric value for the same field: -7 vs 7.",
+    });
+
+    const inference = scoreMemoryConflict(
+      "Talon uses Flyx as his main LLM inference engine.",
+      "Talon does not use Flyx for local LLM inference.",
+    );
+    expect(inference).toEqual({
+      score: 1,
+      flagged: true,
+      reason: "Negation differs for the same use of flyx.",
+    });
+    expect(
+      scoreMemoryConflict(
+        "Talon does not use Flyx for local LLM inference.",
+        "Talon uses Flyx as his main LLM inference engine.",
+      ),
+    ).toMatchObject({ flagged: true, score: 1 });
+    expect(
+      scoreMemoryConflict(
+        "Talon uses Flyx as his main LLM inference engine.",
+        "Talon does not use Other for local LLM inference.",
+      ).flagged,
+    ).toBe(false);
+    expect(
+      scoreMemoryConflict(
+        "Talon uses Flyx.",
+        "Talon does not use Flyx as his main LLM inference engine.",
+      ).flagged,
+    ).toBe(false);
+    expect(
+      scoreMemoryConflict(
+        "Talon uses Flyx for local inference.",
+        "Talon does not use Flyx for cloud inference.",
+      ).flagged,
+    ).toBe(false);
+    expect(
+      scoreMemoryConflict(
+        "Talon uses Flyx as a local tool.",
+        "Talon does not use Flyx for a local tool.",
+      ).flagged,
+    ).toBe(true);
+    expect(
+      scoreMemoryConflict("Talon uses Flyx as his tool.", "Talon does not use Flyx.").flagged,
+    ).toBe(true);
+
+    expect(scoreMemoryConflict("I can't drive.", "I drive.")).toMatchObject({
+      flagged: true,
+      score: 1,
+      reason: "Negation differs for the same statement.",
+    });
+    expect(scoreMemoryConflict("I won't drive.", "I do drive.").flagged).toBe(false);
+    expect(scoreMemoryConflict("not only likes tea", "likes tea").flagged).toBe(false);
+
+    const field = scoreMemoryConflict("Favorite color: blue.", "Favorite color: red.");
+    expect(field).toEqual({
+      score: 0.85,
+      flagged: true,
+      reason: 'Different value for the same field: "blue" vs "red".',
+    });
+    expect(
+      scoreMemoryConflict("Talon's favorite color is blue.", "Talon's favorite color is red.")
+        .reason,
+    ).toBe('Different value for the same field: "blue" vs "red".');
+    expect(
+      scoreMemoryConflict("Talon's favorite color is blue.", "Alex's favorite color is red.")
+        .flagged,
+    ).toBe(false);
+    expect(scoreMemoryConflict("Favorite color: not blue.", "Favorite color: red.").flagged).toBe(
+      false,
+    );
+    expect(
+      scoreMemoryConflict("Favorite color: blue.", "Favorite color: red and also green.").flagged,
+    ).toBe(false);
+
+    const similar = scoreMemoryConflict("Talon likes blue tea.", "Talon likes blue coffee.");
+    expect(similar.flagged).toBe(false);
+    expect(similar.score).toBeGreaterThan(0);
+    expect(similar.score).toBeLessThanOrEqual(0.49);
+    expect(similar.reason).toBe("No contradiction signal for the same field or action.");
+    expect(scoreMemoryConflict("", "")).toEqual({
+      score: 0,
+      flagged: false,
+      reason: "No comparable statement text.",
+    });
+    expect(scoreMemoryConflict("Likes tea.", "likes tea!")).toEqual({
+      score: 0,
+      flagged: false,
+      reason: "Normalized statements are identical.",
+    });
+    const longLeft = `Favorite: ${"averyveryverylongtoken ".repeat(30)}blue`;
+    const longRight = `Favorite: ${"averyveryverylongtoken ".repeat(30)}red`;
+    expect(scoreMemoryConflict(longLeft, longRight).reason.length).toBeLessThanOrEqual(300);
+  });
+
+  it("requires a reason on conflict review records", () => {
+    const entry = memoryEntrySchema.parse({
+      id: "memory-1",
+      scope: "private",
+      text: "Likes tea.",
+      sourceConversationId: null,
+      sourceMessageId: null,
+      status: "active",
+      confidence: 1,
+      reviewBy: null,
+      privacy: "private",
+      epistemic: null,
+      filePath: "MEMORY.md",
+      createdAt: "2026-12-16T10:00:00.000Z",
+      updatedAt: "2026-12-16T10:00:00.000Z",
+    });
+    expect(() =>
+      memoryReviewSchema.parse({
+        id: "conflict:memory-1:memory-2",
+        kind: "conflict",
+        memories: [entry, { ...entry, id: "memory-2" }],
+        summary: "These memories contradict each other.",
+      }),
+    ).toThrow();
+    expect(
+      memoryReviewSchema.parse({
+        id: "duplicate:memory-1:memory-2",
+        kind: "duplicate",
+        memories: [entry],
+        summary: "Duplicate.",
+      }).kind,
+    ).toBe("duplicate");
   });
 
   it("validates citation URLs", () => {

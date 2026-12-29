@@ -435,13 +435,29 @@ export type MemoryProposalResponse = z.infer<typeof memoryProposalResponseSchema
 export const memoryReviewKindSchema = z.enum(["stale", "duplicate", "conflict"]);
 export type MemoryReviewKind = z.infer<typeof memoryReviewKindSchema>;
 
-export const memoryReviewSchema = z.object({
+const memoryReviewBaseFields = {
   id: z.string().trim().min(1).max(300),
-  kind: memoryReviewKindSchema,
   memories: z.array(memoryEntrySchema).min(1).max(2),
   summary: z.string().trim().min(1).max(300),
-  reason: z.string().trim().min(1).max(300).optional(),
-});
+};
+
+export const memoryReviewSchema = z.discriminatedUnion("kind", [
+  z.object({
+    ...memoryReviewBaseFields,
+    kind: z.literal("conflict"),
+    reason: z.string().trim().min(1).max(300),
+  }),
+  z.object({
+    ...memoryReviewBaseFields,
+    kind: z.literal("duplicate"),
+    reason: z.string().trim().min(1).max(300).optional(),
+  }),
+  z.object({
+    ...memoryReviewBaseFields,
+    kind: z.literal("stale"),
+    reason: z.string().trim().min(1).max(300).optional(),
+  }),
+]);
 export type MemoryReview = z.infer<typeof memoryReviewSchema>;
 
 export const memoryReviewCountsSchema = z
@@ -607,7 +623,7 @@ function normalizeConflictText(text: string): string {
 
 function memoryReviewTokens(text: string): string[] {
   const normalized = normalizeConflictText(text);
-  const matches = normalized.match(/\d+(?:\.\d+)?|[\p{L}]+/gu) ?? [];
+  const matches = normalized.match(/-?\d+(?:\.\d+)?|[\p{L}]+/gu) ?? [];
   let start = 0;
   while (start < matches.length && MEMORY_REVIEW_LEADING_ARTICLES[matches[start] ?? ""]) {
     start += 1;
@@ -616,7 +632,7 @@ function memoryReviewTokens(text: string): string[] {
 }
 
 function isNumericToken(token: string): boolean {
-  return /^\d+(?:\.\d+)?$/.test(token);
+  return /^-?\d+(?:\.\d+)?$/.test(token);
 }
 
 function singularizeToken(token: string): string {
@@ -625,32 +641,364 @@ function singularizeToken(token: string): string {
     : token;
 }
 
+const MEMORY_REVIEW_POSSESSIVES: Record<string, true> = {
+  his: true,
+  her: true,
+  their: true,
+  its: true,
+  my: true,
+  our: true,
+};
+const MEMORY_REVIEW_INFERENCE_MODIFIERS: Record<string, true> = {
+  main: true,
+  primary: true,
+  local: true,
+  llm: true,
+  engine: true,
+  inference: true,
+};
+const MEMORY_REVIEW_LOCAL_SCOPE: Record<string, true> = {
+  local: true,
+  locally: true,
+};
+const MEMORY_REVIEW_REMOTE_SCOPE: Record<string, true> = {
+  remote: true,
+  remotely: true,
+  cloud: true,
+  online: true,
+  hosted: true,
+};
+const MEMORY_REVIEW_CLAUSE_CONNECTORS: Record<string, true> = {
+  and: true,
+  but: true,
+  or: true,
+  also: true,
+  plus: true,
+  because: true,
+  however: true,
+  although: true,
+  while: true,
+};
+
+interface MemoryStructuredField {
+  key: string;
+  value: string[];
+}
+
+interface PreparedMemoryStatement {
+  tokens: string[];
+  structuredFields: MemoryStructuredField[];
+}
+
+export interface MemoryConflictScore {
+  score: number;
+  flagged: boolean;
+  reason: string;
+}
+
+const MEMORY_CONFLICT_REASON_MAX_CHARS = 300;
+
+function truncateInterpolated(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  if (maxChars <= 1) return value.slice(0, Math.max(maxChars, 0));
+  return `${value.slice(0, maxChars - 1)}…`;
+}
+
+function boundedPairReason(prefix: string, left: string, right: string, suffix = "."): string {
+  let leftPart = left;
+  let rightPart = right;
+  const render = () => `${prefix}${leftPart} vs ${rightPart}${suffix}`;
+  while (
+    render().length > MEMORY_CONFLICT_REASON_MAX_CHARS &&
+    (leftPart.length > 1 || rightPart.length > 1)
+  ) {
+    if (leftPart.length >= rightPart.length && leftPart.length > 1) {
+      leftPart = truncateInterpolated(leftPart, leftPart.length - 1);
+    } else if (rightPart.length > 1) {
+      rightPart = truncateInterpolated(rightPart, rightPart.length - 1);
+    } else {
+      break;
+    }
+  }
+  return render();
+}
+
+function boundedQuotedPairReason(prefix: string, left: string, right: string): string {
+  let leftPart = left;
+  let rightPart = right;
+  const render = () => `${prefix}"${leftPart}" vs "${rightPart}".`;
+  while (
+    render().length > MEMORY_CONFLICT_REASON_MAX_CHARS &&
+    (leftPart.length > 1 || rightPart.length > 1)
+  ) {
+    if (leftPart.length >= rightPart.length && leftPart.length > 1) {
+      leftPart = truncateInterpolated(leftPart, leftPart.length - 1);
+    } else if (rightPart.length > 1) {
+      rightPart = truncateInterpolated(rightPart, rightPart.length - 1);
+    } else {
+      break;
+    }
+  }
+  return render();
+}
+
+function boundedReason(prefix: string, interpolated: string, suffix = "."): string {
+  const fixed = prefix.length + suffix.length;
+  const available = Math.max(MEMORY_CONFLICT_REASON_MAX_CHARS - fixed, 1);
+  return `${prefix}${truncateInterpolated(interpolated, available)}${suffix}`;
+}
+
+function parseStructuredFields(rawText: string): MemoryStructuredField[] {
+  const fields: MemoryStructuredField[] = [];
+  const normalized = rawText.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+  if (normalized.length === 0) return fields;
+  const stripped = normalized.replace(/[.!?]+$/, "");
+  if (/[.!?;]/.test(stripped)) return fields;
+  const tokens = memoryReviewTokens(rawText);
+  if (tokens.some((token) => MEMORY_REVIEW_NEGATIONS[token])) return fields;
+  const pushField = (keyText: string, valueText: string) => {
+    if (/[.,;:!?/]/.test(valueText)) return;
+    const keyTokens = memoryReviewTokens(keyText).map(singularizeToken);
+    if (keyTokens.length === 0) return;
+    const valueTokens = memoryReviewTokens(valueText);
+    if (valueTokens.length === 0 || valueTokens.length > 4) return;
+    if (valueTokens.some(isNumericToken)) return;
+    if (valueTokens.some((token) => MEMORY_REVIEW_CLAUSE_CONNECTORS[token])) return;
+    fields.push({
+      key: keyTokens.join(" "),
+      value: valueTokens.map(singularizeToken),
+    });
+  };
+  const possessive = /^(.+?)[’']s\s+(.+?)\s+(?:is|are)\s+(.+)$/.exec(stripped);
+  if (possessive) {
+    const owner = (possessive[1] ?? "").trim();
+    const field = (possessive[2] ?? "").trim();
+    const value = (possessive[3] ?? "").trim();
+    if (owner.length > 0 && field.length > 0 && value.length > 0) {
+      pushField(`${owner} ${field}`, value);
+    }
+    if (fields.length > 0) return fields;
+  }
+  const colonIndex = stripped.indexOf(":");
+  if (colonIndex > 0) {
+    const key = stripped.slice(0, colonIndex).trim();
+    const value = stripped.slice(colonIndex + 1).trim();
+    if (key.length > 0 && value.length > 0 && !/[/]/.test(key) && !/[/:’']/.test(value)) {
+      pushField(key, value);
+    }
+  }
+  return fields;
+}
+
+function prepareMemoryStatement(text: string): PreparedMemoryStatement {
+  return {
+    tokens: memoryReviewTokens(text),
+    structuredFields: parseStructuredFields(text),
+  };
+}
+
+function removeNotOnly(tokens: readonly string[]): string[] {
+  const result: string[] = [];
+  for (let index = 0; index < tokens.length; index += 1) {
+    if (tokens[index] === "not" && tokens[index + 1] === "only") {
+      index += 1;
+      continue;
+    }
+    result.push(tokens[index] as string);
+  }
+  return result;
+}
+
 function stripNegationTokens(tokens: readonly string[]): string[] {
   return tokens
     .filter((token) => !MEMORY_REVIEW_NEGATIONS[token] && !MEMORY_REVIEW_AUXILIARIES[token])
     .map(singularizeToken);
 }
 
-function negationConflictReason(left: readonly string[], right: readonly string[]): string | null {
-  const leftNegated = left.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
-  const rightNegated = right.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+function coreNegationConflictReason(
+  left: readonly string[],
+  right: readonly string[],
+): string | null {
+  const leftClean = removeNotOnly(left);
+  const rightClean = removeNotOnly(right);
+  const leftNegated = leftClean.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
+  const rightNegated = rightClean.some((token) => MEMORY_REVIEW_NEGATIONS[token]);
   if (leftNegated === rightNegated) return null;
-  const leftBase = stripNegationTokens(left);
-  const rightBase = stripNegationTokens(right);
+  const leftBase = stripNegationTokens(leftClean);
+  const rightBase = stripNegationTokens(rightClean);
   if (leftBase.length < 2) return null;
   if (leftBase.join(" ") !== rightBase.join(" ")) return null;
   return "Negation differs for the same statement.";
 }
 
+interface ParsedUseStatement {
+  subjectKey: string;
+  polarity: "affirmative" | "negative";
+  objectKey: string;
+  objectText: string;
+  qualifierTokens: string[];
+  hasQualifier: boolean;
+}
+
+function parseUseStatement(tokens: readonly string[]): ParsedUseStatement | null {
+  const clean = removeNotOnly(tokens);
+  const build = (
+    start: number,
+    verbLength: number,
+    polarity: "affirmative" | "negative",
+  ): ParsedUseStatement | null => {
+    const subject = clean.slice(0, start);
+    if (subject.length === 0) return null;
+    const rest = clean.slice(start + verbLength);
+    let marker = -1;
+    for (let index = 0; index < rest.length; index += 1) {
+      if (rest[index] === "as" || rest[index] === "for") {
+        marker = index;
+        break;
+      }
+    }
+    const object = marker === -1 ? rest : rest.slice(0, marker);
+    if (object.length === 0) return null;
+    const qualifier = marker === -1 ? [] : rest.slice(marker + 1);
+    return {
+      subjectKey: subject.map(singularizeToken).join(" "),
+      polarity,
+      objectKey: object.map(singularizeToken).join(" "),
+      objectText: object.join(" "),
+      qualifierTokens: qualifier,
+      hasQualifier: marker !== -1,
+    };
+  };
+  for (let index = 0; index < clean.length; index += 1) {
+    const token = clean[index];
+    const previous = index > 0 ? clean[index - 1] : undefined;
+    if (
+      (token === "do" || token === "does") &&
+      clean[index + 1] === "not" &&
+      clean[index + 2] === "use"
+    ) {
+      return build(index, 3, "negative");
+    }
+    if (token === "never" && clean[index + 1] === "use") {
+      return build(index, 2, "negative");
+    }
+    if (
+      (token === "use" || token === "uses") &&
+      previous !== "not" &&
+      previous !== "never" &&
+      previous !== "do" &&
+      previous !== "does"
+    ) {
+      return build(index, 1, "affirmative");
+    }
+  }
+  return null;
+}
+
+function qualifierCoreTokens(tokens: readonly string[]): string[] {
+  return tokens
+    .filter((token) => !MEMORY_REVIEW_LEADING_ARTICLES[token] && !MEMORY_REVIEW_POSSESSIVES[token])
+    .map(singularizeToken);
+}
+
+function scopeKind(tokens: readonly string[]): "local" | "remote" | null {
+  const hasLocal = tokens.some((token) => MEMORY_REVIEW_LOCAL_SCOPE[token]);
+  const hasRemote = tokens.some((token) => MEMORY_REVIEW_REMOTE_SCOPE[token]);
+  if (hasLocal && !hasRemote) return "local";
+  if (hasRemote && !hasLocal) return "remote";
+  return null;
+}
+
+function inferenceCompatible(left: readonly string[], right: readonly string[]): boolean {
+  if (!left.includes("inference") || !right.includes("inference")) return false;
+  const remainder = (tokens: readonly string[]) =>
+    tokens
+      .filter(
+        (token) =>
+          !MEMORY_REVIEW_LEADING_ARTICLES[token] &&
+          !MEMORY_REVIEW_POSSESSIVES[token] &&
+          !MEMORY_REVIEW_INFERENCE_MODIFIERS[token],
+      )
+      .map(singularizeToken);
+  return remainder(left).length === 0 && remainder(right).length === 0;
+}
+
+function useNegationConflictReason(
+  left: readonly string[],
+  right: readonly string[],
+): string | null {
+  const leftUse = parseUseStatement(left);
+  const rightUse = parseUseStatement(right);
+  if (!leftUse || !rightUse || leftUse.polarity === rightUse.polarity) return null;
+  if (leftUse.subjectKey !== rightUse.subjectKey) return null;
+  if (leftUse.objectKey !== rightUse.objectKey) return null;
+  if (!leftUse.hasQualifier && !rightUse.hasQualifier) return null;
+  const leftScope = scopeKind(leftUse.qualifierTokens);
+  const rightScope = scopeKind(rightUse.qualifierTokens);
+  if (leftScope && rightScope && leftScope !== rightScope) return null;
+  const leftCore = qualifierCoreTokens(leftUse.qualifierTokens);
+  const rightCore = qualifierCoreTokens(rightUse.qualifierTokens);
+  const affirmative = leftUse.polarity === "affirmative" ? leftUse : rightUse;
+  const denial = leftUse.polarity === "negative" ? leftUse : rightUse;
+  const affirmativeCore = affirmative === leftUse ? leftCore : rightCore;
+  const denialCore = denial === leftUse ? leftCore : rightCore;
+  const affirmativeNonEmpty = affirmativeCore.length > 0;
+  const denialNonEmpty = denialCore.length > 0;
+  let matched = false;
+  if (affirmativeNonEmpty && denialNonEmpty) {
+    if (affirmativeCore.join(" ") === denialCore.join(" ")) {
+      matched = true;
+    } else if (
+      inferenceCompatible(
+        affirmative === leftUse ? leftUse.qualifierTokens : rightUse.qualifierTokens,
+        denial === leftUse ? leftUse.qualifierTokens : rightUse.qualifierTokens,
+      )
+    ) {
+      matched = true;
+    }
+  } else if (affirmativeNonEmpty && !denialNonEmpty) {
+    matched = true;
+  } else if (!affirmativeNonEmpty && denialNonEmpty) {
+    matched = false;
+  } else {
+    matched = true;
+  }
+  if (!matched) return null;
+  const object = affirmative.objectText;
+  return boundedReason("Negation differs for the same use of ", object);
+}
+
+function negationConflictReason(left: readonly string[], right: readonly string[]): string | null {
+  return useNegationConflictReason(left, right) ?? coreNegationConflictReason(left, right);
+}
+
 function numericConflictReason(left: readonly string[], right: readonly string[]): string | null {
-  const leftNumbers = left.filter(isNumericToken);
-  const rightNumbers = right.filter(isNumericToken);
-  if (leftNumbers.length === 0 || rightNumbers.length === 0) return null;
-  const leftRest = left.filter((token) => !isNumericToken(token)).join(" ");
-  const rightRest = right.filter((token) => !isNumericToken(token)).join(" ");
-  if (leftRest.length === 0 || leftRest !== rightRest) return null;
-  if (leftNumbers.join(",") === rightNumbers.join(",")) return null;
-  return `Different numeric value for the same field: ${leftNumbers.join(", ")} vs ${rightNumbers.join(", ")}.`;
+  if (left.length !== right.length) return null;
+  let numericCount = 0;
+  let differs = false;
+  const leftNumbers: string[] = [];
+  const rightNumbers: string[] = [];
+  for (let index = 0; index < left.length; index += 1) {
+    const leftToken = left[index] as string;
+    const rightToken = right[index] as string;
+    const leftNumeric = isNumericToken(leftToken);
+    const rightNumeric = isNumericToken(rightToken);
+    if (leftNumeric !== rightNumeric) return null;
+    if (leftNumeric) {
+      numericCount += 1;
+      leftNumbers.push(leftToken);
+      rightNumbers.push(rightToken);
+      if (Number(leftToken) !== Number(rightToken)) differs = true;
+    } else if (leftToken !== rightToken) {
+      return null;
+    }
+  }
+  if (numericCount === 0 || !differs) return null;
+  return boundedPairReason(
+    "Different numeric value for the same field: ",
+    leftNumbers.join(", "),
+    rightNumbers.join(", "),
+  );
 }
 
 function exclusiveConflictReason(left: readonly string[], right: readonly string[]): string | null {
@@ -662,7 +1010,25 @@ function exclusiveConflictReason(left: readonly string[], right: readonly string
       (token) => token !== leftValue && !group.includes(token) && right.includes(token),
     );
     if (shared.length >= 1) {
-      return `Mutually exclusive values: ${leftValue} vs ${rightValue}.`;
+      return boundedPairReason("Mutually exclusive values: ", leftValue, rightValue);
+    }
+  }
+  return null;
+}
+
+function structuredFieldConflictReason(
+  left: readonly MemoryStructuredField[],
+  right: readonly MemoryStructuredField[],
+): string | null {
+  for (const leftField of left) {
+    for (const rightField of right) {
+      if (leftField.key !== rightField.key) continue;
+      if (leftField.value.join(" ") === rightField.value.join(" ")) continue;
+      return boundedQuotedPairReason(
+        "Different value for the same field: ",
+        leftField.value.join(" "),
+        rightField.value.join(" "),
+      );
     }
   }
   return null;
@@ -693,24 +1059,66 @@ function sameFieldConflictReason(left: readonly string[], right: readonly string
   if (spanTokens.some((token) => MEMORY_REVIEW_ATTRIBUTE_WORDS[token])) return null;
   if (spanTokens.some(isNumericToken)) return null;
   if (leftSpan.length > 4 || rightSpan.length > 4) return null;
-  return `Different value for the same field: "${leftSpan.join(" ")}" vs "${rightSpan.join(" ")}".`;
+  return boundedQuotedPairReason(
+    "Different value for the same field: ",
+    leftSpan.join(" "),
+    rightSpan.join(" "),
+  );
+}
+
+function similarityScore(left: readonly string[], right: readonly string[]): number {
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  if (leftSet.size === 0 || rightSet.size === 0) return 0;
+  const union = new Set([...leftSet, ...rightSet]);
+  let intersection = 0;
+  for (const token of leftSet) {
+    if (rightSet.has(token)) intersection += 1;
+  }
+  const score = (intersection / union.size) * 0.5;
+  return Math.min(0.49, Math.round(score * 100) / 100);
+}
+
+function scorePreparedConflict(
+  left: PreparedMemoryStatement,
+  right: PreparedMemoryStatement,
+): MemoryConflictScore {
+  const leftTokens = left.tokens;
+  const rightTokens = right.tokens;
+  if (leftTokens.length === 0 || rightTokens.length === 0) {
+    return { score: 0, flagged: false, reason: "No comparable statement text." };
+  }
+  if (leftTokens.join(" ") === rightTokens.join(" ")) {
+    return { score: 0, flagged: false, reason: "Normalized statements are identical." };
+  }
+  const negation = negationConflictReason(leftTokens, rightTokens);
+  if (negation) return { score: 1, flagged: true, reason: negation };
+  const numeric = numericConflictReason(leftTokens, rightTokens);
+  if (numeric) return { score: 0.95, flagged: true, reason: numeric };
+  const exclusive = exclusiveConflictReason(leftTokens, rightTokens);
+  if (exclusive) return { score: 0.9, flagged: true, reason: exclusive };
+  const sameField =
+    structuredFieldConflictReason(left.structuredFields, right.structuredFields) ??
+    sameFieldConflictReason(leftTokens, rightTokens);
+  if (sameField) return { score: 0.85, flagged: true, reason: sameField };
+  return {
+    score: similarityScore(leftTokens, rightTokens),
+    flagged: false,
+    reason: "No contradiction signal for the same field or action.",
+  };
 }
 
 export function memoryStatementKey(text: string): string {
   return memoryReviewTokens(text).join(" ");
 }
 
+export function scoreMemoryConflict(leftText: string, rightText: string): MemoryConflictScore {
+  return scorePreparedConflict(prepareMemoryStatement(leftText), prepareMemoryStatement(rightText));
+}
+
 export function detectMemoryConflict(leftText: string, rightText: string): string | null {
-  const left = memoryReviewTokens(leftText);
-  const right = memoryReviewTokens(rightText);
-  if (left.length === 0 || right.length === 0) return null;
-  if (left.join(" ") === right.join(" ")) return null;
-  return (
-    negationConflictReason(left, right) ??
-    numericConflictReason(left, right) ??
-    exclusiveConflictReason(left, right) ??
-    sameFieldConflictReason(left, right)
-  );
+  const result = scoreMemoryConflict(leftText, rightText);
+  return result.flagged ? result.reason : null;
 }
 
 export function memoryConflictPairId(leftId: string, rightId: string): string {
@@ -744,7 +1152,7 @@ export function buildMemoryReviewResponse(
       (left, right) =>
         left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
     );
-  const tokenCache = new Map(active.map((entry) => [entry.id, memoryReviewTokens(entry.text)]));
+  const tokenCache = new Map(active.map((entry) => [entry.id, prepareMemoryStatement(entry.text)]));
   const reviews: MemoryReview[] = [];
 
   for (const entry of active) {
@@ -762,12 +1170,14 @@ export function buildMemoryReviewResponse(
   for (let leftIndex = 0; leftIndex < active.length; leftIndex += 1) {
     const left = active[leftIndex];
     if (!left) continue;
-    const leftTokens = tokenCache.get(left.id) ?? [];
+    const leftPrepared = tokenCache.get(left.id) ?? prepareMemoryStatement(left.text);
+    const leftTokens = leftPrepared.tokens;
     if (leftTokens.length === 0) continue;
     for (let rightIndex = leftIndex + 1; rightIndex < active.length; rightIndex += 1) {
       const right = active[rightIndex];
       if (!right) continue;
-      const rightTokens = tokenCache.get(right.id) ?? [];
+      const rightPrepared = tokenCache.get(right.id) ?? prepareMemoryStatement(right.text);
+      const rightTokens = rightPrepared.tokens;
       if (rightTokens.length === 0) continue;
       const pairId = memoryConflictPairId(left.id, right.id);
       if (leftTokens.join(" ") === rightTokens.join(" ")) {
@@ -779,8 +1189,8 @@ export function buildMemoryReviewResponse(
           reason: "Normalized statements are identical.",
         });
       } else {
-        const reason = detectMemoryConflict(left.text, right.text);
-        if (!reason) continue;
+        const result = scorePreparedConflict(leftPrepared, rightPrepared);
+        if (!result.flagged) continue;
         const fingerprint = memoryConflictFingerprint(left.text, right.text);
         if (dismissedConflicts.get(pairId) === fingerprint) continue;
         reviews.push({
@@ -788,7 +1198,7 @@ export function buildMemoryReviewResponse(
           kind: "conflict",
           memories: [left, right],
           summary: "These memories contradict each other. Edit, dismiss, or delete one to resolve.",
-          reason,
+          reason: result.reason,
         });
       }
     }
@@ -1326,6 +1736,14 @@ export const citationSchema = z.object({
     .url()
     .refine((value) => /^https?:\/\//i.test(value), "URL must use http or https")
     .optional(),
+  contentHash: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .optional(),
+  excerptHash: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .optional(),
 });
 export type Citation = z.infer<typeof citationSchema>;
 
@@ -1344,7 +1762,13 @@ export const memoryProposalSchema = z.object({
 });
 export type MemoryProposal = z.infer<typeof memoryProposalSchema>;
 
-export const memoryProposalStatusSchema = z.enum(["pending", "accepted", "dismissed"]);
+export const memoryProposalStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "dismissed",
+  "withdrawn",
+  "superseded",
+]);
 export type MemoryProposalStatus = z.infer<typeof memoryProposalStatusSchema>;
 
 export const storedMemoryProposalSchema = memoryProposalSchema.extend({
@@ -1379,33 +1803,73 @@ export const memoryProposalAcceptResponseSchema = z.object({
 });
 export type MemoryProposalAcceptResponse = z.infer<typeof memoryProposalAcceptResponseSchema>;
 
+export function proposalReviewPath(kind: "memory" | "note", id: string): string {
+  return `/proposals?kind=${kind}&id=${encodeURIComponent(id)}`;
+}
+
 export const NOTE_PROPOSAL_BODY_MAX_CHARS = 20_000;
+export const noteProposalChangedFieldSchema = z.enum(["title", "body", "tags"]);
+export type NoteProposalChangedField = z.infer<typeof noteProposalChangedFieldSchema>;
 const noteProposalReasonSchema = z
   .string()
   .trim()
   .max(200)
   .transform((value) => value.replace(/\s+/g, " "));
-const noteProposalBodySchema = noteBodySchema
+const noteProposalBodySchema = noteBodySchema.refine(
+  (value) => value.length <= NOTE_PROPOSAL_BODY_MAX_CHARS,
+  "Note proposal body is too long",
+);
+const noteProposalBodyReplacementSchema = noteBodySchema
   .refine((value) => value.trim().length > 0, "Note proposal body is required")
   .refine(
     (value) => value.length <= NOTE_PROPOSAL_BODY_MAX_CHARS,
     "Note proposal body is too long",
   );
 
-export const noteProposalSchema = z.object({
+const noteProposalBaseFields = {
   id: z.string().min(1),
   action: proposalActionSchema.default("create"),
   targetNoteId: z.string().min(1).optional(),
   targetTitle: z.string().min(1).optional(),
   title: noteTitleSchema,
-  body: noteProposalBodySchema,
+  body: noteProposalBodySchema.default(""),
   tags: noteTagsSchema,
+  changedFields: z.array(noteProposalChangedFieldSchema).optional(),
+  noteStatus: noteStatusSchema.optional(),
+  epistemic: noteEpistemicSchema.nullable().optional(),
+  reviewBy: z.iso.datetime().nullable().optional(),
   reason: noteProposalReasonSchema.optional(),
   sourceMessageId: z.string().optional(),
+};
+
+export const noteProposalChangesSchema = z.object({
+  changedFields: z.array(noteProposalChangedFieldSchema).optional(),
+  noteStatus: noteStatusSchema.optional(),
+  epistemic: noteEpistemicSchema.nullable().optional(),
+  reviewBy: z.iso.datetime().nullable().optional(),
+});
+export type NoteProposalChanges = z.infer<typeof noteProposalChangesSchema>;
+
+export const noteProposalSchema = z.object(noteProposalBaseFields).superRefine((value, ctx) => {
+  const isCreate = value.action === "create";
+  const hasBodyText = value.body.length > 0;
+  if ((isCreate || hasBodyText) && value.body.trim().length === 0) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Note proposal body is required",
+      path: ["body"],
+    });
+  }
 });
 export type NoteProposal = z.infer<typeof noteProposalSchema>;
 
-export const noteProposalStatusSchema = z.enum(["pending", "accepted", "dismissed"]);
+export const noteProposalStatusSchema = z.enum([
+  "pending",
+  "accepted",
+  "dismissed",
+  "withdrawn",
+  "superseded",
+]);
 export type NoteProposalStatus = z.infer<typeof noteProposalStatusSchema>;
 
 export const storedNoteProposalSchema = noteProposalSchema.extend({
@@ -1421,8 +1885,11 @@ export type NoteProposalListResponse = z.infer<typeof noteProposalListResponseSc
 
 export const noteProposalAcceptInputSchema = z.object({
   title: noteTitleSchema.optional(),
-  body: noteProposalBodySchema.optional(),
+  body: noteProposalBodyReplacementSchema.optional(),
   tags: noteTagsSchema.optional(),
+  status: noteStatusSchema.optional(),
+  epistemic: noteEpistemicSchema.nullable().optional(),
+  reviewBy: z.iso.datetime().nullable().optional(),
 });
 export type NoteProposalAcceptInput = z.infer<typeof noteProposalAcceptInputSchema>;
 
@@ -1436,6 +1903,44 @@ export const noteProposalAcceptResponseSchema = z.object({
   note: noteSchema.nullable(),
 });
 export type NoteProposalAcceptResponse = z.infer<typeof noteProposalAcceptResponseSchema>;
+
+export const pendingProposalKindSchema = z.enum(["memory", "note"]);
+export type PendingProposalKind = z.infer<typeof pendingProposalKindSchema>;
+
+export const pendingProposalItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("memory"),
+    conversationId: z.string().min(1),
+    proposal: storedMemoryProposalSchema,
+  }),
+  z.object({
+    kind: z.literal("note"),
+    conversationId: z.string().min(1),
+    proposal: storedNoteProposalSchema,
+  }),
+]);
+export type PendingProposalItem = z.infer<typeof pendingProposalItemSchema>;
+
+export const pendingProposalsResponseSchema = z.object({
+  count: z.number().int().min(0),
+  items: z.array(pendingProposalItemSchema),
+  nextCursor: z.string().nullable(),
+  requestedItem: pendingProposalItemSchema.nullable().optional(),
+});
+export type PendingProposalsResponse = z.infer<typeof pendingProposalsResponseSchema>;
+
+export const pendingProposalsQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    cursor: z.string().trim().max(512).optional(),
+    kind: pendingProposalKindSchema.optional(),
+    id: z.string().trim().min(1).max(300).optional(),
+    conversationId: z.string().trim().min(1).max(300).optional(),
+  })
+  .refine((value) => (value.kind === undefined) === (value.id === undefined), {
+    message: "kind and id must be provided together",
+  });
+export type PendingProposalsQuery = z.infer<typeof pendingProposalsQuerySchema>;
 
 export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message.delta"), delta: z.string().min(1) }),
@@ -1455,6 +1960,13 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),
   z.object({ type: z.literal("note.proposed"), proposal: noteProposalSchema }),
+  z.object({
+    type: z.literal("proposal.closed"),
+    kind: pendingProposalKindSchema,
+    proposalId: z.string().min(1),
+    status: z.enum(["withdrawn", "superseded"]),
+    replacementId: z.string().min(1).optional(),
+  }),
   z.object({
     type: z.literal("conversation.renamed"),
     title: z.string().trim().min(1).max(200),

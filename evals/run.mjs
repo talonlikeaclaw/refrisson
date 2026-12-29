@@ -28,6 +28,10 @@ const requiredIds = [
   "search-browse-note-hash-tools",
   "rename-chat-tool",
   "pwa-stream-lifecycle",
+  "rc3-conflict-validation",
+  "rc3-proposal-grounding",
+  "rc3-saved-chat-tools",
+  "rc3-web-evidence",
 ];
 
 const cases = JSON.parse(readFileSync(path.join(here, "cases", "minimum.json"), "utf8"));

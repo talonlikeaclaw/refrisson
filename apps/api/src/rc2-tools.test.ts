@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   conversationSchema,
   memoryEntrySchema,
@@ -7,18 +7,33 @@ import {
   memoryProposalListResponseSchema,
   memoryReviewResponseSchema,
   noteSchema,
+  pendingProposalsResponseSchema,
 } from "@refrisson/shared";
 import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { createChatTools, RENAME_CHAT_TOOL_NAME } from "./chat-tools.js";
-import { auditEvents, memoryConflictDismissals, memoryProposals } from "./db/schema.js";
+import {
+  CONVERSATION_READ_TOOL_NAME,
+  CONVERSATION_SEARCH_TOOL_NAME,
+  createChatTools,
+  RENAME_CHAT_TOOL_NAME,
+} from "./chat-tools.js";
+import {
+  auditEvents,
+  conversations,
+  memoryConflictDismissals,
+  memoryProposals,
+  messages as messagesTable,
+  noteProposals,
+} from "./db/schema.js";
 import {
   createCitationIndexAllocator,
   createMemoryTools,
   MEMORY_CONFLICT_DISMISS_TOOL_NAME,
+  MEMORY_CONFLICT_INSPECT_TOOL_NAME,
   MEMORY_CONFLICT_RESOLVE_TOOL_NAME,
   MEMORY_CONFLICTS_LIST_TOOL_NAME,
   MEMORY_LIST_TOOL_NAME,
+  MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME,
   MEMORY_PENDING_PROPOSALS_TOOL_NAME,
   MEMORY_PROPOSE_TOOL_NAME,
   MEMORY_REVIEW_SUMMARY_TOOL_NAME,
@@ -30,9 +45,11 @@ import {
   NOTE_LIST_TOOL_NAME,
   NOTE_READ_TOOL_NAME,
   NOTE_SEARCH_TOOL_NAME,
+  NOTE_WRITE_TOOL_NAME,
   type NoteToolRun,
 } from "./note-tools.js";
 import {
+  apiRequest,
   cleanupHarnesses,
   createTwoAccountFixture,
   requestAs,
@@ -124,6 +141,19 @@ function otherMemoryRun(
   return createMemoryTools({
     vaultRoot: fixture.harness.vaultRoot,
     userId: fixture.other.id,
+    proposalStore: { db: fixture.harness.db.db, conversationId },
+    now,
+  });
+}
+
+function ownerNoteRun(
+  fixture: TwoAccountFixture,
+  conversationId: string,
+  now: () => Date,
+): NoteToolRun {
+  return createNoteTools({
+    vaultRoot: fixture.harness.vaultRoot,
+    userId: fixture.owner.id,
     proposalStore: { db: fixture.harness.db.db, conversationId },
     now,
   });
@@ -392,6 +422,342 @@ describe("RC2 conflict tools", () => {
     expect(resultText(otherSummary)).toContain("0 total");
     expect(resultText(otherSummary)).not.toContain("Bins go out on Tuesday.");
     expect(resultText(otherSummary)).not.toContain("R Score");
+  });
+});
+
+describe("RC3 conflict inspection and batch dismissal", () => {
+  it("inspects RC3 pairs, follows edits, and isolates missing or foreign memories", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const seven = await postMemory(fixture, owner, "Talon's test favorite number is 7.");
+    const nine = await postMemory(fixture, owner, "Talon's test favorite number is 9.");
+    const uses = await postMemory(
+      fixture,
+      owner,
+      "Talon uses Flyx as his main LLM inference engine.",
+    );
+    const denies = await postMemory(
+      fixture,
+      owner,
+      "Talon does not use Flyx for local LLM inference.",
+    );
+    const foreign = await postMemory(fixture, other, "Other favorite color is blue.");
+    await postMemory(fixture, other, "Other favorite color is red.");
+
+    const ownerConversation = await createConversation(fixture, owner);
+    await createConversation(fixture, other);
+    const run = ownerMemoryRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+
+    const list = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, {});
+    expect(list.isError).toBe(false);
+    const listDetails = (list as { details: Record<string, unknown> }).details;
+    expect(listDetails.total).toBe(2);
+    const conflicts = listDetails.conflicts as Array<{
+      conflictId: string;
+      memories: Array<{ id: string; text: string }>;
+      reason: string;
+    }>;
+    expect(conflicts).toHaveLength(2);
+    const numericConflict = conflicts.find((item) =>
+      item.memories.some((memory) => memory.id === seven.id),
+    );
+    const negatedConflict = conflicts.find((item) =>
+      item.memories.some((memory) => memory.id === uses.id),
+    );
+    expect(numericConflict?.conflictId).toBe(`conflict:${[seven.id, nine.id].sort().join(":")}`);
+    expect(numericConflict?.reason).toMatch(
+      /^Different numeric value for the same field: (7 vs 9|9 vs 7)\.$/,
+    );
+    expect(negatedConflict?.reason).toBe("Negation differs for the same use of flyx.");
+    expect(negatedConflict?.memories.map((memory) => memory.id).sort()).toEqual(
+      [uses.id, denies.id].sort(),
+    );
+
+    const summary = await invokeTool(run, MEMORY_REVIEW_SUMMARY_TOOL_NAME, {});
+    const summaryDetails = (summary as { details: Record<string, unknown> }).details;
+    expect(summaryDetails.conflicts).toMatchObject({ total: 2, overflow: 0 });
+    expect(resultText(summary)).toContain("Different numeric value for the same field:");
+    expect(resultText(summary)).toContain("Negation differs for the same use of flyx.");
+
+    const named = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+      rightMemoryId: nine.id,
+    });
+    expect(named.isError).toBe(false);
+    expect(named.details).toMatchObject({
+      mode: "pair",
+      score: 0.95,
+      flagged: true,
+      dismissed: false,
+    });
+    expect((named.details as { reason: string }).reason).toMatch(
+      /^Different numeric value for the same field: (7 vs 9|9 vs 7)\.$/,
+    );
+    const namedText = resultText(named);
+    expect(namedText).toContain(seven.id);
+    expect(namedText).toContain(nine.id);
+    expect(namedText).toContain("0.95");
+    expect(namedText).toContain("Flagged: yes");
+    expect(namedText).toContain("Different numeric value");
+
+    const inferred = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: uses.id,
+      rightMemoryId: denies.id,
+    });
+    expect(inferred.details).toMatchObject({
+      flagged: true,
+      score: 1,
+      reason: "Negation differs for the same use of flyx.",
+    });
+
+    const foreignInspect = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+      rightMemoryId: foreign.id,
+    });
+    expect(foreignInspect.isError).toBe(true);
+    expect(resultText(foreignInspect)).toBe("Memory pair not found");
+    const missingInspect = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+      rightMemoryId: "missing-memory",
+    });
+    expect(resultText(missingInspect)).toBe("Memory pair not found");
+    const invalidInspect = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+    });
+    expect(invalidInspect.isError).toBe(true);
+    const limitNamed = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+      rightMemoryId: nine.id,
+      limit: 3,
+    });
+    expect(limitNamed.isError).toBe(true);
+
+    const top = await invokeTool(run, MEMORY_CONFLICT_INSPECT_TOOL_NAME, { limit: 20 });
+    expect(top.isError).toBe(false);
+    const topDetails = top.details as {
+      mode: string;
+      items: Array<{ pairId: string; score: number; flagged: boolean; reason: string }>;
+    };
+    expect(topDetails.mode).toBe("top");
+    expect(
+      topDetails.items.some((item) => item.pairId === [seven.id, nine.id].sort().join(":")),
+    ).toBe(false);
+    expect(
+      topDetails.items.some((item) => item.pairId === [uses.id, denies.id].sort().join(":")),
+    ).toBe(false);
+    for (const item of topDetails.items) {
+      expect(item.flagged).toBe(false);
+      expect(item.score).toBeGreaterThan(0);
+      expect(item.score).toBeLessThanOrEqual(0.49);
+    }
+    for (let index = 1; index < topDetails.items.length; index += 1) {
+      const previous = topDetails.items[index - 1];
+      const current = topDetails.items[index];
+      if (!previous || !current) continue;
+      expect(
+        previous.score > current.score ||
+          (previous.score === current.score && previous.pairId < current.pairId),
+      ).toBe(true);
+    }
+
+    const edited = await requestAs(fixture.harness.app, owner, `/api/memories/${nine.id}`, {
+      method: "PATCH",
+      body: { text: "Talon's test favorite number is 7." },
+    });
+    expect(edited.status).toBe(200);
+    const editedRun = ownerMemoryRun(
+      fixture,
+      ownerConversation.id,
+      () => fixture.harness.clock.now,
+    );
+    const editedInspect = await invokeTool(editedRun, MEMORY_CONFLICT_INSPECT_TOOL_NAME, {
+      leftMemoryId: seven.id,
+      rightMemoryId: nine.id,
+    });
+    expect(editedInspect.details).toMatchObject({
+      score: 0,
+      flagged: false,
+      reason: "Normalized statements are identical.",
+    });
+    const afterEditList = await invokeTool(editedRun, MEMORY_CONFLICTS_LIST_TOOL_NAME, {});
+    expect((afterEditList.details as { total: number }).total).toBe(1);
+  });
+
+  it("dismisses batches atomically with reasons, audits, and conflict pagination", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const firstLeft = await postMemory(fixture, owner, "R Score 34.8");
+    const firstRight = await postMemory(fixture, owner, "R Score 34.35");
+    const secondLeft = await postMemory(fixture, owner, "Favorite color: blue.");
+    const secondRight = await postMemory(fixture, owner, "Favorite color: red.");
+    const thirdLeft = await postMemory(fixture, owner, "Talon is my girlfriend.");
+    const _thirdRight = await postMemory(fixture, owner, "Talon is my wife.");
+    const otherLeft = await postMemory(fixture, other, "Other Score 1.2");
+    await postMemory(fixture, other, "Other Score 1.3");
+
+    const ownerConversation = await createConversation(fixture, owner);
+    await createConversation(fixture, other);
+    const run = ownerMemoryRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+
+    const firstPage = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, { limit: 1 });
+    const firstDetails = firstPage.details as {
+      total: number;
+      nextOffset: number | null;
+      conflicts: Array<{ conflictId: string }>;
+    };
+    expect(firstDetails.total).toBe(3);
+    expect(firstDetails.nextOffset).toBe(1);
+    expect(firstDetails.conflicts).toHaveLength(1);
+    const secondPage = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, {
+      limit: 1,
+      offset: 1,
+    });
+    const secondDetails = secondPage.details as {
+      total: number;
+      nextOffset: number | null;
+      conflicts: Array<{ conflictId: string }>;
+    };
+    expect(secondDetails.nextOffset).toBe(2);
+    const thirdPage = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, {
+      limit: 1,
+      offset: 2,
+    });
+    const thirdDetails = thirdPage.details as {
+      total: number;
+      nextOffset: number | null;
+      conflicts: Array<{ conflictId: string }>;
+    };
+    expect(thirdDetails.nextOffset).toBeNull();
+    const conflictIds = [
+      firstDetails.conflicts[0]?.conflictId,
+      secondDetails.conflicts[0]?.conflictId,
+      thirdDetails.conflicts[0]?.conflictId,
+    ].filter((id): id is string => typeof id === "string");
+    expect(conflictIds).toHaveLength(3);
+
+    const fullList = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, {});
+    const fullDetails = fullList.details as {
+      conflicts: Array<{
+        conflictId: string;
+        memories: Array<{ id: string; text: string }>;
+        reason: string;
+      }>;
+    };
+    const firstConflict = fullDetails.conflicts.find((item) =>
+      item.memories.some((memory) => memory.id === firstLeft.id),
+    );
+    const secondConflict = fullDetails.conflicts.find((item) =>
+      item.memories.some((memory) => memory.id === secondLeft.id),
+    );
+    const thirdConflict = fullDetails.conflicts.find((item) =>
+      item.memories.some((memory) => memory.id === thirdLeft.id),
+    );
+    if (!firstConflict || !secondConflict || !thirdConflict) {
+      throw new Error("Missing RC3 conflicts");
+    }
+
+    const blankReason = await invokeTool(run, MEMORY_CONFLICT_DISMISS_TOOL_NAME, {
+      conflictIds: [firstConflict.conflictId, secondConflict.conflictId],
+      reason: "   ",
+    });
+    expect(blankReason.isError).toBe(true);
+    const duplicateIds = await invokeTool(run, MEMORY_CONFLICT_DISMISS_TOOL_NAME, {
+      conflictIds: [firstConflict.conflictId, firstConflict.conflictId],
+      reason: "Duplicate batch",
+    });
+    expect(duplicateIds.isError).toBe(true);
+    const bothFields = await invokeTool(run, MEMORY_CONFLICT_DISMISS_TOOL_NAME, {
+      conflictId: firstConflict.conflictId,
+      conflictIds: [secondConflict.conflictId],
+      reason: "Both fields",
+    });
+    expect(bothFields.isError).toBe(true);
+
+    const otherList = await invokeTool(
+      otherMemoryRun(
+        fixture,
+        (await createConversation(fixture, other)).id,
+        () => fixture.harness.clock.now,
+      ),
+      MEMORY_CONFLICTS_LIST_TOOL_NAME,
+      {},
+    );
+    const otherConflictId = (otherList.details as { conflicts: Array<{ conflictId: string }> })
+      .conflicts[0]?.conflictId;
+    expect(otherConflictId).toBeTruthy();
+
+    const mixed = await invokeTool(run, MEMORY_CONFLICT_DISMISS_TOOL_NAME, {
+      conflictIds: [firstConflict.conflictId, otherConflictId ?? "missing"],
+      reason: "Mixed ownership",
+    });
+    expect(mixed.isError).toBe(true);
+    expect(resultText(mixed)).toBe("Memory conflict not found");
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(memoryConflictDismissals)
+        .where(eq(memoryConflictDismissals.userId, owner.id))
+        .all(),
+    ).toHaveLength(0);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.userId, owner.id),
+            eq(auditEvents.action, "memory.conflict_dismissed"),
+          ),
+        )
+        .all(),
+    ).toHaveLength(0);
+    void otherLeft;
+
+    const batch = await invokeTool(run, MEMORY_CONFLICT_DISMISS_TOOL_NAME, {
+      conflictIds: [firstConflict.conflictId, secondConflict.conflictId],
+      reason: "User confirmed both are false positives",
+    });
+    expect(batch.isError).toBe(false);
+    expect(batch.details).toMatchObject({
+      dismissedIds: [firstConflict.conflictId, secondConflict.conflictId],
+      dismissedCount: 2,
+    });
+    const dismissalRows = fixture.harness.db.db
+      .select()
+      .from(memoryConflictDismissals)
+      .where(eq(memoryConflictDismissals.userId, owner.id))
+      .all();
+    expect(dismissalRows).toHaveLength(2);
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.conflict_dismissed")),
+      )
+      .all();
+    expect(audits).toHaveLength(2);
+    expect(audits.map((audit) => audit.targetId).sort()).toEqual(
+      [firstConflict.conflictId, secondConflict.conflictId].sort(),
+    );
+    for (const audit of audits) {
+      const metadata = JSON.parse(audit.metadataJson) as { reason: string; detectorReason: string };
+      expect(metadata.reason).toBe("User confirmed both are false positives");
+      expect(metadata.detectorReason.length).toBeGreaterThan(0);
+    }
+    const memories = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memories")).json(),
+    );
+    for (const id of [firstLeft.id, firstRight.id, secondLeft.id, secondRight.id]) {
+      expect(memories.memories.find((memory) => memory.id === id)?.status).toBe("active");
+    }
+    const remaining = await invokeTool(run, MEMORY_CONFLICTS_LIST_TOOL_NAME, {});
+    expect((remaining.details as { total: number }).total).toBe(1);
+    expect(resultText(remaining)).toContain(thirdConflict.reason);
+    expect(thirdConflict.memories.length).toBe(2);
   });
 });
 
@@ -802,5 +1168,865 @@ describe("RC2 rename chat tool", () => {
         )
         .all(),
     ).toHaveLength(0);
+  });
+});
+
+describe("RC3 proposal lifecycle and queue", () => {
+  it("supersedes and withdraws pending proposals atomically with audits and closure events", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const memory = await postMemory(fixture, owner, "The garden gate is oak.");
+    const ownerConversation = await createConversation(fixture, owner);
+    const otherConversation = await createConversation(fixture, other);
+    const run = ownerMemoryRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+    const otherRun = otherMemoryRun(fixture, otherConversation.id, () => fixture.harness.clock.now);
+    const noteRun = ownerNoteRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+    const note = await postNote(fixture, owner, { title: "Gate plan", body: "Paint the gate." });
+    const closures: Array<{
+      kind: "memory" | "note";
+      proposalId: string;
+      status: "withdrawn" | "superseded";
+      replacementId?: string;
+    }> = [];
+    run.setProposalClosedEmitter((closure) => closures.push(closure));
+    noteRun.setProposalClosedEmitter((closure) => closures.push(closure));
+
+    const oldMemory = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "The garden gate is pine.",
+    });
+    const oldMemoryId = (oldMemory.details as { id: string }).id;
+    expect((oldMemory.details as { reviewPath: string }).reviewPath).toBe(
+      `/proposals?kind=memory&id=${encodeURIComponent(oldMemoryId)}`,
+    );
+    const replacement = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "The garden gate is oak.",
+      supersedesProposalId: oldMemoryId,
+    });
+    expect(replacement.isError).toBe(false);
+    const replacementId = (replacement.details as { id: string }).id;
+    expect(replacement.details).toMatchObject({
+      supersedesProposalId: oldMemoryId,
+      kind: "memory",
+    });
+    const oldRow = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.id, oldMemoryId))
+      .get();
+    expect(oldRow?.status).toBe("superseded");
+    const replacementRow = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.id, replacementId))
+      .get();
+    expect(replacementRow?.status).toBe("pending");
+    const supersedeAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.proposal_superseded")),
+      )
+      .all();
+    expect(supersedeAudits).toHaveLength(1);
+    expect(supersedeAudits[0]).toMatchObject({
+      targetType: "memory_proposal",
+      targetId: oldMemoryId,
+    });
+    expect(JSON.parse(supersedeAudits[0]?.metadataJson ?? "{}")).toEqual({
+      replacementId,
+    });
+    expect(closures.at(-1)).toEqual({
+      kind: "memory",
+      proposalId: oldMemoryId,
+      status: "superseded",
+      replacementId,
+    });
+
+    // Target mismatch and foreign replacement leave the old proposal pending.
+    const wrongTarget = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "update",
+      memoryId: memory.id,
+      text: "The garden gate is cedar.",
+      supersedesProposalId: replacementId,
+    });
+    expect(wrongTarget.isError).toBe(true);
+    expect(resultText(wrongTarget)).toContain("target does not match");
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(memoryProposals)
+        .where(eq(memoryProposals.id, replacementId))
+        .get()?.status,
+    ).toBe("pending");
+
+    const foreignProposal = await invokeTool(otherRun, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "Other account fact.",
+    });
+    const foreignId = (foreignProposal.details as { id: string }).id;
+    const foreignSupersede = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "Trying to replace foreign.",
+      supersedesProposalId: foreignId,
+    });
+    expect(foreignSupersede.isError).toBe(true);
+    expect(resultText(foreignSupersede)).toBe("Superseding memory proposal not found");
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(memoryProposals)
+        .where(eq(memoryProposals.id, foreignId))
+        .get()?.status,
+    ).toBe("pending");
+
+    const withdrawn = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+      kind: "memory",
+      proposalId: replacementId,
+    });
+    expect(withdrawn.isError).toBe(false);
+    expect(withdrawn.details).toMatchObject({
+      kind: "memory",
+      proposalId: replacementId,
+      status: "withdrawn",
+    });
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(memoryProposals)
+        .where(eq(memoryProposals.id, replacementId))
+        .get()?.status,
+    ).toBe("withdrawn");
+    const withdrawAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.proposal_withdrawn")),
+      )
+      .all();
+    expect(withdrawAudits).toHaveLength(1);
+    expect(withdrawAudits[0]).toMatchObject({
+      targetType: "memory_proposal",
+      targetId: replacementId,
+    });
+    expect(closures.at(-1)).toEqual({
+      kind: "memory",
+      proposalId: replacementId,
+      status: "withdrawn",
+    });
+    const secondWithdraw = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+      kind: "memory",
+      proposalId: replacementId,
+    });
+    expect(secondWithdraw.isError).toBe(true);
+    expect(resultText(secondWithdraw)).toBe("Proposal already resolved");
+    const foreignWithdraw = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+      kind: "memory",
+      proposalId: foreignId,
+    });
+    expect(foreignWithdraw.isError).toBe(true);
+    expect(resultText(foreignWithdraw)).toBe("Proposal not found");
+    const withdrawnAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/memory-proposals/${replacementId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(withdrawnAccept.status).toBe(409);
+
+    // Note proposal supersession and withdrawal.
+    const oldNote = await invokeTool(noteRun, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: note.id,
+      body: "Paint the gate blue.",
+    });
+    const oldNoteId = (oldNote.details as { id: string }).id;
+    const newNote = await invokeTool(noteRun, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: note.id,
+      body: "Paint the gate green.",
+      supersedesProposalId: oldNoteId,
+    });
+    expect(newNote.isError).toBe(false);
+    const newNoteId = (newNote.details as { id: string }).id;
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(noteProposals)
+        .where(eq(noteProposals.id, oldNoteId))
+        .get()?.status,
+    ).toBe("superseded");
+    expect(closures.at(-1)).toEqual({
+      kind: "note",
+      proposalId: oldNoteId,
+      status: "superseded",
+      replacementId: newNoteId,
+    });
+    const noteSupersedeAudit = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "note.proposal_superseded")),
+      )
+      .get();
+    expect(noteSupersedeAudit).toMatchObject({
+      targetType: "note_proposal",
+      targetId: oldNoteId,
+    });
+    expect(JSON.parse(noteSupersedeAudit?.metadataJson ?? "{}")).toEqual({
+      replacementId: newNoteId,
+    });
+    const crossTarget = await invokeTool(noteRun, NOTE_WRITE_TOOL_NAME, {
+      action: "create",
+      title: "Wrong target",
+      body: "Wrong target body.",
+      supersedesProposalId: newNoteId,
+    });
+    expect(crossTarget.isError).toBe(true);
+    expect(resultText(crossTarget)).toContain("target does not match");
+    const withdrawNote = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+      kind: "note",
+      proposalId: newNoteId,
+    });
+    expect(withdrawNote.isError).toBe(false);
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(noteProposals)
+        .where(eq(noteProposals.id, newNoteId))
+        .get()?.status,
+    ).toBe("withdrawn");
+    expect(
+      fixture.harness.db.db
+        .select()
+        .from(auditEvents)
+        .where(
+          and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "note.proposal_withdrawn")),
+        )
+        .all(),
+    ).toHaveLength(1);
+    const noteAfterWithdraw = noteSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, `/api/notes/${note.id}`)).json(),
+    );
+    expect(noteAfterWithdraw.body).toBe("Paint the gate.");
+
+    // Controlled accept-versus-withdraw race: one wins and the other is rejected.
+    const raceProposal = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "update",
+      memoryId: memory.id,
+      text: "The garden gate is teak.",
+    });
+    const raceId = (raceProposal.details as { id: string }).id;
+    const [acceptResponse, withdrawResult] = await Promise.all([
+      requestAs(fixture.harness.app, owner, `/api/memory-proposals/${raceId}/accept`, {
+        method: "POST",
+        body: {},
+      }),
+      invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+        kind: "memory",
+        proposalId: raceId,
+      }),
+    ]);
+    const raceRow = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(eq(memoryProposals.id, raceId))
+      .get();
+    expect(["accepted", "withdrawn"]).toContain(raceRow?.status);
+    const acceptWon = acceptResponse.status === 200;
+    const withdrawWon = withdrawResult.isError === false;
+    expect(acceptWon).not.toBe(withdrawWon);
+    if (acceptWon) {
+      expect(withdrawResult.isError).toBe(true);
+      expect(raceRow?.status).toBe("accepted");
+    } else {
+      expect(acceptResponse.status).toBe(409);
+      expect(withdrawResult.isError).toBe(false);
+      expect(raceRow?.status).toBe("withdrawn");
+    }
+  });
+
+  it("serves the account-scoped pending proposal queue with cursors, filters, and deep links", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const ownerConversation = await createConversation(fixture, owner);
+    const ownerConversationTwo = await createConversation(fixture, owner);
+    await createConversation(fixture, other);
+    const note = await postNote(fixture, owner, { title: "Queue note", body: "Queue body" });
+    const run = ownerMemoryRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+    const noteRun = ownerNoteRun(fixture, ownerConversation.id, () => fixture.harness.clock.now);
+    const otherConversation = await createConversation(fixture, other);
+    const otherRun = otherMemoryRun(fixture, otherConversation.id, () => fixture.harness.clock.now);
+
+    fixture.harness.clock.now = new Date("2026-12-19T10:00:00.000Z");
+    const memoryProposal = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, { text: "Queue fact." });
+    const memoryId = (memoryProposal.details as { id: string }).id;
+    fixture.harness.clock.now = new Date("2026-12-19T10:01:00.000Z");
+    const noteProposal = await invokeTool(noteRun, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: note.id,
+      body: "Queue updated body.",
+    });
+    const noteId = (noteProposal.details as { id: string }).id;
+    fixture.harness.clock.now = new Date("2026-12-19T10:02:00.000Z");
+    const runTwo = ownerMemoryRun(
+      fixture,
+      ownerConversationTwo.id,
+      () => fixture.harness.clock.now,
+    );
+    const secondMemory = await invokeTool(runTwo, MEMORY_PROPOSE_TOOL_NAME, {
+      text: "Second chat fact.",
+    });
+    const secondMemoryId = (secondMemory.details as { id: string }).id;
+    await invokeTool(otherRun, MEMORY_PROPOSE_TOOL_NAME, { text: "Other queue fact." });
+
+    const page = await requestAs(fixture.harness.app, owner, "/api/proposals/pending?limit=2");
+    expect(page.status).toBe(200);
+    const parsed = pendingProposalsResponseSchema.parse(await page.json());
+    expect(parsed.count).toBe(3);
+    expect(parsed.items).toHaveLength(2);
+    // Newest first: secondMemory (10:02), note (10:01), memory (10:00).
+    expect(parsed.items.map((item) => item.proposal.id)).toEqual([secondMemoryId, noteId]);
+    expect(parsed.nextCursor).not.toBeNull();
+    const nextPage = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?limit=2&cursor=${encodeURIComponent(parsed.nextCursor ?? "")}`,
+    );
+    expect(nextPage.status).toBe(200);
+    const nextParsed = pendingProposalsResponseSchema.parse(await nextPage.json());
+    expect(nextParsed.items.map((item) => item.proposal.id)).toEqual([memoryId]);
+    expect(nextParsed.nextCursor).toBeNull();
+
+    const invalidCursor = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending?cursor=bad",
+    );
+    expect(invalidCursor.status).toBe(400);
+    const invalidPair = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending?kind=memory",
+    );
+    expect(invalidPair.status).toBe(400);
+    expect((await apiRequest(fixture.harness.app, "/api/proposals/pending")).status).toBe(401);
+
+    const deep = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?limit=1&kind=memory&id=${encodeURIComponent(memoryId)}`,
+    );
+    expect(deep.status).toBe(200);
+    const deepParsed = pendingProposalsResponseSchema.parse(await deep.json());
+    expect(deepParsed.count).toBe(3);
+    expect(deepParsed.items.map((item) => item.proposal.id)).toEqual([secondMemoryId]);
+    expect(deepParsed.requestedItem?.proposal.id).toBe(memoryId);
+    expect(deepParsed.requestedItem?.kind).toBe("memory");
+
+    const filtered = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?conversationId=${encodeURIComponent(ownerConversationTwo.id)}`,
+    );
+    expect(filtered.status).toBe(200);
+    const filteredParsed = pendingProposalsResponseSchema.parse(await filtered.json());
+    expect(filteredParsed.count).toBe(3);
+    expect(filteredParsed.items.map((item) => item.proposal.id)).toEqual([secondMemoryId]);
+
+    const otherRow = fixture.harness.db.db
+      .select()
+      .from(memoryProposals)
+      .where(
+        eq(
+          memoryProposals.id,
+          fixture.harness.db.db
+            .select()
+            .from(memoryProposals)
+            .all()
+            .find((row) => row.userId === other.id)?.id ?? "",
+        ),
+      )
+      .get();
+    const foreignDeep = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?kind=memory&id=${encodeURIComponent(otherRow?.id ?? "")}`,
+    );
+    expect(foreignDeep.status).toBe(403);
+
+    const incognitoResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: { title: "Private", incognito: true },
+    });
+    expect(incognitoResponse.status).toBe(201);
+    const incognito = conversationSchema.parse(await incognitoResponse.json());
+    const incognitoFilter = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?conversationId=${encodeURIComponent(incognito.id)}`,
+    );
+    expect(incognitoFilter.status).toBe(404);
+    const foreignConversation = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?conversationId=${encodeURIComponent(otherConversation.id)}`,
+    );
+    expect(foreignConversation.status).toBe(403);
+
+    // Withdraw one, then deep-link it: requestedItem is null but queue remains usable.
+    const withdraw = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
+      kind: "memory",
+      proposalId: memoryId,
+    });
+    expect(withdraw.isError).toBe(false);
+    const noLongerPending = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?kind=memory&id=${encodeURIComponent(memoryId)}`,
+    );
+    expect(noLongerPending.status).toBe(200);
+    expect(
+      pendingProposalsResponseSchema.parse(await noLongerPending.json()).requestedItem,
+    ).toBeNull();
+
+    // pending_proposals_list paging, age, review path, and preview truncation.
+    const longBody = `${"Preview text ".repeat(200)}END`;
+    const longNote = await postNote(fixture, owner, {
+      title: "Long proposal note",
+      body: "Start.",
+    });
+    fixture.harness.clock.now = new Date("2026-12-19T10:04:00.000Z");
+    const longProposal = await invokeTool(noteRun, NOTE_WRITE_TOOL_NAME, {
+      action: "update",
+      noteId: longNote.id,
+      body: longBody,
+    });
+    expect(longProposal.isError).toBe(false);
+    const longProposalId = (longProposal.details as { id: string }).id;
+    fixture.harness.clock.now = new Date("2026-12-19T10:05:00.000Z");
+    const list = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      limit: 1,
+      resurface: true,
+    });
+    expect(list.isError).toBe(false);
+    const details = list.details as {
+      count: number;
+      resurface: boolean;
+      nextCursor: string | null;
+      items: Array<{
+        id: string;
+        kind: string;
+        action: string;
+        target: string;
+        text: string;
+        preview?: string;
+        createdAt: string;
+        ageSeconds: number;
+        reviewPath: string;
+      }>;
+    };
+    expect(details.count).toBe(3);
+    expect(details.resurface).toBe(true);
+    expect(details.nextCursor).not.toBeNull();
+    expect(details.items).toHaveLength(1);
+    const longItem = details.items[0];
+    expect(longItem?.kind).toBe("note");
+    expect(longItem?.reviewPath).toBe(
+      `/proposals?kind=note&id=${encodeURIComponent(longProposalId)}`,
+    );
+    expect(longItem?.ageSeconds).toBeGreaterThanOrEqual(0);
+    expect((longItem?.preview ?? "").length).toBeLessThanOrEqual(1000);
+    expect(resultText(list)).toContain("ageSeconds");
+    expect(resultText(list)).toContain(longItem?.reviewPath ?? "missing");
+    const listPageTwo = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      limit: 1,
+      cursor: details.nextCursor ?? "",
+    });
+    expect(listPageTwo.isError).toBe(false);
+    expect((listPageTwo.details as { items: unknown[] }).items).toHaveLength(1);
+    const badCursor = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      cursor: "not-a-cursor",
+    });
+    expect(badCursor.isError).toBe(true);
+  });
+});
+
+describe("RC3 saved chat tools", () => {
+  it("searches and reads only owned saved chats with dates, snippets, paging, and limits", async () => {
+    const fixture = await createTwoAccountFixture();
+    fixture.harness.clock.now = new Date("2026-12-18T09:00:00.000Z");
+    const owner = fixture.owner;
+    const other = fixture.other;
+    const ownerConv = await createConversation(fixture, owner, { title: "Garden plans" });
+    const archivedConv = await createConversation(fixture, owner, { title: "Orchard notes" });
+    const emptyConv = await createConversation(fixture, owner, { title: "Empty orchard reminder" });
+    const otherConv = await createConversation(fixture, other, { title: "Other orchard" });
+    const archivedResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${archivedConv.id}`,
+      { method: "PATCH", body: { archived: true } },
+    );
+    expect(archivedResponse.status).toBe(200);
+
+    const insertMessage = (
+      conversationId: string,
+      userId: string,
+      role: "user" | "assistant",
+      content: string,
+      createdAt: string,
+      sequence: number,
+      status = "complete",
+    ) => {
+      fixture.harness.db.db
+        .insert(messagesTable)
+        .values({
+          id: randomUUID(),
+          conversationId,
+          userId,
+          role,
+          content,
+          status,
+          model: null,
+          sequence,
+          createdAt: new Date(createdAt),
+          updatedAt: new Date(createdAt),
+        })
+        .run();
+    };
+    const orchardBody = `Before planting, check the orchard rows. ${"context ".repeat(30)}The orchard needs pruning in spring.`;
+    insertMessage(
+      ownerConv.id,
+      owner.id,
+      "user",
+      "We planted apple trees by the orchard.",
+      "2026-12-18T10:00:00.000Z",
+      1,
+    );
+    insertMessage(ownerConv.id, owner.id, "assistant", orchardBody, "2026-12-18T10:01:00.000Z", 2);
+    insertMessage(
+      ownerConv.id,
+      owner.id,
+      "assistant",
+      "streaming orchard message",
+      "2026-12-18T10:02:00.000Z",
+      3,
+      "streaming",
+    );
+    insertMessage(
+      archivedConv.id,
+      owner.id,
+      "user",
+      "Archived orchard note body.",
+      "2026-12-17T10:00:00.000Z",
+      1,
+    );
+    insertMessage(
+      otherConv.id,
+      other.id,
+      "user",
+      "Other account orchard secret.",
+      "2026-12-18T10:00:00.000Z",
+      1,
+    );
+    // Update conversation activity timestamps for date-boundary checks.
+    fixture.harness.db.db
+      .update(conversations)
+      .set({ updatedAt: new Date("2026-12-18T10:01:00.000Z") })
+      .where(eq(conversations.id, ownerConv.id))
+      .run();
+    fixture.harness.db.db
+      .update(conversations)
+      .set({ updatedAt: new Date("2026-12-17T10:00:00.000Z") })
+      .where(eq(conversations.id, archivedConv.id))
+      .run();
+    fixture.harness.db.db
+      .update(conversations)
+      .set({ updatedAt: new Date("2026-12-16T10:00:00.000Z") })
+      .where(eq(conversations.id, emptyConv.id))
+      .run();
+    fixture.harness.db.db
+      .update(conversations)
+      .set({ updatedAt: new Date("2026-12-19T10:00:00.000Z") })
+      .where(eq(conversations.id, otherConv.id))
+      .run();
+
+    // Legacy incognito row stored in SQLite must stay invisible.
+    const legacyIncognitoId = randomUUID();
+    const legacyTime = new Date("2026-12-19T11:00:00.000Z");
+    fixture.harness.db.db
+      .insert(conversations)
+      .values({
+        id: legacyIncognitoId,
+        userId: owner.id,
+        title: "Legacy incognito orchard",
+        incognito: true,
+        createdAt: legacyTime,
+        updatedAt: legacyTime,
+      })
+      .run();
+    insertMessage(
+      legacyIncognitoId,
+      owner.id,
+      "user",
+      "Legacy incognito orchard text.",
+      "2026-12-19T11:00:00.000Z",
+      1,
+    );
+    const ephemeralResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: { title: "Ephemeral orchard", incognito: true },
+    });
+    expect(ephemeralResponse.status).toBe(201);
+    const ephemeral = conversationSchema.parse(await ephemeralResponse.json());
+
+    const run = createChatTools({
+      db: fixture.harness.db.db,
+      userId: owner.id,
+      conversationId: ownerConv.id,
+      now: () => fixture.harness.clock.now,
+    });
+    const search = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      query: "orchard",
+      limit: 1,
+    });
+    expect(search.isError).toBe(false);
+    const searchDetails = search.details as {
+      items: Array<{
+        conversationId: string;
+        title: string;
+        updatedAt: string;
+        snippet: string;
+        messageId?: string;
+        url: string;
+      }>;
+      nextCursor: string | null;
+    };
+    expect(searchDetails.items).toHaveLength(1);
+    expect(searchDetails.nextCursor).not.toBeNull();
+    const firstItem = searchDetails.items[0];
+    expect(firstItem?.conversationId).toBe(ownerConv.id);
+    expect(firstItem?.snippet).toContain("orchard");
+    expect((firstItem?.snippet ?? "").length).toBeLessThanOrEqual(240);
+    expect(firstItem?.messageId).toBeTruthy();
+    expect(firstItem?.url).toBe(
+      `/?conversation=${encodeURIComponent(ownerConv.id)}&message=${encodeURIComponent(firstItem?.messageId ?? "")}`,
+    );
+    const searchAll = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, { query: "orchard" });
+    const allDetails = searchAll.details as typeof searchDetails;
+    const conversationIds = allDetails.items.map((item) => item.conversationId);
+    expect(conversationIds).toContain(ownerConv.id);
+    expect(conversationIds).toContain(archivedConv.id);
+    expect(conversationIds).toContain(emptyConv.id);
+    expect(conversationIds).not.toContain(otherConv.id);
+    expect(conversationIds).not.toContain(legacyIncognitoId);
+    expect(conversationIds).not.toContain(ephemeral.id);
+    expect(resultText(searchAll)).toContain("Last activity:");
+    expect(resultText(searchAll)).not.toContain("Other account orchard secret");
+    expect(resultText(searchAll)).not.toContain("Legacy incognito orchard");
+    // Newest first, stable cursor page two matches remainder.
+    expect((allDetails.items[0]?.updatedAt ?? "") >= (allDetails.items[1]?.updatedAt ?? "")).toBe(
+      true,
+    );
+    const secondPage = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      query: "orchard",
+      limit: 1,
+      cursor: searchDetails.nextCursor ?? "",
+    });
+    expect(secondPage.isError).toBe(false);
+    expect((secondPage.details as typeof searchDetails).items).toHaveLength(1);
+
+    // Title-only match uses title or latest visible message without messageId.
+    const titleOnly = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      query: "Empty orchard",
+    });
+    const titleItem = (titleOnly.details as typeof searchDetails).items.find(
+      (item) => item.conversationId === emptyConv.id,
+    );
+    expect(titleItem).toBeDefined();
+    expect(titleItem?.messageId).toBeUndefined();
+    expect(titleItem?.url).toBe(`/?conversation=${encodeURIComponent(emptyConv.id)}`);
+
+    // Date bounds: date-only UTC midnight, after inclusive, before exclusive.
+    const dated = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      after: "2026-12-18",
+      before: "2026-12-19",
+    });
+    const datedIds = (dated.details as typeof searchDetails).items.map(
+      (item) => item.conversationId,
+    );
+    expect(datedIds).toContain(ownerConv.id);
+    expect(datedIds).not.toContain(archivedConv.id);
+    expect(datedIds).not.toContain(emptyConv.id);
+    const exact = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      after: "2026-12-18T10:01:00.000Z",
+      before: "2026-12-18T10:02:00.000Z",
+    });
+    expect(
+      (exact.details as typeof searchDetails).items.map((item) => item.conversationId),
+    ).toEqual([ownerConv.id]);
+    const inverted = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      after: "2026-12-19",
+      before: "2026-12-18",
+    });
+    expect(inverted.isError).toBe(true);
+    const badDate = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      after: "2026-02-30",
+    });
+    expect(badDate.isError).toBe(true);
+    const malformedDate = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      before: "2026-12-18T10:00:00+01:00",
+    });
+    expect(malformedDate.isError).toBe(true);
+    const noCriteria = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {});
+    expect(noCriteria.isError).toBe(true);
+    const badCursor = await invokeTool(run, CONVERSATION_SEARCH_TOOL_NAME, {
+      query: "orchard",
+      cursor: "not-a-cursor",
+    });
+    expect(badCursor.isError).toBe(true);
+
+    // Read returns chronological messages within a newest-first page and does not update activity.
+    const readBefore = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, ownerConv.id))
+      .get();
+    const read = await invokeTool(run, CONVERSATION_READ_TOOL_NAME, {
+      conversationId: ownerConv.id,
+      limit: 1,
+    });
+    expect(read.isError).toBe(false);
+    const readDetails = read.details as {
+      title: string;
+      messages: Array<{
+        id: string;
+        role: string;
+        content: string;
+        createdAt: string;
+        truncated: boolean;
+      }>;
+      nextCursor: string | null;
+    };
+    expect(readDetails.title).toBe("Garden plans");
+    expect(readDetails.messages).toHaveLength(1);
+    expect(readDetails.messages[0]?.content).toBe("streaming orchard message");
+    expect(readDetails.messages[0]?.truncated).toBe(false);
+    expect(readDetails.nextCursor).toBe("3");
+    const older = await invokeTool(run, CONVERSATION_READ_TOOL_NAME, {
+      conversationId: ownerConv.id,
+      limit: 1,
+      cursor: readDetails.nextCursor ?? "",
+    });
+    const olderDetails = older.details as typeof readDetails;
+    expect(olderDetails.messages[0]?.content).toBe(orchardBody);
+    expect(olderDetails.nextCursor).toBe("2");
+    const oldest = await invokeTool(run, CONVERSATION_READ_TOOL_NAME, {
+      conversationId: ownerConv.id,
+      limit: 1,
+      cursor: olderDetails.nextCursor ?? "",
+    });
+    expect((oldest.details as typeof readDetails).messages[0]?.content).toBe(
+      "We planted apple trees by the orchard.",
+    );
+    const readAfter = fixture.harness.db.db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, ownerConv.id))
+      .get();
+    expect(readAfter?.updatedAt.getTime()).toBe(readBefore?.updatedAt.getTime());
+    expect(
+      (await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: otherConv.id }))
+        .isError,
+    ).toBe(true);
+    expect(
+      resultText(
+        await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: otherConv.id }),
+      ),
+    ).toBe("Conversation not found");
+    expect(
+      (await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: legacyIncognitoId }))
+        .isError,
+    ).toBe(true);
+    expect(
+      resultText(
+        await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: legacyIncognitoId }),
+      ),
+    ).toBe("Conversation not found");
+    expect(
+      (await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: ephemeral.id }))
+        .isError,
+    ).toBe(true);
+    expect(
+      resultText(
+        await invokeTool(run, CONVERSATION_READ_TOOL_NAME, { conversationId: randomUUID() }),
+      ),
+    ).toBe("Conversation not found");
+
+    // Long content is bounded per message and across the total response cap without skipping rows.
+    const longConv = await createConversation(fixture, owner, { title: "Long chat" });
+    for (let index = 1; index <= 4; index += 1) {
+      insertMessage(
+        longConv.id,
+        owner.id,
+        "user",
+        `${index}:${"x".repeat(4500)}`,
+        `2026-12-18T12:0${index}:00.000Z`,
+        index,
+      );
+    }
+    const longRead = await invokeTool(run, CONVERSATION_READ_TOOL_NAME, {
+      conversationId: longConv.id,
+      limit: 4,
+    });
+    expect(longRead.isError).toBe(false);
+    const longDetails = longRead.details as typeof readDetails;
+    expect(longDetails.messages).toHaveLength(4);
+    let totalContent = 0;
+    for (const message of longDetails.messages) {
+      expect(message.content.length).toBeLessThanOrEqual(2000);
+      expect(message.truncated).toBe(true);
+      totalContent += message.content.length;
+    }
+    expect(totalContent).toBeLessThanOrEqual(12_000);
+    expect(resultText(longRead).length).toBeLessThanOrEqual(12_000);
+    // Chronological order within the newest-first page.
+    expect(longDetails.messages.map((message) => message.content.slice(0, 2))).toEqual([
+      "1:",
+      "2:",
+      "3:",
+      "4:",
+    ]);
+
+    // Call limits: six searches/reads per turn.
+    const limitedRun = createChatTools({
+      db: fixture.harness.db.db,
+      userId: owner.id,
+      conversationId: ownerConv.id,
+      now: () => fixture.harness.clock.now,
+    });
+    for (let call = 0; call < 6; call += 1) {
+      expect(
+        (await invokeTool(limitedRun, CONVERSATION_SEARCH_TOOL_NAME, { query: "orchard" })).isError,
+      ).toBe(false);
+    }
+    const seventh = await invokeTool(limitedRun, CONVERSATION_SEARCH_TOOL_NAME, {
+      query: "orchard",
+    });
+    expect(seventh.isError).toBe(true);
+    for (let call = 0; call < 6; call += 1) {
+      expect(
+        (
+          await invokeTool(limitedRun, CONVERSATION_READ_TOOL_NAME, {
+            conversationId: ownerConv.id,
+          })
+        ).isError,
+      ).toBe(false);
+    }
+    const seventhRead = await invokeTool(limitedRun, CONVERSATION_READ_TOOL_NAME, {
+      conversationId: ownerConv.id,
+    });
+    expect(seventhRead.isError).toBe(true);
   });
 });

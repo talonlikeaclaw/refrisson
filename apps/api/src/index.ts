@@ -99,6 +99,9 @@ const app = createApp({
     vaultRoot: data.vaultRoot,
     trustedOrigins: authConfig.trustedOrigins,
   },
+  proposals: {
+    db: database.db,
+  },
   audit: {
     db: database.db,
   },

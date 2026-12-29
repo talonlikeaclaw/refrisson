@@ -85,7 +85,7 @@ export interface MockMemoryProposal {
   text: string;
   reason?: string;
   sourceMessageId?: string;
-  status: "pending" | "accepted" | "dismissed";
+  status: "pending" | "accepted" | "dismissed" | "withdrawn" | "superseded";
   createdAt: string;
 }
 
@@ -97,9 +97,13 @@ export interface MockNoteProposal {
   title: string;
   body: string;
   tags: string[];
+  changedFields?: Array<"title" | "body" | "tags">;
+  noteStatus?: "active" | "stale" | "archived";
+  epistemic?: "verified" | "assumption" | "opinion" | null;
+  reviewBy?: string | null;
   reason?: string;
   sourceMessageId?: string;
-  status: "pending" | "accepted" | "dismissed";
+  status: "pending" | "accepted" | "dismissed" | "withdrawn" | "superseded";
   createdAt: string;
 }
 export interface MockApiState {
@@ -150,6 +154,7 @@ export interface MockApiState {
   searchRequests: Array<{ path: string; search: boolean }>;
   gateNextSend: boolean;
   pendingStream: PendingStream | null;
+  failProposalIds?: string[];
   clock: number;
 }
 
@@ -2031,6 +2036,111 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
     }
 
+    if (path === "/api/proposals/pending" && method === "GET") {
+      const execute = (fn: () => Promise<void>) => fn();
+      await execute(async () => {
+        const conversationFor = (sourceMessageId?: string): string => {
+          if (sourceMessageId) {
+            for (const [conversationId, list] of Object.entries(state.messages)) {
+              if (list.some((message) => message.id === sourceMessageId)) return conversationId;
+            }
+          }
+          return state.conversations[0]?.id ?? "conversation-1";
+        };
+        const entries = [
+          ...state.pendingProposals.map((proposal) => ({
+            kind: "memory" as const,
+            conversationId: conversationFor(proposal.sourceMessageId),
+            proposal,
+            createdAtMs: Date.parse(proposal.createdAt),
+          })),
+          ...state.pendingNoteProposals.map((proposal) => ({
+            kind: "note" as const,
+            conversationId: conversationFor(proposal.sourceMessageId),
+            proposal: {
+              ...proposal,
+              action: proposal.action ?? "create",
+              tags: proposal.tags ?? [],
+            },
+            createdAtMs: Date.parse(proposal.createdAt),
+          })),
+        ].filter((entry) => entry.proposal.status === "pending");
+        const count = entries.length;
+        const compare = (
+          left: { createdAtMs: number; kind: string; proposal: { id: string } },
+          right: { createdAtMs: number; kind: string; proposal: { id: string } },
+        ) => {
+          if (left.createdAtMs !== right.createdAtMs) return right.createdAtMs - left.createdAtMs;
+          if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
+          return left.proposal.id.localeCompare(right.proposal.id);
+        };
+        entries.sort(compare);
+        const conversationFilter = url.searchParams.get("conversationId");
+        let filtered = conversationFilter
+          ? entries.filter((entry) => entry.conversationId === conversationFilter)
+          : [...entries];
+        const cursor = url.searchParams.get("cursor");
+        if (cursor) {
+          try {
+            const tuple = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as {
+              createdAt: number;
+              kind: string;
+              id: string;
+            };
+            filtered = filtered.filter(
+              (entry) =>
+                compare(entry, {
+                  createdAtMs: tuple.createdAt,
+                  kind: tuple.kind,
+                  proposal: { id: tuple.id },
+                }) > 0,
+            );
+          } catch {
+            await json(route, { error: "Invalid proposal cursor" }, 400);
+            return;
+          }
+        }
+        const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 50) || 50, 1), 100);
+        const page = filtered.slice(0, limit);
+        const hasMore = filtered.length > page.length;
+        const last = page.at(-1);
+        const nextCursor =
+          hasMore && last
+            ? Buffer.from(
+                JSON.stringify({
+                  createdAt: last.createdAtMs,
+                  kind: last.kind,
+                  id: last.proposal.id,
+                }),
+                "utf8",
+              ).toString("base64url")
+            : null;
+        const items = page.map((entry) => ({
+          kind: entry.kind,
+          conversationId: entry.conversationId,
+          proposal: entry.proposal,
+        }));
+        let requestedItem: (typeof items)[number] | null | undefined;
+        const kindParam = url.searchParams.get("kind");
+        const idParam = url.searchParams.get("id");
+        if (kindParam && idParam) {
+          const found = entries.find(
+            (entry) => entry.kind === kindParam && entry.proposal.id === idParam,
+          );
+          requestedItem = found
+            ? { kind: found.kind, conversationId: found.conversationId, proposal: found.proposal }
+            : null;
+        }
+        await json(route, {
+          count,
+          items,
+          nextCursor,
+          ...(requestedItem !== undefined ? { requestedItem } : {}),
+        });
+      });
+      return;
+    }
+
     if (path === "/api/memory-proposals" && method === "GET") {
       const status = url.searchParams.get("status") ?? "pending";
       const proposals = [...state.pendingProposals]
@@ -2047,6 +2157,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       const proposal = state.pendingProposals.find((item) => item.id === id);
       if (!proposal) {
         await json(route, { error: "Memory proposal not found" }, 404);
+        return;
+      }
+      if (state.failProposalIds?.includes(id)) {
+        await json(route, { error: "Memory proposal failed to save" }, 500);
         return;
       }
       if (proposal.status !== "pending") {
@@ -2137,6 +2251,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { error: "Note proposal not found" }, 404);
         return;
       }
+      if (state.failProposalIds?.includes(id)) {
+        await json(route, { error: "Note proposal failed to save" }, 500);
+        return;
+      }
       if (proposal.status !== "pending") {
         await json(
           route,
@@ -2151,14 +2269,22 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         await json(route, { proposal });
         return;
       }
-      let body: { title?: string; body?: string; tags?: string[] } = {};
+      let body: {
+        title?: string;
+        body?: string;
+        tags?: string[];
+        status?: "active" | "stale" | "archived";
+        epistemic?: "verified" | "assumption" | "opinion" | null;
+        reviewBy?: string | null;
+      } = {};
       try {
-        body = (request.postDataJSON() ?? {}) as { title?: string; body?: string; tags?: string[] };
+        body = (request.postDataJSON() ?? {}) as typeof body;
       } catch {
         body = {};
       }
       const createdAt = tick(state);
       const proposalKind = proposal.action ?? "create";
+      const changed = new Set(proposal.changedFields ?? ["title", "body", "tags"]);
       let note: MockNote | null = null;
       if (proposalKind === "create") {
         note = {
@@ -2168,9 +2294,19 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           tags: body.tags ?? proposal.tags,
           sourceUrl: null,
           sourceMessageId: proposal.sourceMessageId ?? null,
-          epistemic: null,
-          status: "active",
-          reviewBy: null,
+          epistemic:
+            body.epistemic !== undefined
+              ? body.epistemic
+              : proposal.epistemic !== undefined
+                ? proposal.epistemic
+                : null,
+          status: body.status ?? proposal.noteStatus ?? "active",
+          reviewBy:
+            body.reviewBy !== undefined
+              ? body.reviewBy
+              : proposal.reviewBy !== undefined
+                ? proposal.reviewBy
+                : null,
           createdAt,
           updatedAt: createdAt,
         };
@@ -2191,9 +2327,27 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           }
           note = {
             ...current,
-            title: (body.title ?? proposal.title).replace(/\s+/g, " ").trim(),
-            body: (body.body ?? proposal.body).replace(/\r\n?/g, "\n"),
-            tags: body.tags ?? proposal.tags,
+            title: (body.title ?? (changed.has("title") ? proposal.title : current.title))
+              .replace(/\s+/g, " ")
+              .trim(),
+            body: (body.body ?? (changed.has("body") ? proposal.body : current.body)).replace(
+              /\r\n?/g,
+              "\n",
+            ),
+            tags: body.tags ?? (changed.has("tags") ? proposal.tags : current.tags),
+            status: body.status ?? proposal.noteStatus ?? current.status,
+            epistemic:
+              body.epistemic !== undefined
+                ? body.epistemic
+                : proposal.epistemic !== undefined
+                  ? proposal.epistemic
+                  : current.epistemic,
+            reviewBy:
+              body.reviewBy !== undefined
+                ? body.reviewBy
+                : proposal.reviewBy !== undefined
+                  ? proposal.reviewBy
+                  : current.reviewBy,
             updatedAt: createdAt,
           };
           state.notes[noteIndex] = note;

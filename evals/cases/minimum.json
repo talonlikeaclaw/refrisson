@@ -136,5 +136,42 @@
     "status": "covered",
     "tests": ["src/conversations.test.ts"],
     "note": "Covers server-side generation continuing after client disconnect, partial output persistence with streaming status, owner-only stream reattachment with buffered event replay, 204 when no turn is active, explicit stop persisting stopped status, and startup interruption recovery. WebKit smoke closes the PWA mid-stream, reopens the conversation, reattaches, and confirms the finished reply without a stopped state."
+  },
+  {
+    "id": "rc3-conflict-validation",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts", "src/conversations.test.ts"],
+    "note": "Covers RC3 conflict scoring, inspection, atomic batch dismissal with detector reasons in audit, conflict paging, resolution proposals, and SSE conflict tool round trips."
+  },
+  {
+    "id": "rc3-proposal-grounding",
+    "status": "covered",
+    "tests": [
+      "src/rc2-tools.test.ts",
+      "src/conversations.test.ts",
+      "src/note-tools.test.ts",
+      "src/notes.test.ts"
+    ],
+    "note": "Covers note metadata proposals, sparse acceptance merges, tag counts, withdraw and supersede lifecycle, shared pending queue HTTP/tool contracts, proposal proof details, and chat claim suppression/grounding."
+  },
+  {
+    "id": "rc3-saved-chat-tools",
+    "status": "covered",
+    "tests": ["src/rc2-tools.test.ts", "src/conversations.test.ts"],
+    "note": "Covers conversation_search and conversation_read with owner isolation, date bounds, snippets, cursors, truncation caps, incognito exclusion, and per-turn call limits."
+  },
+  {
+    "id": "rc3-web-evidence",
+    "status": "covered",
+    "tests": [
+      "src/web-tools.test.ts",
+      "src/search.test.ts",
+      "src/safe-fetch.test.ts",
+      "src/page-extract.test.ts",
+      "src/conversations.test.ts",
+      "src/security.test.ts",
+      "src/prompt-injection.test.ts"
+    ],
+    "note": "Covers domain policy, search options and paging, URL eligibility, Markdown extraction, query/offset slices, fetch-many, budgets, page cache tables, content/excerpt hashes, citation persistence, and cited-domain audit events."
   }
 ]

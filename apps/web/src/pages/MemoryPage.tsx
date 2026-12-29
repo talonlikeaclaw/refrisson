@@ -496,7 +496,11 @@ export function MemoryPage() {
                         >
                           <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
                           <p className="memory-review-item__summary">{review.summary}</p>
-                          {review.reason ? (
+                          {review.kind === "conflict" ? (
+                            <p className="memory-review-item__reason">
+                              Detector reason: {review.reason}
+                            </p>
+                          ) : review.reason ? (
                             <p className="memory-review-item__reason">
                               Detector reason: {review.reason}
                             </p>

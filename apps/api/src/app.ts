@@ -21,6 +21,7 @@ import { type MemoryRoutesOptions, registerMemoryRoutes } from "./memory.js";
 import { type ModelCheckRoutesOptions, registerModelCheckRoutes } from "./model-checks.js";
 import { type ModelRoutesOptions, registerModelRoutes } from "./models.js";
 import { type NoteRoutesOptions, registerNoteRoutes } from "./notes.js";
+import { type ProposalRoutesOptions, registerProposalRoutes } from "./proposals.js";
 import { registerSettingsRoutes, type SettingsRoutesOptions } from "./settings.js";
 import { registerSetupRoutes, type SetupRoutesOptions } from "./setup.js";
 import { registerUsageRoutes, type UsageRoutesOptions } from "./usage.js";
@@ -40,6 +41,7 @@ export interface AppOptions {
   conversations?: Omit<ConversationRoutesOptions, "auth">;
   memories?: Omit<MemoryRoutesOptions, "auth">;
   notes?: Omit<NoteRoutesOptions, "auth">;
+  proposals?: Omit<ProposalRoutesOptions, "auth">;
   audit?: Omit<AuditRoutesOptions, "auth">;
   exports?: Omit<ExportRoutesOptions, "auth">;
   usage?: Omit<UsageRoutesOptions, "auth">;
@@ -232,6 +234,13 @@ export function createApp(options: AppOptions): Hono {
       throw new Error("Note routes require auth");
     }
     registerNoteRoutes(app, { ...options.notes, auth: options.auth });
+  }
+
+  if (options.proposals) {
+    if (!options.auth) {
+      throw new Error("Proposal routes require auth");
+    }
+    registerProposalRoutes(app, { ...options.proposals, auth: options.auth });
   }
 
   if (options.audit) {

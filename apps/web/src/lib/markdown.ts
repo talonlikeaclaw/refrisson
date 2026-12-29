@@ -12,9 +12,22 @@ export function citationIndexFromHref(href: string): number | null {
   return Number.isInteger(index) && index > 0 ? index : null;
 }
 
+const CANONICAL_PROPOSAL_PATH = /^\/proposals\?kind=(?:memory|note)&id=[A-Za-z0-9._-]{1,128}$/;
+const CANONICAL_CHAT_PATH =
+  /^\/\?conversation=[A-Za-z0-9._-]{1,128}(?:&message=[A-Za-z0-9._-]{1,128})?$/;
+
+export function canonicalAppPath(url: string): string | null {
+  const trimmed = url.trim();
+  if (CANONICAL_PROPOSAL_PATH.test(trimmed) || CANONICAL_CHAT_PATH.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function safeMarkdownUrl(url: string): string {
   const trimmed = url.trim();
   if (citationIndexFromHref(trimmed) !== null) return trimmed;
+  if (canonicalAppPath(trimmed) !== null) return trimmed;
   try {
     const parsed = new URL(trimmed);
     if (

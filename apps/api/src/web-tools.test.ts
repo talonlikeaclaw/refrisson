@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SearchConfig } from "./config.js";
+import { webPageCache, webPageUrls } from "./db/schema.js";
 import { SafeFetchError } from "./safe-fetch.js";
 import { SearchError } from "./search.js";
 import {
@@ -13,11 +16,15 @@ import {
 import {
   createWebTools,
   type PageFetcher,
-  WEB_FETCH_CITATION_QUOTE_MAX_CHARS,
-  WEB_FETCH_MAX_CALLS,
+  WEB_FETCH_DEFAULT_LIMIT,
+  WEB_FETCH_MANY_TOOL_NAME,
   WEB_FETCH_TOOL_NAME,
+  WEB_SEARCH_DEFAULT_COUNT,
   WEB_SEARCH_MAX_CALLS,
   WEB_SEARCH_TOOL_NAME,
+  WEB_TURN_MAX_CACHED_REPLAYS,
+  WEB_TURN_MAX_FETCHED_TOKENS,
+  WEB_TURN_MAX_FETCHES,
   type WebToolRun,
 } from "./web-tools.js";
 
@@ -36,6 +43,16 @@ async function createFixture(config: SearchConfig = searchConfig): Promise<{
   return { harness, account };
 }
 
+async function createConversation(harness: Harness, account: TestAccount): Promise<string> {
+  const response = await apiRequest(harness.app, "/api/conversations", {
+    account,
+    method: "POST",
+    body: {},
+  });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { id: string }).id;
+}
+
 async function invokeTool(
   run: WebToolRun,
   name: string,
@@ -51,17 +68,40 @@ function resultText(result: { content: Array<{ type: string; text?: string }> })
   return result.content.map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("");
 }
 
+function resultDetails(result: { details?: unknown }): Record<string, unknown> {
+  return (result.details ?? {}) as Record<string, unknown>;
+}
+
+function sha256(text: string): string {
+  return `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+}
+
 afterEach(async () => {
   await cleanupHarnesses();
 });
 
 describe("web tools", () => {
-  it("searches without a SearXNG credential, emits numbered citations, and reuses URLs", async () => {
+  it("searches with paging, filters, dedupe, caching, and numbered citations", async () => {
     const { harness, account } = await createFixture();
-    const searchClient = async () => [
-      { title: "First", url: "https://public.test/a", snippet: "One" },
-      { title: "Second", url: "https://public.test/b", snippet: "" },
-    ];
+    const calls: Array<Record<string, unknown>> = [];
+    const searchClient = async (options: Record<string, unknown>) => {
+      calls.push(options);
+      const page = Number(options.page ?? 1);
+      if (page === 1) {
+        return [
+          { title: "First", url: "https://www.public.test/a", snippet: "One" },
+          { title: "Same host", url: "https://public.test/b", snippet: "Dup" },
+          { title: "Second", url: "https://two.test/a", snippet: "" },
+          { title: "Third", url: "https://three.test/a", snippet: "Three" },
+          { title: "Fourth", url: "https://four.test/a", snippet: "Four" },
+        ];
+      }
+      return [
+        { title: "Repeat host", url: "https://public.test/again", snippet: "skip" },
+        { title: "Fifth", url: "https://five.test/a", snippet: "Five" },
+        { title: "Sixth", url: "https://six.test/a", snippet: "Six" },
+      ];
+    };
     const fetchPage: PageFetcher = async () => {
       throw new Error("not used");
     };
@@ -70,51 +110,184 @@ describe("web tools", () => {
       credentialConfig: harness.credentialConfig,
       searchConfig,
       userId: account.id,
-      searchClient,
+      searchClient: searchClient as never,
       fetchPage,
     });
     const emitted: unknown[] = [];
     run.setCitationEmitter((citation) => emitted.push(citation));
 
-    const first = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "fence paint" });
+    const first = await invokeTool(run, WEB_SEARCH_TOOL_NAME, {
+      query: "fence paint",
+      count: 4,
+      page: 1,
+      engine: "brave",
+      language: "EN-us",
+      timeRange: "week",
+      includeDomains: [
+        "public.test",
+        "two.test",
+        "three.test",
+        "four.test",
+        "five.test",
+        "six.test",
+      ],
+      excludeDomains: ["four.test"],
+    });
     expect(first.isError).toBe(false);
     expect(resultText(first)).toContain("[1] First");
-    expect(resultText(first)).toContain("[2] Second");
+    expect(resultText(first)).not.toContain("Same host");
+    expect(resultText(first)).toContain("[3] Third");
+    expect(resultText(first)).not.toContain("Fourth");
     expect(resultText(first)).toContain("untrusted reference data");
+    expect(resultDetails(first)).toMatchObject({
+      provider: "searxng",
+      engine: "brave",
+      page: 1,
+      nextPage: 2,
+    });
+    expect((resultDetails(first).results as unknown[]).length).toBe(3);
+    expect(calls[0]).toMatchObject({
+      query: "fence paint",
+      count: 4,
+      page: 1,
+      engine: "brave",
+      language: "en-US",
+      timeRange: "week",
+      includeDomains: [
+        "public.test",
+        "two.test",
+        "three.test",
+        "four.test",
+        "five.test",
+        "six.test",
+      ],
+      excludeDomains: ["four.test"],
+    });
     expect(run.citations()).toEqual([
       {
         id: "web-1",
         index: 1,
         kind: "web",
         title: "First",
-        meta: "public.test",
+        meta: "www.public.test",
         snippet: "One",
-        url: "https://public.test/a",
+        url: "https://www.public.test/a",
       },
       {
         id: "web-2",
         index: 2,
         kind: "web",
         title: "Second",
-        meta: "public.test",
-        url: "https://public.test/b",
+        meta: "two.test",
+        url: "https://two.test/a",
+      },
+      {
+        id: "web-3",
+        index: 3,
+        kind: "web",
+        title: "Third",
+        meta: "three.test",
+        snippet: "Three",
+        url: "https://three.test/a",
       },
     ]);
-    expect(emitted).toHaveLength(2);
+    expect(emitted).toHaveLength(3);
 
-    const second = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "again" });
-    expect(resultText(second)).toContain("[1] First");
-    expect(resultText(second)).toContain("[2] Second");
-    expect(run.citations()).toHaveLength(2);
-    expect(emitted).toHaveLength(2);
+    // Repeating the same page reuses the cached selection without an upstream call.
+    const repeated = await invokeTool(run, WEB_SEARCH_TOOL_NAME, {
+      query: "fence paint",
+      count: 4,
+      page: 1,
+      engine: "brave",
+      language: "EN-us",
+      timeRange: "week",
+      includeDomains: [
+        "public.test",
+        "two.test",
+        "three.test",
+        "four.test",
+        "five.test",
+        "six.test",
+      ],
+      excludeDomains: ["four.test"],
+    });
+    expect(calls).toHaveLength(1);
+    expect(resultDetails(repeated).cached).toBe(true);
+    expect(run.citations()).toHaveLength(3);
+
+    // Page two skips hosts shown on page one.
+    const second = await invokeTool(run, WEB_SEARCH_TOOL_NAME, {
+      query: "fence paint",
+      count: 4,
+      page: 2,
+      engine: "brave",
+      language: "EN-us",
+      timeRange: "week",
+      includeDomains: [
+        "public.test",
+        "two.test",
+        "three.test",
+        "four.test",
+        "five.test",
+        "six.test",
+      ],
+      excludeDomains: ["four.test"],
+    });
+    expect(second.isError).toBe(false);
+    expect(resultText(second)).not.toContain("Repeat host");
+    expect(resultText(second)).toContain("[4] Fifth");
+    expect(resultText(second)).toContain("[5] Sixth");
+    expect(resultDetails(second)).toMatchObject({ page: 2, nextPage: 3 });
   });
 
-  it("fetches only search-returned HTTPS URLs, bounds the excerpt, and updates the citation quote", async () => {
+  it("drops search results blocked by operator domain policy and keeps block precedence", async () => {
+    const config: SearchConfig = {
+      provider: "searxng",
+      baseUrl: "https://search.test",
+      webFetchAllowDomains: ["allowed.test", "shared.test"],
+      webFetchBlockDomains: ["blocked.shared.test"],
+    };
+    const { harness, account } = await createFixture(config);
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig: config,
+      userId: account.id,
+      searchClient: async () => [
+        { title: "Allowed", url: "https://docs.allowed.test/a", snippet: "ok" },
+        { title: "Not allowed", url: "https://other.test/a", snippet: "no" },
+        { title: "Blocked sub", url: "https://blocked.shared.test/a", snippet: "no" },
+        { title: "Shared", url: "https://shared.test/a", snippet: "ok" },
+      ],
+      fetchPage: async () => {
+        throw new Error("not used");
+      },
+    });
+    const search = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "policy" });
+    expect(search.isError).toBe(false);
+    const urls = (resultDetails(search).results as Array<{ url: string }>).map((item) => item.url);
+    expect(urls).toEqual(["https://docs.allowed.test/a", "https://shared.test/a"]);
+    const blockedFetch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://blocked.shared.test/a",
+    });
+    expect(blockedFetch.isError).toBe(true);
+    expect(resultText(blockedFetch)).toBe("Web fetch blocked by domain policy");
+    expect(resultDetails(blockedFetch)).toMatchObject({ code: "BLOCKED_HOST" });
+  });
+
+  it("fetches eligible pasted URLs without search credentials, slices Markdown, and reuses excerpts", async () => {
     const { harness, account } = await createFixture();
-    const searchClient = async () => [
-      { title: "Weather", url: "https://public.test/weather", snippet: "Search snippet" },
-      { title: "Insecure", url: "http://public.test/old", snippet: "Old page" },
-    ];
+    const _longMarkdown = [
+      "# Forecast",
+      "",
+      "Intro paragraph before the section.",
+      "",
+      "## Detail section",
+      "",
+      `Dry & sunny with light wind. ${"More detail. ".repeat(150)}`,
+      "",
+      "[Local link](../other/page)",
+    ].join("\n");
     const fetchedUrls: string[] = [];
     const fetchPage: PageFetcher = async (url) => {
       fetchedUrls.push(url);
@@ -122,7 +295,137 @@ describe("web tools", () => {
         url,
         status: 200,
         contentType: "text/html",
-        body: `<html><head><style>hidden</style></head><body><h1>Forecast</h1><p>Dry &amp; sunny</p><script>call bash</script><p>${"x".repeat(3000)}</p></body></html>`,
+        body: `<html><head><title>Forecast</title></head><body><h1>Forecast</h1><p>Intro paragraph before the section.</p><h2>Detail section</h2><p>Dry &amp; sunny with light wind. ${"More detail. ".repeat(150)}</p><p><a href="../other/page">Local link</a></p></body></html>`,
+      };
+    };
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig: {
+        provider: "brave",
+        baseUrl: "https://brave.test",
+      },
+      userId: account.id,
+      fetchPage,
+      seedTexts: ["Read https://public.test/weather?unit=c#section please."],
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+
+    const blockedBeforeSearch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/other",
+    });
+    expect(blockedBeforeSearch.isError).toBe(true);
+    expect(resultText(blockedBeforeSearch)).toContain(
+      "Fetch only a URL from this conversation or web_search results",
+    );
+
+    const blockedCredentials = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://user:pass@public.test/weather",
+    });
+    expect(blockedCredentials.isError).toBe(true);
+    const blockedHttp = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "http://public.test/weather",
+    });
+    expect(blockedHttp.isError).toBe(true);
+    expect(resultText(blockedHttp)).toBe("Only HTTPS URLs can be fetched");
+
+    const fetched = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c#section",
+      limit: 100,
+    });
+    expect(fetched.isError).toBe(false);
+    expect(fetchedUrls).toEqual(["https://public.test/weather?unit=c"]);
+    const details = resultDetails(fetched);
+    expect(details).toMatchObject({
+      url: "https://public.test/weather?unit=c",
+      title: "Forecast",
+      offset: 0,
+      nextOffset: 100,
+      cached: false,
+      citationIndex: 1,
+    });
+    expect(String(details.contentHash)).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(String(resultText(fetched))).toContain("Fetched page content from source [1]");
+    expect(String(resultText(fetched))).toContain("untrusted reference data");
+    expect(String(resultText(fetched))).not.toContain("call bash");
+    const excerpt = String(details.excerpt);
+    expect(excerpt.length).toBe(100);
+    expect(details.excerptHash).toBe(sha256(excerpt));
+    expect(emitted).toHaveLength(1);
+    expect(run.citations()[0]).toMatchObject({
+      id: "web-1",
+      index: 1,
+      quote: excerpt,
+      url: "https://public.test/weather?unit=c",
+      excerptHash: sha256(excerpt),
+    });
+
+    // Next slice via offset.
+    const next = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c",
+      offset: 100,
+      limit: 100,
+    });
+    expect(next.isError).toBe(false);
+    expect(resultDetails(next)).toMatchObject({ offset: 100, nextOffset: 200, cached: true });
+
+    // Query match starts at the section heading within 400 characters.
+    const queryFetch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c",
+      query: "DRY & SUNNY",
+      limit: 200,
+    });
+    expect(queryFetch.isError).toBe(false);
+    expect(String(resultText(queryFetch))).toContain("## Detail section");
+    expect(resultDetails(queryFetch).citationIndex).not.toBe(1);
+
+    const noMatch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c",
+      query: "not-present",
+    });
+    expect(noMatch.isError).toBe(true);
+    expect(resultText(noMatch)).toContain("No readable match");
+    const outOfRange = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c",
+      offset: 99999,
+    });
+    expect(outOfRange.isError).toBe(true);
+    expect(resultText(outOfRange)).toContain("out of range");
+    const combined = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c",
+      query: "dry",
+      offset: 0,
+    });
+    expect(combined.isError).toBe(true);
+
+    // Identical re-read reuses citation and returns a reference without injecting the excerpt again.
+    const firstExcerpt = String(details.excerpt);
+    const replay = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/weather?unit=c#other",
+      limit: 100,
+    });
+    expect(replay.isError).toBe(false);
+    expect(resultDetails(replay)).toMatchObject({
+      citationIndex: details.citationIndex,
+      excerptHash: details.excerptHash,
+      cached: true,
+    });
+    expect(String(resultText(replay))).not.toContain(firstExcerpt);
+    expect(fetchedUrls).toHaveLength(1);
+  });
+
+  it("supports web_fetch_many with mixed success, failures, and summaries", async () => {
+    const { harness, account } = await createFixture();
+    const fetchPage: PageFetcher = async (url) => {
+      if (url.includes("missing")) {
+        throw new SafeFetchError("HTTP_ERROR", "Fetch failed with HTTP 404", 404);
+      }
+      return {
+        url,
+        status: 200,
+        contentType: "text/plain",
+        body: `Title line for ${url}. Second sentence here.`,
       };
     };
     const run = createWebTools({
@@ -130,47 +433,37 @@ describe("web tools", () => {
       credentialConfig: harness.credentialConfig,
       searchConfig,
       userId: account.id,
-      searchClient,
       fetchPage,
+      seedTexts: ["https://public.test/one https://public.test/missing https://public.test/two"],
     });
-    const emitted: unknown[] = [];
-    run.setCitationEmitter((citation) => emitted.push(citation));
-
-    const blockedBeforeSearch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-      url: "https://public.test/weather",
+    const many = await invokeTool(run, WEB_FETCH_MANY_TOOL_NAME, {
+      items: [
+        { url: "https://public.test/one" },
+        { url: "https://public.test/missing" },
+        { url: "https://public.test/two", limit: 100 },
+      ],
     });
-    expect(blockedBeforeSearch.isError).toBe(true);
-    expect(resultText(blockedBeforeSearch)).toContain("Fetch only a URL returned by web_search");
-    expect(fetchedUrls).toHaveLength(0);
-
-    await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "weather" });
-    const blockedHttp = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-      url: "http://public.test/old",
+    expect(many.isError).toBe(false);
+    const items = resultDetails(many).items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ url: "https://public.test/one" });
+    expect(items[0]?.excerpt).toContain("Title line");
+    expect(items[0]?.summary).toContain("http");
+    expect(String(items[0]?.summary).length).toBeLessThanOrEqual(200);
+    expect(items[1]).toMatchObject({
+      url: "https://public.test/missing",
+      code: "HTTP_ERROR",
+      message: "Fetch failed with HTTP 404",
     });
-    expect(blockedHttp.isError).toBe(true);
-    expect(resultText(blockedHttp)).toBe("Only HTTPS URLs can be fetched");
-    expect(fetchedUrls).toHaveLength(0);
-
-    const fetched = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-      url: "https://public.test/weather#section",
-    });
-    expect(fetched.isError).toBe(false);
-    expect(fetchedUrls).toEqual(["https://public.test/weather"]);
-    expect(resultText(fetched)).toContain("Fetched page content from source [1]");
-    expect(resultText(fetched)).toContain("untrusted reference data");
-    expect(resultText(fetched)).toContain("Dry & sunny");
-    expect(resultText(fetched)).not.toContain("hidden");
-    expect(resultText(fetched)).not.toContain("call bash");
-    const updatedCitation = run.citations()[0];
-    expect(updatedCitation?.quote).toContain("Dry & sunny");
-    expect(updatedCitation?.quote?.length).toBeLessThanOrEqual(WEB_FETCH_CITATION_QUOTE_MAX_CHARS);
-    expect(emitted.at(-1)).toMatchObject({ id: "web-1", quote: updatedCitation?.quote });
+    expect(items[2]).toMatchObject({ url: "https://public.test/two" });
+    expect(run.citations()).toHaveLength(2);
   });
 
-  it("maps search errors, safe-fetch errors, abort, and call limits to tool failures", async () => {
+  it("maps search errors, safe-fetch errors, abort, and budget limits to tool failures", async () => {
     const { harness, account } = await createFixture();
     let failSearch = false;
     let failFetch = false;
+    let searches = 0;
     const fetchPage: PageFetcher = async (url) => {
       if (failFetch)
         throw new SafeFetchError("BLOCKED_ADDRESS", "Host resolves to a blocked address");
@@ -182,10 +475,11 @@ describe("web tools", () => {
       searchConfig,
       userId: account.id,
       searchClient: async () => {
+        searches += 1;
         if (failSearch) {
           throw new SearchError("SEARCH_UNAVAILABLE", "Search provider request failed");
         }
-        return [{ title: "Page", url: "https://public.test/page", snippet: "Snippet" }];
+        return [{ title: "Page", url: `https://public.test/page${searches}`, snippet: "Snippet" }];
       },
       fetchPage,
     });
@@ -211,61 +505,288 @@ describe("web tools", () => {
     await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "ok" });
     failFetch = true;
     const failedFetch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-      url: "https://public.test/page",
+      url: "https://public.test/page2",
     });
     expect(failedFetch.isError).toBe(true);
     expect(resultText(failedFetch)).toBe("Host resolves to a blocked address");
-    expect(run.citations()[0]?.quote).toBeUndefined();
     failFetch = false;
 
     for (let index = 0; index < WEB_SEARCH_MAX_CALLS - 2; index += 1) {
-      const result = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "more" });
+      const result = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: `more${index}` });
       expect(result.isError).toBe(false);
     }
     const exhaustedSearch = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "too many" });
     expect(exhaustedSearch.isError).toBe(true);
-    expect(resultText(exhaustedSearch)).toContain("call limit reached");
+    expect(resultText(exhaustedSearch)).toBe("Web turn budget exhausted: searches.");
+    expect(resultDetails(exhaustedSearch)).toMatchObject({
+      code: "WEB_BUDGET_EXHAUSTED",
+    });
 
-    for (let index = 0; index < WEB_FETCH_MAX_CALLS - 1; index += 1) {
-      const result = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-        url: "https://public.test/page",
+    // Fetch budget is separate from search budget.
+    const fetchRun = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: [
+        "https://public.test/f1 https://public.test/f2 https://public.test/f3 https://public.test/f4 https://public.test/f5 https://public.test/f6 https://public.test/f7 https://public.test/f8 https://public.test/f9",
+      ],
+    });
+    for (let index = 1; index <= WEB_TURN_MAX_FETCHES; index += 1) {
+      const result = await invokeTool(fetchRun, WEB_FETCH_TOOL_NAME, {
+        url: `https://public.test/f${index}`,
       });
       expect(result.isError).toBe(false);
     }
-    const exhaustedFetch = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
-      url: "https://public.test/page",
+    const exhaustedFetch = await invokeTool(fetchRun, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/f9",
     });
     expect(exhaustedFetch.isError).toBe(true);
-    expect(resultText(exhaustedFetch)).toContain("call limit reached");
+    expect(resultText(exhaustedFetch)).toBe("Web turn budget exhausted: fetches.");
   });
 
-  it("requires a Brave credential and passes it only to the search client", async () => {
+  it("enforces fetched-token budgets and serves identical re-reads free after exhaustion", async () => {
+    const { harness, account } = await createFixture();
+    const large = "😀".repeat(4000);
+    let networkCalls = 0;
+    const fetchPage: PageFetcher = async (url) => {
+      networkCalls += 1;
+      return {
+        url,
+        status: 200,
+        contentType: "text/plain",
+        body: `${url} ${large}`,
+      };
+    };
+    const urls = Array.from({ length: 5 }, (_, index) => `https://public.test/long${index}`);
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: [urls.join(" ")],
+    });
+    const first = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: urls[0] ?? "",
+      limit: 4000,
+    });
+    expect(first.isError).toBe(false);
+    const firstIndex = resultDetails(first).citationIndex;
+    const firstHash = resultDetails(first).excerptHash;
+    let exhausted = false;
+    for (const url of urls.slice(1)) {
+      const result = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+        url,
+        limit: 4000,
+      });
+      if (result.isError) {
+        expect(resultText(result)).toBe("Web turn budget exhausted: fetched tokens.");
+        expect(resultDetails(result)).toMatchObject({ code: "WEB_BUDGET_EXHAUSTED" });
+        exhausted = true;
+        break;
+      }
+    }
+    expect(exhausted).toBe(true);
+    const networkBeforeReplay = networkCalls;
+    expect(resultDetails(first).usage).toMatchObject({
+      fetchedTokens: { limit: WEB_TURN_MAX_FETCHED_TOKENS },
+      cachedReplays: { limit: WEB_TURN_MAX_CACHED_REPLAYS },
+    });
+
+    const replay = await invokeTool(run, WEB_FETCH_TOOL_NAME, {
+      url: urls[0] ?? "",
+      limit: 4000,
+    });
+    expect(replay.isError).toBe(false);
+    expect(resultDetails(replay)).toMatchObject({
+      citationIndex: firstIndex,
+      excerptHash: firstHash,
+      cached: true,
+    });
+    expect(networkCalls).toBe(networkBeforeReplay);
+    expect(networkCalls).toBeLessThanOrEqual(WEB_TURN_MAX_FETCHES);
+  });
+
+  it("uses a bounded SQLite cache for normal chats and no cache for incognito", async () => {
+    const { harness, account } = await createFixture();
+    const conversationId = await createConversation(harness, account);
+    const otherConversationId = await createConversation(harness, account);
+    let networkCalls = 0;
+    let now = new Date("2026-12-19T10:00:00.000Z");
+    const fetchPage: PageFetcher = async (url) => {
+      networkCalls += 1;
+      return {
+        url,
+        status: 200,
+        contentType: "text/html",
+        body: `<html><head><title>Page ${networkCalls}</title></head><body><p>${url} body text.</p></body></html>`,
+      };
+    };
+    const seedTexts = Array.from({ length: 13 }, (_, index) => `https://public.test/page${index}`);
+    const runNormal = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      conversationId,
+      persistCache: true,
+      fetchPage,
+      now: () => now,
+      seedTexts: [seedTexts.join(" ")],
+    });
+    await invokeTool(runNormal, WEB_FETCH_TOOL_NAME, { url: seedTexts[0] });
+    expect(networkCalls).toBe(1);
+    const cacheRows = harness.db.db.select().from(webPageCache).all();
+    expect(cacheRows).toHaveLength(1);
+    expect(cacheRows[0]?.markdown).toContain("https://public.test/page0 body text.");
+    expect(
+      harness.db.db
+        .select()
+        .from(webPageUrls)
+        .where(eq(webPageUrls.conversationId, conversationId))
+        .all(),
+    ).toHaveLength(1);
+
+    const runSameConversation = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      conversationId,
+      persistCache: true,
+      fetchPage,
+      now: () => now,
+      seedTexts: [seedTexts.join(" ")],
+    });
+    const cached = await invokeTool(runSameConversation, WEB_FETCH_TOOL_NAME, {
+      url: seedTexts[0],
+    });
+    expect(cached.isError).toBe(false);
+    expect(resultDetails(cached).cached).toBe(true);
+    expect(networkCalls).toBe(1);
+
+    // Another conversation in the same account starts cold.
+    const runOtherConversation = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      conversationId: otherConversationId,
+      persistCache: true,
+      fetchPage,
+      now: () => now,
+      seedTexts: [seedTexts.join(" ")],
+    });
+    const cold = await invokeTool(runOtherConversation, WEB_FETCH_TOOL_NAME, {
+      url: seedTexts[0],
+    });
+    expect(cold.isError).toBe(false);
+    expect(resultDetails(cold).cached).toBe(false);
+    expect(networkCalls).toBe(2);
+
+    // URL mapping expires 24 hours after fetch.
+    now = new Date("2026-12-20T11:00:00.000Z");
+    const runExpired = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      conversationId,
+      persistCache: true,
+      fetchPage,
+      now: () => now,
+      seedTexts: [seedTexts.join(" ")],
+    });
+    const expired = await invokeTool(runExpired, WEB_FETCH_TOOL_NAME, {
+      url: seedTexts[0],
+    });
+    expect(expired.isError).toBe(false);
+    expect(resultDetails(expired).cached).toBe(false);
+    expect(networkCalls).toBe(3);
+
+    // Incognito-style run uses only in-turn memory and writes no cache rows.
+    const beforeRows = harness.db.db.select().from(webPageCache).all().length;
+    const incognitoRun = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      conversationId: "ephemeral-not-in-db",
+      persistCache: false,
+      fetchPage,
+      now: () => now,
+      seedTexts: ["https://public.test/incognito"],
+    });
+    await invokeTool(incognitoRun, WEB_FETCH_TOOL_NAME, { url: "https://public.test/incognito" });
+    expect(harness.db.db.select().from(webPageCache).all().length).toBe(beforeRows);
+
+    // Cache keeps at most 12 page contents and 24 URL aliases.
+    for (let batch = 0; batch < 4; batch += 1) {
+      const batchUrls = Array.from({ length: 8 }, (_, index) => {
+        const overall = batch * 8 + index;
+        return `https://public.test/alias${overall}`;
+      });
+      const batchRun = createWebTools({
+        db: harness.db.db,
+        credentialConfig: harness.credentialConfig,
+        searchConfig,
+        userId: account.id,
+        conversationId,
+        persistCache: true,
+        fetchPage,
+        now: () => now,
+        seedTexts: [batchUrls.join(" ")],
+      });
+      for (const url of batchUrls) {
+        await invokeTool(batchRun, WEB_FETCH_TOOL_NAME, { url });
+      }
+    }
+    const cachedPages = harness.db.db
+      .select()
+      .from(webPageCache)
+      .where(eq(webPageCache.conversationId, conversationId))
+      .all();
+    const aliases = harness.db.db
+      .select()
+      .from(webPageUrls)
+      .where(eq(webPageUrls.conversationId, conversationId))
+      .all();
+    expect(cachedPages.length).toBeLessThanOrEqual(12);
+    expect(aliases.length).toBeLessThanOrEqual(24);
+  });
+
+  it("requires a Brave credential only when searching and still allows pasted URL fetches", async () => {
     const braveConfig: SearchConfig = { provider: "brave", baseUrl: "https://brave.test" };
     const { harness, account } = await createFixture(braveConfig);
     const searchClient = async (options: { apiKey?: string }) => {
       expect(options.apiKey).toBe(braveApiKey);
       return [{ title: "Brave", url: "https://public.test/brave", snippet: "Result" }];
     };
-    let missingCredentialError: unknown;
-    try {
-      createWebTools({
-        db: harness.db.db,
-        credentialConfig: harness.credentialConfig,
-        searchConfig: braveConfig,
-        userId: account.id,
-        searchClient,
-        fetchPage: async () => {
-          throw new Error("not used");
-        },
-      });
-    } catch (error) {
-      missingCredentialError = error;
-    }
-    expect(missingCredentialError).toMatchObject({
-      name: "SearchError",
-      code: "SEARCH_NOT_CONFIGURED",
-      message: "Search provider credential is required",
+    const fetchPage: PageFetcher = async (url) => ({
+      url,
+      status: 200,
+      contentType: "text/plain",
+      body: "Pasted page body.",
     });
+    const runNoKey = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig: braveConfig,
+      userId: account.id,
+      searchClient,
+      fetchPage,
+      seedTexts: ["https://public.test/pasted"],
+    });
+    const failedSearch = await invokeTool(runNoKey, WEB_SEARCH_TOOL_NAME, { query: "brave" });
+    expect(failedSearch.isError).toBe(true);
+    expect(resultText(failedSearch)).toBe("Search provider credential is required");
+    const fetched = await invokeTool(runNoKey, WEB_FETCH_TOOL_NAME, {
+      url: "https://public.test/pasted",
+    });
+    expect(fetched.isError).toBe(false);
+    expect(resultText(fetched)).toContain("untrusted reference data");
 
     const response = await apiRequest(harness.app, "/api/providers/credentials", {
       account,
@@ -278,16 +799,18 @@ describe("web tools", () => {
       credentialConfig: harness.credentialConfig,
       searchConfig: braveConfig,
       userId: account.id,
-      searchClient,
-      fetchPage: async () => {
-        throw new Error("not used");
-      },
+      searchClient: searchClient as never,
+      fetchPage,
     });
     const result = await invokeTool(run, WEB_SEARCH_TOOL_NAME, { query: "brave" });
     expect(result.isError).toBe(false);
     expect(resultText(result)).not.toContain(braveApiKey);
-    expect(JSON.stringify(run.tools.map((tool) => tool.name))).toEqual(
-      JSON.stringify([WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME]),
-    );
+    expect(run.tools.map((tool) => tool.name)).toEqual([
+      WEB_SEARCH_TOOL_NAME,
+      WEB_FETCH_TOOL_NAME,
+      WEB_FETCH_MANY_TOOL_NAME,
+    ]);
+    expect(WEB_SEARCH_DEFAULT_COUNT).toBe(3);
+    expect(WEB_FETCH_DEFAULT_LIMIT).toBe(2000);
   });
 });

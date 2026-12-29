@@ -30,3 +30,23 @@ export function nextThreadFollowState(input: {
   if (input.following && input.scrollTop >= input.previousScrollTop) return true;
   return input.nearBottom;
 }
+
+export function scrollElementInThread(
+  container: HTMLElement,
+  target: Element | null | undefined,
+  block: "start" | "center",
+  behavior: ScrollBehavior = "smooth",
+): boolean {
+  if (!(target instanceof HTMLElement) || !container.contains(target)) return false;
+  const containerRect = container.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  const delta =
+    block === "center"
+      ? targetRect.top - containerRect.top - (container.clientHeight - targetRect.height) / 2
+      : targetRect.top - containerRect.top;
+  container.scrollTo({
+    top: Math.max(0, container.scrollTop + delta),
+    behavior,
+  });
+  return true;
+}
