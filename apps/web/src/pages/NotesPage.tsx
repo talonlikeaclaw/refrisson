@@ -56,6 +56,7 @@ import {
   reviewNote,
   updateNote,
 } from "../lib/notesApi";
+import { readNoteReviewOpen, saveNoteReviewOpen } from "../lib/preferences";
 import {
   formatReviewDate,
   reviewByFromDateInput,
@@ -148,6 +149,7 @@ export function NotesPage() {
   const [tagFilter, setTagFilter] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(readNoteReviewOpen);
   const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
@@ -732,6 +734,19 @@ export function NotesPage() {
     }
   }
 
+  function toggleReviewOpen() {
+    setReviewOpen((current) => {
+      const next = !current;
+      saveNoteReviewOpen(next);
+      return next;
+    });
+  }
+
+  function openReview() {
+    setReviewOpen(true);
+    saveNoteReviewOpen(true);
+  }
+
   async function handleReview(note: NoteSummary, reviewId: string) {
     setReviewWorkingId(note.id);
     setReviewActionError(null);
@@ -956,6 +971,248 @@ export function NotesPage() {
             </p>
           </div>
 
+          {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
+            <section className="panel memory-review" aria-labelledby="note-review-title">
+              <div className="panel__head memory-review__head">
+                <span className="panel__icon" aria-hidden="true">
+                  <HistoryIcon />
+                </span>
+                <div className="memory-review__heading">
+                  <h2 id="note-review-title" ref={reviewSectionHeadingRef} tabIndex={-1}>
+                    Notes to review
+                  </h2>
+                  {reviewData ? (
+                    <p className="memory-review__digest">
+                      <span>
+                        Week of{" "}
+                        <time dateTime={reviewData.weekOf}>
+                          {formatReviewWeek(reviewData.weekOf)}
+                        </time>
+                      </span>
+                      <span>
+                        <GlassCounter value={reviewData.counts.total} /> need review
+                      </span>
+                      <span>
+                        <GlassCounter value={reviewData.counts.conflict} /> conflicts
+                      </span>
+                      <span>
+                        <GlassCounter value={reviewData.counts.stale} /> review due
+                      </span>
+                      <span>
+                        <GlassCounter value={reviewData.counts.duplicate} /> duplicates
+                      </span>
+                    </p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  className="memory-review__toggle"
+                  aria-expanded={reviewOpen}
+                  aria-controls="note-review-body"
+                  aria-label={reviewOpen ? "Collapse notes to review" : "Expand notes to review"}
+                  onClick={toggleReviewOpen}
+                >
+                  <ChevronIcon
+                    className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`}
+                  />
+                </button>
+              </div>
+              {reviewsError || reviewOpen ? (
+                <div id="note-review-body" className="memory-review__body">
+                  {reviewsError ? (
+                    <div className="memory-review__error" role="alert">
+                      <p>
+                        <AlertIcon />
+                        <span>{reviewsError}</span>
+                      </p>
+                      <button
+                        type="button"
+                        className="button button--quiet button--compact"
+                        onClick={refreshReviews}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : reviewData ? (
+                    <ul className="memory-review-list">
+                      {reviewData.reviews.map((review) => {
+                        const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
+                        return (
+                          <li
+                            key={review.id}
+                            className={`memory-review-item memory-review-item--${review.kind}`}
+                          >
+                            <span className="memory-review-kind">
+                              {reviewKindLabels[review.kind]}
+                            </span>
+                            <p className="memory-review-item__summary">{review.summary}</p>
+                            {review.reason ? (
+                              <p className="memory-review-item__reason">
+                                Why it was flagged: {review.reason}
+                              </p>
+                            ) : null}
+                            <div className="memory-review-item__memories">
+                              {review.notes.map((note) => (
+                                <div key={note.id} className="memory-review-item__memories">
+                                  <p className="memory-review-item__text">{note.title}</p>
+                                  <p className="memory-review-item__summary">
+                                    {note.excerpt || "Empty note"}
+                                  </p>
+                                  <div className="memory-actions">
+                                    <button
+                                      type="button"
+                                      className="button button--quiet button--compact"
+                                      aria-label={`Open note "${note.title}"`}
+                                      onClick={(event) =>
+                                        requestOpenNote(note, event.currentTarget)
+                                      }
+                                    >
+                                      Open note
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                            {staleNote ? (
+                              <div className="memory-actions">
+                                <button
+                                  type="button"
+                                  className="button button--primary button--compact"
+                                  aria-label={`Mark note reviewed "${staleNote.title}"`}
+                                  onClick={() => void handleReview(staleNote, review.id)}
+                                  disabled={reviewWorkingId === staleNote.id}
+                                >
+                                  <CheckIcon />
+                                  <span>
+                                    {reviewWorkingId === staleNote.id ? "Saving…" : "Mark reviewed"}
+                                  </span>
+                                </button>
+                              </div>
+                            ) : null}
+                            {reviewActionError?.id === review.id ? (
+                              <p className="note-feedback note-feedback--error" role="alert">
+                                <AlertIcon />
+                                <span>{reviewActionError.message}</span>
+                              </p>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {contradictions.length > 0 ? (
+            <section
+              className="panel memory-review note-contradictions"
+              aria-labelledby="note-contradictions-title"
+            >
+              <div className="panel__head memory-review__head">
+                <span className="panel__icon" aria-hidden="true">
+                  <AlertIcon />
+                </span>
+                <div className="memory-review__heading">
+                  <h2 id="note-contradictions-title" ref={contradictionsHeadingRef} tabIndex={-1}>
+                    Conflicting notes
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  className="memory-review__toggle"
+                  aria-expanded={reviewOpen}
+                  aria-controls="note-contradictions-body"
+                  aria-label={
+                    reviewOpen ? "Collapse conflicting notes" : "Expand conflicting notes"
+                  }
+                  onClick={toggleReviewOpen}
+                >
+                  <ChevronIcon
+                    className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`}
+                  />
+                </button>
+              </div>
+              {reviewOpen ? (
+                <div id="note-contradictions-body" className="memory-review__body">
+                  <ul className="memory-review-list">
+                    {contradictions.map((item) => (
+                      <li key={item.id} className="memory-review-item memory-review-item--conflict">
+                        <span className="memory-review-kind">Conflict</span>
+                        <p className="memory-review-item__summary">{item.summary}</p>
+                        <p className="memory-review-item__summary">
+                          Archive one note to resolve the conflict, or keep both notes. The
+                          assistant does not use archived notes in answers or saved-note search.
+                        </p>
+                        <div className="memory-review-item__memories">
+                          {[item.left, item.right].map((side) => (
+                            <div key={side.id} className="memory-review-item__memories">
+                              <p className="memory-review-item__text">{side.title}</p>
+                              <p className="memory-review-item__summary">
+                                {side.excerpt || "Empty note"}
+                              </p>
+                              <div className="memory-actions">
+                                <button
+                                  type="button"
+                                  className="button button--quiet button--compact"
+                                  aria-label={`Open note "${side.title}"`}
+                                  onClick={(event) => requestOpenNote(side, event.currentTarget)}
+                                >
+                                  Open note
+                                </button>
+                                {archiveConfirm?.itemId === item.id &&
+                                archiveConfirm.noteId === side.id ? (
+                                  <InlineConfirm
+                                    message={`Archive "${side.title}"? The assistant does not use archived notes in answers or saved-note search. Change the status to active to restore the note.`}
+                                    confirmLabel="Archive note"
+                                    busy={reviewWorkingId === item.id}
+                                    onConfirm={() => handleResolveContradiction(item, side.id)}
+                                    onCancel={() => setArchiveConfirm(null)}
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="button button--quiet button--compact"
+                                    aria-label={`Archive note "${side.title}"`}
+                                    onClick={() => {
+                                      setReviewActionError(null);
+                                      setArchiveConfirm({ itemId: item.id, noteId: side.id });
+                                    }}
+                                    disabled={reviewWorkingId === item.id}
+                                  >
+                                    Archive note
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="memory-actions">
+                          <button
+                            type="button"
+                            className="button button--quiet button--compact"
+                            onClick={() => {
+                              void handleResolveContradiction(item).catch(() => undefined);
+                            }}
+                            disabled={reviewWorkingId === item.id}
+                          >
+                            <span>Keep both</span>
+                          </button>
+                        </div>
+                        {reviewActionError?.id === item.id ? (
+                          <p className="note-feedback note-feedback--error" role="alert">
+                            <AlertIcon />
+                            <span>{reviewActionError.message}</span>
+                          </p>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           <div
             className={`notes-layout${editorOpen ? " notes-layout--editing" : " notes-layout--single"}`}
           >
@@ -1027,7 +1284,10 @@ export function NotesPage() {
                       <button
                         type="button"
                         className="button button--quiet button--compact"
-                        onClick={() => jumpToHeading(reviewSectionHeadingRef.current)}
+                        onClick={() => {
+                          openReview();
+                          jumpToHeading(reviewSectionHeadingRef.current);
+                        }}
                       >
                         Needs review
                         {reviewsError ? "" : ` (${reviewData?.counts.total ?? 0})`}
@@ -1037,7 +1297,10 @@ export function NotesPage() {
                       <button
                         type="button"
                         className="button button--quiet button--compact"
-                        onClick={() => jumpToHeading(contradictionsHeadingRef.current)}
+                        onClick={() => {
+                          openReview();
+                          jumpToHeading(contradictionsHeadingRef.current);
+                        }}
                       >
                         Conflicting notes ({contradictions.length})
                       </button>
@@ -1269,210 +1532,6 @@ export function NotesPage() {
                       ))}
                     </ul>
                   )}
-                </section>
-              ) : null}
-
-              {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
-                <section className="panel memory-review" aria-labelledby="note-review-title">
-                  <div className="panel__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <HistoryIcon />
-                    </span>
-                    <div className="memory-review__heading">
-                      <h2 id="note-review-title" ref={reviewSectionHeadingRef} tabIndex={-1}>
-                        Notes to review
-                      </h2>
-                      {reviewData ? (
-                        <p className="memory-review__digest">
-                          <span>
-                            Week of{" "}
-                            <time dateTime={reviewData.weekOf}>
-                              {formatReviewWeek(reviewData.weekOf)}
-                            </time>
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.stale} /> review due
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.duplicate} /> duplicate
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.conflict} /> conflict
-                          </span>
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                  {reviewsError ? (
-                    <div className="memory-review__error" role="alert">
-                      <p>
-                        <AlertIcon />
-                        <span>{reviewsError}</span>
-                      </p>
-                      <button
-                        type="button"
-                        className="button button--quiet button--compact"
-                        onClick={refreshReviews}
-                      >
-                        Try again
-                      </button>
-                    </div>
-                  ) : reviewData ? (
-                    <ul className="memory-review-list">
-                      {reviewData.reviews.map((review) => {
-                        const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
-                        return (
-                          <li
-                            key={review.id}
-                            className={`memory-review-item memory-review-item--${review.kind}`}
-                          >
-                            <span className="memory-review-kind">
-                              {reviewKindLabels[review.kind]}
-                            </span>
-                            <p className="memory-review-item__summary">{review.summary}</p>
-                            {review.reason ? (
-                              <p className="memory-review-item__reason">
-                                Why it was flagged: {review.reason}
-                              </p>
-                            ) : null}
-                            <div className="memory-review-item__memories">
-                              {review.notes.map((note) => (
-                                <div key={note.id} className="memory-review-item__memories">
-                                  <p className="memory-review-item__text">{note.title}</p>
-                                  <p className="memory-review-item__summary">
-                                    {note.excerpt || "Empty note"}
-                                  </p>
-                                  <div className="memory-actions">
-                                    <button
-                                      type="button"
-                                      className="button button--quiet button--compact"
-                                      aria-label={`Open note "${note.title}"`}
-                                      onClick={(event) =>
-                                        requestOpenNote(note, event.currentTarget)
-                                      }
-                                    >
-                                      Open note
-                                    </button>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                            {staleNote ? (
-                              <div className="memory-actions">
-                                <button
-                                  type="button"
-                                  className="button button--primary button--compact"
-                                  aria-label={`Mark note reviewed "${staleNote.title}"`}
-                                  onClick={() => void handleReview(staleNote, review.id)}
-                                  disabled={reviewWorkingId === staleNote.id}
-                                >
-                                  <CheckIcon />
-                                  <span>
-                                    {reviewWorkingId === staleNote.id ? "Saving…" : "Mark reviewed"}
-                                  </span>
-                                </button>
-                              </div>
-                            ) : null}
-                            {reviewActionError?.id === review.id ? (
-                              <p className="note-feedback note-feedback--error" role="alert">
-                                <AlertIcon />
-                                <span>{reviewActionError.message}</span>
-                              </p>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-                </section>
-              ) : null}
-
-              {contradictions.length > 0 ? (
-                <section
-                  className="panel memory-review note-contradictions"
-                  aria-labelledby="note-contradictions-title"
-                >
-                  <div className="panel__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <AlertIcon />
-                    </span>
-                    <h2 id="note-contradictions-title" ref={contradictionsHeadingRef} tabIndex={-1}>
-                      Conflicting notes
-                    </h2>
-                  </div>
-                  <ul className="memory-review-list">
-                    {contradictions.map((item) => (
-                      <li key={item.id} className="memory-review-item memory-review-item--conflict">
-                        <span className="memory-review-kind">Conflict</span>
-                        <p className="memory-review-item__summary">{item.summary}</p>
-                        <p className="memory-review-item__summary">
-                          Archive one note to resolve the conflict, or keep both notes. The
-                          assistant does not use archived notes in answers or saved-note search.
-                        </p>
-                        <div className="memory-review-item__memories">
-                          {[item.left, item.right].map((side) => (
-                            <div key={side.id} className="memory-review-item__memories">
-                              <p className="memory-review-item__text">{side.title}</p>
-                              <p className="memory-review-item__summary">
-                                {side.excerpt || "Empty note"}
-                              </p>
-                              <div className="memory-actions">
-                                <button
-                                  type="button"
-                                  className="button button--quiet button--compact"
-                                  aria-label={`Open note "${side.title}"`}
-                                  onClick={(event) => requestOpenNote(side, event.currentTarget)}
-                                >
-                                  Open note
-                                </button>
-                                {archiveConfirm?.itemId === item.id &&
-                                archiveConfirm.noteId === side.id ? (
-                                  <InlineConfirm
-                                    message={`Archive "${side.title}"? The assistant does not use archived notes in answers or saved-note search. Change the status to active to restore the note.`}
-                                    confirmLabel="Archive note"
-                                    busy={reviewWorkingId === item.id}
-                                    onConfirm={() => handleResolveContradiction(item, side.id)}
-                                    onCancel={() => setArchiveConfirm(null)}
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="button button--quiet button--compact"
-                                    aria-label={`Archive note "${side.title}"`}
-                                    onClick={() => {
-                                      setReviewActionError(null);
-                                      setArchiveConfirm({ itemId: item.id, noteId: side.id });
-                                    }}
-                                    disabled={reviewWorkingId === item.id}
-                                  >
-                                    Archive note
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="memory-actions">
-                          <button
-                            type="button"
-                            className="button button--quiet button--compact"
-                            onClick={() => {
-                              void handleResolveContradiction(item).catch(() => undefined);
-                            }}
-                            disabled={reviewWorkingId === item.id}
-                          >
-                            <span>Keep both</span>
-                          </button>
-                        </div>
-                        {reviewActionError?.id === item.id ? (
-                          <p className="note-feedback note-feedback--error" role="alert">
-                            <AlertIcon />
-                            <span>{reviewActionError.message}</span>
-                          </p>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
                 </section>
               ) : null}
             </section>

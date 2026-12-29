@@ -36,6 +36,10 @@ async function slideToConfirm(page: Page, name: string): Promise<void> {
 }
 
 async function setReviewDate(page: Page, date: string): Promise<void> {
+  const setReviewDateButton = page.getByRole("button", { name: "Set review date" }).first();
+  if (await setReviewDateButton.isVisible().catch(() => false)) {
+    await setReviewDateButton.click();
+  }
   const [year, month, day] = date.split("-");
   await page.getByRole("spinbutton", { name: "month" }).focus();
   await page.keyboard.type(month);
@@ -2981,6 +2985,7 @@ test.describe("chat UI", () => {
     await page.goto("/notes");
     await expect(page.getByRole("heading", { name: "Notes to review" })).toBeVisible();
     await expect(page.getByText("1 conflict")).toBeVisible();
+    await expect(page.getByText("1 need review")).toBeVisible();
     await expect(page.getByRole("button", { name: "Needs review (1)" })).toBeVisible();
     const contradictionsPanel = page.locator(
       'section[aria-labelledby="note-contradictions-title"]',
@@ -2988,6 +2993,16 @@ test.describe("chat UI", () => {
     await expect(
       contradictionsPanel.getByRole("heading", { name: "Conflicting notes" }),
     ).toBeVisible();
+    const expandContradictions = contradictionsPanel.getByRole("button", {
+      name: "Expand conflicting notes",
+    });
+    await expect(expandContradictions).toHaveAttribute("aria-expanded", "false");
+    await expandContradictions.click();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Notes to review" })).toBeVisible();
+    await expect(
+      contradictionsPanel.getByRole("button", { name: "Collapse conflicting notes" }),
+    ).toHaveAttribute("aria-expanded", "true");
     await expect(contradictionsPanel.getByText("Conflict", { exact: true })).toBeVisible();
     await expect(
       contradictionsPanel.getByRole("button", { name: 'Open note "Garden fence color blue"' }),
@@ -3031,6 +3046,10 @@ test.describe("chat UI", () => {
     await expect(staleCard).toBeVisible();
     await page.getByRole("radio", { name: "All", exact: true }).click();
     await expect(page.getByRole("button", { name: 'Open note "Stale garden note"' })).toBeVisible();
+    const expandNotesReview = page.getByRole("button", { name: "Expand notes to review" });
+    if (await expandNotesReview.isVisible().catch(() => false)) {
+      await expandNotesReview.click();
+    }
     await page.getByRole("button", { name: 'Mark note reviewed "Stale garden note"' }).click();
     await expect(notifications(page).getByText("Note marked reviewed.")).toBeVisible();
     await expect

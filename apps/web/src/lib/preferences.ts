@@ -5,6 +5,7 @@ const TRANSPARENCY_KEY = "refrisson.transparency";
 const SIDEBAR_KEY = "refrisson.sidebar";
 const COMPOSER_KEY = "refrisson.composer";
 const MEMORY_REVIEW_OPEN_KEY = "refrisson.memoryReviewOpen";
+const NOTE_REVIEW_OPEN_KEY = "refrisson.noteReviewOpen";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 const DRAFT_KEY_PREFIX = "refrisson.draft.";
@@ -181,6 +182,14 @@ export function readMemoryReviewOpen(): boolean {
 
 export function saveMemoryReviewOpen(open: boolean): void {
   writeStorage(MEMORY_REVIEW_OPEN_KEY, open ? "open" : "closed");
+}
+
+export function readNoteReviewOpen(): boolean {
+  return readStorage(NOTE_REVIEW_OPEN_KEY) === "open";
+}
+
+export function saveNoteReviewOpen(open: boolean): void {
+  writeStorage(NOTE_REVIEW_OPEN_KEY, open ? "open" : "closed");
 }
 
 export function readFavoriteModels(): string[] {
