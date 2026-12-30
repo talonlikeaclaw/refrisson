@@ -59,6 +59,44 @@ describe("ProposalClaimGate empty resurface", () => {
   });
 });
 
+describe("ProposalClaimGate capability descriptions", () => {
+  it("passes tool-capability descriptions mentioning proposals, notes, and saved memories", () => {
+    const text = [
+      "I can work with notes, memories, and pending proposals.",
+      "- Search, read, and list your saved notes and memories.",
+      "- Propose creating, updating, deleting, or merging saved memories for your review.",
+      "- Propose creating, updating, or deleting notes, and capture a webpage into your Notes Inbox.",
+      "I check pending proposals before proposing to avoid duplicates.",
+      "I do not run commands or touch local files. Proposals are never applied without your review.",
+      "Proposals are saved for your review.",
+      "Notes waiting for review appear in the Proposals tab.",
+      "Proposals wait for your confirmation before anything changes.",
+    ].join("\n");
+    expect(feedTiny(makeGate(), text)).toBe(text);
+  });
+
+  it("still suppresses predicated unverified claims", () => {
+    for (const claim of [
+      "There are two pending notes waiting for review.",
+      "There are 3 notes waiting for review in the queue.",
+      "I have proposed that memory.",
+      "I've saved your note as a proposal.",
+      "A note is kept.",
+      "Your proposal is pending review.",
+      "You have a pending note proposal.",
+      "Pending proposals are waiting for you.",
+      "I created a pending note proposal.",
+      "I proposed a note update for you.",
+      "I saved that note as a proposal.",
+    ]) {
+      const gate = makeGate();
+      expect([...gate.pushDelta(claim), ...gate.finish()].join(""), claim).toBe(
+        "There are no pending proposals.",
+      );
+    }
+  });
+});
+
 function feedTiny(gate: ProposalClaimGate, text: string): string {
   const outputs: string[] = [];
   for (const ch of text) outputs.push(...gate.pushDelta(ch));

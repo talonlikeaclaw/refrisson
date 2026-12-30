@@ -64,12 +64,90 @@ const PARTIAL_TRIGGER_PHRASES = [
 ];
 
 const MARKER_PATTERN = /\[\[proposal:(memory|note):([^\]\s]+)\]\]/gi;
-const OBJECT_TERM = /\b(?:proposals?|drafts?|memor(?:y|ies)|notes?)\b/i;
-const STATUS_TERM =
-  /\b(?:pending|queue|queued|awaiting|wait(?:ing)?|ready|review|confirmation|confirm\w*|proposed|proposing|drafted|drafting|created|kept|saved|added)\b/i;
+const OBJECT_NOUN = "(?:proposals?|drafts?|memor(?:y|ies)|notes?)";
+const PENDING_WORD = "(?:pending|queued|awaiting|waiting|ready)";
+const COMPLETION_WORD = "(?:saved|created|kept|added|proposed|drafted|recorded|stored)";
+const COPULA = "(?:is|are|was|were|has been|have been|had been)";
+
+// Only predicated assertions count as claims: an existential/count statement,
+// a copula assigning pending/completed status, a first-person completion, or
+// a you-have assertion. Merely describing tools ("merging saved memories for
+// your review", "I check pending proposals before proposing") is not a claim.
+const CLAIM_PATTERNS: RegExp[] = [
+  new RegExp(
+    String.raw`\bthere\s+(?:are|is)\b[^.!?\n]*?\b${PENDING_WORD}\b[^.!?\n]*?\b${OBJECT_NOUN}\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\bthere\s+(?:are|is)\b[^.!?\n]*?\b${OBJECT_NOUN}\b[^.!?\n]*?\b(?:${PENDING_WORD}|in\s+(?:the\s+)?(?:queue|review))\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\b${OBJECT_NOUN}\b[^.!?\n]{0,40}?\b${COPULA}\s+(?:now\s+|currently\s+|also\s+)?(?:${PENDING_WORD}|${COMPLETION_WORD}|in\s+(?:the\s+)?(?:queue|review))\b`,
+    "i",
+  ),
+  new RegExp(String.raw`\b${OBJECT_NOUN}\s+(?:\w+\s+){0,1}?${PENDING_WORD}\b`, "i"),
+  new RegExp(
+    String.raw`\b(?:i've|i have|i had|we've|we have|we had|i|we)\s+(?:\w+\s+){0,2}?${COMPLETION_WORD}\b[^.!?\n]*?\b${OBJECT_NOUN}\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\b${COMPLETION_WORD}\s+(?:it|that|this)\s+as\s+(?:a\s+|an\s+|the\s+)?(?:\w+\s+){0,2}?${OBJECT_NOUN}\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\byou\s+(?:have|had|'ve)\b[^.!?\n]{0,30}?\b${PENDING_WORD}\b[^.!?\n]{0,20}?\b${OBJECT_NOUN}\b`,
+    "i",
+  ),
+  new RegExp(
+    String.raw`\byou\s+(?:have|had|'ve)\b[^.!?\n]{0,30}?\b${OBJECT_NOUN}\b[^.!?\n]{0,30}?\b${PENDING_WORD}\b`,
+    "i",
+  ),
+];
+
+function isProposalClaim(maskedClause: string): boolean {
+  return CLAIM_PATTERNS.some((pattern) => pattern.test(maskedClause));
+}
 
 function normalize(text: string): string {
   return text.normalize("NFKC").replace(/[’‘]/g, "'").toLowerCase();
+}
+
+// Generic system descriptions are not account-state claims: where proposals
+// live in the UI, or that they are saved/held for the user's review. Counted
+// or existential assertions stay claims.
+function isGenericDescription(maskedClause: string): boolean {
+  const lower = normalize(maskedClause);
+  if (/\bthere\s+(?:are|is)\b/.test(lower)) return false;
+  if (
+    /\b(?:\d+|two|three|four|five|six|seven|eight|nine|ten|several|multiple)\s+(?:\w+\s+){0,2}?(?:proposals?|drafts?|notes?|memor(?:y|ies))\b/.test(
+      lower,
+    )
+  ) {
+    return false;
+  }
+  if (
+    /\b(?:appear|appears|show up|are listed|is listed|can be found|are found|live)\b[^.!?\n]*\b(?:tab|page|screen|inbox)\b/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:are|is|were|was)\s+(?:saved|kept|stored|held|created)\b[^.!?\n]*\bfor\s+(?:your|the\s+users?)\s+(?:review|confirmation|approval)\b/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\b(?:wait|waits|sit|sits|stay|stays|remain|remains)\b[^.!?\n]*\bfor\s+(?:your|the\s+users?)\s+(?:review|confirmation|approval)\b/.test(
+      lower,
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function maskIgnoredSegments(text: string): string {
@@ -564,7 +642,7 @@ export class ProposalClaimGate {
   private evaluateClause(clause: string): string {
     const masked = maskIgnoredSegments(clause);
     const markers = [...masked.matchAll(MARKER_PATTERN)];
-    const hasClaimTerms = OBJECT_TERM.test(masked) && STATUS_TERM.test(masked);
+    const hasClaimTerms = isProposalClaim(masked);
     if (markers.length === 0 && !hasClaimTerms) return clause;
     if (markers.length === 0 && isNegativeOrNonClaim(masked)) return clause;
     if (markers.length > 0) {
@@ -575,6 +653,7 @@ export class ProposalClaimGate {
       return this.suppressionText();
     }
     if (looksLikeIdOrRawLink(masked)) return this.suppressionText();
+    if (isGenericDescription(masked)) return clause;
     const verified = this.eligibleProof(masked);
     if (verified.length > 0) return serverListText(verified);
     return this.suppressionText();
