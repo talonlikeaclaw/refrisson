@@ -165,7 +165,7 @@ export function NotesPage() {
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(null);
+  const [statusFilter, setStatusFilter] = useState<NoteStatus | null>("active");
   const [evidenceFilter, setEvidenceFilter] = useState<NoteEpistemicFilter | null>(null);
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
   const [reviewOpen, setReviewOpen] = useState(readNoteReviewOpen);
@@ -242,12 +242,25 @@ export function NotesPage() {
         if (controller.signal.aborted) return;
         setNotes(response.notes);
         const fetchedTags = collectTags(response.notes);
-        setAllTags((current) => {
-          if (!debouncedQuery && !tagFilter && !statusFilter && !evidenceFilter) return fetchedTags;
-          return [...new Set([...current, ...fetchedTags])].sort((left, right) =>
-            left.localeCompare(right),
+        const unfilteredByStatus = !debouncedQuery && !tagFilter && !evidenceFilter;
+        if (unfilteredByStatus && statusFilter === null) {
+          setAllTags(fetchedTags);
+        } else {
+          setAllTags((current) =>
+            [...new Set([...current, ...fetchedTags])].sort((left, right) =>
+              left.localeCompare(right),
+            ),
           );
-        });
+          if (unfilteredByStatus) {
+            // Default Active view: harvest tags from every status so the tag
+            // menu still lists tags that only exist on stale/archived notes.
+            void listNotes("", null, null, null, controller.signal)
+              .then((all) => {
+                if (!controller.signal.aborted) setAllTags(collectTags(all.notes));
+              })
+              .catch(() => undefined);
+          }
+        }
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -370,7 +383,7 @@ export function NotesPage() {
     setDebouncedQuery("");
     setSearchResetKey((current) => current + 1);
     setTagFilter(null);
-    setStatusFilter(null);
+    setStatusFilter("active");
     setEvidenceFilter(null);
     setConfirmDelete(false);
   }
@@ -972,7 +985,7 @@ export function NotesPage() {
   const filtered =
     appliedQuery.trim().length > 0 ||
     tagFilter !== null ||
-    statusFilter !== null ||
+    (statusFilter !== null && statusFilter !== "active") ||
     evidenceFilter !== null;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
@@ -1043,7 +1056,7 @@ export function NotesPage() {
                 />
                 <LiquidTabs
                   aria-label="Note status"
-                  className="notes-status-filters"
+                  className="notes-status-filters tabs-equal"
                   onValueChange={(value) => selectStatusFilter(value === "all" ? null : value)}
                   options={statusTabs}
                   size="lg"
@@ -1798,6 +1811,14 @@ export function NotesPage() {
                       ]}
                       value={inboxEpistemic || "none"}
                     />
+                    {inboxBody.trim().length > 0 ? (
+                      <section className="note-field" aria-label="Capture preview">
+                        <span className="note-field__label">Preview</span>
+                        <NotePreview content={inboxBody} />
+                      </section>
+                    ) : (
+                      <p className="note-field__hint">Nothing to preview yet.</p>
+                    )}
                     <div className="note-field">
                       <label className="note-field__label" htmlFor="note-inbox-body-input">
                         Note body
@@ -1813,19 +1834,6 @@ export function NotesPage() {
                         disabled={inboxSaving}
                       />
                     </div>
-                    <details className="note-disclosure">
-                      <summary className="note-disclosure__summary">
-                        <span className="note-field__label">Preview</span>
-                        <ChevronIcon className="note-disclosure__chevron" />
-                      </summary>
-                      <div className="note-disclosure__body">
-                        {inboxBody.trim().length > 0 ? (
-                          <NotePreview content={inboxBody} />
-                        ) : (
-                          <p className="note-field__hint">Nothing to preview yet.</p>
-                        )}
-                      </div>
-                    </details>
                     {inboxError ? (
                       <p className="note-feedback note-feedback--error" role="alert">
                         <AlertIcon />

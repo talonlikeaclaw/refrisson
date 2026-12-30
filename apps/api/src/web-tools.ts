@@ -100,7 +100,7 @@ function toolResult(text: string, isError = false, details: Record<string, unkno
   };
 }
 
-function canonicalHttpsUrl(input: string): string | null {
+export function canonicalHttpsUrl(input: string): string | null {
   const trimmed = input.trim();
   if (trimmed.length === 0 || trimmed.length > 2048) return null;
   let parsed: URL;
@@ -115,7 +115,7 @@ function canonicalHttpsUrl(input: string): string | null {
   return parsed.toString();
 }
 
-function extractUrlsFromText(text: string): string[] {
+export function extractUrlsFromText(text: string): string[] {
   const urls: string[] = [];
   const matches = text.matchAll(/https:\/\/[^\s<>"'`)\]]+/gi);
   for (const match of matches) {
@@ -123,6 +123,47 @@ function extractUrlsFromText(text: string): string[] {
     candidate = candidate.replace(/[.,;:!?]+$/g, "");
     const canonical = canonicalHttpsUrl(candidate);
     if (canonical) urls.push(canonical);
+  }
+  return urls;
+}
+
+export function loadConversationWebUrls(
+  db: AppDatabase,
+  userId: string,
+  conversationId: string,
+): Set<string> {
+  const urls = new Set<string>();
+  const userMessages = db
+    .select({ content: messages.content })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.userId, userId),
+        eq(messages.role, "user"),
+      ),
+    )
+    .orderBy(asc(messages.sequence))
+    .all();
+  for (const message of userMessages) {
+    for (const url of extractUrlsFromText(message.content)) urls.add(url);
+  }
+  const sources = db
+    .select({ url: messageSources.url })
+    .from(messageSources)
+    .innerJoin(messages, eq(messageSources.messageId, messages.id))
+    .where(
+      and(
+        eq(messageSources.userId, userId),
+        eq(messages.userId, userId),
+        eq(messages.conversationId, conversationId),
+      ),
+    )
+    .all();
+  for (const source of sources) {
+    if (!source.url) continue;
+    const canonical = canonicalHttpsUrl(source.url);
+    if (canonical) urls.add(canonical);
   }
   return urls;
 }
@@ -1157,33 +1198,12 @@ export function createWebTools(options: WebToolOptions): WebToolRun {
     }
     const effectiveConversationId = input.conversationId ?? conversationId;
     if (!effectiveConversationId) return;
-    const userMessages = options.db
-      .select({ content: messages.content })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.conversationId, effectiveConversationId),
-          eq(messages.userId, options.userId),
-          eq(messages.role, "user"),
-        ),
-      )
-      .orderBy(asc(messages.sequence))
-      .all();
-    for (const message of userMessages) addEligible(message.content);
-    const sources = options.db
-      .select({ url: messageSources.url })
-      .from(messageSources)
-      .innerJoin(messages, eq(messageSources.messageId, messages.id))
-      .where(
-        and(
-          eq(messageSources.userId, options.userId),
-          eq(messages.userId, options.userId),
-          eq(messages.conversationId, effectiveConversationId),
-        ),
-      )
-      .all();
-    for (const source of sources) {
-      if (source.url) addEligibleUrl(source.url);
+    for (const url of loadConversationWebUrls(
+      options.db,
+      options.userId,
+      effectiveConversationId,
+    )) {
+      eligibleUrls.add(url);
     }
   }
 

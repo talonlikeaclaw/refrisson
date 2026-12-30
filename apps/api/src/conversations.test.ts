@@ -16,6 +16,8 @@ import {
   memoryListResponseSchema,
   memoryProposalListResponseSchema,
   memoryReviewResponseSchema,
+  noteInboxItemSchema,
+  noteInboxListResponseSchema,
   noteListResponseSchema,
   noteProposalListResponseSchema,
   noteSchema,
@@ -37,7 +39,7 @@ import {
   webPageUrls,
 } from "./db/schema.js";
 import { createMemoryTools } from "./memory-tools.js";
-import { createNoteTools } from "./note-tools.js";
+import { createNoteCaptureUrlTool, createNoteTools } from "./note-tools.js";
 import {
   closeMockProviders,
   type MockHandler,
@@ -2079,6 +2081,449 @@ describe("conversation API", () => {
     expect(noteListResponseSchema.parse(await notes.json()).notes).toHaveLength(0);
   });
 
+  it("note_capture_url captures a prompted page to the inbox in a persistent search-off turn and replays idempotently", async () => {
+    const fetchedUrls: string[] = [];
+    const pageBody = `<html><head><title>Captured guide</title></head><body>${"<p>Use sage green paint for fences and gates.</p>".repeat(60)}</body></html>`;
+    const fetchPage: PageFetcher = async (url) => {
+      fetchedUrls.push(url);
+      if (url.startsWith("https://archive.org/")) {
+        return { url, status: 404, contentType: "text/html", body: "" };
+      }
+      return {
+        url: "https://public.test/final",
+        status: 200,
+        contentType: "text/html",
+        body: pageBody,
+      };
+    };
+    const { fixture, mock } = await createFixture(
+      (request, response) => {
+        const body = JSON.stringify(request.body ?? {});
+        if (body.includes("Write the conversation title now.")) {
+          streamText(response, ["Garden capture"]);
+          return;
+        }
+        if (body.includes("Create the note JSON for this clipped web page.")) {
+          streamText(response, [
+            JSON.stringify({ title: "Captured guide", body: "Captured guide body." }),
+          ]);
+          return;
+        }
+        const toolMessages =
+          request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+        if (toolMessages === 0) {
+          streamToolCall(response, {
+            id: "call-capture",
+            name: "note_capture_url",
+            arguments: { url: "https://public.test/start" },
+          });
+        } else {
+          streamText(response, ["Page captured. Review it below, or open the Notes Inbox."]);
+        }
+      },
+      { fetchPage },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    async function inboxItems(account: TestAccount) {
+      const response = await requestAs(fixture.harness.app, account, "/api/note-inbox");
+      expect(response.status).toBe(200);
+      return noteInboxListResponseSchema.parse(await response.json()).items;
+    }
+    const key = "capture-send-key-0001";
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Capture https://public.test/start for review",
+      key,
+      false,
+    );
+    expect(sent.status).toBe(200);
+    const events = parseSseEvents(await sent.text());
+    const resultEvents = events.filter((event) => event.type === "tool.result");
+    expect(resultEvents).toHaveLength(1);
+    expect(resultEvents[0]).toMatchObject({
+      toolName: "note_capture_url",
+      isError: false,
+      output: "Page captured. Review it below, or open the Notes Inbox.",
+    });
+    expect(eventText(events)).toBe("Page captured. Review it below, or open the Notes Inbox.");
+    const toolNames = (mock.requests[0]?.body?.tools ?? []).map((tool) => tool.function?.name);
+    expect(toolNames).toContain("note_capture_url");
+    expect(toolNames).not.toContain("web_search");
+    expect(toolNames.indexOf("note_capture_url") ?? -1).toBeGreaterThan(
+      toolNames.indexOf("note_write"),
+    );
+    expect(toolNames.indexOf("note_capture_url") ?? 99).toBeLessThan(
+      toolNames.indexOf("rename_chat"),
+    );
+
+    const items = await inboxItems(fixture.owner);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      title: "Captured guide",
+      sourceUrl: "https://public.test/final",
+      tags: [],
+    });
+    const detailResponse = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/note-inbox/${items[0]?.id}`,
+    );
+    expect(detailResponse.status).toBe(200);
+    expect(noteInboxItemSchema.parse(await detailResponse.json())).toMatchObject({
+      title: "Captured guide",
+      body: "Captured guide body.",
+      sourceUrl: "https://public.test/final",
+    });
+    expect(await inboxItems(fixture.other)).toHaveLength(0);
+    expect(resultEvents[0]).toMatchObject({ details: { inboxItemId: items[0]?.id } });
+    const notesResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes");
+    expect(noteListResponseSchema.parse(await notesResponse.json()).notes).toHaveLength(0);
+
+    const replay = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Capture https://public.test/start for review",
+      key,
+      false,
+    );
+    expect(replay.headers.get("x-idempotent-replay")).toBe("true");
+    await replay.text();
+    expect(await inboxItems(fixture.owner)).toHaveLength(1);
+    expect(fetchedUrls.filter((url) => url === "https://public.test/start")).toHaveLength(1);
+  });
+
+  it("note_capture_url accepts a structured web citation in a search-enabled turn", async () => {
+    const search = await startSearchMock();
+    search.setResults([
+      {
+        title: "Search guide",
+        url: "https://public.test/from-search",
+        content: "Search snippet.",
+      },
+    ]);
+    const fetchedUrls: string[] = [];
+    const pageBody = `<html><head><title>Search guide</title></head><body>${"<p>Guide paragraph with enough text to extract here.</p>".repeat(60)}</body></html>`;
+    const fetchPage: PageFetcher = async (url) => {
+      fetchedUrls.push(url);
+      if (url.startsWith("https://archive.org/")) {
+        return { url, status: 404, contentType: "text/html", body: "" };
+      }
+      return { url, status: 200, contentType: "text/html", body: pageBody };
+    };
+    const { fixture } = await createFixture(
+      (request, response) => {
+        const body = JSON.stringify(request.body ?? {});
+        if (body.includes("Write the conversation title now.")) {
+          streamText(response, ["Search capture"]);
+          return;
+        }
+        if (body.includes("Create the note JSON for this clipped web page.")) {
+          streamText(response, [
+            JSON.stringify({ title: "Search guide", body: "Search guide body." }),
+          ]);
+          return;
+        }
+        const toolMessages =
+          request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+        if (toolMessages === 0) {
+          streamToolCall(response, {
+            id: "call-search",
+            name: "web_search",
+            arguments: { query: "guide" },
+          });
+        } else if (toolMessages === 1) {
+          streamToolCall(response, {
+            id: "call-capture-search",
+            name: "note_capture_url",
+            arguments: { url: "https://public.test/from-search" },
+          });
+        } else {
+          streamText(response, ["Page captured. Review it below, or open the Notes Inbox."]);
+        }
+      },
+      { searchConfig: { provider: "searxng", baseUrl: search.mock.baseUrl }, fetchPage },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Find the guide and save that webpage for review",
+      "capture-search-key-0001",
+      true,
+    );
+    expect(sent.status).toBe(200);
+    const events = parseSseEvents(await sent.text());
+    const captureResult = events.find(
+      (event) => event.type === "tool.result" && event.toolName === "note_capture_url",
+    );
+    expect(captureResult).toMatchObject({ isError: false });
+    expect(eventText(events)).toBe("Page captured. Review it below, or open the Notes Inbox.");
+    const inboxResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/note-inbox");
+    const items = noteInboxListResponseSchema.parse(await inboxResponse.json()).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.sourceUrl).toBe("https://public.test/from-search");
+    expect(fetchedUrls).toContain("https://public.test/from-search");
+  });
+
+  it("note_capture_url rejects an invented URL without fetching and is absent in incognito modes", async () => {
+    const fetchedUrls: string[] = [];
+    const fetchPage: PageFetcher = async (url) => {
+      fetchedUrls.push(url);
+      return { url, status: 200, contentType: "text/html", body: "<p>Never fetched.</p>" };
+    };
+    let sawToolNames: string[] = [];
+    const { fixture } = await createFixture(
+      (request, response) => {
+        const body = JSON.stringify(request.body ?? {});
+        if (body.includes("Write the conversation title now.")) {
+          streamText(response, ["Private"]);
+          return;
+        }
+        sawToolNames = (request.body?.tools ?? []).map((tool) => tool.function?.name ?? "");
+        const toolMessages =
+          request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+        if (body.includes("Capture that page") && toolMessages === 0) {
+          streamToolCall(response, {
+            id: "call-invented",
+            name: "note_capture_url",
+            arguments: { url: "https://invented.test/never" },
+          });
+          return;
+        }
+        streamText(response, ["Done."]);
+      },
+      { fetchPage },
+    );
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const invented = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Capture that page for review",
+      "capture-invented-0001",
+      false,
+    );
+    expect(invented.status).toBe(200);
+    const inventedEvents = parseSseEvents(await invented.text());
+    expect(
+      inventedEvents.find(
+        (event) => event.type === "tool.result" && event.toolName === "note_capture_url",
+      ),
+    ).toMatchObject({ isError: true });
+    expect(fetchedUrls).not.toContain("https://invented.test/never");
+
+    const incognitoOff = await createConversation(fixture, fixture.owner, {
+      title: "Private off",
+      incognito: true,
+    });
+    const offResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognitoOff.id,
+      "Capture https://public.test/start for review",
+      "capture-incog-off-01",
+      false,
+    );
+    expect(offResponse.status).toBe(200);
+    await offResponse.text();
+    expect(sawToolNames).toEqual([]);
+
+    const incognitoOn = await createConversation(fixture, fixture.owner, {
+      title: "Private on",
+      incognito: true,
+    });
+    const onResponse = await sendMessage(
+      fixture,
+      fixture.owner,
+      incognitoOn.id,
+      "Capture https://public.test/start for review",
+      "capture-incog-on-001",
+      true,
+    );
+    expect(onResponse.status).toBe(200);
+    await onResponse.text();
+    expect(sawToolNames).toEqual(["web_search", "web_fetch", "web_fetch_many"]);
+    expect(fetchedUrls).toHaveLength(0);
+    const inboxResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/note-inbox");
+    expect(noteInboxListResponseSchema.parse(await inboxResponse.json()).items).toHaveLength(0);
+  });
+
+  it("note_capture_url blocks domain-policy hosts at request and redirect in persistent turns", async () => {
+    async function runBlocked(
+      captureUrl: string,
+      searchConfig: { webFetchAllowDomains?: string[]; webFetchBlockDomains?: string[] },
+      fetchResultUrl: string,
+    ): Promise<{ fetchedUrls: string[]; events: ChatStreamEvent[]; inboxCount: number }> {
+      const fetchedUrls: string[] = [];
+      const pageBody = `<html><head><title>Blocked guide</title></head><body>${"<p>Blocked paragraph text for extraction.</p>".repeat(60)}</body></html>`;
+      const fetchPage: PageFetcher = async (url) => {
+        fetchedUrls.push(url);
+        return { url: fetchResultUrl, status: 200, contentType: "text/html", body: pageBody };
+      };
+      const { fixture } = await createFixture(
+        (request, response) => {
+          const body = JSON.stringify(request.body ?? {});
+          if (body.includes("Write the conversation title now.")) {
+            streamText(response, ["Blocked capture"]);
+            return;
+          }
+          const toolMessages =
+            request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+          if (toolMessages === 0) {
+            streamToolCall(response, {
+              id: "call-blocked",
+              name: "note_capture_url",
+              arguments: { url: captureUrl },
+            });
+          } else {
+            streamText(response, ["Blocked."]);
+          }
+        },
+        { fetchPage, searchConfig },
+      );
+      await storeCredential(fixture, fixture.owner, ownerSecret);
+      const conversation = await createConversation(fixture, fixture.owner);
+      const sent = await sendMessage(
+        fixture,
+        fixture.owner,
+        conversation.id,
+        `Capture ${captureUrl} for review`,
+        randomUUID(),
+        false,
+      );
+      expect(sent.status).toBe(200);
+      const events = parseSseEvents(await sent.text());
+      const inboxResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/note-inbox");
+      const inboxCount = noteInboxListResponseSchema.parse(await inboxResponse.json()).items.length;
+      return { fetchedUrls, events, inboxCount };
+    }
+
+    const requested = await runBlocked(
+      "https://blocked.test/page",
+      { webFetchBlockDomains: ["blocked.test"] },
+      "https://blocked.test/page",
+    );
+    expect(requested.fetchedUrls).toEqual([]);
+    expect(requested.inboxCount).toBe(0);
+    expect(
+      requested.events.find(
+        (event) => event.type === "tool.result" && event.toolName === "note_capture_url",
+      ),
+    ).toMatchObject({ isError: true, output: expect.stringContaining("blocked by domain policy") });
+
+    const redirected = await runBlocked(
+      "https://public.test/start",
+      { webFetchAllowDomains: ["public.test"] },
+      "https://blocked.test/final",
+    );
+    expect(redirected.fetchedUrls).toEqual(["https://public.test/start"]);
+    expect(redirected.inboxCount).toBe(0);
+    expect(
+      redirected.events.find(
+        (event) => event.type === "tool.result" && event.toolName === "note_capture_url",
+      ),
+    ).toMatchObject({ isError: true, output: expect.stringContaining("blocked by domain policy") });
+  });
+
+  it("note_capture_url enforces invalid, duplicate, failure-release, limit, and abort codes", async () => {
+    const fixture = await createTwoAccountFixture();
+    const fetchedUrls: string[] = [];
+    const pageBody = `<html><head><title>Direct guide</title></head><body>${"<p>Direct paragraph text for extraction.</p>".repeat(60)}</body></html>`;
+    const fetchPage: PageFetcher = async (url) => {
+      fetchedUrls.push(url);
+      if (url.startsWith("https://archive.org/")) {
+        return { url, status: 404, contentType: "text/html", body: "" };
+      }
+      if (url === "https://public.test/fail") throw new Error("network down");
+      const finalUrl = url === "https://public.test/ok1" ? "https://public.test/final1" : url;
+      return { url: finalUrl, status: 200, contentType: "text/html", body: pageBody };
+    };
+    const allowed = new Set([
+      "https://public.test/ok1",
+      "https://public.test/final1",
+      "https://public.test/fail",
+      "https://public.test/ok2",
+    ]);
+    const tool = createNoteCaptureUrlTool({
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+      fetchPage,
+      isEligibleUrl: (url) => allowed.has(url),
+    });
+    const run = { tools: [tool] };
+    async function exec(url: string) {
+      const result = await invokeTool(run, "note_capture_url", { url });
+      return {
+        isError: Boolean(result.isError),
+        details: (result.details ?? {}) as { code?: string; inboxItemId?: string },
+        text: result.content?.[0]?.text ?? "",
+      };
+    }
+
+    expect(await exec("http://public.test/ok1")).toMatchObject({
+      isError: true,
+      details: { code: "INVALID_URL" },
+    });
+    expect(await exec("https://public.test/never")).toMatchObject({
+      isError: true,
+      details: { code: "URL_NOT_ELIGIBLE" },
+    });
+    expect(fetchedUrls).toHaveLength(0);
+
+    const ok = await exec("https://public.test/ok1");
+    expect(ok.isError).toBe(false);
+    expect(ok.text).toBe("Page captured. Review it below, or open the Notes Inbox.");
+    expect(ok.details.inboxItemId).toBeTruthy();
+    expect(await exec("https://public.test/ok1")).toMatchObject({
+      details: { code: "NOTE_CAPTURE_ALREADY_CAPTURED" },
+    });
+    expect(await exec("https://public.test/final1")).toMatchObject({
+      details: { code: "NOTE_CAPTURE_ALREADY_CAPTURED" },
+    });
+
+    expect(await exec("https://public.test/fail")).toMatchObject({
+      details: { code: "NOTE_INGEST_FAILED" },
+    });
+    expect(await exec("https://public.test/fail")).toMatchObject({
+      details: { code: "NOTE_INGEST_FAILED" },
+    });
+    expect(fetchedUrls.filter((url) => url === "https://public.test/fail")).toHaveLength(2);
+
+    expect(await exec("https://public.test/ok2")).toMatchObject({
+      details: { code: "NOTE_CAPTURE_LIMIT" },
+    });
+    expect(fetchedUrls).not.toContain("https://public.test/ok2");
+
+    const controller = new AbortController();
+    controller.abort();
+    const abortedFn = tool.execute as (...args: unknown[]) => Promise<unknown>;
+    const aborted = (await abortedFn(
+      "call-abort",
+      { url: "https://public.test/ok2" },
+      controller.signal,
+      undefined,
+      {},
+    )) as { isError?: boolean; details?: { code?: string } };
+    expect(aborted.isError).toBe(true);
+    expect(aborted.details?.code).toBe("ABORTED");
+
+    const inboxResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/note-inbox");
+    const items = noteInboxListResponseSchema.parse(await inboxResponse.json()).items;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.sourceUrl).toBe("https://public.test/final1");
+    const notesResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/notes");
+    expect(noteListResponseSchema.parse(await notesResponse.json()).notes).toHaveLength(0);
+  });
+
   it("asks before writing for an ambiguous statement and stores only a dismissible proposal", async () => {
     let sawAmbiguousRule = false;
     let turn = 0;
@@ -2217,6 +2662,7 @@ describe("conversation API", () => {
             "note_read",
             "note_list",
             "note_write",
+            "note_capture_url",
             "rename_chat",
             "conversation_search",
             "conversation_read",
@@ -2240,6 +2686,7 @@ describe("conversation API", () => {
           "note_read",
           "note_list",
           "note_write",
+          "note_capture_url",
           "web_search",
           "web_fetch",
           "web_fetch_many",
@@ -2333,6 +2780,7 @@ describe("conversation API", () => {
       "note_read",
       "note_list",
       "note_write",
+      "note_capture_url",
       "web_search",
       "web_fetch",
       "web_fetch_many",
@@ -2474,6 +2922,7 @@ describe("conversation API", () => {
       "note_read",
       "note_list",
       "note_write",
+      "note_capture_url",
       "rename_chat",
       "conversation_search",
       "conversation_read",
@@ -2585,6 +3034,7 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "note_capture_url",
         "rename_chat",
         "conversation_search",
         "conversation_read",
@@ -2673,6 +3123,7 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "note_capture_url",
         "rename_chat",
         "conversation_search",
         "conversation_read",
@@ -2830,6 +3281,7 @@ describe("conversation API", () => {
         "note_read",
         "note_list",
         "note_write",
+        "note_capture_url",
         "rename_chat",
         "conversation_search",
         "conversation_read",
@@ -4758,6 +5210,26 @@ describe("conversation API", () => {
     });
     expect(seededNote.isError).toBe(false);
     const seededNoteId = (seededNote.details as { id: string }).id;
+    const datedNote = await invokeTool(seededNoteRun, "note_write", {
+      title: "Dated roof note",
+      body: "Check the dated roof tiles.",
+      reviewBy: "2027-01-28",
+    });
+    expect(datedNote.isError).toBe(false);
+    const datedNoteId = (datedNote.details as { id: string }).id;
+    const datedRow = fixture.harness.db.db
+      .select()
+      .from(noteProposals)
+      .all()
+      .find((row) => row.id === datedNoteId);
+    expect(datedRow?.changesJson).toContain("2027-01-28T00:00:00.000Z");
+    const badTags = await invokeTool(seededNoteRun, "note_write", {
+      title: "Bad tags note",
+      body: "Check the bad tag tiles.",
+      tags: ["x".repeat(40)],
+    });
+    expect(badTags.isError).toBe(true);
+    expect(badTags.content?.[0]?.text).toContain("tags");
     resurfaceIds = [seededMemoryId, seededNoteId];
 
     const conversation = await createConversation(fixture, fixture.owner);

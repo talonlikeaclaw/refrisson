@@ -241,7 +241,7 @@ export function SettingsPage() {
         <div className="settings-tabs-sticky">
           <LiquidTabs
             aria-label="Settings sections"
-            className="settings-section-tabs"
+            className="settings-section-tabs tabs-equal"
             onValueChange={(value) => handleSectionChange(value as SettingsSection)}
             options={settingsSections.map((entry) => ({
               value: entry.value,

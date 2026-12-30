@@ -219,6 +219,7 @@ export function ConversationHistory({
 
         <LiquidTabs
           aria-label="Conversation filter"
+          className="tabs-equal"
           onValueChange={(value) => {
             setConfirmDeleteArchived(false);
             onArchivedViewChange(value === "archived");

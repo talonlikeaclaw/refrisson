@@ -553,6 +553,7 @@ export function MemoryPage() {
             />
             <LiquidTabs
               aria-label="Memory filter"
+              className="tabs-equal"
               onValueChange={selectStatusFilter}
               options={statusTabs}
               size="lg"

@@ -9,6 +9,7 @@ const NOTE_REVIEW_OPEN_KEY = "refrisson.noteReviewOpen";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 const DRAFT_KEY_PREFIX = "refrisson.draft.";
+const CHAT_SEARCH_KEY_PREFIX = "refrisson.chatSearch.";
 const LAST_CONVERSATION_KEY = "refrisson.lastConversation";
 const LAST_CONVERSATION_TTL_MS = 15 * 60 * 1000;
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
@@ -55,6 +56,15 @@ export function saveChatDraft(conversationId: string | null, value: string): voi
 
 export function clearChatDraft(conversationId: string | null): void {
   removeStorage(draftStorageKey(conversationId));
+}
+
+export function readChatSearchEnabled(conversationId: string): boolean | null {
+  const value = readStorage(`${CHAT_SEARCH_KEY_PREFIX}${conversationId}`);
+  return value === "1" ? true : value === "0" ? false : null;
+}
+
+export function saveChatSearchEnabled(conversationId: string, enabled: boolean): void {
+  writeStorage(`${CHAT_SEARCH_KEY_PREFIX}${conversationId}`, enabled ? "1" : "0");
 }
 
 export function readLastConversationId(now = Date.now()): string | null {

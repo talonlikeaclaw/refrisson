@@ -76,6 +76,7 @@ export interface MockToolEvent {
   args: unknown;
   output: string;
   isError?: boolean;
+  details?: { inboxItemId: string };
 }
 
 export interface MockMemoryProposal {
@@ -546,6 +547,7 @@ function toolEvents(state: MockApiState): Array<Record<string, unknown>> {
       toolName: tool.toolName,
       isError: tool.isError === true,
       output: tool.output,
+      ...(tool.details ? { details: tool.details } : {}),
     },
   ]);
 }

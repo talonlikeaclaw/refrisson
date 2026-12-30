@@ -6,6 +6,7 @@ import type {
   Note,
   NoteDraftResponse,
   NoteEpistemic,
+  NoteInboxItem,
   NoteProposal,
   NoteProposalAcceptInput,
   NoteStatus,
@@ -39,7 +40,12 @@ import {
   reviewDateInputValue,
   withLiveNoteDefaults,
 } from "../lib/noteProposal";
-import { getNote } from "../lib/notesApi";
+import {
+  discardNoteInboxItem,
+  getNote,
+  getNoteInboxItem,
+  promoteNoteInboxItem,
+} from "../lib/notesApi";
 import {
   AlertIcon,
   CheckIcon,
@@ -53,6 +59,7 @@ import {
   ThumbDownIcon,
   ThumbUpIcon,
 } from "./Icons";
+import { InlineConfirm } from "./InlineConfirm";
 import {
   GlassAccordion,
   GlassAccordionContent,
@@ -105,6 +112,7 @@ const noteToolNames: Record<string, true> = {
   note_read: true,
   note_list: true,
   note_write: true,
+  note_capture_url: true,
 };
 const chatToolNames: Record<string, true> = {
   conversation_search: true,
@@ -125,6 +133,7 @@ const toolLabels: Record<string, string> = {
   note_read: "Read note",
   note_list: "List notes",
   note_write: "Propose note",
+  note_capture_url: "Capture page",
   rename_chat: "Rename chat",
   conversation_search: "Search past chats",
   conversation_read: "Read past chat",
@@ -148,6 +157,7 @@ const toolActivityLabels: Record<string, string> = {
   note_read: "Reading a saved note",
   note_list: "Listing notes",
   note_write: "Drafting a note proposal",
+  note_capture_url: "Capturing a web page",
   rename_chat: "Renaming the chat",
   conversation_search: "Searching past chats",
   conversation_read: "Reading a past chat",
@@ -238,6 +248,180 @@ interface AssistantTurnProps {
     message: UiMessage,
     input: { title: string; body: string; tags: string[] },
   ) => Promise<Note>;
+}
+
+function CaptureReviewCard({ inboxItemId }: { inboxItemId: string }) {
+  const [item, setItem] = useState<NoteInboxItem | null>(null);
+  const [title, setTitle] = useState("");
+  const [tagsInput, setTagsInput] = useState("");
+  const [state, setState] = useState<"loading" | "ready" | "moved" | "discarded" | "gone">(
+    "loading",
+  );
+  const [busy, setBusy] = useState<"move" | "discard" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    getNoteInboxItem(inboxItemId)
+      .then((full) => {
+        if (!alive) return;
+        setItem(full);
+        setTitle(full.title);
+        setTagsInput(full.tags.join(", "));
+        setState("ready");
+      })
+      .catch(() => {
+        if (alive) setState("gone");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [inboxItemId]);
+
+  async function move() {
+    if (!item || busy) return;
+    const normalizedTitle = title.trim().replace(/\s+/g, " ");
+    if (!normalizedTitle) {
+      setError("Enter a note title.");
+      return;
+    }
+    const tags = parseNoteTags(tagsInput);
+    if (tags.length > 20) {
+      setError("Use 20 tags or fewer.");
+      return;
+    }
+    setBusy("move");
+    setError(null);
+    try {
+      await promoteNoteInboxItem(inboxItemId, {
+        title: normalizedTitle,
+        body: item.body,
+        tags,
+        epistemic: item.epistemic ?? null,
+      });
+      setState("moved");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not move this capture to a note.");
+      setBusy(null);
+    }
+  }
+
+  async function discard() {
+    if (busy) return;
+    setBusy("discard");
+    setError(null);
+    try {
+      await discardNoteInboxItem(inboxItemId);
+      setState("discarded");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not discard this capture.");
+      setBusy(null);
+    }
+  }
+
+  if (state === "gone") return null;
+  if (state === "moved") {
+    return (
+      <div
+        className="memory-proposal memory-proposal--auto capture-review"
+        data-capture-id={inboxItemId}
+      >
+        <p className="memory-proposal__label">Capture moved to notes.</p>
+        <Link className="proposal-review-link" to="/notes">
+          Open notes
+        </Link>
+      </div>
+    );
+  }
+  if (state === "discarded") {
+    return (
+      <div
+        className="memory-proposal memory-proposal--auto capture-review"
+        data-capture-id={inboxItemId}
+      >
+        <p className="memory-proposal__label">Capture discarded.</p>
+      </div>
+    );
+  }
+  return (
+    <div
+      className="memory-proposal memory-proposal--auto capture-review"
+      data-capture-id={inboxItemId}
+    >
+      <p className="memory-proposal__label">Review this capture</p>
+      {item?.sourceUrl ? (
+        <p className="memory-proposal__reason">
+          <a href={item.sourceUrl} target="_blank" rel="noreferrer noopener">
+            {item.sourceUrl}
+          </a>
+        </p>
+      ) : null}
+      {state === "ready" && item ? (
+        <>
+          <input
+            className="memory-proposal__input"
+            aria-label="Capture title"
+            value={title}
+            maxLength={200}
+            onChange={(event) => setTitle(event.target.value)}
+            disabled={busy !== null}
+          />
+          <input
+            className="memory-proposal__input"
+            aria-label="Capture tags"
+            value={tagsInput}
+            placeholder="Tags (comma separated)"
+            onChange={(event) => setTagsInput(event.target.value)}
+            disabled={busy !== null}
+          />
+          <div className="capture-review__preview">
+            <NotePreview content={item.body} />
+          </div>
+        </>
+      ) : (
+        <p className="memory-proposal__reason">Loading capture…</p>
+      )}
+      {error ? (
+        <p className="memory-proposal__error" role="alert">
+          <AlertIcon />
+          <span>{error}</span>
+        </p>
+      ) : null}
+      <div className="memory-proposal__actions">
+        {confirmDiscard ? (
+          <InlineConfirm
+            message="Discard this capture? This cannot be undone."
+            confirmLabel="Discard capture"
+            slideInstruction="Slide to discard capture"
+            busy={busy !== null}
+            onConfirm={() => void discard()}
+            onCancel={() => setConfirmDiscard(false)}
+          />
+        ) : (
+          <button
+            type="button"
+            className="button button--compact"
+            onClick={() => setConfirmDiscard(true)}
+            disabled={busy !== null || state !== "ready"}
+          >
+            Discard capture
+          </button>
+        )}
+        <Link className="button button--compact" to="/notes">
+          Open in Notes
+        </Link>
+        <button
+          type="button"
+          className="button button--primary button--compact"
+          onClick={() => void move()}
+          disabled={busy !== null || state !== "ready" || title.trim().length === 0}
+        >
+          {busy === "move" ? "Moving…" : "Move to note"}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function AutoProposalCard({
@@ -1447,6 +1631,12 @@ export function AssistantTurn({
           </div>
         </div>
       ) : null}
+
+      {message.tools.map((tool) =>
+        tool.toolName === "note_capture_url" && tool.status === "done" && tool.inboxItemId ? (
+          <CaptureReviewCard key={tool.toolCallId} inboxItemId={tool.inboxItemId} />
+        ) : null,
+      )}
 
       {onAcceptProposal && onDismissProposal
         ? message.proposals.map((proposal) => (

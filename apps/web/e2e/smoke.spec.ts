@@ -2899,10 +2899,9 @@ test.describe("chat UI", () => {
         "```",
       ].join("\n"),
     );
-    const inboxPreview = page.locator(".note-editor-pane details.note-disclosure");
-    await expect(inboxPreview).not.toHaveAttribute("open", "");
-    await inboxPreview.locator("summary").click();
-    await expect(inboxPreview).toHaveAttribute("open", "");
+    const inboxPreview = page.locator('.note-editor-pane section[aria-label="Capture preview"]');
+    await expect(inboxPreview).toBeVisible();
+    await expect(page.locator(".note-editor-pane details.note-disclosure")).toHaveCount(0);
     await expect(page.locator(".note-preview table")).toContainText("UD-Q4_K_M");
     await expect(page.locator(".note-preview pre")).toContainText(
       "--model unsloth/Qwen4-35B-A3B-GGUF/",

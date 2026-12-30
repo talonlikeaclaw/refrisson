@@ -2200,6 +2200,7 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
     toolName: z.string().min(1),
     isError: z.boolean(),
     output: z.string(),
+    details: z.unknown().optional(),
   }),
   z.object({ type: z.literal("citation"), citation: citationSchema }),
   z.object({ type: z.literal("memory.proposed"), proposal: memoryProposalSchema }),

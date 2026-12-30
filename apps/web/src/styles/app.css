@@ -2859,7 +2859,8 @@ html[data-standalone="true"] .app-frame {
 }
 
 .settings-section-tabs {
-  align-self: flex-start;
+  display: flex;
+  width: 100%;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -2870,6 +2871,24 @@ html[data-standalone="true"] .app-frame {
 
 .settings-section-tabs::-webkit-scrollbar {
   display: none;
+}
+
+.tabs-equal {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+}
+
+.tabs-equal [role="radio"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tabs-equal [role="radio"] > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .settings-section {
@@ -4597,7 +4616,13 @@ html[data-standalone="true"] .app-frame {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   background: var(--color-ground-raised);
-  font-size: 0.94rem;
+  color: var(--color-ink);
+  font-size: 1rem;
+}
+
+.capture-review__preview {
+  max-height: 320px;
+  overflow-y: auto;
 }
 
 .note-editor__actions {
@@ -5986,12 +6011,11 @@ ol.install-steps {
     display: flex;
     width: 100%;
     max-width: 100%;
-    align-self: stretch;
     background-color: color-mix(in srgb, var(--color-ground) 82%, var(--color-surface));
   }
 
   .settings-section-tabs [role="radio"] {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     padding-inline: 8px;
     justify-content: center;

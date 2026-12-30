@@ -580,6 +580,156 @@ test.describe("critical flows", () => {
     await expectNoHorizontalOverflow(page);
   });
 
+  test("renders saved note citations as links without chat history", async ({ page }) => {
+    const citedBody = [
+      "See [\\[1\\]](<https://public.test/guide?q=a&amp;b=c>) and code `[4]`.",
+      "",
+      "## Sources",
+      "",
+      "- **[1]** [Guide](<https://public.test/guide?q=a&amp;b=c>)",
+      "",
+    ].join("\n");
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-cited",
+          title: "Cited guide",
+          body: citedBody,
+          tags: [],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    const noteCard = page.locator(".note-card").filter({ hasText: "Cited guide" });
+    await expect(noteCard).toBeVisible();
+    await noteCard.click();
+
+    const preview = page.locator(".note-preview");
+    await expect(preview.getByRole("heading", { name: "Sources" })).toBeVisible();
+    const inlineLink = preview.getByRole("link", { name: "[1]" }).first();
+    await expect(inlineLink).toBeVisible();
+    await expect(inlineLink).toHaveAttribute("href", "https://public.test/guide?q=a&b=c");
+    await expect(inlineLink).toHaveAttribute("target", "_blank");
+    await expect(inlineLink).toHaveAttribute("rel", /noopener/);
+    const sourceLink = preview.getByRole("link", { name: "Guide" });
+    await expect(sourceLink).toBeVisible();
+    await expect(sourceLink).toHaveAttribute("href", "https://public.test/guide?q=a&b=c");
+    await expect(sourceLink).toHaveAttribute("target", "_blank");
+    await expect(sourceLink).toHaveAttribute("rel", /noopener/);
+    await expect(preview.locator("code", { hasText: "[4]" })).toBeVisible();
+    await expect(preview.locator("a", { hasText: "[4]" })).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("reviews and moves a captured page in chat without leaving for Notes", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "Page captured. Review it below, or open the Notes Inbox.",
+      noteInbox: [
+        {
+          id: "inbox-capture-1",
+          title: "Captured guide",
+          body: "## Captured heading\n\nUse sage green paint for fences.",
+          tags: [],
+          sourceUrl: "https://public.test/guide",
+          epistemic: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+      toolEvents: [
+        {
+          toolCallId: "call-capture-1",
+          toolName: "note_capture_url",
+          args: { url: "https://public.test/guide" },
+          output: "Page captured. Review it below, or open the Notes Inbox.",
+          details: { inboxItemId: "inbox-capture-1" },
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await openChatTools(page);
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
+    await sendMessage(page, "Capture https://public.test/guide for review");
+    await expect(
+      page.getByText("Page captured. Review it below, or open the Notes Inbox."),
+    ).toBeVisible({
+      timeout: 10_000,
+    });
+
+    const card = page.locator(".capture-review");
+    await expect(card.getByText("Review this capture")).toBeVisible();
+    await expect(card.getByRole("heading", { name: "Captured heading" })).toBeVisible();
+    await card.getByLabel("Capture title").fill("Moved guide");
+    await card.getByRole("button", { name: "Move to note" }).click();
+    await expect(page.getByText("Capture moved to notes.")).toBeVisible();
+
+    await page.getByRole("link", { name: "Open notes" }).click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-card").filter({ hasText: "Moved guide" })).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("shows the rendered capture preview alongside the body in review", async ({ page }) => {
+    const state = createMockApiState({
+      noteInbox: [
+        {
+          id: "inbox-preview-1",
+          title: "Preview guide",
+          body: "## Preview heading\n\nUse sage green **paint**.",
+          tags: [],
+          sourceUrl: "https://public.test/guide",
+          epistemic: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Captures to review" })).toBeVisible();
+    await page.locator(".note-inbox .note-card").filter({ hasText: "Preview guide" }).click();
+    await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
+    const preview = page.locator(".note-editor-pane .note-preview");
+    await expect(preview.getByRole("heading", { name: "Preview heading" })).toBeVisible();
+    await expect(page.locator("#note-inbox-body-input")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("keeps the web search toggle state per chat across navigation", async ({ page }) => {
+    const state = createMockApiState({ replyText: "Fine." });
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    await openChatTools(page);
+    const toggle = page.getByRole("button", { name: "Web search", exact: true });
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await sendMessage(page, "First chat message");
+    await expect(page.getByText("Fine.")).toBeVisible({ timeout: 10_000 });
+    await expect(page).toHaveURL(/[?&]conversation=/);
+
+    await page.goto("/notes");
+    await page.goBack();
+    await openChatTools(page);
+    await expect(page.getByRole("button", { name: "Web search", exact: true })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
   test("runs incognito without saving history or memory traces", async ({ page }) => {
     const state = createMockApiState({ replyText: "Replied without saved sources." });
     await installMockApi(page, state);
@@ -1366,13 +1516,15 @@ test.describe("critical flows", () => {
     };
 
     await chooseEvidence("All", "Verified");
-    await expect(page.getByRole("heading", { name: "Verified notes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Active verified notes" })).toBeVisible();
     await expect(openNote("Verified garden plan")).toBeVisible();
     await expect(openNote("Opinion garden idea")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Evidence: Verified" })).toBeVisible();
 
     await chooseEvidence("Verified", "No evidence set");
-    await expect(page.getByRole("heading", { name: "Notes with no evidence set" })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Active notes with no evidence set" }),
+    ).toBeVisible();
     await expect(openNote("Plain garden note")).toBeVisible();
     await expect(openNote("Verified garden plan")).toHaveCount(0);
 
@@ -1380,7 +1532,7 @@ test.describe("critical flows", () => {
     await expect(page.getByText("No matching notes")).toBeVisible();
 
     await chooseEvidence("Assumption", "All evidence");
-    await expect(page.getByRole("heading", { name: "All notes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Active notes" })).toBeVisible();
     await expect(openNote("Opinion garden idea")).toBeVisible();
   });
 

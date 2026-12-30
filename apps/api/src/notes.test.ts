@@ -3,6 +3,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   conversationSchema,
+  NOTE_BODY_MAX_CHARS,
   NOTE_REVIEW_DAYS,
   noteContradictionListResponseSchema,
   noteContradictionResolveResponseSchema,
@@ -21,7 +22,13 @@ import {
 } from "@refrisson/shared";
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
-import { conversations, messages, noteProposals, notes as notesTable } from "./db/schema.js";
+import {
+  conversations,
+  messageSources,
+  messages,
+  noteProposals,
+  notes as notesTable,
+} from "./db/schema.js";
 import { NoteFileError, parseNoteFile, rebuildNoteIndex, serializeNoteFile } from "./notes.js";
 import { SafeFetchError } from "./safe-fetch.js";
 import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
@@ -1875,5 +1882,406 @@ describe("notes API", () => {
       await (await listNotes(fixture, owner)).json(),
     );
     expect(afterDelete.notes).toHaveLength(0);
+  });
+
+  it("persists resolvable citations on direct save and proposal accept, guards streaming and length", async () => {
+    const fixture = await createTwoAccountFixture();
+    const { owner, other } = fixture;
+    const now = new Date("2026-12-19T12:00:00.000Z");
+    const guideDest = "https://public.test/guide?q=a&amp;b=c";
+    const conversationId = randomUUID();
+    const incognitoId = randomUUID();
+    const foreignConversationId = randomUUID();
+    const assistantId = randomUUID();
+    const userMessageId = randomUUID();
+    const streamingId = randomUUID();
+    const incognitoMessageId = randomUUID();
+    const foreignMessageId = randomUUID();
+    fixture.harness.db.db
+      .insert(conversations)
+      .values([
+        { id: conversationId, userId: owner.id, incognito: false, createdAt: now, updatedAt: now },
+        { id: incognitoId, userId: owner.id, incognito: true, createdAt: now, updatedAt: now },
+        {
+          id: foreignConversationId,
+          userId: other.id,
+          incognito: false,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+    fixture.harness.db.db
+      .insert(messages)
+      .values([
+        {
+          id: assistantId,
+          conversationId,
+          userId: owner.id,
+          role: "assistant",
+          content: "Original cites [1] and [3] and [4].",
+          status: "complete",
+          sequence: 2,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: userMessageId,
+          conversationId,
+          userId: owner.id,
+          role: "user",
+          content: "Question [1]",
+          status: "complete",
+          sequence: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: streamingId,
+          conversationId,
+          userId: owner.id,
+          role: "assistant",
+          content: "Draft [1].",
+          status: "streaming",
+          sequence: 4,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: incognitoMessageId,
+          conversationId: incognitoId,
+          userId: owner.id,
+          role: "assistant",
+          content: "Secret [1].",
+          status: "complete",
+          sequence: 2,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: foreignMessageId,
+          conversationId: foreignConversationId,
+          userId: other.id,
+          role: "assistant",
+          content: "Foreign [1].",
+          status: "complete",
+          sequence: 2,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+    const sourceRows = (
+      messageId: string,
+      rows: Array<{
+        position: number;
+        refId: string;
+        title: string;
+        url?: string;
+        kind?: string;
+      }>,
+    ) =>
+      fixture.harness.db.db
+        .insert(messageSources)
+        .values(
+          rows.map((row) => ({
+            id: randomUUID(),
+            messageId,
+            userId: owner.id,
+            spaceId: null,
+            position: row.position,
+            kind: row.kind ?? "web",
+            refId: row.refId,
+            title: row.title,
+            url: row.url ?? null,
+            createdAt: now,
+          })),
+        )
+        .run();
+    sourceRows(assistantId, [
+      { position: 1, refId: "web-1", title: "Guide", url: "https://public.test/guide?q=a&b=c" },
+      { position: 2, refId: "web-2", title: "Unused", url: "https://public.test/unused" },
+      { position: 3, refId: "note-3", title: "Local note", kind: "note" },
+      { position: 4, refId: "web-4", title: "Four", url: "https://public.test/guide?q=a&b=c" },
+    ]);
+    sourceRows(streamingId, [
+      { position: 1, refId: "web-1", title: "Guide", url: "https://public.test/guide?q=a&b=c" },
+    ]);
+    sourceRows(incognitoMessageId, [
+      { position: 1, refId: "web-1", title: "Secret guide", url: "https://private.test/secret" },
+    ]);
+
+    async function noteCount(): Promise<number> {
+      return noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json()).notes
+        .length;
+    }
+
+    // Direct save: inline links at 1 and 4, legend retains original-only [3], omits unused [2].
+    const direct = await createNote(fixture, owner, {
+      title: "Cited direct",
+      body: "See [1] and [4].",
+      sourceMessageId: assistantId,
+    });
+    expect(direct.status).toBe(201);
+    const directNote = noteSchema.parse(await direct.json());
+    expect(directNote.body).toBe(
+      `See [\\[1\\]](<${guideDest}>) and [\\[4\\]](<${guideDest}>).\n\n## Sources\n\n- **[1]** [Guide](<${guideDest}>)\n- **[3]** Local note (no link available)\n- **[4]** [Four](<${guideDest}>)\n`,
+    );
+    expect(directNote.body).not.toContain("Unused");
+
+    // Curated direct body without markers retains original-reply citations in the legend.
+    const curated = await createNote(fixture, owner, {
+      title: "Curated cited",
+      body: "Summary without markers.",
+      sourceMessageId: assistantId,
+    });
+    expect(curated.status).toBe(201);
+    const curatedNote = noteSchema.parse(await curated.json());
+    expect(curatedNote.body).toContain("- **[1]** [Guide]");
+    expect(curatedNote.body).toContain("- **[3]** Local note (no link available)");
+    expect(curatedNote.body).toContain("- **[4]** [Four]");
+    expect(curatedNote.body).not.toContain("Unused");
+
+    // User-message sources link but never enrich.
+    const fromUser = await createNote(fixture, owner, {
+      title: "From user",
+      body: "See [1].",
+      sourceMessageId: userMessageId,
+    });
+    expect(fromUser.status).toBe(201);
+    expect(noteSchema.parse(await fromUser.json()).body).toBe("See [1].");
+
+    // Incognito and foreign sources are rejected without leaking citations.
+    const incognitoAttempt = await createNote(fixture, owner, {
+      title: "Incognito leak",
+      body: "See [1].",
+      sourceMessageId: incognitoMessageId,
+    });
+    expect(incognitoAttempt.status).toBe(400);
+    expect(await incognitoAttempt.text()).not.toContain("Secret guide");
+    const foreignAttempt = await createNote(fixture, other, {
+      title: "Foreign leak",
+      body: "See [1].",
+      sourceMessageId: assistantId,
+    });
+    expect(foreignAttempt.status).toBe(400);
+    expect(await foreignAttempt.text()).not.toContain("Guide");
+
+    const proposalId = randomUUID();
+    const streamingProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values([
+        {
+          id: proposalId,
+          userId: owner.id,
+          conversationId,
+          sourceMessageId: assistantId,
+          title: "Cited proposal",
+          body: "Proposal sees [1] and [4].",
+          tagsJson: "[]",
+          reason: null,
+          status: "pending",
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: streamingProposalId,
+          userId: owner.id,
+          conversationId,
+          sourceMessageId: streamingId,
+          title: "Streaming proposal",
+          body: "Draft sees [1].",
+          tagsJson: "[]",
+          reason: null,
+          status: "pending",
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+
+    // Proposal accept with an edited body enriches only markers kept in the accepted draft.
+    const accepted = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${proposalId}/accept`,
+      {
+        method: "POST",
+        body: { body: "Edited [1] and [3]." },
+      },
+    );
+    expect(accepted.status).toBe(200);
+    const acceptedParsed = noteProposalAcceptResponseSchema.parse(await accepted.json());
+    expect(acceptedParsed.note?.body).toBe(
+      `Edited [\\[1\\]](<${guideDest}>) and [3].\n\n## Sources\n\n- **[1]** [Guide](<${guideDest}>)\n- **[3]** Local note (no link available)\n`,
+    );
+    if (!acceptedParsed.note) throw new Error("Missing proposal note");
+    expect(await readFile(notePath(fixture, owner, acceptedParsed.note.id), "utf8")).toContain(
+      guideDest,
+    );
+
+    // A proposal from a later uncited turn falls back to the cited reply being saved,
+    // and its trailing model-written source list is replaced by the canonical section.
+    const laterAssistantId = randomUUID();
+    fixture.harness.db.db
+      .insert(messages)
+      .values({
+        id: laterAssistantId,
+        conversationId,
+        userId: owner.id,
+        role: "assistant",
+        content: "Saved in a later turn.",
+        status: "complete",
+        sequence: 5,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    const fallbackProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values({
+        id: fallbackProposalId,
+        userId: owner.id,
+        conversationId,
+        sourceMessageId: laterAssistantId,
+        title: "Fallback cited proposal",
+        body: "Later sees [1] and [4].\n\nSources:\n[1] https://public.test/guide?q=a&b=c\n[4] https://public.test/guide?q=a&b=c",
+        tagsJson: "[]",
+        reason: null,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    // A newer cited reply at the same instant must not win the fallback scan.
+    const newerAssistantId = randomUUID();
+    fixture.harness.db.db
+      .insert(messages)
+      .values({
+        id: newerAssistantId,
+        conversationId,
+        userId: owner.id,
+        role: "assistant",
+        content: "Newer reply [1].",
+        status: "complete",
+        sequence: 6,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    sourceRows(newerAssistantId, [
+      {
+        position: 1,
+        refId: "web-later",
+        title: "Later wrong guide",
+        url: "https://public.test/later",
+      },
+    ]);
+    const fallbackAccepted = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${fallbackProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(fallbackAccepted.status).toBe(200);
+    const fallbackParsed = noteProposalAcceptResponseSchema.parse(await fallbackAccepted.json());
+    expect(fallbackParsed.note?.body).toBe(
+      `Later sees [\\[1\\]](<${guideDest}>) and [\\[4\\]](<${guideDest}>).\n\n## Sources\n\n- **[1]** [Guide](<${guideDest}>)\n- **[3]** Local note (no link available)\n- **[4]** [Four](<${guideDest}>)\n`,
+    );
+    expect(fallbackParsed.note?.sourceMessageId).toBe(assistantId);
+    expect(fallbackParsed.note?.body).not.toContain("Later wrong guide");
+
+    // Streaming sources stay retryable on both boundaries until status and citations commit.
+    const countBeforeStreaming = await noteCount();
+    const streamingDirect = await createNote(fixture, owner, {
+      title: "Too soon",
+      body: "See [1].",
+      sourceMessageId: streamingId,
+    });
+    expect(streamingDirect.status).toBe(409);
+    expect(await streamingDirect.json()).toMatchObject({ code: "NOTE_SOURCE_STREAMING" });
+    const streamingAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${streamingProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(streamingAccept.status).toBe(409);
+    expect(await streamingAccept.json()).toMatchObject({ code: "NOTE_SOURCE_STREAMING" });
+    expect(await noteCount()).toBe(countBeforeStreaming);
+    const pending = noteProposalListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/note-proposals")).json(),
+    );
+    expect(pending.proposals.find((item) => item.id === streamingProposalId)?.status).toBe(
+      "pending",
+    );
+
+    fixture.harness.db.db
+      .update(messages)
+      .set({ status: "complete" })
+      .where(eq(messages.id, streamingId))
+      .run();
+    const secondAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${streamingProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(secondAccept.status).toBe(200);
+    const secondParsed = noteProposalAcceptResponseSchema.parse(await secondAccept.json());
+    expect(secondParsed.note?.body).toContain(`[\\[1\\]](<${guideDest}>)`);
+
+    // Enrichment that would overflow the body limit is rejected without mutation.
+    // (Seeded directly in the DB: a 1M-char HTTP body exceeds the transport limit.)
+    const maxBody = `[1]${"x".repeat(NOTE_BODY_MAX_CHARS - 3)}`;
+    const tooLongProposalId = randomUUID();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values({
+        id: tooLongProposalId,
+        userId: owner.id,
+        conversationId,
+        sourceMessageId: assistantId,
+        title: "Too long proposal",
+        body: maxBody,
+        tagsJson: "[]",
+        reason: null,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+    const countBeforeLong = await noteCount();
+    const tooLongAccept = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/note-proposals/${tooLongProposalId}/accept`,
+      { method: "POST", body: {} },
+    );
+    expect(tooLongAccept.status).toBe(400);
+    expect(await tooLongAccept.json()).toMatchObject({ code: "NOTE_BODY_TOO_LONG" });
+    expect(await noteCount()).toBe(countBeforeLong);
+    const tooLongRow = fixture.harness.db.db
+      .select({ status: noteProposals.status })
+      .from(noteProposals)
+      .where(eq(noteProposals.id, tooLongProposalId))
+      .get();
+    expect(tooLongRow?.status).toBe("pending");
+
+    // Real saved Markdown keeps source URLs after the conversation is deleted.
+    const deletedConversation = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/conversations/${conversationId}`,
+      { method: "DELETE" },
+    );
+    expect(deletedConversation.status).toBe(200);
+    const savedFile = await readFile(notePath(fixture, owner, directNote.id), "utf8");
+    expect(savedFile).toContain(`[\\[1\\]](<${guideDest}>)`);
+    expect(savedFile).toContain("- **[4]** [Four]");
+    const reread = await readNoteRequest(fixture, owner, directNote.id);
+    expect(noteSchema.parse(await reread.json()).body).toBe(directNote.body);
   });
 });

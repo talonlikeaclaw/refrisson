@@ -121,10 +121,12 @@ import {
   clearChatDraft,
   clearLastConversation,
   readChatDraft,
+  readChatSearchEnabled,
   readComposerCollapsed,
   readFavoriteModels,
   readLastConversationId,
   saveChatDraft,
+  saveChatSearchEnabled,
   saveComposerCollapsed,
   saveLastConversation,
 } from "../lib/preferences";
@@ -270,6 +272,29 @@ export function ChatPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [searchEnabled, setSearchEnabled] = useState(false);
+  const searchEnabledRef = useRef(false);
+  searchEnabledRef.current = searchEnabled;
+  const previousSearchConversationRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedId) {
+      previousSearchConversationRef.current = null;
+      return;
+    }
+    const stored = readChatSearchEnabled(selectedId);
+    if (stored !== null) {
+      setSearchEnabled(stored);
+    } else if (previousSearchConversationRef.current === null) {
+      saveChatSearchEnabled(selectedId, searchEnabledRef.current);
+    } else {
+      setSearchEnabled(false);
+    }
+    previousSearchConversationRef.current = selectedId;
+  }, [selectedId]);
+  function toggleSearchEnabled() {
+    const next = !searchEnabledRef.current;
+    setSearchEnabled(next);
+    if (selectedId) saveChatSearchEnabled(selectedId, next);
+  }
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
   const [composerTall, setComposerTall] = useState(false);
   const [defaultModel, setDefaultModel] = useState<ModelSelection | null>(null);
@@ -1269,6 +1294,14 @@ export function ChatPage() {
       setMessages((current) =>
         current.map((message) => {
           if (message.id !== assistantId) return message;
+          const details: unknown = event.details;
+          const inboxItemId =
+            details !== null &&
+            typeof details === "object" &&
+            "inboxItemId" in details &&
+            typeof details.inboxItemId === "string"
+              ? details.inboxItemId
+              : undefined;
           const status = event.isError ? ("error" as const) : ("done" as const);
           const existing = message.tools.some((tool) => tool.toolCallId === event.toolCallId);
           if (!existing) {
@@ -1282,6 +1315,7 @@ export function ChatPage() {
                   args: null,
                   status,
                   output: event.output,
+                  ...(inboxItemId ? { inboxItemId } : {}),
                 },
               ],
             };
@@ -1290,7 +1324,7 @@ export function ChatPage() {
             ...message,
             tools: message.tools.map((tool) =>
               tool.toolCallId === event.toolCallId
-                ? { ...tool, status, output: event.output }
+                ? { ...tool, status, output: event.output, ...(inboxItemId ? { inboxItemId } : {}) }
                 : tool,
             ),
           };
@@ -2769,7 +2803,7 @@ export function ChatPage() {
                   aria-pressed={searchEnabled}
                   className={`composer-tool composer-tool--search${searchEnabled ? " is-active" : ""}`}
                   disabled={composerDisabled}
-                  onClick={() => setSearchEnabled((current) => !current)}
+                  onClick={toggleSearchEnabled}
                 >
                   <SearchIcon />
                   <span>Web search</span>

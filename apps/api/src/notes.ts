@@ -6,6 +6,8 @@ import {
   NOTE_BODY_MAX_CHARS,
   NOTE_REVIEW_DAYS,
   type Note,
+  type NoteInboxItem,
+  type NoteIngestInput,
   type NoteProposalChanges,
   type NoteProposalSnapshot,
   type NoteSummary,
@@ -44,6 +46,7 @@ import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { CredentialConfig, UsageConfig } from "./config.js";
+import { loadCitationsForMessages } from "./conversation-data.js";
 import type { AppDatabase } from "./db/index.js";
 import {
   auditEvents,
@@ -55,7 +58,13 @@ import {
   notes as notesTable,
 } from "./db/schema.js";
 import { createKeyedMutex } from "./lock.js";
-import { curateCapturedPage, draftChatNote, noteTitleFromText } from "./note-curation.js";
+import {
+  curateCapturedPage,
+  draftChatNote,
+  type NoteCurationContext,
+  noteTitleFromText,
+} from "./note-curation.js";
+import { renderNoteSources } from "./note-sources.js";
 import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
 import type { ProviderCatalog } from "./provider-catalog.js";
 import { SafeFetchError, type SafeFetchResult, safeFetch } from "./safe-fetch.js";
@@ -448,9 +457,15 @@ function toInboxSummary(row: NoteInboxRow) {
   });
 }
 
-function ownsNonIncognitoMessage(db: AppDatabase, userId: string, messageId: string): boolean {
+function findOwnedNonIncognitoMessage(db: AppDatabase, userId: string, messageId: string) {
   const row = db
-    .select({ id: messages.id })
+    .select({
+      id: messages.id,
+      role: messages.role,
+      content: messages.content,
+      status: messages.status,
+      sequence: messages.sequence,
+    })
     .from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
     .where(
@@ -461,7 +476,54 @@ function ownsNonIncognitoMessage(db: AppDatabase, userId: string, messageId: str
       ),
     )
     .get();
-  return Boolean(row);
+  return row ?? null;
+}
+
+// A proposal made in a later turn ("save this as a note") points at that turn's
+// reply, which may have no citations of its own; the cited reply being saved is
+// an earlier assistant message in the same conversation.
+function findLatestCitedAssistantMessage(
+  db: AppDatabase,
+  userId: string,
+  conversationId: string,
+  before: Date,
+  excludeMessageId: string | null,
+  beforeSequence: number | null,
+) {
+  const rows = db
+    .select({
+      id: messages.id,
+      content: messages.content,
+      status: messages.status,
+      createdAt: messages.createdAt,
+      sequence: messages.sequence,
+    })
+    .from(messages)
+    .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+    .where(
+      and(
+        eq(messages.conversationId, conversationId),
+        eq(messages.role, "assistant"),
+        eq(conversations.userId, userId),
+        eq(conversations.incognito, false),
+      ),
+    )
+    .orderBy(desc(messages.sequence))
+    .limit(10)
+    .all();
+  for (const row of rows) {
+    if (row.id === excludeMessageId) continue;
+    if (row.status === "streaming") continue;
+    if (
+      beforeSequence !== null
+        ? row.sequence >= beforeSequence
+        : row.createdAt.getTime() > before.getTime()
+    )
+      continue;
+    const citations = loadCitationsForMessages(db, userId, [row.id]).get(row.id) ?? [];
+    if (citations.length > 0) return { ...row, citations };
+  }
+  return null;
 }
 
 export interface NoteRoutesOptions {
@@ -489,18 +551,118 @@ function errorResponse(c: Context, error: unknown): Response {
 
 export const noteUserLock = createKeyedMutex<string>();
 
+export class NoteCaptureError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status: number) {
+    super(message);
+    this.name = "NoteCaptureError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function captureAbortedError(): NoteCaptureError {
+  return new NoteCaptureError("ABORTED", "URL capture was aborted", 502);
+}
+
+async function saveNoteInboxItem(
+  context: NoteCurationContext,
+  input: { title: string; body: string; tags: string[]; sourceUrl: string | null },
+  options: { checkAborted?: boolean } = {},
+): Promise<NoteInboxItem> {
+  return noteUserLock(context.userId, async () => {
+    if (options.checkAborted && context.signal?.aborted) throw captureAbortedError();
+    const timestamp = (context.now ?? (() => new Date()))();
+    const timestampIso = timestamp.toISOString();
+    const item = noteInboxItemSchema.parse({
+      id: randomUUID(),
+      title: input.title,
+      body: input.body,
+      tags: input.tags,
+      sourceUrl: input.sourceUrl,
+      epistemic: null,
+      createdAt: timestampIso,
+      updatedAt: timestampIso,
+    });
+    context.db
+      .insert(noteInboxTable)
+      .values({
+        id: item.id,
+        userId: context.userId,
+        spaceId: null,
+        title: item.title,
+        body: item.body,
+        tagsJson: JSON.stringify(item.tags),
+        sourceUrl: item.sourceUrl,
+        epistemic: null,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    return item;
+  });
+}
+
+export async function captureUrlNote(
+  context: NoteCurationContext & { fetchPage: PageFetcher },
+  input: Extract<NoteIngestInput, { kind: "url" }>,
+): Promise<NoteInboxItem> {
+  if (context.signal?.aborted) throw captureAbortedError();
+  let page: SafeFetchResult;
+  try {
+    page = await context.fetchPage(input.url, { signal: context.signal });
+  } catch (error) {
+    if (error instanceof SafeFetchError) {
+      throw new NoteCaptureError(error.code, error.message, fetchErrorStatus(error));
+    }
+    if (context.signal?.aborted) throw captureAbortedError();
+    throw new NoteCaptureError("NOTE_INGEST_FAILED", "URL capture failed", 502);
+  }
+  if (page.status < 200 || page.status >= 300) {
+    throw new NoteCaptureError("HTTP_ERROR", `Fetch failed with HTTP ${page.status}`, 502);
+  }
+  const parsedSourceUrl = noteSourceUrlSchema.safeParse(page.url);
+  if (!parsedSourceUrl.success) {
+    throw new NoteCaptureError("NOTE_INGEST_SOURCE_INVALID", "Page URL is invalid", 502);
+  }
+  let extracted = extractPageContent(page.body, page.contentType, NOTE_BODY_MAX_CHARS);
+  if (extracted.markdown.length === 0) {
+    throw new NoteCaptureError(
+      "NOTE_INGEST_EMPTY",
+      "No readable text could be extracted from this page",
+      422,
+    );
+  }
+  if (extracted.markdown.length < 2000 || hasUnbalancedFence(extracted.markdown)) {
+    const signal = context.signal ?? new AbortController().signal;
+    const archived = await extractViaArchive(context.fetchPage, parsedSourceUrl.data, signal);
+    if (archived && archived.markdown.length > extracted.markdown.length) {
+      extracted = archived;
+    }
+  }
+  if (context.signal?.aborted) throw captureAbortedError();
+  const hostname = new URL(parsedSourceUrl.data).hostname;
+  const curated = await curateCapturedPage(context, {
+    markdown: extracted.markdown,
+    pageTitle: extracted.title,
+    sourceUrl: parsedSourceUrl.data,
+    hostname,
+    requestedTitle: input.title,
+  });
+  return saveNoteInboxItem(
+    context,
+    { title: curated.title, body: curated.body, tags: input.tags, sourceUrl: parsedSourceUrl.data },
+    { checkAborted: true },
+  );
+}
+
 export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const withUserLock = noteUserLock;
   const fetchPage: PageFetcher =
     options.fetchPage ?? ((url, fetchOptions) => safeFetch(url, { signal: fetchOptions?.signal }));
-
-  function fetchFailureResponse(c: Context, error: unknown): Response {
-    if (error instanceof SafeFetchError) {
-      return c.json({ error: error.message, code: error.code }, fetchErrorStatus(error));
-    }
-    return c.json({ error: "URL capture failed", code: "NOTE_INGEST_FAILED" }, 502);
-  }
 
   async function requireUserId(c: Context): Promise<string | null> {
     const session = await options.auth.api.getSession({ headers: c.req.raw.headers });
@@ -1046,21 +1208,47 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       );
     }
 
-    if (
-      parsed.data.sourceMessageId &&
-      !ownsNonIncognitoMessage(options.db, userId, parsed.data.sourceMessageId)
-    ) {
+    const sourceMessage = parsed.data.sourceMessageId
+      ? findOwnedNonIncognitoMessage(options.db, userId, parsed.data.sourceMessageId)
+      : null;
+    if (parsed.data.sourceMessageId && !sourceMessage) {
       return c.json({ error: "Source message not found" }, 400);
+    }
+    if (sourceMessage?.role === "assistant" && sourceMessage.status === "streaming") {
+      return c.json(
+        {
+          error: "Wait for the reply to finish before saving the note.",
+          code: "NOTE_SOURCE_STREAMING",
+        },
+        409,
+      );
     }
 
     return withUserLock(userId, async () => {
       try {
         const existing = await readNotes(options.vaultRoot, userId);
         const timestamp = now().toISOString();
+        let noteBody = parsed.data.body;
+        if (sourceMessage?.role === "assistant") {
+          const citations =
+            loadCitationsForMessages(options.db, userId, [sourceMessage.id]).get(
+              sourceMessage.id,
+            ) ?? [];
+          noteBody = renderNoteSources(parsed.data.body, citations, sourceMessage.content);
+          if (noteBody.length > NOTE_BODY_MAX_CHARS) {
+            return c.json(
+              {
+                error: "Shorten the note to leave room for its sources.",
+                code: "NOTE_BODY_TOO_LONG",
+              },
+              400,
+            );
+          }
+        }
         const note = noteSchema.parse({
           id: randomUUID(),
           title: parsed.data.title,
-          body: parsed.data.body,
+          body: noteBody,
           tags: parsed.data.tags,
           sourceMessageId: parsed.data.sourceMessageId ?? null,
           epistemic: parsed.data.epistemic,
@@ -1158,18 +1346,64 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         );
         let note: Note | null = null;
         if (action === "create") {
-          const sourceMessageId =
-            row.sourceMessageId && ownsNonIncognitoMessage(options.db, userId, row.sourceMessageId)
-              ? row.sourceMessageId
-              : null;
+          const sourceMessage = row.sourceMessageId
+            ? findOwnedNonIncognitoMessage(options.db, userId, row.sourceMessageId)
+            : null;
+          let effectiveSourceId = sourceMessage ? sourceMessage.id : null;
+          let proposalBody = parsed.data.body ?? row.body;
+          if (sourceMessage?.role === "assistant" && sourceMessage.status === "streaming") {
+            return c.json(
+              {
+                error: "Wait for the reply to finish before saving the note.",
+                code: "NOTE_SOURCE_STREAMING",
+              },
+              409,
+            );
+          }
+          if (sourceMessage === null || sourceMessage.role === "assistant") {
+            let citations =
+              sourceMessage?.role === "assistant"
+                ? (loadCitationsForMessages(options.db, userId, [sourceMessage.id]).get(
+                    sourceMessage.id,
+                  ) ?? [])
+                : [];
+            let originalReply: string | undefined;
+            if (citations.length === 0) {
+              const fallback = findLatestCitedAssistantMessage(
+                options.db,
+                userId,
+                row.conversationId,
+                row.createdAt,
+                sourceMessage?.id ?? null,
+                sourceMessage?.sequence ?? null,
+              );
+              if (fallback) {
+                citations = fallback.citations;
+                originalReply = fallback.content;
+                effectiveSourceId = fallback.id;
+              }
+            }
+            if (citations.length > 0) {
+              proposalBody = renderNoteSources(proposalBody, citations, originalReply);
+              if (proposalBody.length > NOTE_BODY_MAX_CHARS) {
+                return c.json(
+                  {
+                    error: "Shorten the note to leave room for its sources.",
+                    code: "NOTE_BODY_TOO_LONG",
+                  },
+                  400,
+                );
+              }
+            }
+          }
           const proposedEpistemic = changes?.epistemic;
           const proposedReviewBy = changes?.reviewBy;
           note = noteSchema.parse({
             id: randomUUID(),
             title: parsed.data.title ?? row.title,
-            body: parsed.data.body ?? row.body,
+            body: proposalBody,
             tags: parsed.data.tags ?? rowTags(row),
-            sourceMessageId,
+            sourceMessageId: effectiveSourceId,
             status: parsed.data.status ?? changes?.noteStatus ?? "active",
             epistemic:
               parsed.data.epistemic !== undefined
@@ -1356,101 +1590,38 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       );
     }
 
-    let noteTitle: string;
-    let noteBody: string;
-    let sourceUrl: string | null = null;
-    if (parsed.data.kind === "url") {
-      let page: SafeFetchResult;
-      try {
-        page = await fetchPage(parsed.data.url, { signal: c.req.raw.signal });
-      } catch (error) {
-        return fetchFailureResponse(c, error);
+    const context: NoteCurationContext & { fetchPage: PageFetcher } = {
+      db: options.db,
+      credentialConfig: options.credentialConfig,
+      usageConfig: options.usageConfig,
+      catalog: options.catalog,
+      vaultRoot: options.vaultRoot,
+      userId,
+      signal: c.req.raw.signal,
+      now,
+      fetchPage,
+    };
+    try {
+      if (parsed.data.kind === "url") {
+        const item = await captureUrlNote(context, parsed.data);
+        return c.json(item, 201);
       }
-      if (page.status < 200 || page.status >= 300) {
-        return c.json({ error: `Fetch failed with HTTP ${page.status}`, code: "HTTP_ERROR" }, 502);
-      }
-      const parsedSourceUrl = noteSourceUrlSchema.safeParse(page.url);
-      if (!parsedSourceUrl.success) {
-        return c.json({ error: "Page URL is invalid", code: "NOTE_INGEST_SOURCE_INVALID" }, 502);
-      }
-      let extracted = extractPageContent(page.body, page.contentType, NOTE_BODY_MAX_CHARS);
-      if (extracted.markdown.length === 0) {
+      const item = await saveNoteInboxItem(context, {
+        title: parsed.data.title ?? noteTitleFromText(parsed.data.text, "Captured note"),
+        body: parsed.data.text,
+        tags: parsed.data.tags,
+        sourceUrl: null,
+      });
+      return c.json(item, 201);
+    } catch (error) {
+      if (error instanceof NoteCaptureError) {
         return c.json(
-          {
-            error: "No readable text could be extracted from this page",
-            code: "NOTE_INGEST_EMPTY",
-          },
-          422,
+          { error: error.message, code: error.code },
+          error.status as 400 | 422 | 502 | 504,
         );
       }
-      if (extracted.markdown.length < 2000 || hasUnbalancedFence(extracted.markdown)) {
-        const archived = await extractViaArchive(fetchPage, parsedSourceUrl.data, c.req.raw.signal);
-        if (archived && archived.markdown.length > extracted.markdown.length) {
-          extracted = archived;
-        }
-      }
-      const hostname = new URL(parsedSourceUrl.data).hostname;
-      const curated = await curateCapturedPage(
-        {
-          db: options.db,
-          credentialConfig: options.credentialConfig,
-          usageConfig: options.usageConfig,
-          catalog: options.catalog,
-          vaultRoot: options.vaultRoot,
-          userId,
-          signal: c.req.raw.signal,
-          now,
-        },
-        {
-          markdown: extracted.markdown,
-          pageTitle: extracted.title,
-          sourceUrl: parsedSourceUrl.data,
-          hostname,
-          requestedTitle: parsed.data.title,
-        },
-      );
-      noteTitle = curated.title;
-      noteBody = curated.body;
-      sourceUrl = parsedSourceUrl.data;
-    } else {
-      noteTitle = parsed.data.title ?? noteTitleFromText(parsed.data.text, "Captured note");
-      noteBody = parsed.data.text;
+      return errorResponse(c, error);
     }
-
-    return withUserLock(userId, async () => {
-      try {
-        const timestamp = now();
-        const timestampIso = timestamp.toISOString();
-        const item = noteInboxItemSchema.parse({
-          id: randomUUID(),
-          title: noteTitle,
-          body: noteBody,
-          tags: parsed.data.tags,
-          sourceUrl,
-          epistemic: null,
-          createdAt: timestampIso,
-          updatedAt: timestampIso,
-        });
-        options.db
-          .insert(noteInboxTable)
-          .values({
-            id: item.id,
-            userId,
-            spaceId: null,
-            title: item.title,
-            body: item.body,
-            tagsJson: JSON.stringify(item.tags),
-            sourceUrl: item.sourceUrl,
-            epistemic: null,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          })
-          .run();
-        return c.json(item, 201);
-      } catch (error) {
-        return errorResponse(c, error);
-      }
-    });
   });
 
   app.post("/api/notes/draft", async (c) => {

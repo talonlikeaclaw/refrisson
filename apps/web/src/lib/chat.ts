@@ -52,6 +52,7 @@ export interface UiToolStep {
   args: unknown;
   status: UiToolStepStatus;
   output: string;
+  inboxItemId?: string;
 }
 
 export interface UiMessage {

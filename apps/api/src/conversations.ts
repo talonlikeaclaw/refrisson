@@ -58,6 +58,7 @@ import {
   messages,
   noteProposals,
 } from "./db/schema.js";
+import { createDomainPolicy, isHostAllowedByDomainPolicy } from "./domains.js";
 import {
   createCitationIndexAllocator,
   createMemoryTools,
@@ -70,7 +71,7 @@ import {
   resolveConversationThinkingLevel,
 } from "./model-defaults.js";
 import { validateModelSelection } from "./models.js";
-import { createNoteTools } from "./note-tools.js";
+import { createNoteCaptureUrlTool, createNoteTools } from "./note-tools.js";
 import { readNotes } from "./notes.js";
 import {
   ProposalClaimGate,
@@ -92,10 +93,14 @@ import {
   TITLE_SYSTEM_PROMPT,
 } from "./provider-call.js";
 import type { ProviderCatalog } from "./provider-catalog.js";
+import { SafeFetchError, safeFetch } from "./safe-fetch.js";
 import { SearchError } from "./search.js";
 import { type ActiveTurn, createTurnRegistry, type TurnRegistry } from "./turns.js";
 import {
+  canonicalHttpsUrl,
   createWebTools,
+  extractUrlsFromText,
+  loadConversationWebUrls,
   type PageFetcher,
   type WebToolRun,
   type WebTurnContextInput,
@@ -781,10 +786,72 @@ export function registerConversationRoutes(
           citationAllocator: allocator,
         })
       : undefined;
+    const captureDomainPolicy = createDomainPolicy(
+      options.searchConfig.webFetchAllowDomains ?? [],
+      options.searchConfig.webFetchBlockDomains ?? [],
+    );
+    const promptEligibleUrls = new Set<string>();
+    let conversationEligibleUrls: Set<string> | null = null;
+    const captureFetchPage: PageFetcher = async (url, fetchOptions) => {
+      let requestedHost: string | null = null;
+      try {
+        requestedHost = new URL(url).hostname;
+      } catch {
+        requestedHost = null;
+      }
+      if (
+        requestedHost !== null &&
+        !isHostAllowedByDomainPolicy(requestedHost, captureDomainPolicy)
+      ) {
+        throw new SafeFetchError("BLOCKED_HOST", "Web fetch blocked by domain policy");
+      }
+      const result = options.fetchPage
+        ? await options.fetchPage(url, fetchOptions)
+        : await safeFetch(url, {
+            signal: fetchOptions?.signal,
+            policy: (target) => isHostAllowedByDomainPolicy(target.hostname, captureDomainPolicy),
+          });
+      let finalHost: string | null = null;
+      try {
+        finalHost = new URL(result.url).hostname;
+      } catch {
+        finalHost = null;
+      }
+      if (finalHost !== null && !isHostAllowedByDomainPolicy(finalHost, captureDomainPolicy)) {
+        throw new SafeFetchError("BLOCKED_HOST", "Web fetch blocked by domain policy");
+      }
+      return result;
+    };
+    const captureTool = createNoteCaptureUrlTool({
+      db: options.db,
+      credentialConfig: options.credentialConfig,
+      usageConfig: options.usageConfig,
+      catalog: options.catalog,
+      vaultRoot: options.vaultRoot,
+      userId,
+      now,
+      fetchPage: captureFetchPage,
+      isEligibleUrl: (url) => {
+        const canonical = canonicalHttpsUrl(url) ?? url;
+        if (promptEligibleUrls.has(canonical)) return true;
+        if (webRun) {
+          for (const citation of webRun.citations()) {
+            if (citation.url && (canonicalHttpsUrl(citation.url) ?? citation.url) === canonical) {
+              return true;
+            }
+          }
+        }
+        if (!conversationEligibleUrls) {
+          conversationEligibleUrls = loadConversationWebUrls(options.db, userId, conversationId);
+        }
+        return conversationEligibleUrls.has(canonical);
+      },
+    });
     let toolOutcomeEmitter: ((outcome: ToolOutcome) => void) | undefined;
     const baseTools = [
       ...memoryRun.tools,
       ...noteRun.tools,
+      captureTool,
       ...(webRun?.tools ?? []),
       ...chatRun.tools,
     ];
@@ -851,6 +918,7 @@ export function registerConversationRoutes(
         toolOutcomeEmitter = emitter;
       },
       prepareWebContext(input) {
+        for (const url of extractUrlsFromText(input.prompt)) promptEligibleUrls.add(url);
         webRun?.prepareTurnContext?.(input);
       },
       observeWebText(text) {
