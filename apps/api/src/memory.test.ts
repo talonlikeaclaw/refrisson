@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   memoryEntrySchema,
+  memoryForgetDeletedResponseSchema,
   memoryHistoryEntrySchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
@@ -147,6 +148,17 @@ function forgetMemory(
   extra: { origin?: string | null } = {},
 ): Promise<Response> {
   return requestAs(fixture.harness.app, account, `/api/memories/${id}/forget`, {
+    method: "POST",
+    ...extra,
+  });
+}
+
+function forgetDeletedMemories(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/memories/forget-deleted", {
     method: "POST",
     ...extra,
   });
@@ -1204,6 +1216,139 @@ describe("memory API", () => {
       )
       .all();
     expect(repeatAudits).toHaveLength(1);
+  });
+
+  it("forgets all deleted memories for the signed-in account", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const first = memoryEntrySchema.parse(
+      await (await postMemory(fixture, owner, { text: "Alpha quokka fact." })).json(),
+    );
+    expect(
+      (await patchMemory(fixture, owner, first.id, { text: "Alpha quokka revised." })).status,
+    ).toBe(200);
+    expect((await deleteMemory(fixture, owner, first.id)).status).toBe(200);
+
+    fixture.harness.clock.now = new Date("2026-12-20T12:00:00.000Z");
+    const second = memoryEntrySchema.parse(
+      await (await postMemory(fixture, owner, { text: "Bravo lemur fact." })).json(),
+    );
+    expect(
+      (await patchMemory(fixture, owner, second.id, { text: "Bravo lemur revised." })).status,
+    ).toBe(200);
+    expect((await deleteMemory(fixture, owner, second.id)).status).toBe(200);
+
+    const restored = memoryEntrySchema.parse(
+      await (await postMemory(fixture, owner, { text: "Charlie heron fact." })).json(),
+    );
+    expect((await deleteMemory(fixture, owner, restored.id)).status).toBe(200);
+    const restoredResponse = await restoreMemory(fixture, owner, restored.id);
+    expect(restoredResponse.status).toBe(200);
+    expect(memoryEntrySchema.parse(await restoredResponse.json()).status).toBe("active");
+
+    const otherDeleted = memoryEntrySchema.parse(
+      await (await postMemory(fixture, other, { text: "Delta ibis secret." })).json(),
+    );
+    expect((await deleteMemory(fixture, other, otherDeleted.id)).status).toBe(200);
+
+    expect(
+      (await forgetDeletedMemories(fixture, owner, { origin: "https://evil.example" })).status,
+    ).toBe(403);
+    expect((await forgetDeletedMemories(fixture, owner, { origin: null })).status).toBe(403);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, "/api/memories/forget-deleted", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      parseMemoryFile(
+        await readFile(path.join(fixture.harness.vaultRoot, owner.id, "MEMORY.md"), "utf8"),
+      ).map((entry) => entry.id),
+    ).toContain(first.id);
+
+    const response = await forgetDeletedMemories(fixture, owner);
+    expect(response.status).toBe(200);
+    const parsed = memoryForgetDeletedResponseSchema.parse(await response.json());
+    expect(parsed.ok).toBe(true);
+    expect([...parsed.forgottenIds].sort()).toEqual([first.id, second.id].sort());
+
+    const ownerEntries = parseMemoryFile(
+      await readFile(path.join(fixture.harness.vaultRoot, owner.id, "MEMORY.md"), "utf8"),
+    );
+    expect(ownerEntries.map((entry) => entry.id)).toEqual([restored.id]);
+    expect(ownerEntries[0]?.status).toBe("active");
+    const indexed = fixture.harness.db.db
+      .select()
+      .from(memoryIndex)
+      .where(eq(memoryIndex.userId, owner.id))
+      .all();
+    expect(indexed.map((entry) => entry.id)).toEqual([restored.id]);
+
+    const otherEntries = parseMemoryFile(
+      await readFile(path.join(fixture.harness.vaultRoot, other.id, "MEMORY.md"), "utf8"),
+    );
+    expect(otherEntries.map((entry) => entry.id)).toEqual([otherDeleted.id]);
+    expect(otherEntries[0]?.status).toBe("superseded");
+
+    const dayOneHistory = parseMemoryHistoryFile(
+      await readFile(
+        path.join(fixture.harness.vaultRoot, owner.id, "memory", "2026-12-19.md"),
+        "utf8",
+      ),
+    );
+    expect(dayOneHistory.some((event) => event.snapshot.id === first.id)).toBe(false);
+    const dayTwoHistory = parseMemoryHistoryFile(
+      await readFile(
+        path.join(fixture.harness.vaultRoot, owner.id, "memory", "2026-12-20.md"),
+        "utf8",
+      ),
+    );
+    expect(dayTwoHistory.some((event) => event.snapshot.id === second.id)).toBe(false);
+    expect(dayTwoHistory.some((event) => event.snapshot.id === restored.id)).toBe(true);
+    const otherHistory = parseMemoryHistoryFile(
+      await readFile(
+        path.join(fixture.harness.vaultRoot, other.id, "memory", "2026-12-20.md"),
+        "utf8",
+      ),
+    );
+    expect(otherHistory.some((event) => event.snapshot.id === otherDeleted.id)).toBe(true);
+
+    const forgottenAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.forgotten")))
+      .all();
+    expect(forgottenAudits.map((row) => row.targetId).sort()).toEqual([first.id, second.id].sort());
+    for (const row of forgottenAudits) {
+      expect(row.metadataJson).toBe("{}");
+      expect(row.targetType).toBe("memory");
+    }
+    expect(JSON.stringify(forgottenAudits)).not.toContain("quokka");
+    expect(JSON.stringify(forgottenAudits)).not.toContain("lemur");
+    const otherAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, other.id), eq(auditEvents.action, "memory.forgotten")))
+      .all();
+    expect(otherAudits).toHaveLength(0);
+
+    const repeatResponse = await forgetDeletedMemories(fixture, owner);
+    expect(repeatResponse.status).toBe(200);
+    expect(memoryForgetDeletedResponseSchema.parse(await repeatResponse.json())).toEqual({
+      ok: true,
+      forgottenIds: [],
+    });
+    const repeatAudits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.userId, owner.id), eq(auditEvents.action, "memory.forgotten")))
+      .all();
+    expect(repeatAudits).toHaveLength(2);
   });
 
   it("keeps deleted memories out of later assistant context until restored", async () => {

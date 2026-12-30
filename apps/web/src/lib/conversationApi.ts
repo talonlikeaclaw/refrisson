@@ -14,6 +14,7 @@ import {
   conversationMessageAnnotationsResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
+  deleteArchivedConversationsResponseSchema,
   deleteConversationResponseSchema,
   type MessageFeedback,
   messageFeedbackResponseSchema,
@@ -126,6 +127,11 @@ export async function deleteConversation(id: string): Promise<void> {
     method: "DELETE",
   });
   deleteConversationResponseSchema.parse(json);
+}
+
+export async function deleteArchivedConversations(): Promise<string[]> {
+  const json = await fetchJson("/api/conversations/archived", { method: "DELETE" });
+  return deleteArchivedConversationsResponseSchema.parse(json).deletedIds;
 }
 
 export async function compactConversation(id: string): Promise<ConversationCompactResponse> {

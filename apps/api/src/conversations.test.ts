@@ -7,9 +7,11 @@ import {
   type ConversationMessageListResponse,
   chatStreamEventSchema,
   conversationCompactResponseSchema,
+  conversationListResponseSchema,
   conversationMessageAnnotationsResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
+  deleteArchivedConversationsResponseSchema,
   memoryEntrySchema,
   memoryListResponseSchema,
   memoryProposalListResponseSchema,
@@ -161,6 +163,29 @@ async function createConversation(
   });
   expect(response.status).toBe(201);
   return conversationSchema.parse(await response.json());
+}
+
+function patchConversation(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  id: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, `/api/conversations/${id}`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+function deleteArchivedConversations(
+  fixture: TwoAccountFixture,
+  account: TestAccount,
+  extra: { origin?: string | null } = {},
+): Promise<Response> {
+  return requestAs(fixture.harness.app, account, "/api/conversations/archived", {
+    method: "DELETE",
+    ...extra,
+  });
 }
 
 function sendMessage(
@@ -1010,6 +1035,135 @@ describe("conversation API", () => {
 
     const send = await sendMessage(fixture, fixture.owner, legacyId, "Stored question");
     expect(send.status).toBe(403);
+  });
+
+  it("deletes all archived saved chats for the signed-in account", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const other = fixture.other;
+
+    fixture.harness.clock.now = new Date("2026-12-18T12:00:00.000Z");
+    const first = await createConversation(fixture, owner, { title: "Archived one" });
+    const childMessageId = randomUUID();
+    const timestamp = new Date("2026-12-18T12:00:00.000Z");
+    fixture.harness.db.db
+      .insert(messages)
+      .values({
+        id: childMessageId,
+        conversationId: first.id,
+        userId: owner.id,
+        role: "user",
+        content: "Archived child question",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const second = await createConversation(fixture, owner, { title: "Archived two" });
+    const pinnedResponse = await patchConversation(fixture, owner, second.id, { pinned: true });
+    expect(pinnedResponse.status).toBe(200);
+    expect(conversationSchema.parse(await pinnedResponse.json()).pinnedAt).not.toBeNull();
+
+    fixture.harness.clock.now = new Date("2026-12-20T12:00:00.000Z");
+    const active = await createConversation(fixture, owner, { title: "Still active" });
+
+    fixture.harness.clock.now = new Date("2026-12-21T12:00:00.000Z");
+    const otherArchived = await createConversation(fixture, other, { title: "Other archive" });
+    expect(
+      (await patchConversation(fixture, other, otherArchived.id, { archived: true })).status,
+    ).toBe(200);
+
+    fixture.harness.clock.now = new Date("2026-12-22T12:00:00.000Z");
+    expect((await patchConversation(fixture, owner, first.id, { archived: true })).status).toBe(
+      200,
+    );
+    fixture.harness.clock.now = new Date("2026-12-23T12:00:00.000Z");
+    expect((await patchConversation(fixture, owner, second.id, { archived: true })).status).toBe(
+      200,
+    );
+
+    const legacyId = randomUUID();
+    const legacyTimestamp = new Date("2026-12-24T12:00:00.000Z");
+    fixture.harness.db.db
+      .insert(conversations)
+      .values({
+        id: legacyId,
+        userId: owner.id,
+        title: "Legacy incognito archive",
+        incognito: true,
+        pinnedAt: null,
+        archivedAt: legacyTimestamp,
+        createdAt: legacyTimestamp,
+        updatedAt: legacyTimestamp,
+      })
+      .run();
+
+    const pageResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/conversations?archived=true&limit=1",
+    );
+    expect(pageResponse.status).toBe(200);
+    const page = conversationListResponseSchema.parse(await pageResponse.json());
+    expect(page.conversations).toHaveLength(1);
+    expect(page.nextCursor).not.toBeNull();
+
+    expect(
+      (await deleteArchivedConversations(fixture, owner, { origin: "https://evil.example" }))
+        .status,
+    ).toBe(403);
+    expect((await deleteArchivedConversations(fixture, owner, { origin: null })).status).toBe(403);
+    expect(
+      (await apiRequest(fixture.harness.app, "/api/conversations/archived", { method: "DELETE" }))
+        .status,
+    ).toBe(401);
+
+    const response = await deleteArchivedConversations(fixture, owner);
+    expect(response.status).toBe(200);
+    const parsed = deleteArchivedConversationsResponseSchema.parse(await response.json());
+    expect(parsed.ok).toBe(true);
+    expect([...parsed.deletedIds].sort()).toEqual([first.id, second.id].sort());
+
+    const archiveListResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/conversations?archived=true",
+    );
+    expect(archiveListResponse.status).toBe(200);
+    const archiveList = conversationListResponseSchema.parse(await archiveListResponse.json());
+    expect(archiveList.conversations).toEqual([]);
+    expect(archiveList.nextCursor).toBeNull();
+
+    const childRows = fixture.harness.db.db
+      .select()
+      .from(messages)
+      .where(eq(messages.conversationId, first.id))
+      .all();
+    expect(childRows).toHaveLength(0);
+
+    const ownerRows = fixture.harness.db.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.userId, owner.id))
+      .all();
+    expect(ownerRows.map((row) => row.id).sort()).toEqual([active.id, legacyId].sort());
+    const otherRows = fixture.harness.db.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(eq(conversations.userId, other.id))
+      .all();
+    expect(otherRows.map((row) => row.id)).toEqual([otherArchived.id]);
+
+    const repeatResponse = await deleteArchivedConversations(fixture, owner);
+    expect(repeatResponse.status).toBe(200);
+    expect(deleteArchivedConversationsResponseSchema.parse(await repeatResponse.json())).toEqual({
+      ok: true,
+      deletedIds: [],
+    });
   });
 
   it("includes prior conversation turns as provider context on later sends", async () => {
@@ -3556,63 +3710,77 @@ describe("conversation API", () => {
       "Long question",
       "resume-key-0001",
     );
-    await started.promise;
-    const firstReader = createSseReader(response);
-    expect(await firstReader.next()).toEqual({ type: "message.delta", delta: "First" });
-    await firstReader.cancel();
+    try {
+      await started.promise;
+      const firstReader = createSseReader(response);
+      expect(await firstReader.next()).toEqual({ type: "message.delta", delta: "First" });
+      await firstReader.cancel();
 
-    const partial = await listMessages(fixture, fixture.owner, conversation.id);
-    expect(partial.messages[1]).toMatchObject({ content: "First", status: "streaming" });
+      const archiveResponse = await patchConversation(fixture, fixture.owner, conversation.id, {
+        archived: true,
+      });
+      expect(archiveResponse.status).toBe(200);
+      const bulkResponse = await deleteArchivedConversations(fixture, fixture.owner);
+      expect(bulkResponse.status).toBe(409);
+      expect(await bulkResponse.json()).toEqual({
+        error: "An archived chat is still generating. Stop it or wait, then try again.",
+      });
 
-    const unauthenticated = await apiRequest(
-      fixture.harness.app,
-      `/api/conversations/${conversation.id}/stream`,
-    );
-    expect(unauthenticated.status).toBe(401);
-    const otherAccount = await requestAs(
-      fixture.harness.app,
-      fixture.other,
-      `/api/conversations/${conversation.id}/stream`,
-    );
-    expect(otherAccount.status).toBe(403);
+      const partial = await listMessages(fixture, fixture.owner, conversation.id);
+      expect(partial.messages[1]).toMatchObject({ content: "First", status: "streaming" });
 
-    const attached = await requestAs(
-      fixture.harness.app,
-      fixture.owner,
-      `/api/conversations/${conversation.id}/stream`,
-    );
-    expect(attached.status).toBe(200);
-    const reader = createSseReader(attached);
-    expect(await reader.next()).toEqual({ type: "message.delta", delta: "First" });
+      const unauthenticated = await apiRequest(
+        fixture.harness.app,
+        `/api/conversations/${conversation.id}/stream`,
+      );
+      expect(unauthenticated.status).toBe(401);
+      const otherAccount = await requestAs(
+        fixture.harness.app,
+        fixture.other,
+        `/api/conversations/${conversation.id}/stream`,
+      );
+      expect(otherAccount.status).toBe(403);
 
-    release.resolve();
-    const resumed: ChatStreamEvent[] = [];
-    while (true) {
-      const event = await reader.next();
-      if (!event) break;
-      resumed.push(event);
+      const attached = await requestAs(
+        fixture.harness.app,
+        fixture.owner,
+        `/api/conversations/${conversation.id}/stream`,
+      );
+      expect(attached.status).toBe(200);
+      const reader = createSseReader(attached);
+      expect(await reader.next()).toEqual({ type: "message.delta", delta: "First" });
+
+      release.resolve();
+      const resumed: ChatStreamEvent[] = [];
+      while (true) {
+        const event = await reader.next();
+        if (!event) break;
+        resumed.push(event);
+      }
+      expect(eventText(resumed)).toBe(" Second");
+      expect(resumed.at(-1)?.type).toBe("done");
+
+      const persisted = await listMessages(fixture, fixture.owner, conversation.id);
+      expect(persisted.messages[1]).toMatchObject({
+        content: "First Second",
+        status: "complete",
+      });
+      const requestRow = fixture.harness.db.db
+        .select()
+        .from(messageRequests)
+        .where(eq(messageRequests.conversationId, conversation.id))
+        .get();
+      expect(requestRow).toMatchObject({ status: "complete", responseContent: "First Second" });
+
+      const noActive = await requestAs(
+        fixture.harness.app,
+        fixture.owner,
+        `/api/conversations/${conversation.id}/stream`,
+      );
+      expect(noActive.status).toBe(204);
+    } finally {
+      release.resolve();
     }
-    expect(eventText(resumed)).toBe(" Second");
-    expect(resumed.at(-1)?.type).toBe("done");
-
-    const persisted = await listMessages(fixture, fixture.owner, conversation.id);
-    expect(persisted.messages[1]).toMatchObject({
-      content: "First Second",
-      status: "complete",
-    });
-    const requestRow = fixture.harness.db.db
-      .select()
-      .from(messageRequests)
-      .where(eq(messageRequests.conversationId, conversation.id))
-      .get();
-    expect(requestRow).toMatchObject({ status: "complete", responseContent: "First Second" });
-
-    const noActive = await requestAs(
-      fixture.harness.app,
-      fixture.owner,
-      `/api/conversations/${conversation.id}/stream`,
-    );
-    expect(noActive.status).toBe(204);
   });
 
   it("persists provider errors, streams a sanitized error, and replays the error", async () => {

@@ -95,6 +95,7 @@ import {
   compactConversation,
   createConversation,
   createIdempotencyKey,
+  deleteArchivedConversations,
   deleteConversation,
   editMessage,
   getConversation,
@@ -2135,30 +2136,52 @@ export function ChatPage() {
     }
   }
 
+  function applyConversationDeletion(ids: readonly string[]) {
+    const deleted = new Set(ids);
+    for (const id of deleted) clearChatDraft(id);
+    const lastConversationId = readLastConversationId();
+    if (lastConversationId && deleted.has(lastConversationId)) clearLastConversation();
+    setConversations((current) => current.filter((item) => !deleted.has(item.id)));
+    if (selectedIdRef.current && deleted.has(selectedIdRef.current)) {
+      setMessages([]);
+      setMessageCursor(null);
+      setActiveConversation(null);
+      setNewChatModel(null);
+      setNewChatThinkingLevel(null);
+      setInput(readChatDraft(null));
+      persistLastChatRef.current = false;
+      clearLastConversation();
+      setSearchParams({});
+    }
+    setHistoryRefreshKey((current) => current + 1);
+    setHistoryError(null);
+  }
+
   async function handleDelete(id: string) {
     try {
       await deleteConversation(id);
-      clearChatDraft(id);
-      setConversations((current) => current.filter((item) => item.id !== id));
-      if (selectedId === id) {
-        setMessages([]);
-        setMessageCursor(null);
-        setActiveConversation(null);
-        setNewChatModel(null);
-        setNewChatThinkingLevel(null);
-        setInput(readChatDraft(null));
-        persistLastChatRef.current = false;
-        clearLastConversation();
-        setSearchParams({});
-      }
-      setHistoryRefreshKey((current) => current + 1);
-      setHistoryError(null);
+      applyConversationDeletion([id]);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
         throw new Error("Sign in to continue.");
       }
       throw new Error(messageFromCause(cause, "Could not delete this conversation."));
+    }
+  }
+
+  async function handleDeleteArchived() {
+    try {
+      const deletedIds = await deleteArchivedConversations();
+      applyConversationDeletion(deletedIds);
+      setHistoryNextCursor(null);
+      setHistoryMoreError(null);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
+        throw new Error("Sign in to continue.");
+      }
+      throw new Error(messageFromCause(cause, "Could not delete archived chats."));
     }
   }
 
@@ -3030,6 +3053,7 @@ export function ChatPage() {
         onTogglePin={(conversation) => void handleTogglePin(conversation)}
         onToggleArchive={(conversation) => void handleToggleArchive(conversation)}
         onDelete={(id) => handleDelete(id)}
+        onDeleteArchived={handleDeleteArchived}
       />
 
       {incognitoConfirmOpen ? (

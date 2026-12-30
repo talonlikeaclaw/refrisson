@@ -34,6 +34,7 @@ import { formatDateTime, formatMemoryDate, formatReviewWeek } from "../lib/chat"
 import { ApiError } from "../lib/conversationApi";
 import {
   deleteMemory,
+  forgetDeletedMemories,
   forgetMemory,
   getMemoryHistory,
   getMemoryReviews,
@@ -130,6 +131,7 @@ export function MemoryPage() {
   const [workingId, setWorkingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmForgetId, setConfirmForgetId] = useState<string | null>(null);
+  const [confirmForgetDeleted, setConfirmForgetDeleted] = useState(false);
   const [cardError, setCardError] = useState<{ id: string; message: string } | null>(null);
   const [reviewError, setReviewError] = useState<{ id: string; message: string } | null>(null);
   const [historyOpenId, setHistoryOpenId] = useState<string | null>(null);
@@ -211,6 +213,7 @@ export function MemoryPage() {
     setAppliedQuery(next.trim());
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
+    setConfirmForgetDeleted(false);
     setHistoryOpenId(null);
     setHistoryError(null);
   }
@@ -221,12 +224,14 @@ export function MemoryPage() {
     setSearchResetKey((current) => current + 1);
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
+    setConfirmForgetDeleted(false);
   }
 
   function selectStatusFilter(next: StatusFilter) {
     setStatusFilter(next);
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
+    setConfirmForgetDeleted(false);
     setHistoryOpenId(null);
     setHistoryError(null);
   }
@@ -371,6 +376,40 @@ export function MemoryPage() {
       throw cause;
     } finally {
       setWorkingId(null);
+    }
+  }
+
+  async function handleForgetDeleted() {
+    try {
+      const forgottenIds = await forgetDeletedMemories();
+      const forgotten = new Set(forgottenIds);
+      setConfirmForgetDeleted(false);
+      setConfirmForgetId((current) => (current && forgotten.has(current) ? null : current));
+      setConfirmDeleteId((current) => (current && forgotten.has(current) ? null : current));
+      if (editingEntry?.id && forgotten.has(editingEntry.id)) cancelEdit();
+      setHistoryOpenId((current) => (current && forgotten.has(current) ? null : current));
+      setHistories((current) => {
+        let next: Record<string, MemoryHistoryEntry[]> | null = null;
+        for (const id of forgotten) {
+          if (current[id]) {
+            next ??= { ...current };
+            delete next[id];
+          }
+        }
+        return next ?? current;
+      });
+      setMemories((current) => current.filter((item) => !forgotten.has(item.id)));
+      setReloadKey((current) => current + 1);
+      refreshReviews();
+      toast.success(
+        forgottenIds.length > 0 ? "Deleted memories forgotten." : "No deleted memories to forget.",
+        { id: "memory-status" },
+      );
+    } catch (cause) {
+      if (redirectIfUnauthorized(cause)) return;
+      setReloadKey((current) => current + 1);
+      refreshReviews();
+      throw cause;
     }
   }
 
@@ -757,9 +796,24 @@ export function MemoryPage() {
             </section>
           ) : (
             <section aria-labelledby="memory-list-title" aria-busy={loading}>
-              <h2 id="memory-list-title" className="memory-list-title">
-                {listTitle(statusFilter, appliedQuery)}
-              </h2>
+              <div className="memory-list-head">
+                <h2 id="memory-list-title" className="memory-list-title">
+                  {listTitle(statusFilter, appliedQuery)}
+                </h2>
+                {statusFilter === "superseded" &&
+                !appliedQuery.trim() &&
+                !debouncedQuery.trim() &&
+                memories.some((entry) => entry.status === "superseded") ? (
+                  <button
+                    type="button"
+                    className="button button--danger button--compact"
+                    disabled={loading || workingId !== null || savingId !== null}
+                    onClick={() => setConfirmForgetDeleted(true)}
+                  >
+                    Forget all
+                  </button>
+                ) : null}
+              </div>
               <ul className="memory-list">
                 {memories.map((entry) => {
                   const editing = editingId === entry.id;
@@ -880,67 +934,21 @@ export function MemoryPage() {
                               <span>{cardError.message}</span>
                             </p>
                           ) : null}
-                          <div className="memory-actions">
-                            {entry.status === "active" ? (
-                              <>
-                                {reviewFlags.get(entry.id)?.has("stale") ? (
-                                  <button
-                                    type="button"
-                                    className="button button--primary button--compact"
-                                    aria-label={`Mark memory reviewed: ${memorySnippet(entry.text)}`}
-                                    onClick={() => void handleReview(entry, { type: "card" })}
-                                    disabled={workingId === entry.id}
-                                  >
-                                    <CheckIcon />
-                                    <span>
-                                      {workingId === entry.id ? "Saving…" : "Mark reviewed"}
-                                    </span>
-                                  </button>
-                                ) : null}
-                                <button
-                                  type="button"
-                                  className="button button--quiet button--compact"
-                                  aria-label={`Edit memory: ${memorySnippet(entry.text)}`}
-                                  onClick={() => requestStartEdit(entry)}
-                                >
-                                  Edit
-                                </button>
-                                {confirmDeleteId === entry.id ? (
-                                  <InlineConfirm
-                                    message="Move this memory to Deleted? You can restore it later."
-                                    confirmLabel="Move to Deleted"
-                                    busy={workingId === entry.id}
-                                    onConfirm={() => handleDelete(entry)}
-                                    onCancel={() => setConfirmDeleteId(null)}
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="button button--quiet button--compact"
-                                    aria-label={`Move memory to Deleted: ${memorySnippet(entry.text)}`}
-                                    title="Move to Deleted. You can restore it later."
-                                    onClick={() => {
-                                      setCardError(null);
-                                      setConfirmForgetId(null);
-                                      setConfirmDeleteId(entry.id);
-                                    }}
-                                  >
-                                    Move to Deleted
-                                  </button>
-                                )}
-                              </>
-                            ) : (
+                          {entry.status === "active" && reviewFlags.get(entry.id)?.has("stale") ? (
+                            <div className="memory-card__review-action">
                               <button
                                 type="button"
                                 className="button button--primary button--compact"
-                                aria-label={`Restore memory: ${memorySnippet(entry.text)}`}
-                                onClick={() => void handleRestore(entry)}
+                                aria-label={`Mark memory reviewed: ${memorySnippet(entry.text)}`}
+                                onClick={() => void handleReview(entry, { type: "card" })}
                                 disabled={workingId === entry.id}
                               >
-                                <RefreshIcon />
-                                <span>{workingId === entry.id ? "Restoring…" : "Restore"}</span>
+                                <CheckIcon />
+                                <span>{workingId === entry.id ? "Saving…" : "Mark reviewed"}</span>
                               </button>
-                            )}
+                            </div>
+                          ) : null}
+                          <div className="memory-actions">
                             <GlassPopover
                               open={historyOpen}
                               tempo="quick"
@@ -1010,6 +1018,52 @@ export function MemoryPage() {
                                 <GlassPopoverClose>Close</GlassPopoverClose>
                               </GlassPopoverContent>
                             </GlassPopover>
+                            {entry.status === "active" ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="button button--quiet button--compact"
+                                  aria-label={`Edit memory: ${memorySnippet(entry.text)}`}
+                                  onClick={() => requestStartEdit(entry)}
+                                >
+                                  Edit
+                                </button>
+                                {confirmDeleteId === entry.id ? (
+                                  <InlineConfirm
+                                    message="Move this memory to Deleted? You can restore it later."
+                                    confirmLabel="Move to Deleted"
+                                    busy={workingId === entry.id}
+                                    onConfirm={() => handleDelete(entry)}
+                                    onCancel={() => setConfirmDeleteId(null)}
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="button button--quiet button--compact"
+                                    aria-label={`Move memory to Deleted: ${memorySnippet(entry.text)}`}
+                                    title="Move to Deleted. You can restore it later."
+                                    onClick={() => {
+                                      setCardError(null);
+                                      setConfirmForgetId(null);
+                                      setConfirmDeleteId(entry.id);
+                                    }}
+                                  >
+                                    Move to Deleted
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="button button--primary button--compact"
+                                aria-label={`Restore memory: ${memorySnippet(entry.text)}`}
+                                onClick={() => void handleRestore(entry)}
+                                disabled={workingId === entry.id}
+                              >
+                                <RefreshIcon />
+                                <span>{workingId === entry.id ? "Restoring…" : "Restore"}</span>
+                              </button>
+                            )}
                             {confirmForgetId === entry.id ? (
                               <InlineConfirm
                                 message="Forget this memory permanently? You cannot undo this. Recall stops and its history is deleted."
@@ -1045,6 +1099,15 @@ export function MemoryPage() {
           )}
         </div>
       </div>
+      {confirmForgetDeleted ? (
+        <InlineConfirm
+          message="Forget all deleted memories permanently? This also removes their history and cannot be undone."
+          confirmLabel="Forget all"
+          slideInstruction="Slide to forget all deleted memories"
+          onConfirm={handleForgetDeleted}
+          onCancel={() => setConfirmForgetDeleted(false)}
+        />
+      ) : null}
       {pendingEdit ? (
         <InlineConfirm
           message="Discard unsaved memory changes? Your edits will be lost."

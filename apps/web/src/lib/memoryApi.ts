@@ -12,6 +12,7 @@ import {
   type MemoryUpdateInput,
   memoryCreateInputSchema,
   memoryEntrySchema,
+  memoryForgetDeletedResponseSchema,
   memoryForgetResponseSchema,
   memoryHistoryResponseSchema,
   memoryListResponseSchema,
@@ -108,6 +109,11 @@ export async function deleteMemory(id: string): Promise<MemoryEntry> {
 export async function forgetMemory(id: string): Promise<void> {
   const json = await fetchJson(`${memoryPath(id)}/forget`, { method: "POST" });
   memoryForgetResponseSchema.parse(json);
+}
+
+export async function forgetDeletedMemories(): Promise<string[]> {
+  const json = await fetchJson("/api/memories/forget-deleted", { method: "POST" });
+  return memoryForgetDeletedResponseSchema.parse(json).forgottenIds;
 }
 
 export async function restoreMemory(id: string, eventId?: string): Promise<MemoryEntry> {

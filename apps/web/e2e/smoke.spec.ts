@@ -2661,6 +2661,9 @@ test.describe("chat UI", () => {
     await page.getByLabel("Note title", { exact: true }).fill("Garden plan");
     await page.getByLabel("Tags", { exact: true }).fill("garden, spring");
     await chooseOption(page, "Evidence", "Opinion");
+    await expect(page.getByRole("region", { name: "Note preview" })).toHaveCount(0);
+    await page.getByLabel("Note body").fill("   ");
+    await expect(page.getByRole("region", { name: "Note preview" })).toHaveCount(0);
     await page
       .getByLabel("Note body")
       .fill("## Tasks\n\n- Paint the fence\n- Buy **sage green** paint");
@@ -2668,32 +2671,38 @@ test.describe("chat UI", () => {
     const fieldLabels = [
       "note title",
       "tags",
+      "preview",
       "note body",
       "status",
       "evidence",
       "review by",
-      "preview",
     ];
     const fieldPositions = fieldLabels.map((label) => fieldOrder.indexOf(label));
     expect(fieldPositions.every((position) => position >= 0)).toBe(true);
     expect(fieldPositions).toEqual([...fieldPositions].sort((left, right) => left - right));
     const bodyDisclosure = page.locator(".note-body-disclosure");
-    const previewDisclosure = page
-      .locator(".note-editor-pane details")
-      .filter({ hasText: "Preview" });
     const unsavedBar = page.getByRole("region", { name: "Unsaved note changes" });
     await expect(bodyDisclosure).toHaveAttribute("open", "");
-    await expect(previewDisclosure).not.toHaveAttribute("open", "");
-    await previewDisclosure.locator("summary").click();
-    await expect(previewDisclosure).toHaveAttribute("open", "");
     await expect(
       page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
     ).toBeVisible();
+    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
+    await expect(page.locator(".note-preview")).toContainText("Paint the fence");
+    const previewBeforeBody = await page.evaluate(() => {
+      const preview = document.querySelector(".note-editor-pane .note-preview");
+      const body = document.querySelector("#note-body-input");
+      if (!preview || !body) return false;
+      return Boolean(preview.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(previewBeforeBody).toBe(true);
     await expect(unsavedBar).toBeVisible();
     await expect(unsavedBar).toContainText("Unsaved note changes");
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(bodyDisclosure).not.toHaveAttribute("open", "");
-    await expect(previewDisclosure).not.toHaveAttribute("open", "");
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
     await expect(unsavedBar).toBeHidden();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
@@ -2701,15 +2710,6 @@ test.describe("chat UI", () => {
     await expect
       .poll(() => state.notes.find((note) => note.title === "Garden plan")?.epistemic)
       .toBe("opinion");
-    await previewDisclosure.locator("summary").click();
-    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
-    const previewAfterBody = await page.evaluate(() => {
-      const preview = document.querySelector(".note-editor-pane .note-preview");
-      const body = document.querySelector("#note-body-input");
-      if (!preview || !body) return false;
-      return Boolean(body.compareDocumentPosition(preview) & Node.DOCUMENT_POSITION_FOLLOWING);
-    });
-    expect(previewAfterBody).toBe(true);
     await page.getByRole("button", { name: "Close editor" }).click();
     const gardenCard = page.locator(".note-card").filter({ hasText: "Garden plan" });
     await expect(gardenCard).toBeVisible();
@@ -2757,17 +2757,28 @@ test.describe("chat UI", () => {
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
     const existingBodyDisclosure = page.locator(".note-body-disclosure");
     await expect(existingBodyDisclosure).not.toHaveAttribute("open", "");
-    await expect(previewDisclosure).not.toHaveAttribute("open", "");
-    await expect(page.locator(".note-preview")).toBeHidden();
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
     await expect(unsavedBar).toBeHidden();
     await page.locator(".note-body-disclosure .note-disclosure__summary").click();
     await expect(existingBodyDisclosure).toHaveAttribute("open", "");
     await page.getByLabel("Note title", { exact: true }).fill("Garden draft");
+    await page.getByLabel("Note body").fill("## Draft tasks\n\n- Draft only item");
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Draft tasks" }),
+    ).toBeVisible();
     await expect(unsavedBar).toBeVisible();
     await unsavedBar.getByRole("button", { name: "Undo" }).click();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden plan");
     await expect(existingBodyDisclosure).not.toHaveAttribute("open", "");
     await expect(unsavedBar).toBeHidden();
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(page.locator(".note-preview")).not.toContainText("Draft only item");
+    await expect(page.locator(".note-preview strong")).toHaveText("sage green");
     await page.locator(".note-body-disclosure .note-disclosure__summary").click();
     await page.getByLabel("Note title", { exact: true }).fill("Garden tasks");
     await page.getByLabel("Note body").fill("## Tasks\n\n- Paint the fence\n- Water the herbs");

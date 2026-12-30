@@ -45,6 +45,7 @@ interface ConversationHistoryProps {
   onTogglePin: (conversation: Conversation) => void;
   onToggleArchive: (conversation: Conversation) => void;
   onDelete: (id: string) => Promise<void> | void;
+  onDeleteArchived: () => Promise<void>;
 }
 
 function formatUpdated(value: string): string {
@@ -75,6 +76,7 @@ export function ConversationHistory({
   onTogglePin,
   onToggleArchive,
   onDelete,
+  onDeleteArchived,
 }: ConversationHistoryProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -83,6 +85,7 @@ export function ConversationHistory({
   const [renameSaving, setRenameSaving] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteArchived, setConfirmDeleteArchived] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -98,6 +101,7 @@ export function ConversationHistory({
     if (!open) {
       setRenamingId(null);
       setConfirmDeleteId(null);
+      setConfirmDeleteArchived(false);
       setRenameError(null);
       setRenameSaving(false);
     }
@@ -117,6 +121,7 @@ export function ConversationHistory({
 
   function handleDialogKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key === "Escape") {
+      if ((event.target as Element).closest?.('[role="alertdialog"]')) return;
       event.preventDefault();
       onClose();
     }
@@ -214,7 +219,10 @@ export function ConversationHistory({
 
         <LiquidTabs
           aria-label="Conversation filter"
-          onValueChange={(value) => onArchivedViewChange(value === "archived")}
+          onValueChange={(value) => {
+            setConfirmDeleteArchived(false);
+            onArchivedViewChange(value === "archived");
+          }}
           options={[
             { value: "active", label: "Active" },
             { value: "archived", label: "Archived" },
@@ -222,6 +230,19 @@ export function ConversationHistory({
           size="lg"
           value={archivedView ? "archived" : "active"}
         />
+
+        {archivedView &&
+        !query.trim() &&
+        conversations.some((conversation) => conversation.archivedAt) ? (
+          <button
+            type="button"
+            className="button button--danger button--compact"
+            disabled={loading || renameSaving || busy}
+            onClick={() => setConfirmDeleteArchived(true)}
+          >
+            Delete all archived chats
+          </button>
+        ) : null}
 
         {error ? (
           <div className="history-error" role="alert">
@@ -429,6 +450,17 @@ export function ConversationHistory({
           >
             {loading ? "Loading…" : "Load more"}
           </button>
+        ) : null}
+
+        {confirmDeleteArchived ? (
+          <InlineConfirm
+            message="Delete all archived chats? This permanently deletes every archived chat, not just the ones shown. Active chats will stay."
+            confirmLabel="Delete all archived chats"
+            slideInstruction="Slide to delete all archived chats"
+            busy={busy}
+            onConfirm={onDeleteArchived}
+            onCancel={() => setConfirmDeleteArchived(false)}
+          />
         ) : null}
       </div>
     </dialog>

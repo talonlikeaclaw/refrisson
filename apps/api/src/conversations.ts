@@ -14,6 +14,7 @@ import {
   conversationMessageSchema,
   conversationSchema,
   conversationUpdateInputSchema,
+  deleteArchivedConversationsResponseSchema,
   deleteConversationResponseSchema,
   idempotencyKeySchema,
   type MemoryProposal,
@@ -1918,6 +1919,50 @@ export function registerConversationRoutes(
       .returning();
     if (!updated) return c.json({ error: "Conversation not found" }, 404);
     return c.json(conversationFromRow(updated), 200);
+  });
+
+  app.delete("/api/conversations/archived", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const predicate = and(
+      eq(conversations.userId, userId),
+      eq(conversations.incognito, false),
+      isNotNull(conversations.archivedAt),
+    );
+    const result = options.db.transaction((tx) => {
+      const candidates = tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(predicate)
+        .all();
+      if (candidates.some((row) => turns.has(userId, row.id))) {
+        return { conflict: true, deletedIds: [] as string[] };
+      }
+      if (candidates.length === 0) {
+        return { conflict: false, deletedIds: [] as string[] };
+      }
+      const deleted = tx
+        .delete(conversations)
+        .where(predicate)
+        .returning({ id: conversations.id })
+        .all();
+      return { conflict: false, deletedIds: deleted.map((row) => row.id) };
+    });
+    if (result.conflict) {
+      return c.json(
+        { error: "An archived chat is still generating. Stop it or wait, then try again." },
+        409,
+      );
+    }
+    return c.json(
+      deleteArchivedConversationsResponseSchema.parse({
+        ok: true,
+        deletedIds: result.deletedIds,
+      }),
+      200,
+    );
   });
 
   app.delete("/api/conversations/:id", async (c) => {

@@ -35,6 +35,8 @@ const catalogSortOptions: readonly { value: CatalogSort; label: string }[] = [
   { value: "output", label: "Lowest output price" },
 ];
 
+const catalogPageSize = 25;
+
 export function providerLabel(provider: ModelProvider): string {
   return provider.name === provider.provider
     ? provider.provider
@@ -80,6 +82,7 @@ export function SettingsModelPanel({
   const [catalogQuery, setCatalogQuery] = useState("");
   const [catalogProvider, setCatalogProvider] = useState("all");
   const [catalogSort, setCatalogSort] = useState<CatalogSort>("name");
+  const [visibleCatalogCount, setVisibleCatalogCount] = useState(catalogPageSize);
 
   const providerEntries = useMemo(() => {
     const entries = [...providers];
@@ -438,13 +441,19 @@ export function SettingsModelPanel({
                   start={<SearchIcon />}
                   type="text"
                   value={catalogQuery}
-                  onValueChange={setCatalogQuery}
+                  onValueChange={(value) => {
+                    setCatalogQuery(value);
+                    setVisibleCatalogCount(catalogPageSize);
+                  }}
                 />
               </div>
               <GlassSelect
                 className="settings-select w-full"
                 label="Catalog provider"
-                onValueChange={(value) => setCatalogProvider(value ?? "all")}
+                onValueChange={(value) => {
+                  setCatalogProvider(value ?? "all");
+                  setVisibleCatalogCount(catalogPageSize);
+                }}
                 options={[
                   { value: "all", label: "All providers" },
                   ...providers.map((provider) => ({
@@ -459,7 +468,10 @@ export function SettingsModelPanel({
               <GlassSelect
                 className="settings-select w-full"
                 label="Sort by"
-                onValueChange={(value) => setCatalogSort((value as CatalogSort | null) ?? "name")}
+                onValueChange={(value) => {
+                  setCatalogSort((value as CatalogSort | null) ?? "name");
+                  setVisibleCatalogCount(catalogPageSize);
+                }}
                 options={[...catalogSortOptions]}
                 placeholder="Model name"
                 tempo="quick"
@@ -469,41 +481,60 @@ export function SettingsModelPanel({
             {filteredCatalogEntries.length === 0 ? (
               <p className="settings-empty">No models match these filters.</p>
             ) : (
-              <ul className="model-catalog__list">
-                {filteredCatalogEntries.map(({ key, provider, model }) => {
-                  const isFavorite = favoriteKeys.includes(key);
-                  return (
-                    <li key={key} className="model-catalog-row" data-model-key={key}>
-                      <button
-                        type="button"
-                        className={`model-favorite-toggle${isFavorite ? " is-favorite" : ""}`}
-                        aria-label={`${isFavorite ? "Remove" : "Add"} ${model.name} ${
-                          isFavorite ? "from" : "to"
-                        } favorites`}
-                        aria-pressed={isFavorite}
-                        title={isFavorite ? "Remove from favorites" : "Add to favorites"}
-                        onClick={() => {
-                          setFavoriteKeys((current) => {
-                            const next = isFavorite
-                              ? current.filter((entry) => entry !== key)
-                              : [...current, key];
-                            saveFavoriteModels(next);
-                            return next;
-                          });
-                        }}
-                      >
-                        <StarIcon />
-                      </button>
-                      <span className="model-catalog-row__text">
-                        <span className="model-catalog-row__name">{model.name}</span>
-                        <span className="model-catalog-row__meta">
-                          {provider.name} · {formatModelOptionMeta(model)}
-                        </span>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
+              <>
+                <ul className="model-catalog__list">
+                  {filteredCatalogEntries
+                    .slice(0, visibleCatalogCount)
+                    .map(({ key, provider, model }) => {
+                      const isFavorite = favoriteKeys.includes(key);
+                      return (
+                        <li key={key} className="model-catalog-row" data-model-key={key}>
+                          <button
+                            type="button"
+                            className={`model-favorite-toggle${isFavorite ? " is-favorite" : ""}`}
+                            aria-label={`${isFavorite ? "Remove" : "Add"} ${model.name} ${
+                              isFavorite ? "from" : "to"
+                            } favorites`}
+                            aria-pressed={isFavorite}
+                            title={isFavorite ? "Remove from favorites" : "Add to favorites"}
+                            onClick={() => {
+                              setFavoriteKeys((current) => {
+                                const next = isFavorite
+                                  ? current.filter((entry) => entry !== key)
+                                  : [...current, key];
+                                saveFavoriteModels(next);
+                                return next;
+                              });
+                            }}
+                          >
+                            <StarIcon />
+                          </button>
+                          <span className="model-catalog-row__text">
+                            <span className="model-catalog-row__name">{model.name}</span>
+                            <span className="model-catalog-row__meta">
+                              {provider.name} · {formatModelOptionMeta(model)}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                </ul>
+                <div className="model-catalog__more">
+                  <p className="model-catalog__count" role="status">
+                    Showing {Math.min(visibleCatalogCount, filteredCatalogEntries.length)} of{" "}
+                    {filteredCatalogEntries.length} models
+                  </p>
+                  {visibleCatalogCount < filteredCatalogEntries.length ? (
+                    <button
+                      type="button"
+                      className="button button--secondary button--compact"
+                      onClick={() => setVisibleCatalogCount((current) => current + catalogPageSize)}
+                    >
+                      Show more models
+                    </button>
+                  ) : null}
+                </div>
+              </>
             )}
           </>
         )}

@@ -3082,17 +3082,28 @@ html[data-standalone="true"] .app-frame {
   gap: 8px;
   margin: 0;
   padding: 0;
+  padding-right: 2px;
   list-style: none;
+  max-height: min(28rem, 65dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
-@media (min-width: 600px) {
-  .model-catalog__list {
-    max-height: min(28rem, 65dvh);
-    padding-right: 2px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-  }
+.model-catalog__more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 10px;
+}
+
+.model-catalog__count {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
 }
 
 .model-catalog-row {
@@ -3492,6 +3503,28 @@ html[data-standalone="true"] .app-frame {
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.015em;
+}
+
+.memory-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.memory-list-head .memory-list-title {
+  margin-bottom: 0;
+}
+
+.memory-card__review-action {
+  display: flex;
+  padding-top: 10px;
+}
+
+.memory-card__review-action .button {
+  width: 100%;
 }
 
 .memory-list {
@@ -4213,6 +4246,7 @@ html[data-standalone="true"] .app-frame {
 
 .note-card__meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
   margin-top: 2px;
@@ -4233,7 +4267,7 @@ html[data-standalone="true"] .app-frame {
   gap: 4px 10px;
 }
 
-.note-card__submeta .note-review-date {
+.note-card__meta .note-review-date {
   margin-left: auto;
   flex: none;
   white-space: nowrap;
@@ -4356,7 +4390,6 @@ html[data-standalone="true"] .app-frame {
 }
 
 .note-card__date {
-  margin-left: auto;
   flex: none;
   white-space: nowrap;
 }
@@ -5220,6 +5253,21 @@ ol.install-steps {
   .notes-new-button,
   .notes-capture-button {
     width: 100%;
+  }
+
+  .note-card__tags {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+
+  .note-card__meta {
+    flex-wrap: wrap;
+  }
+
+  .note-card__tags .note-tag {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   .settings-form__grid {

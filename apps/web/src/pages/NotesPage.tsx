@@ -1442,47 +1442,43 @@ export function NotesPage() {
                           >
                             {note.excerpt || "Empty note"}
                           </span>
-                          <span className="note-card__meta">
-                            <span className="note-card__badges">
-                              <span className={`note-status note-status--${note.status}`}>
-                                {statusLabels[note.status]}
-                              </span>
-                              {note.epistemic ? (
-                                <span
-                                  className={`note-epistemic note-epistemic--${note.epistemic}`}
-                                >
-                                  {epistemicLabels[note.epistemic]}
-                                </span>
-                              ) : null}
+                          <span className="note-card__badges">
+                            <span className={`note-status note-status--${note.status}`}>
+                              {statusLabels[note.status]}
                             </span>
+                            {note.epistemic ? (
+                              <span className={`note-epistemic note-epistemic--${note.epistemic}`}>
+                                {epistemicLabels[note.epistemic]}
+                              </span>
+                            ) : null}
+                          </span>
+                          {note.tags.length > 0 ? (
+                            <span className="note-card__submeta">
+                              <span className="note-card__tags">
+                                {note.tags.map((tag) => (
+                                  <span key={tag} className="note-tag">
+                                    {tag}
+                                  </span>
+                                ))}
+                              </span>
+                            </span>
+                          ) : null}
+                          <span className="note-card__meta">
                             <span className="note-card__date">
                               Updated{" "}
                               <time dateTime={note.updatedAt}>
                                 {formatMemoryDate(note.updatedAt)}
                               </time>
                             </span>
+                            {note.reviewBy ? (
+                              <span className="note-review-date">
+                                Review by{" "}
+                                <time dateTime={note.reviewBy}>
+                                  {formatReviewDate(note.reviewBy)}
+                                </time>
+                              </span>
+                            ) : null}
                           </span>
-                          {note.tags.length > 0 || note.reviewBy ? (
-                            <span className="note-card__submeta">
-                              {note.tags.length > 0 ? (
-                                <span className="note-card__tags">
-                                  {note.tags.map((tag) => (
-                                    <span key={tag} className="note-tag">
-                                      {tag}
-                                    </span>
-                                  ))}
-                                </span>
-                              ) : null}
-                              {note.reviewBy ? (
-                                <span className="note-review-date">
-                                  Review by{" "}
-                                  <time dateTime={note.reviewBy}>
-                                    {formatReviewDate(note.reviewBy)}
-                                  </time>
-                                </span>
-                              ) : null}
-                            </span>
-                          ) : null}
                         </button>
                       </li>
                     ))}
@@ -1974,6 +1970,12 @@ export function NotesPage() {
                         Separate tags with commas.
                       </p>
                     </div>
+                    {body.trim().length > 0 ? (
+                      <section className="note-field" aria-label="Note preview">
+                        <span className="note-field__label">Preview</span>
+                        <NotePreview content={body} />
+                      </section>
+                    ) : null}
                     <div className="note-field">
                       <details
                         className="note-disclosure note-body-disclosure"
@@ -2047,22 +2049,6 @@ export function NotesPage() {
                         Optional. Leave empty to skip scheduling a review.
                       </p>
                     </div>
-                    <details
-                      key={creating ? "new" : (editingId ?? "none")}
-                      className="note-disclosure"
-                    >
-                      <summary className="note-disclosure__summary">
-                        <span className="note-field__label">Preview</span>
-                        <ChevronIcon className="note-disclosure__chevron" />
-                      </summary>
-                      <div className="note-disclosure__body">
-                        {body.trim().length > 0 ? (
-                          <NotePreview content={body} />
-                        ) : (
-                          <p className="note-field__hint">Nothing to preview yet.</p>
-                        )}
-                      </div>
-                    </details>
                     {noteActionError ? (
                       <p className="note-feedback note-feedback--error" role="alert">
                         <AlertIcon />

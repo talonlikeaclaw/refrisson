@@ -452,6 +452,11 @@ export const memoryForgetResponseSchema = z.object({
 });
 export type MemoryForgetResponse = z.infer<typeof memoryForgetResponseSchema>;
 
+export const memoryForgetDeletedResponseSchema = memoryForgetResponseSchema.extend({
+  forgottenIds: z.array(memoryRefSchema),
+});
+export type MemoryForgetDeletedResponse = z.infer<typeof memoryForgetDeletedResponseSchema>;
+
 export const memoryProposalResponseSchema = z.object({
   text: z.string().max(500),
 });
@@ -2391,6 +2396,13 @@ export const deleteConversationResponseSchema = z.object({
   ok: z.literal(true),
 });
 export type DeleteConversationResponse = z.infer<typeof deleteConversationResponseSchema>;
+
+export const deleteArchivedConversationsResponseSchema = deleteConversationResponseSchema.extend({
+  deletedIds: z.array(z.string().min(1)),
+});
+export type DeleteArchivedConversationsResponse = z.infer<
+  typeof deleteArchivedConversationsResponseSchema
+>;
 
 export const chatMessageSchema = z.object({
   id: z.string().min(1),

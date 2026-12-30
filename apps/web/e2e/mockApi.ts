@@ -12,6 +12,7 @@ import type {
   MemoryHistoryEntry,
   ModelCheckId,
   ModelCheckRun,
+  ModelProvider,
   Note,
   NoteContradiction,
   NoteInboxItem,
@@ -157,6 +158,8 @@ export interface MockApiState {
   failProposalIds?: string[];
   staleProposalIds?: string[];
   failConversationDelete?: boolean;
+  failForgetDeletedMemories?: boolean;
+  failDeleteArchivedConversations?: boolean;
   setupStatusError?: boolean;
   exportError?: string | null;
   exportDelayMs?: number;
@@ -166,6 +169,7 @@ export interface MockApiState {
   holdPendingProposals?: Promise<void> | null;
   holdGetNote?: Promise<void> | null;
   failModelCatalogOnce?: boolean;
+  catalogProviders?: ModelProvider[];
   holdSettings?: Promise<void> | null;
   holdGetNoteIds?: string[] | null;
   clock: number;
@@ -308,6 +312,7 @@ function tick(state: MockApiState): string {
 }
 
 function mockModelCatalog(state: MockApiState) {
+  if (state.catalogProviders) return { providers: state.catalogProviders };
   const configured = new Set(state.credentials.map((credential) => credential.provider));
   return {
     providers: [
@@ -1587,6 +1592,24 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
     }
 
+    if (path === "/api/memories/forget-deleted" && method === "POST") {
+      if (state.failForgetDeletedMemories) {
+        await json(route, { error: "Could not forget deleted memories." }, 500);
+        return;
+      }
+      const forgottenIds = state.memories
+        .filter((memory) => memory.status === "superseded")
+        .map((memory) => memory.id);
+      const forgotten = new Set(forgottenIds);
+      state.memories = state.memories.filter((memory) => !forgotten.has(memory.id));
+      for (const id of forgottenIds) {
+        delete state.memoryHistory[id];
+        pushAuditEvent(state, "memory.forgotten", "memory", id);
+      }
+      await json(route, { ok: true, forgottenIds });
+      return;
+    }
+
     const memoryForgetMatch = /^\/api\/memories\/([^/]+)\/forget$/.exec(path);
     if (memoryForgetMatch && method === "POST") {
       const id = decodeURIComponent(memoryForgetMatch[1] ?? "");
@@ -1863,6 +1886,23 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         compacted: true,
         message: "Context compacted. Older messages were replaced by a summary.",
       });
+      return;
+    }
+
+    if (path === "/api/conversations/archived" && method === "DELETE") {
+      if (state.failDeleteArchivedConversations) {
+        await json(route, { error: "Could not delete archived chats." }, 500);
+        return;
+      }
+      const deletedIds = state.conversations
+        .filter((conversation) => !conversation.incognito && conversation.archivedAt !== null)
+        .map((conversation) => conversation.id);
+      const deleted = new Set(deletedIds);
+      state.conversations = state.conversations.filter(
+        (conversation) => !deleted.has(conversation.id),
+      );
+      for (const id of deletedIds) delete state.messages[id];
+      await json(route, { ok: true, deletedIds });
       return;
     }
 

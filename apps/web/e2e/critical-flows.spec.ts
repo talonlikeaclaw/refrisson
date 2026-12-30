@@ -4,6 +4,7 @@ import {
   completeMockPendingStream,
   createMockApiState,
   installMockApi,
+  type MockMemory,
   type MockMessage,
   type MockNote,
   type MockNoteProposal,
@@ -365,6 +366,26 @@ test.describe("critical flows", () => {
       .locator(".memory-card")
       .filter({ hasText: "The garden fence is sage green." });
     await expect(memoryCard).toBeVisible();
+    const actionOrder = async (card: Locator) =>
+      card.evaluate((element) =>
+        [...element.querySelectorAll("[aria-label]")]
+          .map((item) => item.getAttribute("aria-label") ?? "")
+          .filter(
+            (label) =>
+              label.startsWith("Memory history:") ||
+              label.startsWith("Edit memory:") ||
+              label.startsWith("Move memory to Deleted:") ||
+              label.startsWith("Restore memory:") ||
+              label.startsWith("Forget memory permanently:"),
+          )
+          .map((label) => label.split(":")[0]),
+      );
+    expect(await actionOrder(memoryCard)).toEqual([
+      "Memory history",
+      "Edit memory",
+      "Move memory to Deleted",
+      "Forget memory permanently",
+    ]);
     await page.getByRole("combobox", { name: "Search memories" }).fill("garden");
     await expect(memoryCard).toBeVisible();
     await page.getByRole("combobox", { name: "Search memories" }).fill("");
@@ -388,10 +409,123 @@ test.describe("critical flows", () => {
       .click();
     await expect(notifications(page).getByText("Memory moved to Deleted.")).toBeVisible();
     await page.getByRole("radio", { name: "Deleted", exact: true }).click();
+    await expect(memoryCard).toBeVisible();
+    expect(await actionOrder(memoryCard)).toEqual([
+      "Memory history",
+      "Restore memory",
+      "Forget memory permanently",
+    ]);
     await memoryCard.getByRole("button", { name: /^Restore memory:/ }).click();
     await expect(notifications(page).getByText("Memory restored.")).toBeVisible();
     await page.getByRole("radio", { name: "Active", exact: true }).click();
     await expect(memoryCard).toBeVisible();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("RC3 forgets all deleted memories with confirmation", async ({ page }) => {
+    const seedMemory = (
+      id: string,
+      text: string,
+      status: MockMemory["status"],
+      createdAt: string,
+    ): MockMemory => ({
+      id,
+      scope: "private",
+      text,
+      sourceConversationId: null,
+      sourceMessageId: null,
+      status,
+      confidence: 1,
+      reviewBy: "2027-06-15T12:00:00.000Z",
+      privacy: "private",
+      epistemic: null,
+      filePath: "MEMORY.md",
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const state = createMockApiState({
+      memories: [
+        seedMemory(
+          "memory-rc3-deleted-alpha",
+          "Deleted alpha memory.",
+          "superseded",
+          "2026-12-16T10:00:00.000Z",
+        ),
+        seedMemory(
+          "memory-rc3-deleted-bravo",
+          "Deleted bravo memory.",
+          "superseded",
+          "2026-12-17T10:00:00.000Z",
+        ),
+        seedMemory(
+          "memory-rc3-active",
+          "Active charlie memory.",
+          "active",
+          "2026-12-18T10:00:00.000Z",
+        ),
+      ],
+    });
+    await installMockApi(page, state);
+    const countRequest = trackRequests(page);
+
+    await page.goto("/memory");
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toHaveCount(0);
+    await page.getByRole("radio", { name: "Deleted", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Deleted memories" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toBeVisible();
+    await page.getByRole("radio", { name: "All", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toHaveCount(0);
+    await page.getByRole("radio", { name: "Deleted", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toBeVisible();
+
+    await page.getByRole("combobox", { name: "Search memories" }).fill("alpha");
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Deleted alpha memory." }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toHaveCount(0);
+    await page.getByRole("combobox", { name: "Search memories" }).fill("");
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "Forget all", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Deleted alpha memory." }),
+    ).toBeVisible();
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Deleted bravo memory." }),
+    ).toBeVisible();
+    expect(countRequest("/api/memories/forget-deleted")).toBe(0);
+
+    state.failForgetDeletedMemories = true;
+    await page.getByRole("button", { name: "Forget all", exact: true }).click();
+    await slideToConfirm(page, "Slide to forget all deleted memories");
+    await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText(
+      "Could not forget deleted memories.",
+    );
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Deleted alpha memory." }),
+    ).toBeVisible();
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Deleted bravo memory." }),
+    ).toBeVisible();
+    expect(countRequest("/api/memories/forget-deleted")).toBe(1);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+    state.failForgetDeletedMemories = false;
+    await page.getByRole("button", { name: "Forget all", exact: true }).click();
+    await slideToConfirm(page, "Slide to forget all deleted memories");
+    await expect(notifications(page).getByText("Deleted memories forgotten.")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No deleted memories" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Forget all", exact: true })).toHaveCount(0);
+    expect(countRequest("/api/memories/forget-deleted")).toBe(2);
+
+    await page.getByRole("radio", { name: "Active", exact: true }).click();
+    await expect(
+      page.locator(".memory-card").filter({ hasText: "Active charlie memory." }),
+    ).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 
@@ -417,6 +551,17 @@ test.describe("critical flows", () => {
     const noteCard = page.locator(".note-card").filter({ hasText: "Fence paint" });
     await expect(noteCard).toBeVisible();
     await noteCard.click();
+    await expect(page.locator(".note-body-disclosure")).not.toHaveAttribute("open", "");
+    await expect(
+      page.locator(".note-preview").getByRole("heading", { name: "Paint plan" }),
+    ).toBeVisible();
+    const previewBeforeBody = await page.evaluate(() => {
+      const preview = document.querySelector(".note-editor-pane .note-preview");
+      const body = document.querySelector("#note-body-input");
+      if (!preview || !body) return false;
+      return Boolean(preview.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(previewBeforeBody).toBe(true);
     await page.getByLabel("Note title", { exact: true }).fill("Garden fence paint");
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
@@ -542,6 +687,114 @@ test.describe("critical flows", () => {
       0,
     );
     await dialog.getByRole("button", { name: "Close history" }).click();
+    await expectNoHorizontalOverflow(page);
+  });
+
+  test("RC3 deletes all archived chats beyond the loaded page", async ({ page }) => {
+    const state = createMockApiState({ conversationPageSize: 1 });
+    const survivor = addMockConversation(state, "Active survivor");
+    const firstArchived = addMockConversation(state, "Archived first");
+    firstArchived.archivedAt = "2026-12-16T10:00:00.000Z";
+    const secondArchived = addMockConversation(state, "Archived second");
+    secondArchived.archivedAt = "2026-12-17T10:00:00.000Z";
+    await installMockApi(page, state);
+    const countRequest = trackRequests(page);
+    await page.addInitScript(
+      (drafts: string[]) => {
+        for (let index = 0; index < drafts.length; index += 2) {
+          localStorage.setItem(`refrisson.draft.${drafts[index]}`, drafts[index + 1] ?? "");
+        }
+      },
+      [
+        survivor.id,
+        "Survivor draft",
+        firstArchived.id,
+        "First archived draft",
+        secondArchived.id,
+        "Second archived draft",
+      ],
+    );
+
+    await page.goto(`/?conversation=${secondArchived.id}`);
+    await expect(page.getByRole("heading", { name: "Archived second" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
+      "Second archived draft",
+    );
+    await page.getByRole("button", { name: "History" }).click();
+    const dialog = page.getByRole("dialog", { name: "Conversation history" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Delete all archived chats" })).toHaveCount(0);
+    await dialog.getByRole("radio", { name: "Archived", exact: true }).click();
+    await expect(
+      dialog.locator(".history-title").filter({ hasText: "Archived second" }),
+    ).toBeVisible();
+    await expect(
+      dialog.locator(".history-title").filter({ hasText: "Archived first" }),
+    ).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Load more" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Delete all archived chats" })).toBeVisible();
+
+    await dialog.getByRole("combobox", { name: "Search conversations" }).fill("Archived");
+    await expect(dialog.getByRole("button", { name: "Delete all archived chats" })).toHaveCount(0);
+    await dialog.getByRole("combobox", { name: "Search conversations" }).fill("");
+    await expect(dialog.getByRole("button", { name: "Delete all archived chats" })).toBeVisible();
+
+    await dialog.getByRole("button", { name: "Delete all archived chats" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+    expect(countRequest("/api/conversations/archived")).toBe(0);
+    await expect(
+      dialog.locator(".history-title").filter({ hasText: "Archived second" }),
+    ).toBeVisible();
+
+    state.failDeleteArchivedConversations = true;
+    await dialog.getByRole("button", { name: "Delete all archived chats" }).click();
+    await slideToConfirm(page, "Slide to delete all archived chats");
+    await expect(page.getByRole("alertdialog").getByRole("alert")).toContainText(
+      "Could not delete archived chats.",
+    );
+    await expect(
+      dialog.locator(".history-title").filter({ hasText: "Archived second" }),
+    ).toBeVisible();
+    expect(countRequest("/api/conversations/archived")).toBe(1);
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    state.failDeleteArchivedConversations = false;
+    await dialog.getByRole("button", { name: "Delete all archived chats" }).click();
+    await slideToConfirm(page, "Slide to delete all archived chats");
+    await expect(dialog.getByText("No archived conversations.")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Load more" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Delete all archived chats" })).toHaveCount(0);
+    expect(countRequest("/api/conversations/archived")).toBe(2);
+    await dialog.getByRole("button", { name: "Close history" }).click();
+
+    expect(new URL(page.url()).searchParams.get("conversation")).toBeNull();
+    const storage = await page.evaluate(
+      (ids) => ({
+        drafts: ids.map((id) => localStorage.getItem(`refrisson.draft.${id}`)),
+        last: localStorage.getItem("refrisson.lastConversation"),
+      }),
+      [firstArchived.id, secondArchived.id, survivor.id],
+    );
+    expect(storage.drafts).toEqual([null, null, "Survivor draft"]);
+    expect(storage.last).toBeNull();
+
+    await page.getByRole("button", { name: "History" }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("radio", { name: "Active", exact: true }).click();
+    await dialog
+      .locator(".history-item")
+      .filter({ hasText: "Active survivor" })
+      .locator(".history-open")
+      .click();
+    await expect(page.getByRole("heading", { name: "Active survivor" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(
+      "Survivor draft",
+    );
     await expectNoHorizontalOverflow(page);
   });
 
@@ -1129,6 +1382,81 @@ test.describe("critical flows", () => {
     await chooseEvidence("Assumption", "All evidence");
     await expect(page.getByRole("heading", { name: "All notes" })).toBeVisible();
     await expect(openNote("Opinion garden idea")).toBeVisible();
+  });
+
+  test("RC3 gives note tags their own phone row", async ({ page }) => {
+    const baseTime = "2026-12-18T12:00:00.000Z";
+    const reviewBy = "2027-01-15T12:00:00.000Z";
+    function seedNote(
+      id: string,
+      title: string,
+      tags: string[],
+      noteReviewBy: string | null,
+    ): MockNote {
+      return {
+        id,
+        title,
+        body: `${title} body.`,
+        tags,
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: noteReviewBy,
+        createdAt: baseTime,
+        updatedAt: baseTime,
+      };
+    }
+    const state = createMockApiState({
+      notes: [
+        seedNote("note-tagged-dated", "Tagged dated note", ["garden", "spring"], reviewBy),
+        seedNote("note-long-tag", "Long tag note", ["a".repeat(32)], reviewBy),
+        seedNote("note-date-only", "Date only note", [], reviewBy),
+        seedNote("note-tags-only", "Tags only note", ["solo"], null),
+      ],
+    });
+    await installMockApi(page, state);
+
+    const card = (title: string) => page.locator(".note-card").filter({ hasText: title });
+    const expectDatesAtBottom = async (title: string) => {
+      const tags = await requiredBox(card(title).locator(".note-card__tags"));
+      const date = await requiredBox(card(title).locator(".note-review-date"));
+      const updated = await requiredBox(card(title).locator(".note-card__date"));
+      // Dates sit at the card bottom below badges/tags: Updated left, Review by right.
+      expect(updated.y).toBeGreaterThanOrEqual(tags.y + tags.height - 1);
+      expect(date.y).toBeGreaterThanOrEqual(tags.y + tags.height - 1);
+      expect(date.x + date.width).toBeGreaterThan(updated.x + updated.width);
+    };
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await expect(card("Tagged dated note")).toBeVisible();
+    await expectDatesAtBottom("Tagged dated note");
+    await expectDatesAtBottom("Long tag note");
+    await expect(card("Date only note").locator(".note-review-date")).toBeVisible();
+    await expect(card("Date only note").locator(".note-card__tags")).toHaveCount(0);
+    await expect(card("Tags only note").locator(".note-card__tags")).toBeVisible();
+    await expect(card("Tags only note").locator(".note-review-date")).toHaveCount(0);
+    await expectNoHorizontalOverflow(page);
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    await expectDatesAtBottom("Tagged dated note");
+    await expectDatesAtBottom("Long tag note");
+    await expectNoHorizontalOverflow(page);
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const desktopUpdated = await requiredBox(card("Tagged dated note").locator(".note-card__date"));
+    const desktopDate = await requiredBox(card("Tagged dated note").locator(".note-review-date"));
+    const desktopTags = await requiredBox(card("Tagged dated note").locator(".note-card__tags"));
+    expect(Math.abs(desktopDate.y - desktopUpdated.y)).toBeLessThan(desktopDate.height);
+    expect(desktopDate.x).toBeGreaterThan(desktopUpdated.x + desktopUpdated.width);
+    expect(desktopUpdated.y).toBeGreaterThanOrEqual(desktopTags.y + desktopTags.height - 1);
+    await expect(card("Date only note").locator(".note-card__tags")).toHaveCount(0);
+    await expect(card("Date only note").locator(".note-review-date")).toBeVisible();
+    await expect(card("Tags only note").locator(".note-review-date")).toHaveCount(0);
+    await expect(card("Tags only note").locator(".note-card__tags")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
   });
 
   test("RC3 resizes while streaming both proposal types, confirms both, and keeps cards inside the thread", async ({
@@ -2051,6 +2379,42 @@ test.describe("critical flows", () => {
     } finally {
       holdSettings.resolve();
     }
+  });
+
+  test("caps the model catalog list and reveals more models on demand", async ({ page }) => {
+    const state = createMockApiState({
+      catalogProviders: [
+        {
+          provider: "test-provider",
+          name: "Test Provider",
+          credentialConfigured: true,
+          models: Array.from({ length: 30 }, (_, index) => ({
+            id: `model-${index}`,
+            name: `Model ${String(index).padStart(2, "0")}`,
+            contextWindow: 128_000,
+            maxOutputTokens: 8_192,
+            cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+          })),
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    const catalogPanel = page.locator('section[aria-labelledby="model-catalog-title"]');
+    await expect(catalogPanel.getByRole("heading", { name: "Model catalog" })).toBeVisible();
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(25);
+    await expect(catalogPanel.getByText("Showing 25 of 30 models")).toBeVisible();
+    await catalogPanel.getByRole("button", { name: "Show more models" }).click();
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(30);
+    await expect(catalogPanel.getByText("Showing 30 of 30 models")).toBeVisible();
+    await expect(catalogPanel.getByRole("button", { name: "Show more models" })).toHaveCount(0);
+    await catalogPanel.getByLabel("Filter models").fill("Model 01");
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(1);
+    await catalogPanel.getByLabel("Filter models").fill("");
+    await expect(catalogPanel.locator(".model-catalog-row")).toHaveCount(25);
+    await expect(catalogPanel.getByText("Showing 25 of 30 models")).toBeVisible();
+    await expectNoHorizontalOverflow(page);
   });
 });
 
