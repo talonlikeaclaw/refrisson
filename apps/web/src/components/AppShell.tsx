@@ -1,7 +1,8 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { requestAppRefresh } from "../lib/appRefresh";
+import { notesPaneFromState } from "../lib/notesNavigation";
 import { useOnlineStatus } from "../lib/online";
 import { readSidebarCollapsed, saveSidebarCollapsed } from "../lib/preferences";
 import { isStandaloneDisplay } from "../lib/pwa";
@@ -103,6 +104,9 @@ export function AppShell() {
       : location.pathname === to || location.pathname.startsWith(`${to}/`),
   );
   const activeDockIndex = matchedDockIndex >= 0 ? matchedDockIndex : null;
+  const notesEditorOpen =
+    location.pathname === "/notes" && notesPaneFromState(location.state) !== null;
+  const currentUrl = `${location.pathname}${location.search}${location.hash}`;
 
   useEffect(() => {
     const previous = lastDockIndexRef.current;
@@ -245,6 +249,14 @@ export function AppShell() {
     }
   }
 
+  function handleNotesLinkClick(event: ReactMouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    handleBack();
+  }
+
   return (
     <>
       <a className="skip-link" href="#main">
@@ -278,7 +290,7 @@ export function AppShell() {
             {navItems.map(({ to, label, Icon }) => (
               <Link
                 key={to}
-                to={to}
+                to={to === "/notes" && notesEditorOpen ? currentUrl : to}
                 className="side-link"
                 aria-label={label}
                 aria-current={
@@ -291,6 +303,7 @@ export function AppShell() {
                 title={sidebarCollapsed ? label : undefined}
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
+                onClick={to === "/notes" && notesEditorOpen ? handleNotesLinkClick : undefined}
               >
                 <Icon />
                 <span>{label}</span>
@@ -368,7 +381,7 @@ export function AppShell() {
             {navItems.map(({ to, label, Icon }) => (
               <Link
                 key={to}
-                to={to}
+                to={to === "/notes" && notesEditorOpen ? currentUrl : to}
                 className="dock-link"
                 aria-current={
                   to === activeSection
@@ -379,6 +392,7 @@ export function AppShell() {
                 }
                 onMouseEnter={() => prefetchRoute(to)}
                 onFocus={() => prefetchRoute(to)}
+                onClick={to === "/notes" && notesEditorOpen ? handleNotesLinkClick : undefined}
               >
                 <Icon className="dock-icon" />
                 <span>{label}</span>

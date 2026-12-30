@@ -728,7 +728,9 @@ export function MemoryPage() {
                   type="button"
                   className="button button--primary button--compact"
                   onClick={() => void saveEdit(editingEntry)}
-                  disabled={savingId === editingEntry.id || editText.trim().length === 0}
+                  disabled={
+                    savingId === editingEntry.id || editText.trim().length === 0 || !editDirty
+                  }
                 >
                   {savingId === editingEntry.id ? "Saving…" : "Save changes"}
                 </button>
@@ -853,7 +855,11 @@ export function MemoryPage() {
                             <button
                               type="submit"
                               className="button button--primary button--compact"
-                              disabled={savingId === entry.id || editText.trim().length === 0}
+                              disabled={
+                                savingId === entry.id ||
+                                editText.trim().length === 0 ||
+                                editText === entry.text
+                              }
                             >
                               {savingId === entry.id ? "Saving…" : "Save"}
                             </button>

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useBlocker, useLocation, useNavigate } from "react-router-dom";
+import { type Location, useBlocker, useLocation, useNavigate } from "react-router-dom";
 
 export interface UnsavedChangesGuard {
   pendingNavigation: boolean;
+  pendingSameUrlPop: boolean;
   confirmNavigation: () => void;
   cancelNavigation: () => void;
 }
@@ -16,20 +17,29 @@ export interface UnsavedChangesGuard {
  *   (a page cannot show InlineConfirm for those).
  * Pages show an InlineConfirm dialog when pendingNavigation is true.
  */
-export function useUnsavedChanges(dirty: boolean): UnsavedChangesGuard {
+export function useUnsavedChanges(
+  dirty: boolean,
+  shouldBlockSameUrlPop?: (nextLocation: Location) => boolean,
+): UnsavedChangesGuard {
   const navigate = useNavigate();
   const location = useLocation();
   const [pendingHref, setPendingHref] = useState<string | null>(null);
   // Set when confirming a click-intercepted href so the blocker lets the
   // follow-up navigate() through; cleared once that navigation lands.
   const bypassRef = useRef(false);
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      dirty &&
-      !bypassRef.current &&
-      (currentLocation.pathname !== nextLocation.pathname ||
-        currentLocation.search !== nextLocation.search),
-  );
+  const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
+    if (bypassRef.current) return false;
+    if (
+      currentLocation.pathname !== nextLocation.pathname ||
+      currentLocation.search !== nextLocation.search
+    ) {
+      return dirty;
+    }
+    if (currentLocation.hash !== nextLocation.hash) return false;
+    if (historyAction !== "POP") return false;
+    if (currentLocation.key === nextLocation.key) return false;
+    return shouldBlockSameUrlPop?.(nextLocation) ?? false;
+  });
   const blockerRef = useRef(blocker);
   blockerRef.current = blocker;
 
@@ -113,8 +123,17 @@ export function useUnsavedChanges(dirty: boolean): UnsavedChangesGuard {
     if (blockerRef.current.state === "blocked") blockerRef.current.reset();
   }
 
+  const blockedLocation = blocker.state === "blocked" ? blocker.location : null;
+  const pendingSameUrlPop =
+    blockedLocation !== null &&
+    blockedLocation.pathname === location.pathname &&
+    blockedLocation.search === location.search &&
+    blockedLocation.hash === location.hash &&
+    blockedLocation.key !== location.key;
+
   return {
     pendingNavigation: pendingHref !== null || blocker.state === "blocked",
+    pendingSameUrlPop,
     confirmNavigation,
     cancelNavigation,
   };

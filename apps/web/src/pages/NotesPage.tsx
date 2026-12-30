@@ -11,10 +11,11 @@ import type {
 } from "@refrisson/shared";
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertIcon,
+  BackIcon,
   CheckIcon,
   ChevronIcon,
   ExternalLinkIcon,
@@ -57,6 +58,7 @@ import {
   reviewNote,
   updateNote,
 } from "../lib/notesApi";
+import { type NotesPane, notesPaneFromState } from "../lib/notesNavigation";
 import { readNoteReviewOpen, saveNoteReviewOpen } from "../lib/preferences";
 import {
   formatReviewDate,
@@ -127,13 +129,6 @@ const reviewKindLabels = {
   conflict: "Conflict",
 } as const;
 
-type PendingSwitch =
-  | { kind: "note"; note: NoteSummary }
-  | { kind: "create" }
-  | { kind: "capture" }
-  | { kind: "inbox"; item: NoteInboxSummary }
-  | { kind: "close" };
-
 function listTitle(
   query: string,
   tag: string | null,
@@ -156,6 +151,16 @@ function listTitle(
 export function NotesPage() {
   const refreshSignal = useAppRefreshSignal("notes");
   const pendingProposalCount = usePendingProposalCount("note");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pane = notesPaneFromState(location.state);
+  const creating = pane?.kind === "new";
+  const captureOpen = pane?.kind === "capture";
+  const editingId = pane?.kind === "note" ? pane.id : null;
+  const inboxEditingId = pane?.kind === "inbox" ? pane.id : null;
+  const inboxOpen = inboxEditingId !== null;
+  const noteEditing = creating || editingId !== null;
+  const editorOpen = pane !== null;
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -184,7 +189,6 @@ export function NotesPage() {
   const [inboxItems, setInboxItems] = useState<NoteInboxSummary[]>([]);
   const [inboxListError, setInboxListError] = useState<string | null>(null);
   const [inboxReloadKey, setInboxReloadKey] = useState(0);
-  const [inboxEditingId, setInboxEditingId] = useState<string | null>(null);
   const [inboxItem, setInboxItem] = useState<NoteInboxItem | null>(null);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
@@ -195,8 +199,6 @@ export function NotesPage() {
   const [inboxSaving, setInboxSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
-  const [creating, setCreating] = useState(false);
-  const [captureOpen, setCaptureOpen] = useState(false);
   const [captureKind, setCaptureKind] = useState<CaptureKind>("url");
   const [captureUrl, setCaptureUrl] = useState("");
   const [captureText, setCaptureText] = useState("");
@@ -204,7 +206,6 @@ export function NotesPage() {
   const [captureTags, setCaptureTags] = useState("");
   const [capturing, setCapturing] = useState(false);
   const [captureError, setCaptureError] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
   const [activeNote, setActiveNote] = useState<Note | null>(null);
   const [title, setTitle] = useState("");
   const [tagsInput, setTagsInput] = useState("");
@@ -220,12 +221,55 @@ export function NotesPage() {
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [noteActionError, setNoteActionError] = useState<string | null>(null);
-  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<NotesPane | null>(null);
   const editorHeadingRef = useRef<HTMLHeadingElement>(null);
   const captureHeadingRef = useRef<HTMLHeadingElement>(null);
   const inboxHeadingRef = useRef<HTMLHeadingElement>(null);
   const inboxSectionHeadingRef = useRef<HTMLHeadingElement>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const hydratedRef = useRef<
+    { kind: "note"; note: Note } | { kind: "inbox"; item: NoteInboxItem } | null
+  >(null);
+  const bypassSameUrlRef = useRef<string | null>(null);
+  const prevEditorOpenRef = useRef<boolean | null>(null);
+  const editorPaneRef = useRef<HTMLElement>(null);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key identifies each route entry; pane derives from it.
+  useLayoutEffect(() => {
+    const wasEditor = prevEditorOpenRef.current;
+    if (editorPaneRef.current) editorPaneRef.current.scrollTop = 0;
+    prevEditorOpenRef.current = pane !== null;
+    bypassSameUrlRef.current = null;
+    const hydrated = hydratedRef.current;
+    const hydratedMatches =
+      (pane?.kind === "note" && hydrated?.kind === "note" && hydrated.note.id === pane.id) ||
+      (pane?.kind === "inbox" && hydrated?.kind === "inbox" && hydrated.item.id === pane.id);
+    if (hydrated && !hydratedMatches) hydratedRef.current = null;
+    setPendingSwitch(null);
+    setCaptureError(null);
+    setCaptureKind("url");
+    setCaptureUrl("");
+    setCaptureText("");
+    setCaptureTitle("");
+    setCaptureTags("");
+    setInboxItem(null);
+    setInboxLoading(pane?.kind === "inbox" && !hydratedMatches);
+    setInboxError(null);
+    setConfirmDiscard(false);
+    setActiveNote(null);
+    setTitle("");
+    setTagsInput("");
+    setEpistemic("");
+    setStatus("active");
+    setReviewDate("");
+    setBody("");
+    setBodyOpen(pane?.kind === "new");
+    setNoteLoading(pane?.kind === "note" && !hydratedMatches);
+    setNoteError(null);
+    setConfirmDelete(false);
+    setNoteActionError(null);
+    if (wasEditor && pane === null) restoreFocus();
+  }, [location.key]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(appliedQuery), 250);
@@ -276,6 +320,22 @@ export function NotesPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: noteReloadKey retries the fetch.
   useEffect(() => {
     if (!editingId) return undefined;
+    const hydrated = hydratedRef.current;
+    if (hydrated?.kind === "note" && hydrated.note.id === editingId) {
+      hydratedRef.current = null;
+      const note = hydrated.note;
+      setActiveNote(note);
+      setTitle(note.title);
+      setTagsInput(note.tags.join(", "));
+      setEpistemic(note.epistemic ?? "");
+      setStatus(note.status);
+      setReviewDate(reviewDateInputValue(note.reviewBy));
+      setBody(note.body);
+      setBodyOpen(false);
+      setNoteLoading(false);
+      setNoteError(null);
+      return undefined;
+    }
     const controller = new AbortController();
     setNoteLoading(true);
     setNoteError(null);
@@ -300,7 +360,47 @@ export function NotesPage() {
         if (!controller.signal.aborted) setNoteLoading(false);
       });
     return () => controller.abort();
-  }, [editingId, noteReloadKey]);
+  }, [editingId, noteReloadKey, location.key]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key re-enters a pane after replace navigation to the same id.
+  useEffect(() => {
+    if (!inboxEditingId) return undefined;
+    const hydrated = hydratedRef.current;
+    if (hydrated?.kind === "inbox" && hydrated.item.id === inboxEditingId) {
+      hydratedRef.current = null;
+      const item = hydrated.item;
+      setInboxItem(item);
+      setInboxTitle(item.title);
+      setInboxTagsInput(item.tags.join(", "));
+      setInboxEpistemic(item.epistemic ?? "");
+      setInboxBody(item.body);
+      setInboxLoading(false);
+      setInboxError(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setInboxLoading(true);
+    setInboxError(null);
+    setConfirmDiscard(false);
+    getNoteInboxItem(inboxEditingId, controller.signal)
+      .then((item) => {
+        if (controller.signal.aborted || item.id !== inboxEditingId) return;
+        setInboxItem(item);
+        setInboxTitle(item.title);
+        setInboxTagsInput(item.tags.join(", "));
+        setInboxEpistemic(item.epistemic ?? "");
+        setInboxBody(item.body);
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted) return;
+        if (redirectIfUnauthorized(cause)) return;
+        setInboxError(cause instanceof Error ? cause.message : "Could not load this capture.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setInboxLoading(false);
+      });
+    return () => controller.abort();
+  }, [inboxEditingId, location.key]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
@@ -403,14 +503,6 @@ export function NotesPage() {
     setConfirmDelete(false);
   }
 
-  function resetInboxEditor() {
-    setInboxEditingId(null);
-    setInboxItem(null);
-    setInboxLoading(false);
-    setInboxError(null);
-    setConfirmDiscard(false);
-  }
-
   function resetCaptureFields() {
     setCaptureKind("url");
     setCaptureUrl("");
@@ -419,121 +511,32 @@ export function NotesPage() {
     setCaptureTags("");
   }
 
-  function performStartCreate() {
-    setCreating(true);
-    setCaptureOpen(false);
-    setCaptureError(null);
-    resetInboxEditor();
-    setEditingId(null);
-    setActiveNote(null);
-    setTitle("");
-    setTagsInput("");
-    setEpistemic("");
-    setStatus("active");
-    setReviewDate("");
-    setBody("");
-    setBodyOpen(true);
-    setNoteLoading(false);
-    setNoteError(null);
-    setConfirmDelete(false);
-    setNoteActionError(null);
-  }
-
-  function performStartCapture() {
-    setCaptureOpen(true);
-    setCreating(false);
-    resetInboxEditor();
-    setEditingId(null);
-    setActiveNote(null);
-    resetCaptureFields();
-    setEpistemic("");
-    setCaptureError(null);
-    setBodyOpen(false);
-    setNoteLoading(false);
-    setNoteError(null);
-    setConfirmDelete(false);
-    setNoteActionError(null);
-  }
-
-  function performOpenNote(note: NoteSummary) {
-    setCreating(false);
-    setCaptureOpen(false);
-    setCaptureError(null);
-    resetInboxEditor();
-    setEditingId(note.id);
-    setActiveNote(null);
-    setBodyOpen(false);
-    setNoteError(null);
-    setConfirmDelete(false);
-    setNoteActionError(null);
-  }
-
-  async function performOpenInbox(item: NoteInboxSummary) {
-    setCreating(false);
-    setCaptureOpen(false);
-    setCaptureError(null);
-    setEditingId(null);
-    setActiveNote(null);
-    setBodyOpen(false);
-    setNoteLoading(false);
-    setNoteError(null);
-    setConfirmDelete(false);
-    setInboxEditingId(item.id);
-    setInboxItem(null);
-    setInboxLoading(true);
-    setInboxError(null);
-    setConfirmDiscard(false);
-    setNoteActionError(null);
-    try {
-      const full = await getNoteInboxItem(item.id);
-      if (full.id !== item.id) return;
-      setInboxItem(full);
-      setInboxTitle(full.title);
-      setInboxTagsInput(full.tags.join(", "));
-      setInboxEpistemic(full.epistemic ?? "");
-      setInboxBody(full.body);
-    } catch (cause) {
-      if (redirectIfUnauthorized(cause)) return;
-      setInboxError(cause instanceof Error ? cause.message : "Could not load this capture.");
-    } finally {
-      setInboxLoading(false);
-    }
-  }
-
-  function performCloseEditor() {
-    setCreating(false);
-    setCaptureOpen(false);
-    setCaptureError(null);
-    resetInboxEditor();
-    setEditingId(null);
-    setActiveNote(null);
-    setBodyOpen(false);
-    setNoteLoading(false);
-    setNoteError(null);
-    setConfirmDelete(false);
-    setNoteActionError(null);
-    restoreFocus();
+  function openPane(next: NotesPane, replace = pane !== null) {
+    navigate(`${location.pathname}${location.search}${location.hash}`, {
+      state: { notesPane: next },
+      replace,
+    });
   }
 
   function requestOpenNote(note: NoteSummary, trigger?: HTMLElement | null) {
-    if (!creating && editingId === note.id && !captureOpen && !inboxOpen) return;
+    if (pane?.kind === "note" && pane.id === note.id) return;
     if (hasUnsavedDraft()) {
       rememberTrigger(trigger);
-      setPendingSwitch({ kind: "note", note });
+      setPendingSwitch({ kind: "note", id: note.id });
       return;
     }
     rememberTrigger(trigger);
-    performOpenNote(note);
+    openPane({ kind: "note", id: note.id });
   }
 
   function requestStartCreate(trigger?: HTMLElement | null) {
     if (hasUnsavedDraft()) {
       rememberTrigger(trigger, "notes-new-button");
-      setPendingSwitch({ kind: "create" });
+      setPendingSwitch({ kind: "new" });
       return;
     }
     rememberTrigger(trigger, "notes-new-button");
-    performStartCreate();
+    openPane({ kind: "new" });
   }
 
   function requestStartCapture(trigger?: HTMLElement | null) {
@@ -543,37 +546,29 @@ export function NotesPage() {
       return;
     }
     rememberTrigger(trigger, "notes-capture-button");
-    performStartCapture();
+    openPane({ kind: "capture" });
   }
 
   function requestOpenInbox(item: NoteInboxSummary, trigger?: HTMLElement | null) {
-    if (inboxEditingId === item.id) return;
+    if (pane?.kind === "inbox" && pane.id === item.id) return;
     if (hasUnsavedDraft()) {
       rememberTrigger(trigger);
-      setPendingSwitch({ kind: "inbox", item });
+      setPendingSwitch({ kind: "inbox", id: item.id });
       return;
     }
     rememberTrigger(trigger);
-    void performOpenInbox(item);
+    openPane({ kind: "inbox", id: item.id });
   }
 
   function requestCloseEditor() {
-    if (hasUnsavedDraft()) {
-      setPendingSwitch({ kind: "close" });
-      return;
-    }
-    performCloseEditor();
+    navigate(-1);
   }
 
   function confirmPendingSwitch() {
     const action = pendingSwitch;
     setPendingSwitch(null);
     if (!action) return;
-    if (action.kind === "note") performOpenNote(action.note);
-    else if (action.kind === "create") performStartCreate();
-    else if (action.kind === "capture") performStartCapture();
-    else if (action.kind === "inbox") void performOpenInbox(action.item);
-    else performCloseEditor();
+    openPane(action);
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -611,20 +606,21 @@ export function NotesPage() {
               status,
               reviewBy,
             });
-      setActiveNote(saved);
-      setTitle(saved.title);
-      setTagsInput(saved.tags.join(", "));
-      setEpistemic(saved.epistemic ?? "");
-      setStatus(saved.status);
-      setReviewDate(reviewDateInputValue(saved.reviewBy));
-      setBody(saved.body);
-      setBodyOpen(false);
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
       );
       if (creating) {
-        setCreating(false);
-        setEditingId(saved.id);
+        hydratedRef.current = { kind: "note", note: saved };
+        openPane({ kind: "note", id: saved.id }, true);
+      } else {
+        setActiveNote(saved);
+        setTitle(saved.title);
+        setTagsInput(saved.tags.join(", "));
+        setEpistemic(saved.epistemic ?? "");
+        setStatus(saved.status);
+        setReviewDate(reviewDateInputValue(saved.reviewBy));
+        setBody(saved.body);
+        setBodyOpen(false);
       }
       refreshReviews();
       setReloadKey((current) => current + 1);
@@ -672,24 +668,11 @@ export function NotesPage() {
           tags,
         });
       }
-      setCaptureOpen(false);
-      resetCaptureFields();
-      setEpistemic("");
-      setCreating(false);
-      setEditingId(null);
-      setActiveNote(null);
-      setInboxEditingId(item.id);
-      setInboxItem(item);
-      setInboxLoading(false);
-      setInboxError(null);
-      setInboxTitle(item.title);
-      setInboxTagsInput(item.tags.join(", "));
-      setInboxEpistemic(item.epistemic ?? "");
-      setInboxBody(item.body);
-      setConfirmDiscard(false);
+      hydratedRef.current = { kind: "inbox", item };
       setAllTags((current) =>
         [...new Set([...current, ...item.tags])].sort((left, right) => left.localeCompare(right)),
       );
+      openPane({ kind: "inbox", id: item.id }, true);
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
@@ -725,20 +708,11 @@ export function NotesPage() {
         tags,
         epistemic: inboxEpistemic || null,
       });
-      setCreating(false);
-      setEditingId(saved.id);
-      setActiveNote(saved);
-      setTitle(saved.title);
-      setTagsInput(saved.tags.join(", "));
-      setEpistemic(saved.epistemic ?? "");
-      setStatus(saved.status);
-      setReviewDate(reviewDateInputValue(saved.reviewBy));
-      setBody(saved.body);
-      setBodyOpen(false);
+      hydratedRef.current = { kind: "note", note: saved };
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
       );
-      resetInboxEditor();
+      openPane({ kind: "note", id: saved.id }, true);
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
@@ -757,8 +731,8 @@ export function NotesPage() {
     setInboxError(null);
     try {
       await discardNoteInboxItem(inboxEditingId);
-      resetInboxEditor();
-      restoreFocus();
+      bypassSameUrlRef.current = location.key;
+      navigate(-1);
       refreshInbox();
       toast.success("Capture discarded.", { id: "notes-status" });
     } catch (cause) {
@@ -845,11 +819,8 @@ export function NotesPage() {
     try {
       await deleteNote(editingId);
       setConfirmDelete(false);
-      setCreating(false);
-      setEditingId(null);
-      setActiveNote(null);
-      setNoteError(null);
-      restoreFocus();
+      bypassSameUrlRef.current = location.key;
+      navigate(-1);
       refreshReviews();
       setReloadKey((current) => current + 1);
       toast.success("Note deleted.", { id: "notes-status" });
@@ -901,9 +872,6 @@ export function NotesPage() {
     setConfirmDiscard(false);
   }
 
-  const inboxOpen = inboxEditingId !== null;
-  const noteEditing = creating || editingId !== null;
-  const editorOpen = noteEditing || captureOpen || inboxOpen;
   const normalizedTitle = title.trim().replace(/\s+/g, " ");
   const draftTags = parseNoteTags(tagsInput);
   const noteDirty = creating
@@ -981,7 +949,21 @@ export function NotesPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [activePane]);
 
-  const unsavedGuard = useUnsavedChanges(noteDirty || captureDirty || inboxDirty);
+  const busy = saving || deleting || capturing || inboxSaving;
+  const unsavedGuard = useUnsavedChanges(
+    noteDirty || captureDirty || inboxDirty,
+    (nextLocation) => {
+      if (bypassSameUrlRef.current === location.key) return false;
+      if (!editorOpen) return false;
+      if (notesPaneFromState(nextLocation.state) !== null) return false;
+      return busy || hasUnsavedDraft();
+    },
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: cancelNavigation is stable enough for this one-shot reset.
+  useEffect(() => {
+    if (unsavedGuard.pendingSameUrlPop && busy) unsavedGuard.cancelNavigation();
+  }, [unsavedGuard.pendingSameUrlPop, busy]);
   const filtered =
     appliedQuery.trim().length > 0 ||
     tagFilter !== null ||
@@ -1565,7 +1547,11 @@ export function NotesPage() {
             </section>
 
             {captureOpen ? (
-              <section className="panel note-editor-pane" aria-labelledby="note-capture-title">
+              <section
+                ref={editorPaneRef}
+                className="panel note-editor-pane"
+                aria-labelledby="note-capture-title"
+              >
                 <div className="note-editor__head">
                   <div className="note-editor__heading">
                     <span className="panel__icon" aria-hidden="true">
@@ -1577,14 +1563,6 @@ export function NotesPage() {
                       </h2>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="button button--quiet button--compact"
-                    onClick={requestCloseEditor}
-                    disabled={capturing}
-                  >
-                    Close capture
-                  </button>
                 </div>
                 <form
                   id="note-capture-form"
@@ -1691,32 +1669,14 @@ export function NotesPage() {
                       <span>{captureError}</span>
                     </p>
                   ) : null}
-                  <div className="note-editor__actions">
-                    <button
-                      type="submit"
-                      className="button button--primary button--compact"
-                      disabled={
-                        capturing ||
-                        (captureKind === "url"
-                          ? captureUrl.trim().length === 0
-                          : captureText.trim().length === 0)
-                      }
-                    >
-                      {capturing ? "Capturing…" : "Capture for review"}
-                    </button>
-                    <button
-                      type="button"
-                      className="button button--quiet button--compact"
-                      onClick={requestCloseEditor}
-                      disabled={capturing}
-                    >
-                      Cancel
-                    </button>
-                  </div>
                 </form>
               </section>
             ) : inboxOpen ? (
-              <section className="panel note-editor-pane" aria-labelledby="note-inbox-review-title">
+              <section
+                ref={editorPaneRef}
+                className="panel note-editor-pane"
+                aria-labelledby="note-inbox-review-title"
+              >
                 <div className="note-editor__head">
                   <div className="note-editor__heading">
                     <span className="panel__icon" aria-hidden="true">
@@ -1732,14 +1692,6 @@ export function NotesPage() {
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="button button--quiet button--compact"
-                    onClick={requestCloseEditor}
-                    disabled={inboxSaving}
-                  >
-                    Close review
-                  </button>
                 </div>
 
                 {inboxLoading ? (
@@ -1840,40 +1792,15 @@ export function NotesPage() {
                         <span>{inboxError}</span>
                       </p>
                     ) : null}
-                    <div className="note-editor__actions">
-                      <button
-                        type="submit"
-                        className="button button--primary button--compact"
-                        disabled={inboxSaving || inboxTitle.trim().length === 0}
-                      >
-                        {inboxSaving ? "Saving…" : "Move to note"}
-                      </button>
-                      {confirmDiscard ? (
-                        <InlineConfirm
-                          message="Discard this capture? This cannot be undone."
-                          confirmLabel="Discard capture"
-                          slideInstruction="Slide to discard capture"
-                          busy={inboxSaving}
-                          onConfirm={() => handleDiscardInbox()}
-                          onCancel={() => setConfirmDiscard(false)}
-                        />
-                      ) : (
-                        <button
-                          type="button"
-                          className="button button--danger button--compact"
-                          onClick={() => setConfirmDiscard(true)}
-                          disabled={inboxSaving}
-                        >
-                          <TrashIcon />
-                          <span>Discard capture</span>
-                        </button>
-                      )}
-                    </div>
                   </form>
                 )}
               </section>
             ) : editorOpen ? (
-              <section className="panel note-editor-pane" aria-labelledby="note-editor-title">
+              <section
+                ref={editorPaneRef}
+                className="panel note-editor-pane"
+                aria-labelledby="note-editor-title"
+              >
                 <div className="note-editor__head">
                   <div className="note-editor__heading">
                     <span className="panel__icon" aria-hidden="true">
@@ -1901,14 +1828,6 @@ export function NotesPage() {
                       ) : null}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="button button--quiet button--compact"
-                    onClick={requestCloseEditor}
-                    disabled={saving || deleting}
-                  >
-                    Close editor
-                  </button>
                 </div>
 
                 {noteLoading ? (
@@ -1929,13 +1848,6 @@ export function NotesPage() {
                         onClick={() => setNoteReloadKey((current) => current + 1)}
                       >
                         Try again
-                      </button>
-                      <button
-                        type="button"
-                        className="button button--quiet button--compact"
-                        onClick={requestCloseEditor}
-                      >
-                        Close editor
                       </button>
                     </div>
                   </div>
@@ -2063,37 +1975,6 @@ export function NotesPage() {
                         <span>{noteActionError}</span>
                       </p>
                     ) : null}
-                    <div className="note-editor__actions">
-                      <button
-                        type="submit"
-                        className="button button--primary button--compact"
-                        disabled={saving || deleting || title.trim().length === 0}
-                      >
-                        {saving ? "Saving…" : "Save note"}
-                      </button>
-                      {!creating && activeNote ? (
-                        confirmDelete ? (
-                          <InlineConfirm
-                            message="Delete this note? This cannot be undone."
-                            confirmLabel="Delete permanently"
-                            slideInstruction="Slide to delete permanently"
-                            busy={deleting}
-                            onConfirm={() => handleDelete()}
-                            onCancel={() => setConfirmDelete(false)}
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            className="button button--danger button--compact"
-                            onClick={() => setConfirmDelete(true)}
-                            disabled={saving || deleting}
-                          >
-                            <TrashIcon />
-                            <span>Delete note</span>
-                          </button>
-                        )
-                      ) : null}
-                    </div>
                   </form>
                 )}
               </section>
@@ -2101,6 +1982,110 @@ export function NotesPage() {
           </div>
         </div>
       </div>
+      {editorOpen ? (
+        <div className="notes-editor-nav">
+          <button
+            type="button"
+            className="button button--compact"
+            onClick={() => navigate(-1)}
+            disabled={busy}
+          >
+            <BackIcon />
+            Back
+          </button>
+          <div className="notes-editor-nav__actions">
+            {captureOpen ? (
+              <>
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={requestCloseEditor}
+                  disabled={capturing}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  form="note-capture-form"
+                  className="button button--primary button--compact"
+                  disabled={
+                    capturing ||
+                    (captureKind === "url"
+                      ? captureUrl.trim().length === 0
+                      : captureText.trim().length === 0)
+                  }
+                >
+                  {capturing ? "Capturing…" : "Capture for review"}
+                </button>
+              </>
+            ) : inboxOpen && !inboxLoading ? (
+              <>
+                {confirmDiscard ? (
+                  <InlineConfirm
+                    message="Discard this capture? This cannot be undone."
+                    confirmLabel="Discard capture"
+                    slideInstruction="Slide to discard capture"
+                    busy={inboxSaving}
+                    onConfirm={() => handleDiscardInbox()}
+                    onCancel={() => setConfirmDiscard(false)}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="button button--danger button--compact"
+                    onClick={() => setConfirmDiscard(true)}
+                    disabled={inboxSaving}
+                  >
+                    <TrashIcon />
+                    <span>Discard</span>
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  form="note-inbox-form"
+                  className="button button--primary button--compact"
+                  disabled={inboxSaving || inboxTitle.trim().length === 0}
+                >
+                  {inboxSaving ? "Saving…" : "Move to note"}
+                </button>
+              </>
+            ) : noteEditing && !noteLoading && !noteError ? (
+              <>
+                {!creating && activeNote ? (
+                  confirmDelete ? (
+                    <InlineConfirm
+                      message="Delete this note? This cannot be undone."
+                      confirmLabel="Delete permanently"
+                      slideInstruction="Slide to delete permanently"
+                      busy={deleting}
+                      onConfirm={() => handleDelete()}
+                      onCancel={() => setConfirmDelete(false)}
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className="button button--danger button--compact"
+                      onClick={() => setConfirmDelete(true)}
+                      disabled={saving || deleting}
+                    >
+                      <TrashIcon />
+                      <span>Delete</span>
+                    </button>
+                  )
+                ) : null}
+                <button
+                  type="submit"
+                  form="note-editor-form"
+                  className="button button--primary button--compact"
+                  disabled={saving || deleting || title.trim().length === 0 || !noteDirty}
+                >
+                  {saving ? "Saving…" : "Save note"}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {showUnsavedBar && unsavedContext ? (
         <section
           className="note-unsaved-bar"
@@ -2151,7 +2136,7 @@ export function NotesPage() {
                       ? "note-capture-form"
                       : "note-inbox-form"
                 }
-                className="button button--primary button--compact"
+                className="button button--primary button--compact note-unsaved-bar__submit"
                 disabled={
                   unsavedContext === "note"
                     ? saving || deleting || title.trim().length === 0
@@ -2179,20 +2164,23 @@ export function NotesPage() {
           </div>
         </section>
       ) : null}
-      {pendingSwitch ? (
+      {unsavedGuard.pendingNavigation ? (
+        <InlineConfirm
+          message={
+            unsavedGuard.pendingSameUrlPop
+              ? discardMessage
+              : "Leave this page? Your unsaved changes will be lost."
+          }
+          confirmLabel={unsavedGuard.pendingSameUrlPop ? "Discard changes" : "Leave page"}
+          onConfirm={unsavedGuard.confirmNavigation}
+          onCancel={unsavedGuard.cancelNavigation}
+        />
+      ) : pendingSwitch ? (
         <InlineConfirm
           message={discardMessage}
           confirmLabel="Discard changes"
           onConfirm={confirmPendingSwitch}
           onCancel={() => setPendingSwitch(null)}
-        />
-      ) : null}
-      {unsavedGuard.pendingNavigation ? (
-        <InlineConfirm
-          message="Leave this page? Your unsaved changes will be lost."
-          confirmLabel="Leave page"
-          onConfirm={unsavedGuard.confirmNavigation}
-          onCancel={unsavedGuard.cancelNavigation}
         />
       ) : null}
     </>

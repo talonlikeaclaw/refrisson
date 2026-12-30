@@ -2657,7 +2657,7 @@ test.describe("chat UI", () => {
 
     await page.getByRole("button", { name: "New note" }).click();
     await expect(page.getByRole("heading", { name: "New note" })).toBeVisible();
-    await expect(page.locator(".note-editor__actions")).toHaveCSS("position", "static");
+    await expect(page.locator(".notes-editor-nav")).toBeVisible();
     await page.getByLabel("Note title", { exact: true }).fill("Garden plan");
     await page.getByLabel("Tags", { exact: true }).fill("garden, spring");
     await chooseOption(page, "Evidence", "Opinion");
@@ -2710,7 +2710,7 @@ test.describe("chat UI", () => {
     await expect
       .poll(() => state.notes.find((note) => note.title === "Garden plan")?.epistemic)
       .toBe("opinion");
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     const gardenCard = page.locator(".note-card").filter({ hasText: "Garden plan" });
     await expect(gardenCard).toBeVisible();
     await expect(gardenCard.locator(".note-epistemic")).toHaveText("Opinion");
@@ -2726,7 +2726,7 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Bins schedule");
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Bins schedule" })).toBeVisible();
 
     const search = page.getByRole("combobox", { name: "Search notes" });
@@ -2783,11 +2783,11 @@ test.describe("chat UI", () => {
     await page.getByLabel("Note title", { exact: true }).fill("Garden tasks");
     await page.getByLabel("Note body").fill("## Tasks\n\n- Paint the fence\n- Water the herbs");
     await expect(unsavedBar).toBeVisible();
-    await unsavedBar.getByRole("button", { name: "Save changes" }).click();
+    await page.getByRole("button", { name: "Save note", exact: true }).click();
     await expect(unsavedBar).toBeHidden();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden tasks");
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden plan" })).toHaveCount(0);
     await expect
@@ -2796,7 +2796,7 @@ test.describe("chat UI", () => {
 
     await page.locator(".note-card").filter({ hasText: "Garden tasks" }).click();
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Garden tasks");
-    await page.getByRole("button", { name: "Delete note" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await slideToConfirm(page, "Slide to delete permanently");
     await expect(notifications(page).getByText("Note deleted.")).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden tasks" })).toHaveCount(0);
@@ -2855,14 +2855,14 @@ test.describe("chat UI", () => {
     await page.getByLabel("Title (optional)").fill("Garden article");
     await page.getByLabel("Tags", { exact: true }).fill("garden");
     await page
-      .locator("#note-capture-form")
+      .locator(".notes-editor-nav")
       .getByRole("button", { name: "Capture for review", exact: true })
       .click();
     await expect(notifications(page).getByText("Capture saved for review.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
     await expect.poll(() => state.notes).toHaveLength(0);
     await expect.poll(() => state.noteInbox.map((item) => item.title)).toEqual(["Garden article"]);
-    await page.getByRole("button", { name: "Close review" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Captures to review" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Captures to review (1)" })).toBeVisible();
     const capturedCard = page.locator(".note-inbox .note-card").filter({
@@ -2926,7 +2926,7 @@ test.describe("chat UI", () => {
     });
     expect(previewWidthRatio).toBeGreaterThan(0.9);
     await page
-      .locator("#note-inbox-form")
+      .locator(".notes-editor-nav")
       .getByRole("button", { name: "Move to note", exact: true })
       .click();
     await expect(notifications(page).getByText("Capture moved to notes.")).toBeVisible();
@@ -2935,7 +2935,7 @@ test.describe("chat UI", () => {
       .poll(() => state.notes.map((note) => note.sourceUrl))
       .toEqual(["https://example.test/garden"]);
     await expect(page.getByRole("heading", { name: "Edit note" })).toBeVisible();
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.locator(".note-card").filter({ hasText: "Garden article" })).toBeVisible();
 
     await page.getByRole("button", { name: "Capture", exact: true }).click();
@@ -2943,7 +2943,7 @@ test.describe("chat UI", () => {
     await page.getByLabel("Captured text").fill("Bins schedule\n\nBins go out on Tuesday.");
     await page.getByLabel("Tags", { exact: true }).fill("home");
     await page
-      .locator("#note-capture-form")
+      .locator(".notes-editor-nav")
       .getByRole("button", { name: "Capture for review", exact: true })
       .click();
     await expect(notifications(page).getByText("Capture saved for review.")).toBeVisible();
@@ -2952,7 +2952,7 @@ test.describe("chat UI", () => {
       "Bins schedule\n\nBins go out on Tuesday.",
     );
     await expect(page.getByRole("link", { name: "example.test" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Discard capture" }).click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await slideToConfirm(page, "Slide to discard capture");
     await expect(notifications(page).getByText("Capture discarded.")).toBeVisible();
     await expect.poll(() => state.noteInbox).toHaveLength(0);
@@ -3047,12 +3047,12 @@ test.describe("chat UI", () => {
         status: "stale",
         reviewBy: "2026-12-30T00:00:00.000Z",
       });
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(page.getByText("1 review due")).toBeVisible();
     const staleCard = page.locator(".note-card").filter({ hasText: "Stale garden note" });
-    await expect(staleCard.locator(".note-status")).toHaveText("Stale");
     await page.getByRole("radio", { name: "Stale", exact: true }).click();
     await expect(staleCard).toBeVisible();
+    await expect(staleCard.locator(".note-status")).toHaveText("Stale");
     await page.getByRole("radio", { name: "All", exact: true }).click();
     await expect(page.getByRole("button", { name: 'Open note "Stale garden note"' })).toBeVisible();
     const expandNotesReview = page.getByRole("button", { name: "Expand notes to review" });
@@ -3109,7 +3109,9 @@ test.describe("chat UI", () => {
       .filter({ hasText: "The fence paint is sage green." });
     await memoryCard.getByRole("button", { name: /^Edit memory:/ }).click();
     const memoryEdit = page.locator(".memory-edit");
+    await expect(memoryEdit.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
     await page.getByLabel("Edit memory text").fill("The fence paint is navy blue.");
+    await expect(memoryEdit.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
     await memoryEdit.getByRole("button", { name: "Cancel", exact: true }).click();
     const discardMemory = page.getByRole("alertdialog");
     await expect(discardMemory).toContainText("Discard unsaved memory changes?");
@@ -3129,14 +3131,14 @@ test.describe("chat UI", () => {
     await expect(discardCapture).toContainText("What you entered will be lost.");
     await discardCapture.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByLabel("Page URL")).toHaveValue("https://example.test/garden");
-    await page.getByRole("button", { name: "Close capture" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByLabel("Page URL")).toHaveCount(0);
 
     await page.locator(".note-inbox .note-card").filter({ hasText: "Review draft" }).click();
     await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
     await page.getByLabel("Note title", { exact: true }).fill("Review draft changed");
-    await page.getByRole("button", { name: "Close review" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     const discardReview = page.getByRole("alertdialog");
     await expect(discardReview).toContainText("Discard unsaved capture review changes?");
     await expect(discardReview).toContainText("Your edits will be lost.");
@@ -3144,7 +3146,7 @@ test.describe("chat UI", () => {
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue(
       "Review draft changed",
     );
-    await page.getByRole("button", { name: "Close review" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByRole("heading", { name: "Review capture" })).toHaveCount(0);
   });
@@ -3162,17 +3164,41 @@ test.describe("chat UI", () => {
     await page.getByLabel("Note title", { exact: true }).fill("Back guard draft");
 
     await page.goBack();
-    const leaveDialog = page.getByRole("alertdialog");
-    await expect(leaveDialog).toContainText("Leave this page?");
+    const discardDialog = page.getByRole("alertdialog");
+    await expect(discardDialog).toContainText("Discard unsaved note changes?");
     await expect(page).toHaveURL(/\/notes$/);
-    await leaveDialog.getByRole("button", { name: "Cancel" }).click();
+    await discardDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(page).toHaveURL(/\/notes$/);
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Back guard draft");
 
     await page.goBack();
+    await expect(page.getByRole("alertdialog")).toContainText("Discard unsaved note changes?");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
+    expect(state.notes.map((note) => note.title)).not.toContain("Back guard draft");
+
+    await page.goForward();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("");
+    await page.getByLabel("Note title", { exact: true }).fill("Back guard draft");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("Discard unsaved note changes?");
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Back guard draft");
+
+    await page.locator(".side-rail").getByRole("link", { name: "Chat" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("Leave this page?");
-    await page.getByRole("alertdialog").getByRole("button", { name: "Leave page" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Back guard draft");
+
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+
+    await page.goBack();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
   });

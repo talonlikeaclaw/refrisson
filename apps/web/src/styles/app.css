@@ -4081,6 +4081,35 @@ html[data-standalone="true"] .app-frame {
   height: 16px;
 }
 
+.notes-editor-nav {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 16px 10px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
+.notes-editor-nav__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+@media (max-width: 899px) {
+  .note-unsaved-bar__submit {
+    display: none;
+  }
+}
+
 .notes-layout {
   display: grid;
   gap: 14px;
@@ -4117,6 +4146,10 @@ html[data-standalone="true"] .app-frame {
 .notes-capture-button {
   flex: none;
   white-space: nowrap;
+}
+
+.notes-toolbar .memory-actions > .button {
+  width: 100%;
 }
 
 .note-capture-modes {
@@ -4623,13 +4656,6 @@ html[data-standalone="true"] .app-frame {
 .capture-review__preview {
   max-height: 320px;
   overflow-y: auto;
-}
-
-.note-editor__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 
 .note-unsaved-bar {
@@ -5256,12 +5282,6 @@ ol.install-steps {
 
   .notes-layout--editing .notes-list-pane {
     display: none;
-  }
-
-  .note-editor__actions {
-    margin-top: 2px;
-    padding-top: 12px;
-    border-top: 1px solid var(--color-border);
   }
 }
 
@@ -6649,8 +6669,29 @@ ol.install-steps {
     padding-inline: max(24px, calc((100% - 1280px) / 2));
   }
 
+  .notes-editor-nav {
+    order: -1;
+    margin: 12px max(24px, calc((100% - 1280px) / 2)) -12px;
+  }
+
+  .page-scroll--wide > .page-column--wide {
+    height: 100%;
+  }
+
   .notes-layout {
-    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .notes-list-pane,
+  .note-editor-pane {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .notes-layout {
+    grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
   }
 
   .notes-layout--single {

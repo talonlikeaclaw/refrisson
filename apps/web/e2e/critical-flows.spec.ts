@@ -565,19 +565,239 @@ test.describe("critical flows", () => {
     await page.getByLabel("Note title", { exact: true }).fill("Garden fence paint");
     await page.getByRole("button", { name: "Save note" }).click();
     await expect(notifications(page).getByText("Note saved.")).toBeVisible();
-    await page.getByRole("button", { name: "Close editor" }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     const renamedCard = page.locator(".note-card").filter({ hasText: "Garden fence paint" });
     await expect(renamedCard).toBeVisible();
     await page.getByRole("combobox", { name: "Search notes" }).fill("fence");
     await expect(renamedCard).toBeVisible();
     await renamedCard.click();
-    await page.getByRole("button", { name: "Delete note" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
     await slideToConfirm(page, "Slide to delete permanently");
     await expect(notifications(page).getByText("Note deleted.")).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Garden fence paint" })).toHaveCount(
       0,
     );
     await expectNoHorizontalOverflow(page);
+  });
+
+  test("returns from the Notes editor to the list before leaving Notes", async ({ page }) => {
+    const longBody = `# Garden plan\n\n${"Water the herbs and paint the fence sage green.\n\n".repeat(80)}`;
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-garden-plan",
+          title: "Garden plan",
+          body: longBody,
+          tags: ["garden"],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+        {
+          id: "note-garden-supplies",
+          title: "Garden supplies",
+          body: "Buy seeds, twine, and sage paint.",
+          tags: ["garden"],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+        ...Array.from({ length: 10 }, (_, index) => {
+          const minute = String(59 - index).padStart(2, "0");
+          return {
+            id: `note-filler-${index + 1}`,
+            title: `Filler note ${index + 1}`,
+            body: "Short filler body for a long list.",
+            tags: [],
+            sourceUrl: null,
+            sourceMessageId: null,
+            epistemic: null,
+            status: "active" as const,
+            reviewBy: null,
+            createdAt: `2026-12-18T11:${minute}:00.000Z`,
+            updatedAt: `2026-12-18T11:${minute}:00.000Z`,
+          };
+        }),
+      ],
+    });
+    await installMockApi(page, state);
+    const isPhone = (page.viewportSize()?.width ?? 1280) < 900;
+    await page.setViewportSize(
+      isPhone ? { width: 390, height: 844 } : { width: 1280, height: 800 },
+    );
+    const notesNavLink = isPhone
+      ? page.locator(".bottom-dock").getByRole("link", { name: "Notes" })
+      : page.locator(".side-rail").getByRole("link", { name: "Notes" });
+    const gardenPlanCard = page.locator(".note-card").filter({ hasText: "Garden plan" });
+    const gardenSuppliesCard = page.locator(".note-card").filter({ hasText: "Garden supplies" });
+    const editorTitle = page.getByLabel("Note title", { exact: true });
+    const backToNotes = page.getByRole("button", { name: "Back", exact: true });
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await notesNavLink.click();
+    await expect(page).toHaveURL(/\/notes$/);
+    if (!isPhone) {
+      const listPane = page.locator(".notes-list-pane");
+      const fillerCard = page.locator(".note-card").filter({ hasText: "Filler note 6" });
+      await expect(fillerCard).toHaveCount(1);
+      await listPane.evaluate((element) => {
+        element.scrollTop = 500;
+      });
+      expect(await listPane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      await fillerCard.click();
+      await expect(editorTitle).toHaveValue("Filler note 6");
+      const listPaneBox = await requiredBox(listPane);
+      const fillerBox = await requiredBox(fillerCard);
+      expect(fillerBox.y).toBeGreaterThanOrEqual(listPaneBox.y);
+      expect(fillerBox.y + fillerBox.height).toBeLessThanOrEqual(
+        listPaneBox.y + listPaneBox.height,
+      );
+      expect(await listPane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      expect(
+        await page.locator(".page-scroll--wide").evaluate((element) => element.scrollTop),
+      ).toBe(0);
+      const fillerEditorPane = page.locator(".note-editor-pane");
+      expect(await fillerEditorPane.evaluate((element) => element.scrollTop)).toBe(0);
+      const fillerTitleBox = await requiredBox(editorTitle);
+      const fillerPaneBox = await requiredBox(fillerEditorPane);
+      expect(fillerTitleBox.y).toBeGreaterThanOrEqual(fillerPaneBox.y);
+      expect(fillerTitleBox.y).toBeLessThan(fillerPaneBox.y + fillerPaneBox.height);
+      await backToNotes.click();
+      await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    }
+    await page.getByRole("combobox", { name: "Search notes" }).fill("garden");
+    await expect(gardenPlanCard).toBeVisible();
+    // The search dropdown overlays the first card; activate the card itself so
+    // the click cannot land on a dropdown row (which would clear the query).
+    await gardenPlanCard.evaluate((element) => {
+      if (element instanceof HTMLElement) element.click();
+    });
+    await expect(editorTitle).toHaveValue("Garden plan");
+    if (isPhone) {
+      await expect(page.locator(".notes-list-pane")).toBeHidden();
+    } else {
+      await expect(page.locator(".notes-list-pane")).toBeVisible();
+      await expect(gardenSuppliesCard).toBeVisible();
+      const archivedFit = await page
+        .getByRole("radio", { name: "Archived", exact: true })
+        .evaluate((element) => {
+          const label = element.querySelector("span") ?? element;
+          return {
+            elScroll: element.scrollWidth,
+            elClient: element.clientWidth,
+            labelScroll: label.scrollWidth,
+            labelClient: label.clientWidth,
+            box: element.getBoundingClientRect().width,
+          };
+        });
+      expect(archivedFit.labelScroll).toBeLessThanOrEqual(archivedFit.labelClient + 1);
+      const editorPaneState = await page.locator(".note-editor-pane").evaluate((element) => ({
+        top: element.scrollTop,
+        overflowY: getComputedStyle(element).overflowY,
+      }));
+      expect(editorPaneState.overflowY).toBe("auto");
+      expect(editorPaneState.top).toBe(0);
+      await expect(page.locator(".notes-list-pane")).toBeVisible();
+    }
+    await expectNoHorizontalOverflow(page);
+    await expect(backToNotes).toBeVisible();
+    const saveNoteButton = page.getByRole("button", { name: "Save note", exact: true });
+    await expect(saveNoteButton).toBeDisabled();
+    await editorTitle.fill("Garden plan!");
+    await expect(saveNoteButton).toBeEnabled();
+    await editorTitle.fill("Garden plan");
+    await expect(saveNoteButton).toBeDisabled();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await expect(gardenPlanCard).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Filler note 6" })).toHaveCount(0);
+    await expect(gardenSuppliesCard).toBeVisible();
+    await expect(gardenPlanCard).toBeFocused();
+
+    await page.goForward();
+    await expect(editorTitle).toHaveValue("Garden plan");
+
+    if (!isPhone) {
+      await page.locator(".note-editor-pane").evaluate((element) => {
+        element.scrollTop = 300;
+      });
+      expect(
+        await page.locator(".note-editor-pane").evaluate((element) => element.scrollTop),
+      ).toBeGreaterThan(0);
+      await gardenSuppliesCard.click();
+      await expect(editorTitle).toHaveValue("Garden supplies");
+      expect(await page.locator(".note-editor-pane").evaluate((element) => element.scrollTop)).toBe(
+        0,
+      );
+      await page.goBack();
+      await expect(page).toHaveURL(/\/notes$/);
+      await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+      await expect(gardenPlanCard).toBeVisible();
+      await page.goForward();
+      await expect(editorTitle).toHaveValue("Garden supplies");
+      await gardenPlanCard.click();
+      await expect(editorTitle).toHaveValue("Garden plan");
+    }
+
+    const splitListWidth = isPhone
+      ? 0
+      : ((await page.locator(".notes-list-pane").boundingBox())?.width ?? 0);
+    await (isPhone ? page.locator(".page-scroll") : page.locator(".note-editor-pane")).evaluate(
+      (element) => {
+        element.scrollTop = element.scrollHeight;
+      },
+    );
+    const reviewHint = page.getByText("Optional. Leave empty to skip scheduling a review.");
+    await expect(reviewHint).toBeVisible();
+    const reviewHintBox = await requiredBox(reviewHint);
+    if (isPhone) {
+      const toolbarBox = await requiredBox(page.locator(".notes-editor-nav"));
+      expect(reviewHintBox.y + reviewHintBox.height).toBeLessThanOrEqual(toolbarBox.y + 1);
+    } else {
+      const paneBox = await requiredBox(page.locator(".note-editor-pane"));
+      expect(reviewHintBox.y).toBeGreaterThanOrEqual(paneBox.y);
+      expect(reviewHintBox.y + reviewHintBox.height).toBeLessThanOrEqual(
+        paneBox.y + paneBox.height,
+      );
+    }
+    await expect(backToNotes).toBeVisible();
+    const backBox = await requiredBox(backToNotes);
+    expect(backBox.y).toBeGreaterThanOrEqual(0);
+    expect(backBox.y).toBeLessThan(page.viewportSize()?.height ?? 844);
+    expect(backBox.height).toBeGreaterThanOrEqual(44);
+    if (isPhone) {
+      expect(backBox.y).toBeGreaterThan((page.viewportSize()?.height ?? 844) / 2);
+    }
+    expect(backBox.x + backBox.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 390);
+    await expectNoHorizontalOverflow(page);
+    await backToNotes.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await expect(backToNotes).toHaveCount(0);
+    if (!isPhone) {
+      const singleListWidth = (await page.locator(".notes-list-pane").boundingBox())?.width ?? 0;
+      expect(singleListWidth).toBeGreaterThan(splitListWidth);
+    }
+
+    await gardenPlanCard.click();
+    await expect(editorTitle).toHaveValue("Garden plan");
+    await notesNavLink.click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
   });
 
   test("renders saved note citations as links without chat history", async ({ page }) => {

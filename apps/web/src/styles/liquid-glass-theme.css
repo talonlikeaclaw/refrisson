@@ -1389,8 +1389,7 @@ button[role="switch"][aria-checked="true"]:not(.liquid-switch-solid)::before {
 
 .settings-item__actions,
 .panel__actions,
-.memory-actions,
-.note-editor__actions {
+.memory-actions {
   gap: 8px;
 }
 

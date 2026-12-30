@@ -212,4 +212,72 @@ test.describe("PWA install onboarding and shortcuts", () => {
       .toBe(true);
     await expect(installPanel.getByRole("button", { name: "Install app" })).toHaveCount(0);
   });
+  test("returns to the Notes list with installed Back", async ({ page }) => {
+    await page.addInitScript((userAgent) => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        get: () => userAgent,
+      });
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        get: () => 5,
+      });
+    }, IPHONE_USER_AGENT);
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-garden-plan",
+          title: "Garden plan",
+          body: "Water the herbs and paint the fence sage green.",
+          tags: ["garden"],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active",
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    const isPhone = (page.viewportSize()?.width ?? 1280) < 900;
+    const chatNavLink = isPhone
+      ? page.locator(".bottom-dock").getByRole("link", { name: "Chat" })
+      : page.locator(".side-rail").getByRole("link", { name: "Chat" });
+    const notesNavLink = isPhone
+      ? page.locator(".bottom-dock").getByRole("link", { name: "Notes" })
+      : page.locator(".side-rail").getByRole("link", { name: "Notes" });
+    const headerBack = page
+      .getByLabel("App controls")
+      .getByRole("button", { name: "Back", exact: true });
+    const gardenPlanCard = page.locator(".note-card").filter({ hasText: "Garden plan" });
+    const editorTitle = page.getByLabel("Note title", { exact: true });
+
+    await page.goto("/notes");
+    await expect(page.locator(".page-title")).toHaveText("Notes");
+    await expect(gardenPlanCard).toBeVisible();
+    await gardenPlanCard.click();
+    await expect(editorTitle).toHaveValue("Garden plan");
+    await expect(headerBack).toBeVisible();
+    await headerBack.click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await expect(gardenPlanCard).toBeVisible();
+
+    await chatNavLink.click();
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await notesNavLink.click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await gardenPlanCard.click();
+    await expect(editorTitle).toHaveValue("Garden plan");
+    await headerBack.click();
+    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
+    await expect(gardenPlanCard).toBeVisible();
+    await headerBack.click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+  });
 });
