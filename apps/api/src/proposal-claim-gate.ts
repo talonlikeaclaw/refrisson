@@ -203,6 +203,15 @@ function partialTriggerSuffixLength(text: string): number {
   return max;
 }
 
+interface WaitCheckpoint {
+  chunks: string[];
+  triggerEnd: number;
+  patternIndex: number;
+  matchText: string;
+  lastCodeUnit: string;
+  delimiterSensitive: boolean;
+}
+
 export class ProposalClaimGate {
   private readonly options: ProposalClaimGateOptions;
   private readonly proof = new Map<string, ProposalProofEntry>();
@@ -212,16 +221,17 @@ export class ProposalClaimGate {
   private resurfaceEmpty = false;
   private resurfacePositive = false;
   private readonly trustedChatLinks = new Set<string>();
-  private raw = "";
+  private rawChunks: string[] = [];
   private buffer = "";
   private emitted = "";
+  private wait: WaitCheckpoint | null = null;
 
   constructor(options: ProposalClaimGateOptions) {
     this.options = options;
   }
 
   rawText(): string {
-    return this.raw;
+    return this.rawChunks.join("");
   }
 
   emittedText(): string {
@@ -321,13 +331,47 @@ export class ProposalClaimGate {
   }
 
   pushDelta(delta: string): string[] {
-    this.raw += delta;
+    this.rawChunks.push(delta);
+    if (this.wait) {
+      const wait = this.wait;
+      const atFrontier = wait.chunks.length === 0 && wait.triggerEnd === this.buffer.length;
+      wait.chunks.push(delta);
+      if (this.shouldExitWait(wait, delta, atFrontier)) {
+        this.buffer += wait.chunks.join("");
+        this.wait = null;
+        return this.processBuffer(false);
+      }
+      wait.lastCodeUnit = delta.slice(-1);
+      return [];
+    }
     this.buffer += delta;
     return this.processBuffer(false);
   }
 
+  private shouldExitWait(wait: WaitCheckpoint, delta: string, atFrontier: boolean): boolean {
+    if (clauseEnd(wait.lastCodeUnit + delta, 0) !== -1) return true;
+    if (
+      atFrontier &&
+      delta.length > 0 &&
+      /[A-Za-z0-9_]/.test(delta[0] ?? "") &&
+      wait.patternIndex !== 0 &&
+      !/^(confirm|review)/i.test(wait.matchText)
+    ) {
+      return true;
+    }
+    if (wait.delimiterSensitive && /[`"”’]/.test(delta)) return true;
+    return false;
+  }
+
+  private joinWaitChunks() {
+    if (!this.wait) return;
+    this.buffer += this.wait.chunks.join("");
+    this.wait = null;
+  }
+
   discard(): void {
     this.buffer = "";
+    this.wait = null;
   }
 
   finish(): string[] {
@@ -384,9 +428,11 @@ export class ProposalClaimGate {
   }
 
   private processBuffer(final: boolean): string[] {
+    if (final) this.joinWaitChunks();
     const outputs: string[] = [];
     while (this.buffer.length > 0) {
-      const trigger = this.findTrigger(this.buffer);
+      const triggerInfo = this.findTriggerInfo(this.buffer);
+      const trigger = triggerInfo?.start ?? -1;
       if (trigger === -1) {
         if (final) {
           outputs.push(...this.emit(this.buffer));
@@ -409,7 +455,20 @@ export class ProposalClaimGate {
       }
       const end = clauseEnd(this.buffer, Math.max(trigger, 0));
       if (end === -1) {
-        if (!final) break;
+        if (!final) {
+          if (triggerInfo) {
+            const throughMatch = this.buffer.slice(0, triggerInfo.end);
+            this.wait = {
+              chunks: [],
+              triggerEnd: triggerInfo.end,
+              patternIndex: triggerInfo.patternIndex,
+              matchText: triggerInfo.matchText,
+              lastCodeUnit: this.buffer.slice(-1),
+              delimiterSensitive: /[`"“]/.test(throughMatch),
+            };
+          }
+          break;
+        }
         const clause = this.buffer;
         this.buffer = "";
         outputs.push(...this.emit(this.evaluateClause(clause)));
@@ -422,7 +481,9 @@ export class ProposalClaimGate {
     return outputs;
   }
 
-  private findTrigger(text: string): number {
+  private findTriggerInfo(
+    text: string,
+  ): { start: number; end: number; patternIndex: number; matchText: string } | null {
     // Mask quotes for trigger detection so quoted text does not start a claim,
     // but keep the original indices by replacing masked characters with spaces.
     let masked = text;
@@ -431,13 +492,23 @@ export class ProposalClaimGate {
     };
     mask(/```[\s\S]*?```/g);
     mask(/`[^`]*`/g);
-    mask(/"[^"\n]*"/g);
-    mask(/“[^”\n]*”/g);
-    let earliest = -1;
-    for (const pattern of TRIGGER_PATTERNS) {
+    masked = masked.replace(/"[^"\n]*"/g, (match) => " ".repeat(match.length));
+    masked = masked.replace(/“[^”\n]*”/g, (match) => " ".repeat(match.length));
+    let earliest: { start: number; end: number; patternIndex: number; matchText: string } | null =
+      null;
+    for (let patternIndex = 0; patternIndex < TRIGGER_PATTERNS.length; patternIndex += 1) {
+      const pattern = TRIGGER_PATTERNS[patternIndex];
+      if (!pattern) continue;
       const match = pattern.exec(masked);
       if (!match || match.index === undefined) continue;
-      if (earliest === -1 || match.index < earliest) earliest = match.index;
+      if (earliest === null || match.index < earliest.start) {
+        earliest = {
+          start: match.index,
+          end: match.index + match[0].length,
+          patternIndex,
+          matchText: match[0],
+        };
+      }
     }
     return earliest;
   }

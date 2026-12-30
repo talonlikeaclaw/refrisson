@@ -162,6 +162,12 @@ export interface MockApiState {
   exportDelayMs?: number;
   conversationPageSize?: number;
   messagePageSize?: number;
+  holdMessageAnnotations?: Promise<void> | null;
+  holdPendingProposals?: Promise<void> | null;
+  holdGetNote?: Promise<void> | null;
+  failModelCatalogOnce?: boolean;
+  holdSettings?: Promise<void> | null;
+  holdGetNoteIds?: string[] | null;
   clock: number;
 }
 
@@ -905,6 +911,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       if (method === "GET") {
+        if (state.holdSettings) await state.holdSettings;
         await json(route, { settings: state.settings });
         return;
       }
@@ -1008,6 +1015,11 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     if (path === "/api/models" && method === "GET") {
       if (!state.signedIn) {
         await json(route, { error: "Unauthorized" }, 401);
+        return;
+      }
+      if (state.failModelCatalogOnce) {
+        state.failModelCatalogOnce = false;
+        await json(route, { error: "Catalog unavailable" }, 500);
         return;
       }
       await json(route, mockModelCatalog(state));
@@ -1525,6 +1537,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         return;
       }
       if (method === "GET") {
+        if (state.holdGetNote && (!state.holdGetNoteIds || state.holdGetNoteIds.includes(id)))
+          await state.holdGetNote;
         await json(route, note);
         return;
       }
@@ -1898,6 +1912,69 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
     }
 
+    const annotationsMatch = /^\/api\/conversations\/([^/]+)\/message-annotations$/.exec(path);
+    if (annotationsMatch && method === "POST") {
+      const id = decodeURIComponent(annotationsMatch[1] ?? "");
+      const conversation = state.conversations.find((item) => item.id === id);
+      if (!conversation) {
+        await json(route, { error: "Conversation not found" }, 404);
+        return;
+      }
+      let requested: string[] = [];
+      try {
+        const body = request.postDataJSON() as { messageIds?: unknown };
+        if (Array.isArray(body?.messageIds)) {
+          requested = body.messageIds.filter((v): v is string => typeof v === "string");
+        }
+      } catch {
+        await json(route, { error: "Invalid request" }, 400);
+        return;
+      }
+      const valid = new Set(
+        (state.messages[id] ?? [])
+          .filter((m) => m.role === "assistant" && requested.includes(m.id))
+          .map((m) => m.id),
+      );
+      const memItems = state.pendingProposals
+        .filter((p) => p.status === "pending" && p.sourceMessageId && valid.has(p.sourceMessageId))
+        .map((p) => ({
+          kind: "memory" as const,
+          conversationId: id,
+          proposal: p,
+          createdAtMs: Date.parse(p.createdAt),
+        }));
+      const noteItems = state.pendingNoteProposals
+        .filter((p) => p.status === "pending" && p.sourceMessageId && valid.has(p.sourceMessageId))
+        .map((p) => ({
+          kind: "note" as const,
+          conversationId: id,
+          proposal: { ...p, action: p.action ?? "create", tags: p.tags ?? [] },
+          createdAtMs: Date.parse(p.createdAt),
+        }));
+      const all = [...memItems, ...noteItems].sort((a, b) => {
+        if (a.createdAtMs !== b.createdAtMs) return b.createdAtMs - a.createdAtMs;
+        if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+        return a.proposal.id < b.proposal.id ? -1 : a.proposal.id > b.proposal.id ? 1 : 0;
+      });
+      const proposals = all.map(({ kind, conversationId, proposal }) => ({
+        kind,
+        conversationId,
+        proposal,
+      }));
+      const candidates = state.notes
+        .filter((n) => n.sourceMessageId && valid.has(n.sourceMessageId))
+        .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id));
+      const bySource = new Map<string, ReturnType<typeof mockNoteSummary>>();
+      for (const note of candidates) {
+        if (note.sourceMessageId && !bySource.has(note.sourceMessageId)) {
+          bySource.set(note.sourceMessageId, mockNoteSummary(note));
+        }
+      }
+      if (state.holdMessageAnnotations) await state.holdMessageAnnotations;
+      await json(route, { proposals, savedNotes: [...bySource.values()] });
+      return;
+    }
+
     const messagesMatch = /^\/api\/conversations\/([^/]+)\/messages$/.exec(path);
     if (messagesMatch) {
       const id = decodeURIComponent(messagesMatch[1] ?? "");
@@ -2122,7 +2199,17 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
     }
 
+    if (path === "/api/proposals/pending/counts" && method === "GET") {
+      await json(route, {
+        memoryCount: state.pendingProposals.filter((p) => p.status === "pending").length,
+        noteCount: state.pendingNoteProposals.filter((p) => p.status === "pending").length,
+      });
+      return;
+    }
+
     if (path === "/api/proposals/pending" && method === "GET") {
+      if (state.holdPendingProposals && url.searchParams.has("cursor"))
+        await state.holdPendingProposals;
       const execute = (fn: () => Promise<void>) => fn();
       await execute(async () => {
         const conversationFor = (sourceMessageId?: string): string => {
@@ -2157,13 +2244,19 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
             ? entries.filter((entry) => entry.kind === kindFilter)
             : entries;
         const count = kindScoped.length;
+        const memoryCount = entries.filter((e) => e.kind === "memory").length;
+        const noteCount = entries.filter((e) => e.kind === "note").length;
         const compare = (
           left: { createdAtMs: number; kind: string; proposal: { id: string } },
           right: { createdAtMs: number; kind: string; proposal: { id: string } },
         ) => {
           if (left.createdAtMs !== right.createdAtMs) return right.createdAtMs - left.createdAtMs;
           if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
-          return left.proposal.id.localeCompare(right.proposal.id);
+          return left.proposal.id < right.proposal.id
+            ? -1
+            : left.proposal.id > right.proposal.id
+              ? 1
+              : 0;
         };
         entries.sort(compare);
         kindScoped.sort(compare);
@@ -2225,6 +2318,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         }
         await json(route, {
           count,
+          memoryCount,
+          noteCount,
           items,
           nextCursor,
           ...(requestedItem !== undefined ? { requestedItem } : {}),

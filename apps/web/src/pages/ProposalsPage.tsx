@@ -17,7 +17,7 @@ import { InlineConfirm } from "../components/InlineConfirm";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
 import { ReviewDateField } from "../components/ReviewDateField";
 import { TextDiff } from "../components/TextDiff";
-import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
+import { requestScopedRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import { parseNoteTags } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { acceptMemoryProposal, dismissMemoryProposal } from "../lib/memoryApi";
@@ -39,7 +39,6 @@ import {
 import { acceptNoteProposal, dismissNoteProposal, getNote } from "../lib/notesApi";
 import { listPendingProposals } from "../lib/proposalsApi";
 import { useUnsavedChanges } from "../lib/unsavedChanges";
-import { usePendingProposalCount } from "../lib/usePendingProposalCount";
 
 interface MemoryDraft {
   selected: boolean;
@@ -120,20 +119,29 @@ function noteDraftDirty(proposal: NoteProposal, draft: NoteDraft, live: Note | n
   if (proposal.action === "delete") return false;
   const initial = initialNoteProposalDraft(proposal);
   const defaults = live ? withLiveNoteDefaults(proposal, initial, live) : initial;
+  const effective = live ? withLiveNoteDefaults(proposal, draft, live) : draft;
   return (
-    draft.title !== defaults.title ||
-    draft.body !== defaults.body ||
-    draft.tags !== defaults.tags ||
-    draft.status !== defaults.status ||
-    draft.epistemic !== defaults.epistemic ||
-    draft.reviewBy !== defaults.reviewBy
+    effective.title !== defaults.title ||
+    effective.body !== defaults.body ||
+    effective.tags !== defaults.tags ||
+    effective.status !== defaults.status ||
+    effective.epistemic !== defaults.epistemic ||
+    effective.reviewBy !== defaults.reviewBy
   );
+}
+
+type NoteLookup = { status: "pending" } | { status: "settled"; note: Note | null };
+
+interface QueueGeneration {
+  key: string;
+  controller: AbortController;
+  loadMoreController: AbortController | null;
 }
 
 export function ProposalsPage() {
   const location = useLocation();
   const fromNotes = (location.state as { from?: string } | null)?.from === "/notes";
-  const refreshSignal = useAppRefreshSignal();
+  const refreshSignal = useAppRefreshSignal("proposals");
   const [searchParams] = useSearchParams();
   const deepKindParam = searchParams.get("kind");
   const deepIdParam = searchParams.get("id");
@@ -147,14 +155,17 @@ export function ProposalsPage() {
       : fromNotes
         ? "note"
         : "memory";
-  const memoryProposalCount = usePendingProposalCount("memory");
-  const noteProposalCount = usePendingProposalCount("note");
+  const [memoryProposalCount, setMemoryProposalCount] = useState(0);
+  const [noteProposalCount, setNoteProposalCount] = useState(0);
   const [items, setItems] = useState<PendingProposalItem[]>([]);
   const itemsRef = useRef<PendingProposalItem[]>([]);
-  const liveNotesRef = useRef<Map<string, Note | null>>(new Map());
+  const generationRef = useRef<QueueGeneration | null>(null);
+  const prevActiveKindRef = useRef<PendingProposalKind | null>(null);
+  const noteLookupRef = useRef<Map<string, NoteLookup>>(new Map());
+  const nextCursorRef = useRef<string | null>(null);
   const [liveNotes, setLiveNotes] = useState<Record<string, Note | null>>({});
   const [count, setCount] = useState(0);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [nextCursor, setNextCursorState] = useState<string | null>(null);
   const [deepLinkNotice, setDeepLinkNotice] = useState(false);
   const [focusTargetId, setFocusTargetId] = useState<string | null>(null);
   const [memoryDrafts, setMemoryDrafts] = useState<Record<string, MemoryDraft>>({});
@@ -180,11 +191,51 @@ export function ProposalsPage() {
     setItems(deduped);
   }
 
-  async function applyPage(
-    response: PendingProposalsResponse,
-    replace: boolean,
-    signal?: AbortSignal,
-  ) {
+  function setNextCursor(value: string | null) {
+    nextCursorRef.current = value;
+    setNextCursorState(value);
+  }
+
+  function isCurrentGeneration(gen: QueueGeneration | null): boolean {
+    return gen !== null && generationRef.current === gen && !gen.controller.signal.aborted;
+  }
+
+  function publishLiveNote(gen: QueueGeneration, targetNoteId: string, note: Note | null) {
+    if (!isCurrentGeneration(gen)) return;
+    setLiveNotes((current) =>
+      Object.hasOwn(current, targetNoteId) && current[targetNoteId] === note
+        ? current
+        : { ...current, [targetNoteId]: note },
+    );
+  }
+
+  function startNoteLookup(gen: QueueGeneration, targetNoteId: string) {
+    const existing = noteLookupRef.current.get(targetNoteId);
+    if (existing?.status === "settled") {
+      publishLiveNote(gen, targetNoteId, existing.note);
+      return;
+    }
+    if (existing?.status === "pending") return;
+    noteLookupRef.current.set(targetNoteId, { status: "pending" });
+    void getNote(targetNoteId, gen.controller.signal)
+      .then((note) => {
+        if (!isCurrentGeneration(gen)) return;
+        noteLookupRef.current.set(targetNoteId, { status: "settled", note });
+        publishLiveNote(gen, targetNoteId, note);
+      })
+      .catch((cause: unknown) => {
+        if (gen.controller.signal.aborted || !isCurrentGeneration(gen)) return;
+        if (cause instanceof ApiError && cause.status === 401) {
+          window.location.assign("/sign-in");
+          return;
+        }
+        noteLookupRef.current.set(targetNoteId, { status: "settled", note: null });
+        publishLiveNote(gen, targetNoteId, null);
+      });
+  }
+
+  function applyPage(response: PendingProposalsResponse, replace: boolean, gen: QueueGeneration) {
+    if (!isCurrentGeneration(gen)) return;
     let combined = replace ? [...response.items] : [...itemsRef.current, ...response.items];
     if (
       response.requestedItem &&
@@ -209,45 +260,14 @@ export function ProposalsPage() {
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
     setCount(response.count);
+    setMemoryProposalCount(response.memoryCount);
+    setNoteProposalCount(response.noteCount);
     setNextCursor(response.nextCursor);
     if (deepLink && replace) {
       setDeepLinkNotice(response.requestedItem === null);
       if (response.requestedItem) setFocusTargetId(response.requestedItem.proposal.id);
     }
-    if (replace) liveNotesRef.current.clear();
-    const noteProposalIds = new Set(
-      combined
-        .filter(
-          (item): item is Extract<PendingProposalItem, { kind: "note" }> => item.kind === "note",
-        )
-        .map((item) => item.proposal.id),
-    );
-    for (const proposalId of liveNotesRef.current.keys()) {
-      if (!noteProposalIds.has(proposalId)) liveNotesRef.current.delete(proposalId);
-    }
-    const noteTargets = new Map<string, string>();
-    for (const item of combined) {
-      if (item.kind !== "note") continue;
-      if (item.proposal.action !== "update" && item.proposal.action !== "delete") continue;
-      if (!item.proposal.targetNoteId) {
-        liveNotesRef.current.set(item.proposal.id, null);
-        continue;
-      }
-      if (liveNotesRef.current.has(item.proposal.id)) continue;
-      noteTargets.set(item.proposal.id, item.proposal.targetNoteId);
-    }
-    await Promise.all(
-      [...noteTargets.entries()].map(async ([proposalId, targetNoteId]) => {
-        try {
-          const live = await getNote(targetNoteId, signal);
-          liveNotesRef.current.set(proposalId, live);
-        } catch {
-          liveNotesRef.current.set(proposalId, null);
-        }
-      }),
-    );
-    if (signal?.aborted) return;
-    setLiveNotes(Object.fromEntries(liveNotesRef.current));
+    if (replace) setLiveNotes({});
     setMemoryDrafts((current) => {
       const next: Record<string, MemoryDraft> = {};
       for (const item of itemsRef.current) {
@@ -263,24 +283,47 @@ export function ProposalsPage() {
       const next: Record<string, NoteDraft> = {};
       for (const item of itemsRef.current) {
         if (item.kind !== "note") continue;
-        const existing = current[item.proposal.id];
-        if (existing) {
-          next[item.proposal.id] = existing;
-          continue;
-        }
-        const proposal = item.proposal;
-        const initial = initialNoteProposalDraft(proposal);
-        const live = liveNotesRef.current.get(proposal.id) ?? null;
-        const draft = live ? withLiveNoteDefaults(proposal, initial, live) : initial;
-        next[proposal.id] = { selected: false, ...draft };
+        next[item.proposal.id] = current[item.proposal.id] ?? {
+          selected: false,
+          ...initialNoteProposalDraft(item.proposal),
+        };
       }
       return next;
     });
+    const targets = new Set<string>();
+    for (const item of combined) {
+      if (item.kind !== "note") continue;
+      if (item.proposal.action !== "update" && item.proposal.action !== "delete") continue;
+      if (item.proposal.targetNoteId) targets.add(item.proposal.targetNoteId);
+    }
+    // Publish settled results synchronously, then start/attach pending lookups.
+    if (replace) {
+      const settled: Record<string, Note | null> = {};
+      for (const targetNoteId of targets) {
+        const lookup = noteLookupRef.current.get(targetNoteId);
+        if (lookup?.status === "settled") settled[targetNoteId] = lookup.note;
+      }
+      if (Object.keys(settled).length > 0) setLiveNotes(settled);
+    }
+    for (const targetNoteId of targets) startNoteLookup(gen, targetNoteId);
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey, deep link, and refreshSignal retry the fetch.
+  const generationKey = `${activeKind}:${deepLink?.id ?? ""}:${reloadKey}:${refreshSignal}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: generationKey bundles activeKind, deep link, reloadKey, refreshSignal.
   useEffect(() => {
-    const controller = new AbortController();
+    const gen: QueueGeneration = {
+      key: generationKey,
+      controller: new AbortController(),
+      loadMoreController: null,
+    };
+    generationRef.current = gen;
+    noteLookupRef.current = new Map();
+    setLiveNotes({});
+    if (prevActiveKindRef.current !== null && prevActiveKindRef.current !== activeKind) {
+      setBusy(null);
+      setConfirmState(null);
+    }
+    prevActiveKindRef.current = activeKind;
     setLoading(true);
     setError(null);
     setActionError(null);
@@ -291,23 +334,27 @@ export function ProposalsPage() {
           limit: PAGE_SIZE,
           kind: activeKind,
           ...(deepLink ? { id: deepLink.id } : {}),
-          signal: controller.signal,
+          signal: gen.controller.signal,
         });
-        if (controller.signal.aborted) return;
-        await applyPage(response, true, controller.signal);
+        if (!isCurrentGeneration(gen)) return;
+        applyPage(response, true, gen);
       } catch (cause: unknown) {
-        if (controller.signal.aborted) return;
+        if (!isCurrentGeneration(gen)) return;
         if (cause instanceof ApiError && cause.status === 401) {
           window.location.assign("/sign-in");
           return;
         }
         setError(errorMessage(cause, "Could not load pending proposals."));
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (isCurrentGeneration(gen)) setLoading(false);
       }
     })();
-    return () => controller.abort();
-  }, [reloadKey, refreshSignal, activeKind, deepLink?.id]);
+    return () => {
+      gen.controller.abort();
+      gen.loadMoreController?.abort();
+      if (generationRef.current === gen) generationRef.current = null;
+    };
+  }, [generationKey]);
 
   const focusId = focusTargetId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: restart focus after the loaded items render.
@@ -326,24 +373,33 @@ export function ProposalsPage() {
   }, [focusId, items]);
 
   async function loadMore() {
-    if (!nextCursor || loadingMore) return;
+    const gen = generationRef.current;
+    const capturedCursor = nextCursorRef.current;
+    if (!gen || !capturedCursor || gen.loadMoreController) return;
+    const controller = new AbortController();
+    gen.loadMoreController = controller;
     setLoadingMore(true);
     setActionError(null);
     try {
       const response = await listPendingProposals({
         limit: PAGE_SIZE,
         kind: activeKind,
-        cursor: nextCursor,
+        cursor: capturedCursor,
+        signal: controller.signal,
       });
-      await applyPage(response, false);
+      if (!isCurrentGeneration(gen) || controller.signal.aborted) return;
+      if (nextCursorRef.current !== capturedCursor) return;
+      applyPage(response, false, gen);
     } catch (cause) {
+      if (!isCurrentGeneration(gen) || controller.signal.aborted) return;
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
         return;
       }
       setActionError(errorMessage(cause, "Could not load more proposals."));
     } finally {
-      setLoadingMore(false);
+      if (gen.loadMoreController === controller) gen.loadMoreController = null;
+      if (isCurrentGeneration(gen)) setLoadingMore(false);
     }
   }
 
@@ -364,7 +420,11 @@ export function ProposalsPage() {
     }
     const draft = noteDrafts[item.proposal.id];
     return draft
-      ? noteDraftDirty(item.proposal, draft, liveNotes[item.proposal.id] ?? null)
+      ? noteDraftDirty(
+          item.proposal,
+          draft,
+          item.proposal.targetNoteId ? (liveNotes[item.proposal.targetNoteId] ?? null) : null,
+        )
       : false;
   });
 
@@ -375,6 +435,8 @@ export function ProposalsPage() {
       itemsRef.current.filter((item) => !(item.kind === kind && item.proposal.id === id)),
     );
     setCount((current) => Math.max(0, current - 1));
+    if (kind === "memory") setMemoryProposalCount((c) => Math.max(0, c - 1));
+    else setNoteProposalCount((c) => Math.max(0, c - 1));
     if (kind === "memory") {
       setMemoryDrafts((current) => {
         if (!(id in current)) return current;
@@ -383,13 +445,6 @@ export function ProposalsPage() {
         return next;
       });
     } else {
-      liveNotesRef.current.delete(id);
-      setLiveNotes((current) => {
-        if (!(id in current)) return current;
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
       setNoteDrafts((current) => {
         if (!(id in current)) return current;
         const next = { ...current };
@@ -418,13 +473,24 @@ export function ProposalsPage() {
 
   async function runBulkAction(action: "accept" | "dismiss") {
     if (busy || selectedCount === 0) return;
+    const gen = generationRef.current;
     const verb = action === "accept" ? "confirm" : "dismiss";
     const past = action === "accept" ? "Confirmed" : "Dismissed";
-    setBusy(action);
-    setActionError(null);
-    setRowErrors({});
+    // Invalidate outstanding pagination before optimistic removal.
+    if (gen) {
+      gen.loadMoreController?.abort();
+      gen.loadMoreController = null;
+      if (isCurrentGeneration(gen)) setLoadingMore(false);
+    }
+    if (isCurrentGeneration(gen)) {
+      setBusy(action);
+      setActionError(null);
+      setRowErrors({});
+    }
     const failures: Record<string, string> = {};
     let changed = 0;
+    let acceptedMemory = false;
+    let acceptedNote = false;
     for (const item of selectedMemory) {
       const proposal = item.proposal;
       try {
@@ -439,12 +505,15 @@ export function ProposalsPage() {
         } else {
           await dismissMemoryProposal(proposal.id);
         }
-        removeItem("memory", proposal.id);
+        if (isCurrentGeneration(gen)) removeItem("memory", proposal.id);
         changed += 1;
+        if (action === "accept") acceptedMemory = true;
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
-          setBusy(null);
+          if (isCurrentGeneration(gen)) {
+            window.location.assign("/sign-in");
+            setBusy(null);
+          }
           throw new Error("Sign in to continue.");
         }
         failures[proposal.id] = errorMessage(cause, `Could not ${verb} this proposal.`);
@@ -469,33 +538,41 @@ export function ProposalsPage() {
         } else {
           await dismissNoteProposal(proposal.id);
         }
-        removeItem("note", proposal.id);
+        if (isCurrentGeneration(gen)) removeItem("note", proposal.id);
         changed += 1;
+        if (action === "accept") acceptedNote = true;
       } catch (cause) {
         if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
-          setBusy(null);
+          if (isCurrentGeneration(gen)) {
+            window.location.assign("/sign-in");
+            setBusy(null);
+          }
           throw new Error("Sign in to continue.");
         }
         failures[proposal.id] = errorMessage(cause, `Could not ${verb} this proposal.`);
       }
     }
     const failureCount = Object.keys(failures).length;
-    setRowErrors(failures);
     const failureSummary =
       failureCount > 0
         ? `Could not ${verb} ${failureCount} proposal${failureCount === 1 ? "" : "s"}.`
         : null;
-    if (failureSummary) setActionError(failureSummary);
+    const current = isCurrentGeneration(gen);
+    if (current) {
+      setRowErrors(failures);
+      if (failureSummary) setActionError(failureSummary);
+      setBusy(null);
+      if (!failureSummary) setConfirmState(null);
+    }
     if (changed > 0) {
       toast.success(`${past} ${changed} proposal${changed === 1 ? "" : "s"}.`, {
         id: "proposals-status",
       });
-      requestAppRefresh();
+      requestScopedRefresh("proposals");
+      if (acceptedMemory) requestScopedRefresh("memory");
+      if (acceptedNote) requestScopedRefresh("notes");
     }
-    setBusy(null);
-    if (failureSummary) throw new Error(failureSummary);
-    setConfirmState(null);
+    if (failureSummary && current) throw new Error(failureSummary);
   }
 
   const selectionText = selectionSummary(selectedMemory, selectedNotes);
@@ -784,8 +861,14 @@ export function ProposalsPage() {
                           const proposal = item.proposal;
                           const draft = noteDrafts[proposal.id];
                           if (!draft) return null;
-                          const live = liveNotes[proposal.id] ?? null;
-                          const liveKnown = Object.hasOwn(liveNotes, proposal.id);
+                          const targetNoteId = proposal.targetNoteId;
+                          const live = targetNoteId ? (liveNotes[targetNoteId] ?? null) : null;
+                          const liveKnown = targetNoteId
+                            ? Object.hasOwn(liveNotes, targetNoteId)
+                            : true;
+                          const effectiveDraft = live
+                            ? withLiveNoteDefaults(proposal, draft, live)
+                            : draft;
                           const noteContext = shortExcerpt(
                             proposal.action === "create"
                               ? proposal.title
@@ -1029,7 +1112,7 @@ export function ProposalsPage() {
                                       value,
                                       label: noteStatusLabels[value],
                                     }))}
-                                    value={draft.status}
+                                    value={effectiveDraft.status}
                                   />
                                   <GlassSelect
                                     className="w-full"
@@ -1056,7 +1139,7 @@ export function ProposalsPage() {
                                         label: noteEpistemicLabels[value],
                                       })),
                                     ]}
-                                    value={draft.epistemic ?? "none"}
+                                    value={effectiveDraft.epistemic ?? "none"}
                                   />
                                   <div className="note-field">
                                     <span
@@ -1078,7 +1161,7 @@ export function ProposalsPage() {
                                           },
                                         }))
                                       }
-                                      value={reviewDateInputValue(draft.reviewBy)}
+                                      value={reviewDateInputValue(effectiveDraft.reviewBy)}
                                     />
                                   </div>
                                 </>

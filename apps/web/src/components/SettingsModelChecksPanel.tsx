@@ -1,9 +1,13 @@
-import type { ModelCheckRun, ModelProvider, ThinkingLevel } from "@refrisson/shared";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
+import type {
+  AccountSettings,
+  ModelCheckRun,
+  ModelProvider,
+  ThinkingLevel,
+} from "@refrisson/shared";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { formatTokenCount } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
-import { getModelCatalog, getSettings, runModelChecks } from "../lib/settingsApi";
+import { runModelChecks } from "../lib/settingsApi";
 import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon } from "./Icons";
 import { GlassSelect } from "./liquid-glass/glass-select";
@@ -13,18 +17,37 @@ function formatCost(value: number): string {
   return `$${value.toFixed(4)}`;
 }
 
-export function SettingsModelChecksPanel() {
-  const refreshSignal = useAppRefreshSignal();
-  const [providers, setProviders] = useState<ModelProvider[]>([]);
+export function SettingsModelChecksPanel({
+  loading,
+  settings,
+  providers: catalogProviders,
+  settingsError,
+  catalogError,
+  onRetry,
+}: {
+  loading: boolean;
+  settings: AccountSettings | null;
+  providers: ModelProvider[];
+  settingsError: string | null;
+  catalogError: string | null;
+  onRetry: () => void;
+}) {
+  const providers = useMemo(
+    () => catalogProviders.filter((entry) => entry.credentialConfigured),
+    [catalogProviders],
+  );
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadError = settingsError ?? catalogError;
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [run, setRun] = useState<ModelCheckRun | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const manualSelectionRef = useRef<{
+    provider: string;
+    model: string;
+    thinkingLevel: ThinkingLevel | null;
+  } | null>(null);
 
   const currentProvider = providers.find((entry) => entry.provider === provider) ?? null;
   const modelOptions = useMemo(
@@ -36,41 +59,36 @@ export function SettingsModelChecksPanel() {
     [currentProvider],
   );
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey and refreshSignal trigger the fetch.
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError(null);
-    Promise.all([getSettings(controller.signal), getModelCatalog(controller.signal)])
-      .then(([settingsResponse, catalogResponse]) => {
-        if (controller.signal.aborted) return;
-        const configured = catalogResponse.providers.filter((entry) => entry.credentialConfigured);
-        setProviders(configured);
-        const saved = settingsResponse.settings;
-        const preferred = configured.find((entry) => entry.provider === saved.defaultProvider);
-        const nextProvider = preferred ?? configured[0] ?? null;
-        setProvider(nextProvider?.provider ?? "");
-        if (nextProvider) {
-          setModel(
-            nextProvider.models.some((entry) => entry.id === saved.defaultModel)
-              ? saved.defaultModel
-              : (nextProvider.models[0]?.id ?? ""),
-          );
-        } else {
-          setModel("");
-        }
-        setThinkingLevel(saved.thinkingLevel);
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        if (redirectIfUnauthorized(cause)) return;
-        setLoadError(userErrorMessage(cause, "Could not load model checks."));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+    if (!settings || providers.length === 0) return;
+    const manual = manualSelectionRef.current;
+    if (manual) {
+      const manualProvider = providers.find((entry) => entry.provider === manual.provider);
+      if (manualProvider) {
+        setProvider(manualProvider.provider);
+        setModel(
+          manualProvider.models.some((entry) => entry.id === manual.model)
+            ? manual.model
+            : (manualProvider.models[0]?.id ?? ""),
+        );
+        setThinkingLevel(manual.thinkingLevel);
+        return;
+      }
+    }
+    const preferred = providers.find((entry) => entry.provider === settings.defaultProvider);
+    const nextProvider = preferred ?? providers[0] ?? null;
+    setProvider(nextProvider?.provider ?? "");
+    if (nextProvider) {
+      setModel(
+        nextProvider.models.some((entry) => entry.id === settings.defaultModel)
+          ? settings.defaultModel
+          : (nextProvider.models[0]?.id ?? ""),
+      );
+    } else {
+      setModel("");
+    }
+    setThinkingLevel(manual ? manual.thinkingLevel : settings.thinkingLevel);
+  }, [settings, providers]);
 
   async function handleRun(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,7 +135,7 @@ export function SettingsModelChecksPanel() {
           <button
             type="button"
             className="button button--primary button--compact"
-            onClick={() => setReloadKey((current) => current + 1)}
+            onClick={onRetry}
           >
             Try again
           </button>
@@ -138,6 +156,11 @@ export function SettingsModelChecksPanel() {
                 if (!next) return;
                 setProvider(next.provider);
                 setModel(next.models[0]?.id ?? "");
+                manualSelectionRef.current = {
+                  provider: next.provider,
+                  model: next.models[0]?.id ?? "",
+                  thinkingLevel,
+                };
                 setRun(null);
               }}
               options={providers.map((entry) => ({
@@ -155,6 +178,7 @@ export function SettingsModelChecksPanel() {
               onValueChange={(value) => {
                 if (!value) return;
                 setModel(value);
+                manualSelectionRef.current = { provider, model: value, thinkingLevel };
                 setRun(null);
               }}
               options={modelOptions}
@@ -167,7 +191,9 @@ export function SettingsModelChecksPanel() {
               disabled={running}
               label="Check thinking level"
               onValueChange={(value) => {
-                setThinkingLevel(value && value !== "auto" ? (value as ThinkingLevel) : null);
+                const nextLevel = value && value !== "auto" ? (value as ThinkingLevel) : null;
+                setThinkingLevel(nextLevel);
+                manualSelectionRef.current = { provider, model, thinkingLevel: nextLevel };
                 setRun(null);
               }}
               options={[...thinkingLevelOptions]}

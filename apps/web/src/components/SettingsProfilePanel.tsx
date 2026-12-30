@@ -1,6 +1,5 @@
 import type { AccountSettings } from "@refrisson/shared";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { getSettings, saveSettings } from "../lib/settingsApi";
 import { userErrorMessage } from "../lib/userError";
@@ -44,8 +43,15 @@ function timeZoneSearchValue(value: string): string {
   return value.toLowerCase().replace(/[_-]/g, " ");
 }
 
-export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsProfilePanel({
+  active,
+  refreshSignal,
+  onSaved,
+}: {
+  active: boolean;
+  refreshSignal: number;
+  onSaved?: () => void;
+}) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [timezone, setTimezone] = useState("UTC");
@@ -56,6 +62,7 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const serverDefaultsRef = useRef<{ name: string; timezone: string } | null>(null);
   const zones = useMemo(() => timeZoneOptions(timezone), [timezone]);
   const zoneSelectOptions = useMemo(() => {
     const query = timeZoneSearchValue(zoneQuery.trim());
@@ -77,13 +84,14 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
+    if (!active) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
     getSettings(controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;
-        applySettings(response.settings);
+        rebaseSettings(response.settings);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
@@ -94,13 +102,24 @@ export function SettingsProfilePanel({ onSaved }: { onSaved?: () => void }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+  }, [active, reloadKey, refreshSignal]);
 
   function applySettings(settings: AccountSettings) {
+    serverDefaultsRef.current = { name: settings.name, timezone: settings.timezone };
     setName(settings.name);
     setEmail(settings.email);
     setTimezone(settings.timezone);
     setZoneQuery("");
+  }
+
+  function rebaseSettings(settings: AccountSettings) {
+    const previous = serverDefaultsRef.current;
+    serverDefaultsRef.current = { name: settings.name, timezone: settings.timezone };
+    setEmail(settings.email);
+    setName((current) => (previous && current !== previous.name ? current : settings.name));
+    setTimezone((current) =>
+      previous && current !== previous.timezone ? current : settings.timezone,
+    );
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {

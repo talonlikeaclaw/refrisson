@@ -2137,13 +2137,36 @@ export const pendingProposalItemSchema = z.discriminatedUnion("kind", [
 ]);
 export type PendingProposalItem = z.infer<typeof pendingProposalItemSchema>;
 
+export const pendingProposalCountsSchema = z.object({
+  memoryCount: z.number().int().min(0),
+  noteCount: z.number().int().min(0),
+});
+export type PendingProposalCounts = z.infer<typeof pendingProposalCountsSchema>;
+
 export const pendingProposalsResponseSchema = z.object({
   count: z.number().int().min(0),
+  memoryCount: z.number().int().min(0),
+  noteCount: z.number().int().min(0),
   items: z.array(pendingProposalItemSchema),
   nextCursor: z.string().nullable(),
   requestedItem: pendingProposalItemSchema.nullable().optional(),
 });
 export type PendingProposalsResponse = z.infer<typeof pendingProposalsResponseSchema>;
+
+export const conversationMessageAnnotationsInputSchema = z.object({
+  messageIds: z.array(memoryRefSchema).min(1).max(100),
+});
+export type ConversationMessageAnnotationsInput = z.infer<
+  typeof conversationMessageAnnotationsInputSchema
+>;
+
+export const conversationMessageAnnotationsResponseSchema = z.object({
+  proposals: z.array(pendingProposalItemSchema),
+  savedNotes: z.array(noteSummarySchema).nullable(),
+});
+export type ConversationMessageAnnotationsResponse = z.infer<
+  typeof conversationMessageAnnotationsResponseSchema
+>;
 
 export const pendingProposalsQuerySchema = z
   .object({

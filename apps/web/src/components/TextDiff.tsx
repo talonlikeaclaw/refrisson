@@ -1,6 +1,29 @@
+import { memo } from "react";
 import { diffLines, diffWords } from "../lib/textDiff";
 
-export function TextDiff({
+const PREVIEW_LIMIT = 4_000;
+
+function preview(value: string): string {
+  return value.length > PREVIEW_LIMIT ? `${value.slice(0, PREVIEW_LIMIT)}…` : value;
+}
+
+function LargeFallback({ before, after, label }: { before: string; after: string; label: string }) {
+  return (
+    <section className="text-diff text-diff--fallback" aria-label={label}>
+      <p>Inline diff unavailable for large changes.</p>
+      <div>
+        <h4>Before</h4>
+        <pre style={{ whiteSpace: "pre-wrap" }}>{preview(before)}</pre>
+      </div>
+      <div>
+        <h4>After</h4>
+        <pre style={{ whiteSpace: "pre-wrap" }}>{preview(after)}</pre>
+      </div>
+    </section>
+  );
+}
+
+export const TextDiff = memo(function TextDiff({
   before,
   after,
   mode = "words",
@@ -14,6 +37,7 @@ export function TextDiff({
   if (before === after) return null;
   if (mode === "lines") {
     const rows = diffLines(before, after);
+    if (rows === null) return <LargeFallback before={before} after={after} label={label} />;
     if (rows.length === 0) return null;
     let cursor = 0;
     const keyedRows = rows.map((row) => {
@@ -41,6 +65,7 @@ export function TextDiff({
     );
   }
   const segments = diffWords(before, after);
+  if (segments === null) return <LargeFallback before={before} after={after} label={label} />;
   if (!segments.some((segment) => segment.type !== "same")) return null;
   let cursor = 0;
   const keyedSegments = segments.map((segment) => {
@@ -61,4 +86,4 @@ export function TextDiff({
       )}
     </section>
   );
-}
+});

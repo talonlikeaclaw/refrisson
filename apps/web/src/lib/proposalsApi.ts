@@ -1,8 +1,9 @@
 import {
   apiErrorResponseSchema,
-  type PendingProposalItem,
+  type PendingProposalCounts,
   type PendingProposalKind,
   type PendingProposalsResponse,
+  pendingProposalCountsSchema,
   pendingProposalsResponseSchema,
 } from "@refrisson/shared";
 import { ApiError } from "./conversationApi";
@@ -51,28 +52,9 @@ export async function listPendingProposals(
   return pendingProposalsResponseSchema.parse(json);
 }
 
-export async function listAllConversationPendingProposals(
-  conversationId: string,
+export async function getPendingProposalCounts(
   signal?: AbortSignal,
-): Promise<PendingProposalItem[]> {
-  const items: PendingProposalItem[] = [];
-  const seen = new Set<string>();
-  let cursor: string | null = null;
-  for (let page = 0; page < 100; page += 1) {
-    const response = await listPendingProposals({
-      conversationId,
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-      signal,
-    });
-    for (const item of response.items) {
-      const key = `${item.kind}:${item.proposal.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push(item);
-    }
-    if (!response.nextCursor || response.nextCursor === cursor) break;
-    cursor = response.nextCursor;
-  }
-  return items;
+): Promise<PendingProposalCounts> {
+  const json = await fetchJson("/api/proposals/pending/counts", { signal });
+  return pendingProposalCountsSchema.parse(json);
 }

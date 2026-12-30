@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -355,8 +356,25 @@ export const memoryProposals = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    index("memory_proposals_user_status_idx").on(table.userId, table.status, table.createdAt),
-    index("memory_proposals_conversation_idx").on(table.conversationId),
+    index("memory_proposals_user_status_idx").on(
+      table.userId,
+      table.status,
+      sql.raw('"created_at" DESC'),
+      table.id,
+    ),
+    index("memory_proposals_conversation_idx").on(
+      table.conversationId,
+      table.userId,
+      table.status,
+      sql.raw('"created_at" DESC'),
+      table.id,
+    ),
+    index("memory_proposals_chat_source_idx").on(
+      table.conversationId,
+      table.userId,
+      table.status,
+      table.sourceMessageId,
+    ),
   ],
 );
 
@@ -408,8 +426,25 @@ export const noteProposals = sqliteTable(
     updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    index("note_proposals_user_status_idx").on(table.userId, table.status, table.createdAt),
-    index("note_proposals_conversation_idx").on(table.conversationId),
+    index("note_proposals_user_status_idx").on(
+      table.userId,
+      table.status,
+      sql.raw('"created_at" DESC'),
+      table.id,
+    ),
+    index("note_proposals_conversation_idx").on(
+      table.conversationId,
+      table.userId,
+      table.status,
+      sql.raw('"created_at" DESC'),
+      table.id,
+    ),
+    index("note_proposals_chat_source_idx").on(
+      table.conversationId,
+      table.userId,
+      table.status,
+      table.sourceMessageId,
+    ),
   ],
 );
 

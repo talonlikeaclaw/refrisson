@@ -7,6 +7,8 @@ import {
   conversationCreateInputSchema,
   conversationListQuerySchema,
   conversationListResponseSchema,
+  conversationMessageAnnotationsInputSchema,
+  conversationMessageAnnotationsResponseSchema,
   conversationMessageListQuerySchema,
   conversationMessageListResponseSchema,
   conversationMessageSchema,
@@ -24,12 +26,15 @@ import {
   messageRetryInputSchema,
   messageSendInputSchema,
   type NoteProposal,
+  type NoteSummary,
+  noteSummaryFrom,
+  type PendingProposalItem,
   proposalActionSchema,
   proposalReviewPath,
   stopConversationResponseSchema,
   thinkingLevelSchema,
 } from "@refrisson/shared";
-import { and, asc, desc, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -65,11 +70,13 @@ import {
 } from "./model-defaults.js";
 import { validateModelSelection } from "./models.js";
 import { createNoteTools } from "./note-tools.js";
+import { readNotes } from "./notes.js";
 import {
   ProposalClaimGate,
   type ProposalProofEntry,
   type ToolOutcome,
 } from "./proposal-claim-gate.js";
+import { pendingProposalItemsForMessages } from "./proposals.js";
 import {
   type AssistantHistoryMessage,
   type AssistantRunUsage,
@@ -1990,6 +1997,89 @@ export function registerConversationRoutes(
         messages: page.messages,
         nextCursor: page.nextCursor,
       }),
+      200,
+    );
+  });
+
+  app.post("/api/conversations/:id/message-annotations", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const parsedId = conversationIdSchema.safeParse(c.req.param("id"));
+    if (!parsedId.success) return c.json({ error: "Conversation not found" }, 404);
+    const owned = findOwnedConversation(c, userId, parsedId.data);
+    if ("error" in owned) return owned.error;
+    if (owned.kind === "ephemeral") {
+      return c.json(
+        { error: "Incognito conversation is not available", code: "INCOGNITO_UNAVAILABLE" },
+        403,
+      );
+    }
+    const body = await readJson(c);
+    if ("error" in body) return body.error;
+    const parsed = conversationMessageAnnotationsInputSchema.safeParse(body.value);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+    const requestedIds = [...new Set(parsed.data.messageIds)];
+    let proposals: PendingProposalItem[];
+    let validIds: string[];
+    try {
+      const rows = options.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            inArray(messages.id, requestedIds),
+            eq(messages.conversationId, parsedId.data),
+            eq(messages.userId, userId),
+            eq(messages.role, "assistant"),
+          ),
+        )
+        .all();
+      const ownedIds = new Set(rows.map((row) => row.id));
+      validIds = requestedIds.filter((id) => ownedIds.has(id));
+      proposals =
+        validIds.length === 0
+          ? []
+          : pendingProposalItemsForMessages(options.db, userId, parsedId.data, validIds);
+    } catch {
+      return c.json({ error: "Could not load message annotations" }, 500);
+    }
+    if (validIds.length === 0) {
+      return c.json(
+        conversationMessageAnnotationsResponseSchema.parse({ proposals: [], savedNotes: [] }),
+        200,
+      );
+    }
+    let savedNotes: NoteSummary[] | null;
+    try {
+      const notes = await readNotes(options.vaultRoot, userId);
+      const valid = new Set(validIds);
+      const candidates = notes
+        .filter((note) => note.sourceMessageId !== null && valid.has(note.sourceMessageId))
+        .sort((a, b) => {
+          const byUpdated = a.updatedAt.localeCompare(b.updatedAt);
+          return byUpdated !== 0 ? byUpdated : a.id.localeCompare(b.id);
+        });
+      const bySource = new Map<string, NoteSummary>();
+      for (const note of candidates) {
+        const source = note.sourceMessageId;
+        if (source && !bySource.has(source)) bySource.set(source, noteSummaryFrom(note));
+      }
+      savedNotes = [...bySource.values()];
+    } catch {
+      savedNotes = null;
+    }
+    return c.json(
+      conversationMessageAnnotationsResponseSchema.parse({ proposals, savedNotes }),
       200,
     );
   });

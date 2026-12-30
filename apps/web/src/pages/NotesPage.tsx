@@ -154,7 +154,7 @@ function listTitle(
 }
 
 export function NotesPage() {
-  const refreshSignal = useAppRefreshSignal();
+  const refreshSignal = useAppRefreshSignal("notes");
   const pendingProposalCount = usePendingProposalCount("note");
   const [notes, setNotes] = useState<NoteSummary[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);

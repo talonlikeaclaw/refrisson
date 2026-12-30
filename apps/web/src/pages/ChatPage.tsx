@@ -13,6 +13,7 @@ import type {
   NoteSummary,
   ThinkingLevel,
 } from "@refrisson/shared";
+import { noteSummaryFrom } from "@refrisson/shared";
 import type { FormEvent, KeyboardEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
@@ -59,7 +60,7 @@ import {
   GlassPopoverTrigger,
 } from "../components/liquid-glass/glass-popover";
 import { SunlitCarafe } from "../components/SunlitCarafe";
-import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
+import { requestScopedRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import {
   CHAT_SCROLL_TO_EVENT,
   contextUsagePercent,
@@ -97,6 +98,7 @@ import {
   deleteConversation,
   editMessage,
   getConversation,
+  getMessageAnnotations,
   listConversations,
   listMessages,
   retryMessage,
@@ -112,13 +114,7 @@ import {
   dismissMemoryProposal,
   proposeMemory,
 } from "../lib/memoryApi";
-import {
-  acceptNoteProposal,
-  createNote,
-  dismissNoteProposal,
-  draftNote,
-  listNotes,
-} from "../lib/notesApi";
+import { acceptNoteProposal, createNote, dismissNoteProposal, draftNote } from "../lib/notesApi";
 import { useOnlineStatus, waitForOnline } from "../lib/online";
 import {
   clearChatDraft,
@@ -131,7 +127,6 @@ import {
   saveComposerCollapsed,
   saveLastConversation,
 } from "../lib/preferences";
-import { listAllConversationPendingProposals } from "../lib/proposalsApi";
 import { isStandaloneDisplay } from "../lib/pwa";
 import { getModelCatalog, getSettings, listProviderCredentials } from "../lib/settingsApi";
 
@@ -240,6 +235,7 @@ export function ChatPage() {
   const { setChatMeta } = useOutletContext<ShellContext>();
   const online = useOnlineStatus();
   const refreshSignal = useAppRefreshSignal();
+  const providerSignal = useAppRefreshSignal("providers");
   const [searchParams, setSearchParams] = useSearchParams();
   const urlConversationId = searchParams.get("conversation");
   const [ephemeralConversationId, setEphemeralConversationId] = useState<string | null>(null);
@@ -265,7 +261,6 @@ export function ChatPage() {
   const [configuredProviderIds, setConfiguredProviderIds] = useState<ReadonlySet<string> | null>(
     null,
   );
-  const [providerReloadKey, setProviderReloadKey] = useState(0);
   const [timeZone, setTimeZone] = useState<string>(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   );
@@ -313,6 +308,32 @@ export function ChatPage() {
   const abortRef = useRef<AbortController | null>(null);
   const streamConversationRef = useRef<string | null>(null);
   const loadRequestRef = useRef(0);
+  const messageCursorRef = useRef<string | null>(null);
+  const reloadTokenRef = useRef(0);
+  const reloadControllerRef = useRef<AbortController | null>(null);
+  const annotationControllersRef = useRef<Set<AbortController>>(new Set());
+  const annotationSeqRef = useRef(0);
+  const annotationTokenByMessageRef = useRef<Map<string, number>>(new Map());
+  const activeAnnotationCountRef = useRef(0);
+  const savedNoteRevisionRef = useRef<Map<string, number>>(new Map());
+  const savedNoteSeqRef = useRef(0);
+  const proposalJournalRef = useRef<{
+    revision: number;
+    upserts: Array<{
+      revision: number;
+      messageId: string;
+      kind: "memory" | "note";
+      proposal: MemoryProposal | NoteProposal;
+    }>;
+    removals: Array<{ revision: number; kind: "memory" | "note"; proposalId: string }>;
+  }>({ revision: 0, upserts: [], removals: [] });
+  const deltaBatchRef = useRef<{
+    controller: AbortController | null;
+    assistantId: string;
+    conversationId: string;
+    text: string;
+    frameId: number | null;
+  } | null>(null);
   const statusRef = useRef(status);
   statusRef.current = status;
   const reloadMessagesRef = useRef<((conversationId: string) => Promise<void>) | null>(null);
@@ -665,6 +686,10 @@ export function ChatPage() {
     }
 
     const requestToken = ++loadRequestRef.current;
+    for (const c of annotationControllersRef.current) c.abort();
+    annotationControllersRef.current.clear();
+    reloadControllerRef.current?.abort();
+    proposalJournalRef.current = { revision: 0, upserts: [], removals: [] };
     stickToBottomRef.current = true;
     lastThreadScrollTopRef.current = 0;
     setShowLatest(false);
@@ -678,7 +703,7 @@ export function ChatPage() {
     setReconnecting(false);
     setInput(readChatDraft(selectedId));
     setMessages([]);
-    setMessageCursor(null);
+    setCursor(null);
     setActiveConversation(null);
     setContextStatus(null);
 
@@ -693,8 +718,9 @@ export function ChatPage() {
       getConversation(selectedId, controller.signal),
       listMessages(selectedId, { limit: 100 }, controller.signal),
     ])
-      .then(async ([conversation, page]) => {
+      .then(([conversation, page]) => {
         if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
+        if (selectedIdRef.current !== selectedId) return;
         setLoadFailed(false);
         setActiveConversation(conversation);
         setIncognitoMode(conversation.incognito);
@@ -702,19 +728,18 @@ export function ChatPage() {
           clearChatDraft(selectedId);
           setInput("");
         }
-        const loaded = await withPendingProposals(
-          page.messages.map(toUiMessage),
-          conversation.incognito ? null : selectedId,
-          controller.signal,
-        );
-        if (controller.signal.aborted || loadRequestRef.current !== requestToken) return;
+        const loaded = page.messages.map(toUiMessage);
         setMessages(loaded);
-        setMessageCursor(page.nextCursor);
+        setCursor(page.nextCursor);
+        setLoadingMessages(false);
         const activeReply = [...loaded]
           .reverse()
           .find((message) => message.role === "assistant" && message.status === "streaming");
         if (activeReply) {
           void attachToActiveStream(selectedId, activeReply.id);
+        }
+        if (!conversation.incognito) {
+          void hydrateAnnotations(selectedId, loaded, controller.signal);
         }
       })
       .catch((cause: unknown) => {
@@ -743,10 +768,14 @@ export function ChatPage() {
 
     return () => {
       controller.abort();
+      for (const c of annotationControllersRef.current) c.abort();
+      annotationControllersRef.current.clear();
+      reloadControllerRef.current?.abort();
+      discardDeltaBatch();
     };
   }, [selectedId, conversationReloadKey]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: providerReloadKey refreshes provider readiness.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: providerSignal refreshes provider readiness.
   useEffect(() => {
     const controller = new AbortController();
     listProviderCredentials(controller.signal)
@@ -789,7 +818,7 @@ export function ChatPage() {
         }
       });
     return () => controller.abort();
-  }, [providerReloadKey]);
+  }, [providerSignal]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: historyRefreshKey reloads history after mutations.
   useEffect(() => {
@@ -841,7 +870,6 @@ export function ChatPage() {
   useEffect(() => {
     if (refreshSignal === 0) return;
     const conversationId = selectedIdRef.current;
-    setProviderReloadKey((current) => current + 1);
     if (!conversationId) {
       setHistoryRefreshKey((current) => current + 1);
       return;
@@ -880,103 +908,218 @@ export function ChatPage() {
     }
   }
 
+  function setCursor(value: string | null) {
+    messageCursorRef.current = value;
+    setMessageCursor(value);
+  }
+
+  function recordProposalUpsert(
+    messageId: string,
+    kind: "memory" | "note",
+    proposal: MemoryProposal | NoteProposal,
+  ) {
+    const journal = proposalJournalRef.current;
+    journal.revision += 1;
+    journal.upserts.push({ revision: journal.revision, messageId, kind, proposal });
+  }
+
+  function recordProposalRemoval(kind: "memory" | "note", proposalId: string) {
+    const journal = proposalJournalRef.current;
+    journal.revision += 1;
+    journal.removals.push({ revision: journal.revision, kind, proposalId });
+  }
+
   async function loadOlderMessages() {
-    if (!selectedId || !messageCursor || loadingMessages) return;
+    const conversationId = selectedId;
+    const capturedCursor = messageCursorRef.current;
+    if (!conversationId || !capturedCursor || loadingMessages) return;
+    const epoch = loadRequestRef.current;
+    const reloadToken = reloadTokenRef.current;
     setLoadingMessages(true);
     setOlderLoadError(null);
+    const stale = () =>
+      loadRequestRef.current !== epoch ||
+      selectedIdRef.current !== conversationId ||
+      reloadTokenRef.current !== reloadToken ||
+      messageCursorRef.current !== capturedCursor;
     try {
-      const page = await listMessages(selectedId, { cursor: messageCursor, limit: 100 });
-      const older = await withPendingProposals(
-        page.messages.map(toUiMessage),
-        incognitoActiveRef.current ? null : selectedId,
-      );
-      setMessages((current) => [...older, ...current]);
-      setMessageCursor(page.nextCursor);
+      const page = await listMessages(conversationId, { cursor: capturedCursor, limit: 100 });
+      if (stale()) return;
+      const older = page.messages.map(toUiMessage);
+      const olderIds = new Set(older.map((message) => message.id));
+      setMessages((current) => [...older, ...current.filter((m) => !olderIds.has(m.id))]);
+      setCursor(page.nextCursor);
+      if (!incognitoActiveRef.current) void hydrateAnnotations(conversationId, older);
     } catch (cause) {
+      if (stale() || isAbortError(cause)) return;
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
         return;
       }
       setOlderLoadError(messageFromCause(cause, "Could not load older messages."));
     } finally {
-      setLoadingMessages(false);
+      if (loadRequestRef.current === epoch && selectedIdRef.current === conversationId) {
+        setLoadingMessages(false);
+      }
     }
   }
 
-  async function withPendingProposals(
-    list: UiMessage[],
-    conversationId: string | null,
-    signal?: AbortSignal,
-  ): Promise<UiMessage[]> {
-    if (conversationId === null) return list;
+  async function hydrateAnnotations(
+    conversationId: string,
+    rows: readonly UiMessage[],
+    externalSignal?: AbortSignal,
+  ) {
+    const ids = [
+      ...new Set(
+        rows
+          .filter((row) => row.role === "assistant" && row.status !== "streaming")
+          .map((row) => row.id),
+      ),
+    ];
+    if (ids.length === 0 || incognitoActiveRef.current) return;
+    const epoch = loadRequestRef.current;
+    const seq = ++annotationSeqRef.current;
+    for (const id of ids) annotationTokenByMessageRef.current.set(id, seq);
+    const snapshotRevision = proposalJournalRef.current.revision;
+    const snapshotSavedSeq = savedNoteSeqRef.current;
+    const controller = new AbortController();
+    annotationControllersRef.current.add(controller);
+    activeAnnotationCountRef.current += 1;
+    const abortFromExternal = () => controller.abort();
+    externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
+    const stale = () =>
+      controller.signal.aborted ||
+      selectedIdRef.current !== conversationId ||
+      loadRequestRef.current !== epoch;
     try {
-      const [queueItems, { notes }] = await Promise.all([
-        listAllConversationPendingProposals(conversationId, signal),
-        listNotes("", null, null, null, signal),
-      ]);
-      const bySource = new Map<string, MemoryProposal[]>();
+      const resp = await getMessageAnnotations(
+        conversationId,
+        ids.slice(0, 100),
+        controller.signal,
+      );
+      if (stale()) return;
+      const memBySource = new Map<string, MemoryProposal[]>();
       const noteBySource = new Map<string, NoteProposal[]>();
-      for (const item of queueItems) {
-        if (!item.proposal.sourceMessageId) continue;
+      for (const item of resp.proposals) {
+        const source = item.proposal.sourceMessageId;
+        if (!source) continue;
         if (item.kind === "memory") {
-          const group = bySource.get(item.proposal.sourceMessageId) ?? [];
+          const group = memBySource.get(source) ?? [];
           group.push(item.proposal);
-          bySource.set(item.proposal.sourceMessageId, group);
+          memBySource.set(source, group);
         } else {
-          const group = noteBySource.get(item.proposal.sourceMessageId) ?? [];
+          const group = noteBySource.get(source) ?? [];
           group.push(item.proposal);
-          noteBySource.set(item.proposal.sourceMessageId, group);
+          noteBySource.set(source, group);
         }
       }
-      const savedNoteBySource = new Map<string, NoteSummary>();
-      for (const note of notes) {
-        if (note.sourceMessageId) savedNoteBySource.set(note.sourceMessageId, note);
+      const savedBySource = new Map<string, NoteSummary>();
+      if (resp.savedNotes) {
+        for (const note of resp.savedNotes) {
+          if (note.sourceMessageId) savedBySource.set(note.sourceMessageId, note);
+        }
       }
-      if (bySource.size === 0 && noteBySource.size === 0 && savedNoteBySource.size === 0) {
-        return list;
+      const applicable = new Set(
+        ids.filter((id) => annotationTokenByMessageRef.current.get(id) === seq),
+      );
+      const journal = proposalJournalRef.current;
+      const upserts = journal.upserts.filter((entry) => entry.revision > snapshotRevision);
+      const removals = journal.removals.filter((entry) => entry.revision > snapshotRevision);
+      setMessages((current) =>
+        current.map((message) => {
+          if (!applicable.has(message.id) || message.status === "streaming") return message;
+          let proposals = memBySource.get(message.id) ?? [];
+          let noteProposals = noteBySource.get(message.id) ?? [];
+          for (const upsert of upserts) {
+            if (upsert.messageId !== message.id) continue;
+            if (upsert.kind === "memory") {
+              const proposal = upsert.proposal as MemoryProposal;
+              proposals = [...proposals.filter((p) => p.id !== proposal.id), proposal];
+            } else {
+              const proposal = upsert.proposal as NoteProposal;
+              noteProposals = [...noteProposals.filter((p) => p.id !== proposal.id), proposal];
+            }
+          }
+          for (const removal of removals) {
+            if (removal.kind === "memory") {
+              proposals = proposals.filter((p) => p.id !== removal.proposalId);
+            } else {
+              noteProposals = noteProposals.filter((p) => p.id !== removal.proposalId);
+            }
+          }
+          let savedNote = message.savedNote ?? null;
+          if (resp.savedNotes) {
+            const localRevision = savedNoteRevisionRef.current.get(message.id) ?? 0;
+            if (localRevision <= snapshotSavedSeq) {
+              savedNote = savedBySource.get(message.id) ?? null;
+            }
+          }
+          const sameProposals =
+            proposals.length === message.proposals.length &&
+            proposals.every((p, i) => p.id === message.proposals[i]?.id);
+          const sameNoteProposals =
+            noteProposals.length === message.noteProposals.length &&
+            noteProposals.every((p, i) => p.id === message.noteProposals[i]?.id);
+          const currentSaved = message.savedNote ?? null;
+          const sameSaved =
+            (savedNote === null && currentSaved === null) ||
+            (savedNote !== null &&
+              currentSaved !== null &&
+              savedNote.id === currentSaved.id &&
+              savedNote.title === currentSaved.title &&
+              savedNote.excerpt === currentSaved.excerpt &&
+              savedNote.updatedAt === currentSaved.updatedAt &&
+              savedNote.status === currentSaved.status &&
+              savedNote.epistemic === currentSaved.epistemic &&
+              savedNote.reviewBy === currentSaved.reviewBy &&
+              savedNote.tags.join(",") === currentSaved.tags.join(","));
+          if (sameProposals && sameNoteProposals && sameSaved) return message;
+          return {
+            ...message,
+            proposals: sameProposals ? message.proposals : proposals,
+            noteProposals: sameNoteProposals ? message.noteProposals : noteProposals,
+            savedNote: sameSaved ? (message.savedNote ?? null) : savedNote,
+          };
+        }),
+      );
+    } catch (cause) {
+      if (stale() || isAbortError(cause)) return;
+      if (cause instanceof ApiError && cause.status === 401) {
+        window.location.assign("/sign-in");
       }
-      return list.map((message) => {
-        const found = bySource.get(message.id);
-        const foundNotes = noteBySource.get(message.id);
-        const savedNote = savedNoteBySource.get(message.id);
-        if (!found && !foundNotes && !savedNote) return message;
-        return {
-          ...message,
-          proposals: found
-            ? [...message.proposals.filter((p) => !found.some((f) => f.id === p.id)), ...found]
-            : message.proposals,
-          noteProposals: foundNotes
-            ? [
-                ...message.noteProposals.filter((p) => !foundNotes.some((f) => f.id === p.id)),
-                ...foundNotes,
-              ]
-            : message.noteProposals,
-          savedNote: savedNote ?? message.savedNote ?? null,
-        };
-      });
-    } catch {
-      return list;
+      return;
+    } finally {
+      externalSignal?.removeEventListener("abort", abortFromExternal);
+      annotationControllersRef.current.delete(controller);
+      activeAnnotationCountRef.current -= 1;
+      if (activeAnnotationCountRef.current <= 0) {
+        activeAnnotationCountRef.current = 0;
+        proposalJournalRef.current.upserts = [];
+        proposalJournalRef.current.removals = [];
+      }
     }
   }
 
   async function reloadMessages(conversationId: string) {
+    flushDeltaBatch();
+    reloadControllerRef.current?.abort();
+    const controller = new AbortController();
+    reloadControllerRef.current = controller;
+    const token = ++reloadTokenRef.current;
+    const epoch = loadRequestRef.current;
+    const stale = () =>
+      controller.signal.aborted ||
+      reloadTokenRef.current !== token ||
+      loadRequestRef.current !== epoch ||
+      selectedIdRef.current !== conversationId;
     try {
       const [page, conversation] = await Promise.all([
-        listMessages(conversationId, { limit: 100 }),
-        getConversation(conversationId).catch(() => null),
+        listMessages(conversationId, { limit: 100 }, controller.signal),
+        getConversation(conversationId, controller.signal).catch(() => null),
       ]);
-      if (
-        selectedIdRef.current !== conversationId &&
-        streamConversationRef.current !== conversationId
-      ) {
-        return;
-      }
+      if (stale()) return;
       const incognito = conversation?.incognito === true || incognitoActiveRef.current;
-      const notePage = incognito ? null : await listNotes().catch(() => null);
-      const noteBySource = new Map<string, NoteSummary>();
-      for (const note of notePage?.notes ?? []) {
-        if (note.sourceMessageId) noteBySource.set(note.sourceMessageId, note);
-      }
+      const rows = page.messages.map(toUiMessage);
       setMessages((current) => {
         const citations = new Map(current.map((message) => [message.id, message.citations]));
         const tools = new Map(current.map((message) => [message.id, message.tools]));
@@ -985,7 +1128,7 @@ export function ChatPage() {
           current.map((message) => [message.id, message.noteProposals]),
         );
         const savedNotes = new Map(current.map((message) => [message.id, message.savedNote]));
-        return page.messages.map(toUiMessage).map((message) => {
+        return rows.map((message) => {
           const live = citations.get(message.id);
           const liveTools = tools.get(message.id);
           const liveProposals = proposals.get(message.id);
@@ -1004,41 +1147,85 @@ export function ChatPage() {
               : liveNoteProposals && liveNoteProposals.length > 0
                 ? liveNoteProposals
                 : message.noteProposals,
-            savedNote: incognito
-              ? null
-              : (noteBySource.get(message.id) ?? savedNotes.get(message.id) ?? null),
+            savedNote: incognito ? null : (savedNotes.get(message.id) ?? null),
           };
         });
       });
-      setMessageCursor(page.nextCursor);
+      setCursor(page.nextCursor);
       if (conversation) setActiveConversation(conversation);
       setHistoryRefreshKey((current) => current + 1);
+      if (!incognito) void hydrateAnnotations(conversationId, rows, controller.signal);
     } catch (cause) {
+      if (stale() || isAbortError(cause)) return;
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
         return;
       }
-      if (!isAbortError(cause)) {
-        setError(chatErrorFromCause(cause, "Could not refresh messages."));
-      }
+      setError(chatErrorFromCause(cause, "Could not refresh messages."));
     }
   }
 
   reloadMessagesRef.current = reloadMessages;
+
+  function flushDeltaBatch() {
+    const batch = deltaBatchRef.current;
+    if (!batch) return;
+    deltaBatchRef.current = null;
+    if (batch.frameId !== null) cancelAnimationFrame(batch.frameId);
+    if (batch.controller === null || abortRef.current !== batch.controller) return;
+    if (selectedIdRef.current !== batch.conversationId) return;
+    if (batch.text.length === 0) return;
+    const { assistantId, text } = batch;
+    setMessages((current) =>
+      current.map((message) =>
+        message.id === assistantId
+          ? { ...message, content: message.content + text, status: "streaming" }
+          : message,
+      ),
+    );
+  }
+
+  function discardDeltaBatch() {
+    const batch = deltaBatchRef.current;
+    if (batch?.frameId !== null && batch) cancelAnimationFrame(batch.frameId);
+    deltaBatchRef.current = null;
+  }
 
   function handleStreamEvent(
     event: ChatStreamEvent,
     assistantId: string,
     conversationId: string,
   ): void {
+    if (event.type !== "message.delta") flushDeltaBatch();
     if (event.type === "message.delta") {
-      setMessages((current) =>
-        current.map((message) =>
-          message.id === assistantId
-            ? { ...message, content: message.content + event.delta, status: "streaming" }
-            : message,
-        ),
-      );
+      const controller = abortRef.current;
+      let batch = deltaBatchRef.current;
+      if (
+        batch &&
+        (batch.controller !== controller ||
+          batch.assistantId !== assistantId ||
+          batch.conversationId !== conversationId)
+      ) {
+        if (batch.controller !== null && batch.controller === abortRef.current) {
+          flushDeltaBatch();
+        } else {
+          discardDeltaBatch();
+        }
+        batch = null;
+      }
+      if (!batch) {
+        batch = { controller, assistantId, conversationId, text: "", frameId: null };
+        deltaBatchRef.current = batch;
+      }
+      batch.text += event.delta;
+      if (batch.frameId === null) {
+        const scheduled = batch;
+        scheduled.frameId = requestAnimationFrame(() => {
+          if (deltaBatchRef.current !== scheduled) return;
+          scheduled.frameId = null;
+          flushDeltaBatch();
+        });
+      }
     } else if (event.type === "citation") {
       setMessages((current) =>
         current.map((message) => {
@@ -1117,7 +1304,8 @@ export function ChatPage() {
             : message,
         ),
       );
-      requestAppRefresh();
+      recordProposalUpsert(event.proposal.sourceMessageId ?? assistantId, "memory", event.proposal);
+      requestScopedRefresh("proposals");
     } else if (event.type === "note.proposed") {
       if (incognitoActiveRef.current) return;
       setMessages((current) =>
@@ -1128,7 +1316,8 @@ export function ChatPage() {
             : message,
         ),
       );
-      requestAppRefresh();
+      recordProposalUpsert(event.proposal.sourceMessageId ?? assistantId, "note", event.proposal);
+      requestScopedRefresh("proposals");
     } else if (event.type === "proposal.closed") {
       setMessages((current) =>
         current.map((message) => ({
@@ -1143,7 +1332,8 @@ export function ChatPage() {
               : message.noteProposals,
         })),
       );
-      requestAppRefresh();
+      recordProposalRemoval(event.kind, event.proposalId);
+      requestScopedRefresh("proposals");
     } else if (event.type === "conversation.renamed") {
       setActiveConversation((current) =>
         current && current.id === conversationId ? { ...current, title: event.title } : current,
@@ -1182,6 +1372,8 @@ export function ChatPage() {
 
   async function attachToActiveStream(conversationId: string, assistantId: string) {
     if (selectedIdRef.current !== conversationId) return;
+    reloadTokenRef.current += 1;
+    reloadControllerRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     streamConversationRef.current = conversationId;
@@ -1216,15 +1408,13 @@ export function ChatPage() {
     try {
       for (let attempt = 0; ; attempt += 1) {
         resetStreamingMessage();
+        discardDeltaBatch();
         try {
           await attachConversationStream(conversationId, {
             signal: controller.signal,
             onEvent: (event) => handleStreamEvent(event, assistantId, conversationId),
           });
-          if (
-            selectedIdRef.current === conversationId ||
-            streamConversationRef.current === conversationId
-          ) {
+          if (selectedIdRef.current === conversationId && abortRef.current === controller) {
             await reloadMessages(conversationId);
           }
           break;
@@ -1250,22 +1440,16 @@ export function ChatPage() {
           setReconnecting(false);
         }
       }
-      setReconnecting(false);
+      if (abortRef.current === controller) setReconnecting(false);
     } catch (cause) {
       if (isAbortError(cause)) {
-        if (
-          selectedIdRef.current === conversationId ||
-          streamConversationRef.current === conversationId
-        ) {
+        if (selectedIdRef.current === conversationId && abortRef.current === controller) {
           await reloadMessages(conversationId);
         }
       } else if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
       } else {
-        if (
-          selectedIdRef.current === conversationId ||
-          streamConversationRef.current === conversationId
-        ) {
+        if (selectedIdRef.current === conversationId && abortRef.current === controller) {
           await reloadMessages(conversationId);
           setError(
             chatErrorFromCause(cause, "Could not restore this reply. Refresh to try again."),
@@ -1287,6 +1471,8 @@ export function ChatPage() {
     abortRef.current = controller;
     let assistantId = request.assistantId;
     let accepted = false;
+    reloadTokenRef.current += 1;
+    reloadControllerRef.current?.abort();
     setStatus("streaming");
     resetThreadFollow();
     setStreamingId(assistantId);
@@ -1314,6 +1500,7 @@ export function ChatPage() {
           );
         }
         if (info.assistantMessageId) {
+          flushDeltaBatch();
           const previousId = assistantId;
           assistantId = info.assistantMessageId;
           setStreamingId(assistantId);
@@ -1380,6 +1567,7 @@ export function ChatPage() {
             throw new DOMException("Aborted", "AbortError");
           }
           if (!ready) throw cause;
+          discardDeltaBatch();
           setMessages((current) =>
             current.map((message) =>
               message.id === assistantId
@@ -1390,25 +1578,25 @@ export function ChatPage() {
           setReconnecting(false);
         }
       }
-      setReconnecting(false);
-      if (
-        selectedIdRef.current === request.conversationId ||
-        streamConversationRef.current === request.conversationId
-      ) {
+      if (abortRef.current === controller) setReconnecting(false);
+      if (selectedIdRef.current === request.conversationId && abortRef.current === controller) {
         await reloadMessages(request.conversationId);
       }
     } catch (cause) {
       if (isAbortError(cause)) {
         if (
           accepted &&
-          (selectedIdRef.current === request.conversationId ||
-            streamConversationRef.current === request.conversationId)
+          selectedIdRef.current === request.conversationId &&
+          abortRef.current === controller
         ) {
           await reloadMessages(request.conversationId);
         }
       } else if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
-      } else {
+      } else if (
+        selectedIdRef.current === request.conversationId &&
+        abortRef.current === controller
+      ) {
         if (accepted) {
           await reloadMessages(request.conversationId);
         } else if (request.kind === "send") {
@@ -2001,6 +2189,7 @@ export function ChatPage() {
   }
 
   function removeProposal(messageId: string, proposalId: string) {
+    recordProposalRemoval("memory", proposalId);
     setMessages((current) =>
       current.map((message) =>
         message.id === messageId
@@ -2018,6 +2207,8 @@ export function ChatPage() {
     try {
       const { memory } = await acceptMemoryProposal(proposal.id, text);
       removeProposal(message.id, proposal.id);
+      requestScopedRefresh("proposals");
+      requestScopedRefresh("memory");
       return memory;
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -2034,7 +2225,7 @@ export function ChatPage() {
     try {
       await dismissMemoryProposal(proposal.id);
       removeProposal(message.id, proposal.id);
-      requestAppRefresh();
+      requestScopedRefresh("proposals");
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -2044,6 +2235,7 @@ export function ChatPage() {
   }
 
   function removeNoteProposal(messageId: string, proposalId: string) {
+    recordProposalRemoval("note", proposalId);
     setMessages((current) =>
       current.map((message) =>
         message.id === messageId
@@ -2064,7 +2256,8 @@ export function ChatPage() {
     try {
       const { note } = await acceptNoteProposal(proposal.id, input);
       removeNoteProposal(message.id, proposal.id);
-      requestAppRefresh();
+      requestScopedRefresh("proposals");
+      requestScopedRefresh("notes");
       return note;
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
@@ -2081,7 +2274,7 @@ export function ChatPage() {
     try {
       await dismissNoteProposal(proposal.id);
       removeNoteProposal(message.id, proposal.id);
-      requestAppRefresh();
+      requestScopedRefresh("proposals");
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");
@@ -2106,7 +2299,14 @@ export function ChatPage() {
     input: { title: string; body: string; tags: string[] },
   ): Promise<Note> {
     try {
-      return await createNote({ ...input, epistemic: null, sourceMessageId: message.id });
+      const note = await createNote({ ...input, epistemic: null, sourceMessageId: message.id });
+      const summary = noteSummaryFrom(note);
+      savedNoteSeqRef.current += 1;
+      savedNoteRevisionRef.current.set(message.id, savedNoteSeqRef.current);
+      setMessages((current) =>
+        current.map((item) => (item.id === message.id ? { ...item, savedNote: summary } : item)),
+      );
+      return note;
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
         window.location.assign("/sign-in");

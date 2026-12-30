@@ -1,10 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import {
   type ChatStreamEvent,
   type Conversation,
   type ConversationMessageListResponse,
   chatStreamEventSchema,
   conversationCompactResponseSchema,
+  conversationMessageAnnotationsResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
   memoryEntrySchema,
@@ -23,9 +26,11 @@ import {
   auditEvents,
   conversations,
   memoryConflictDismissals,
+  memoryProposals,
   messageRequests,
   messageSources,
   messages,
+  noteProposals,
   webPageCache,
   webPageUrls,
 } from "./db/schema.js";
@@ -3229,6 +3234,184 @@ describe("conversation API", () => {
     expect(older.messages.map((message) => message.sequence)).toEqual([1, 2]);
     expect(older.messages.map((message) => message.content)).toEqual(["First", "Reply"]);
     expect(older.nextCursor).toBeNull();
+  });
+
+  it("scopes chat annotations to owned visible assistant messages", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      streamText(response, ["Reply"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    await storeCredential(fixture, fixture.other, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const first = await sendMessage(fixture, fixture.owner, conversation.id, "First");
+    expect(first.status).toBe(200);
+    const firstAssistantId = first.headers.get("x-assistant-message-id");
+    await first.text();
+    const second = await sendMessage(fixture, fixture.owner, conversation.id, "Second");
+    expect(second.status).toBe(200);
+    const secondAssistantId = second.headers.get("x-assistant-message-id");
+    await second.text();
+    const otherConversation = await createConversation(fixture, fixture.other);
+    const foreign = await sendMessage(fixture, fixture.other, otherConversation.id, "Foreign");
+    expect(foreign.status).toBe(200);
+    const foreignAssistantId = foreign.headers.get("x-assistant-message-id");
+    await foreign.text();
+    expect(firstAssistantId).toBeTruthy();
+    expect(secondAssistantId).toBeTruthy();
+    expect(foreignAssistantId).toBeTruthy();
+    const ts = new Date("2026-12-19T12:00:00.000Z");
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values([
+        {
+          id: "ann-memory-1",
+          userId: fixture.owner.id,
+          conversationId: conversation.id,
+          sourceMessageId: firstAssistantId,
+          action: "create",
+          text: "ann memory",
+          status: "pending",
+          createdAt: ts,
+          updatedAt: ts,
+        },
+        {
+          id: "ann-memory-closed",
+          userId: fixture.owner.id,
+          conversationId: conversation.id,
+          sourceMessageId: firstAssistantId,
+          action: "create",
+          text: "closed",
+          status: "accepted",
+          createdAt: ts,
+          updatedAt: ts,
+        },
+        {
+          id: "ann-memory-2",
+          userId: fixture.owner.id,
+          conversationId: conversation.id,
+          sourceMessageId: secondAssistantId,
+          action: "create",
+          text: "second memory",
+          status: "pending",
+          createdAt: ts,
+          updatedAt: ts,
+        },
+      ])
+      .run();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values({
+        id: "ann-note-1",
+        userId: fixture.owner.id,
+        conversationId: conversation.id,
+        sourceMessageId: firstAssistantId,
+        action: "create",
+        title: "Ann note",
+        body: "ann note body",
+        tagsJson: "[]",
+        status: "pending",
+        createdAt: ts,
+        updatedAt: ts,
+      })
+      .run();
+    const noteIds: string[] = [];
+    for (const title of ["Saved one", "Saved two"]) {
+      const created = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+        method: "POST",
+        body: { title, body: `Body ${title}`, tags: [], sourceMessageId: firstAssistantId },
+      });
+      expect(created.status).toBe(201);
+      noteIds.push(noteSchema.parse(await created.json()).id);
+    }
+    const expectedSavedId = [...noteIds].sort((a, b) => a.localeCompare(b))[0];
+    const annotationsPath = `/api/conversations/${conversation.id}/message-annotations`;
+    const res = await requestAs(fixture.harness.app, fixture.owner, annotationsPath, {
+      method: "POST",
+      body: { messageIds: [firstAssistantId, firstAssistantId, foreignAssistantId, "missing-id"] },
+    });
+    expect(res.status).toBe(200);
+    const parsed = conversationMessageAnnotationsResponseSchema.parse(await res.json());
+    expect(parsed.proposals.map((p) => p.proposal.id)).toEqual(["ann-memory-1", "ann-note-1"]);
+    expect(parsed.savedNotes?.map((n) => n.id)).toEqual([expectedSavedId]);
+    const noMatch = await requestAs(fixture.harness.app, fixture.owner, annotationsPath, {
+      method: "POST",
+      body: { messageIds: [foreignAssistantId] },
+    });
+    expect(noMatch.status).toBe(200);
+    expect(conversationMessageAnnotationsResponseSchema.parse(await noMatch.json())).toEqual({
+      proposals: [],
+      savedNotes: [],
+    });
+    const counts = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      "/api/proposals/pending/counts",
+    );
+    expect(await counts.json()).toEqual({ memoryCount: 2, noteCount: 1 });
+    expect(
+      (
+        await requestAs(fixture.harness.app, fixture.owner, annotationsPath, {
+          method: "POST",
+          body: {},
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await requestAs(fixture.harness.app, fixture.owner, annotationsPath, {
+          method: "POST",
+          body: { messageIds: Array.from({ length: 101 }, (_, i) => `id-${i}`) },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await apiRequest(fixture.harness.app, annotationsPath, {
+          method: "POST",
+          body: { messageIds: [firstAssistantId] },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await requestAs(
+          fixture.harness.app,
+          fixture.owner,
+          `/api/conversations/${otherConversation.id}/message-annotations`,
+          {
+            method: "POST",
+            body: { messageIds: [foreignAssistantId] },
+          },
+        )
+      ).status,
+    ).toBe(403);
+    const incognito = await createConversation(fixture, fixture.owner, { incognito: true });
+    const incognitoRes = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${incognito.id}/message-annotations`,
+      { method: "POST", body: { messageIds: [firstAssistantId] } },
+    );
+    expect(incognitoRes.status).toBe(403);
+    expect(await incognitoRes.json()).toMatchObject({ code: "INCOGNITO_UNAVAILABLE" });
+    await writeFile(
+      path.join(fixture.harness.vaultRoot, fixture.owner.id, "notes", "zzz-bad.md"),
+      "",
+      "utf8",
+    );
+    const unreadable = await requestAs(fixture.harness.app, fixture.owner, annotationsPath, {
+      method: "POST",
+      body: { messageIds: [firstAssistantId] },
+    });
+    expect(unreadable.status).toBe(200);
+    const unreadableParsed = conversationMessageAnnotationsResponseSchema.parse(
+      await unreadable.json(),
+    );
+    expect(unreadableParsed.savedNotes).toBeNull();
+    expect(unreadableParsed.proposals.map((p) => p.proposal.id)).toEqual([
+      "ann-memory-1",
+      "ann-note-1",
+    ]);
   });
 
   it("rejects an in-progress idempotent duplicate and a busy conversation", async () => {

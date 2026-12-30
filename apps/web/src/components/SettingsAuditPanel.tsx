@@ -1,6 +1,5 @@
 import type { AuditEvent } from "@refrisson/shared";
 import { useEffect, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { listAuditEvents } from "../lib/settingsApi";
@@ -44,8 +43,13 @@ const actionLabels: Record<string, string> = {
   "account.deleted": "Deleted account",
 };
 
-export function SettingsAuditPanel() {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsAuditPanel({
+  active,
+  refreshSignal,
+}: {
+  active: boolean;
+  refreshSignal: number;
+}) {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -54,7 +58,7 @@ export function SettingsAuditPanel() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: open, reloadKey, and refreshSignal trigger the request.
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !active) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -72,7 +76,7 @@ export function SettingsAuditPanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [open, reloadKey, refreshSignal]);
+  }, [active, open, reloadKey, refreshSignal]);
 
   return (
     <section className="panel" id="audit-log" aria-labelledby="audit-log-title">

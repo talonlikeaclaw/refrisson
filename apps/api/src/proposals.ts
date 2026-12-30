@@ -3,8 +3,10 @@ import {
   type NoteProposalChanges,
   noteProposalChangesSchema,
   noteProposalStatusSchema,
+  type PendingProposalCounts,
   type PendingProposalItem,
   type PendingProposalKind,
+  pendingProposalCountsSchema,
   pendingProposalItemSchema,
   pendingProposalsQuerySchema,
   pendingProposalsResponseSchema,
@@ -14,7 +16,7 @@ import {
   storedMemoryProposalSchema,
   storedNoteProposalSchema,
 } from "@refrisson/shared";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
@@ -153,13 +155,6 @@ function decodeCursor(cursor: string): QueueCursorTuple {
   }
 }
 
-function compareQueueEntries(left: PendingProposalQueueEntry, right: QueueCursorTuple): number {
-  if (left.createdAtMs !== right.createdAt) return right.createdAt - left.createdAtMs;
-  if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
-  if (left.proposal.id === right.id) return 0;
-  return left.proposal.id < right.id ? -1 : 1;
-}
-
 function memoryEntry(row: MemoryProposalRow): PendingProposalQueueEntry {
   return {
     kind: "memory",
@@ -178,6 +173,36 @@ function noteEntry(row: NoteProposalRow): PendingProposalQueueEntry {
   };
 }
 
+function countPendingProposals(db: AppDatabase, userId: string): PendingProposalCounts {
+  const memory = db
+    .select({ value: sql<number>`count(*)` })
+    .from(memoryProposals)
+    .where(and(eq(memoryProposals.userId, userId), eq(memoryProposals.status, "pending")))
+    .get();
+  const note = db
+    .select({ value: sql<number>`count(*)` })
+    .from(noteProposals)
+    .where(and(eq(noteProposals.userId, userId), eq(noteProposals.status, "pending")))
+    .get();
+  return pendingProposalCountsSchema.parse({
+    memoryCount: memory?.value ?? 0,
+    noteCount: note?.value ?? 0,
+  });
+}
+
+function cursorCondition(
+  createdAt: typeof memoryProposals.createdAt | typeof noteProposals.createdAt,
+  id: typeof memoryProposals.id | typeof noteProposals.id,
+  kind: PendingProposalKind,
+  cursor: QueueCursorTuple,
+) {
+  const cursorSec = cursor.createdAt / 1000;
+  if (kind === cursor.kind) {
+    return sql`(${createdAt} < ${cursorSec} OR (${createdAt} = ${cursorSec} AND ${id} COLLATE BINARY > ${cursor.id}))`;
+  }
+  return kind > cursor.kind ? sql`${createdAt} <= ${cursorSec}` : sql`${createdAt} < ${cursorSec}`;
+}
+
 export function pendingProposalQueue(
   db: AppDatabase,
   userId: string,
@@ -189,48 +214,82 @@ export function pendingProposalQueue(
     id?: string;
   },
 ): PendingProposalQueueResult {
-  const memoryRows = db
-    .select()
-    .from(memoryProposals)
-    .where(and(eq(memoryProposals.userId, userId), eq(memoryProposals.status, "pending")))
-    .all();
-  const noteRows = db
-    .select()
-    .from(noteProposals)
-    .where(and(eq(noteProposals.userId, userId), eq(noteProposals.status, "pending")))
-    .all();
-  const memoryCount = memoryRows.length;
-  const noteCount = noteRows.length;
-  let count = memoryCount + noteCount;
-  let entries: PendingProposalQueueEntry[] = [
-    ...memoryRows.map(memoryEntry),
-    ...noteRows.map(noteEntry),
-  ];
-  entries.sort((left, right) => {
-    if (left.createdAtMs !== right.createdAtMs) return right.createdAtMs - left.createdAtMs;
-    if (left.kind !== right.kind) return left.kind < right.kind ? -1 : 1;
-    return left.proposal.id.localeCompare(right.proposal.id);
-  });
-  if (options.kind !== undefined) {
-    entries = entries.filter((entry) => entry.kind === options.kind);
-    count = entries.length;
+  const cursor = options.cursor !== undefined ? decodeCursor(options.cursor) : null;
+  const counts = countPendingProposals(db, userId);
+  const count =
+    options.kind === "memory"
+      ? counts.memoryCount
+      : options.kind === "note"
+        ? counts.noteCount
+        : counts.memoryCount + counts.noteCount;
+  const merged: Array<
+    { kind: "memory"; row: MemoryProposalRow } | { kind: "note"; row: NoteProposalRow }
+  > = [];
+  let memoryRows: MemoryProposalRow[] = [];
+  let noteRows: NoteProposalRow[] = [];
+  if (options.kind === undefined || options.kind === "memory") {
+    const conds = [
+      eq(memoryProposals.userId, userId),
+      eq(memoryProposals.status, "pending"),
+      ...(options.conversationId !== undefined
+        ? [eq(memoryProposals.conversationId, options.conversationId)]
+        : []),
+      ...(cursor
+        ? [cursorCondition(memoryProposals.createdAt, memoryProposals.id, "memory", cursor)]
+        : []),
+    ];
+    memoryRows = db
+      .select()
+      .from(memoryProposals)
+      .where(and(...conds))
+      .orderBy(sql.raw('"created_at" DESC'), asc(memoryProposals.id))
+      .limit(options.limit + 1)
+      .all();
   }
-  if (options.conversationId !== undefined) {
-    entries = entries.filter((entry) => entry.conversationId === options.conversationId);
+  if (options.kind === undefined || options.kind === "note") {
+    const conds = [
+      eq(noteProposals.userId, userId),
+      eq(noteProposals.status, "pending"),
+      ...(options.conversationId !== undefined
+        ? [eq(noteProposals.conversationId, options.conversationId)]
+        : []),
+      ...(cursor
+        ? [cursorCondition(noteProposals.createdAt, noteProposals.id, "note", cursor)]
+        : []),
+    ];
+    noteRows = db
+      .select()
+      .from(noteProposals)
+      .where(and(...conds))
+      .orderBy(sql.raw('"created_at" DESC'), asc(noteProposals.id))
+      .limit(options.limit + 1)
+      .all();
   }
-  if (options.cursor !== undefined) {
-    const tuple = decodeCursor(options.cursor);
-    entries = entries.filter((entry) => compareQueueEntries(entry, tuple) > 0);
+  let mi = 0;
+  let ni = 0;
+  while (mi < memoryRows.length || ni < noteRows.length) {
+    const m = memoryRows[mi];
+    const n = noteRows[ni];
+    if (!n || (m && m.createdAt.getTime() >= n.createdAt.getTime())) {
+      merged.push({ kind: "memory", row: m as MemoryProposalRow });
+      mi += 1;
+    } else {
+      merged.push({ kind: "note", row: n });
+      ni += 1;
+    }
   }
-  const page = entries.slice(0, options.limit);
-  const hasMore = entries.length > options.limit;
-  const last = page.at(-1);
+  const hasMore = merged.length > options.limit;
+  const pageRows = merged.slice(0, options.limit);
+  const entries: PendingProposalQueueEntry[] = pageRows.map((entry) =>
+    entry.kind === "memory" ? memoryEntry(entry.row) : noteEntry(entry.row),
+  );
+  const last = entries.at(-1);
   const nextCursor = hasMore && last ? encodeCursor(last) : null;
   const result: PendingProposalQueueResult = {
     count,
-    memoryCount,
-    noteCount,
-    entries: page,
+    memoryCount: counts.memoryCount,
+    noteCount: counts.noteCount,
+    entries,
     nextCursor,
   };
   if (options.kind !== undefined && options.id !== undefined) {
@@ -259,6 +318,56 @@ export function pendingProposalItemFromEntry(
     conversationId: entry.conversationId,
     proposal: entry.proposal,
   });
+}
+
+export function pendingProposalItemsForMessages(
+  db: AppDatabase,
+  userId: string,
+  conversationId: string,
+  messageIds: readonly string[],
+): PendingProposalItem[] {
+  if (messageIds.length === 0) return [];
+  const memoryRows = db
+    .select()
+    .from(memoryProposals)
+    .where(
+      and(
+        eq(memoryProposals.userId, userId),
+        eq(memoryProposals.conversationId, conversationId),
+        eq(memoryProposals.status, "pending"),
+        inArray(memoryProposals.sourceMessageId, [...messageIds]),
+      ),
+    )
+    .orderBy(sql.raw('"created_at" DESC'), asc(memoryProposals.id))
+    .all();
+  const noteRows = db
+    .select()
+    .from(noteProposals)
+    .where(
+      and(
+        eq(noteProposals.userId, userId),
+        eq(noteProposals.conversationId, conversationId),
+        eq(noteProposals.status, "pending"),
+        inArray(noteProposals.sourceMessageId, [...messageIds]),
+      ),
+    )
+    .orderBy(sql.raw('"created_at" DESC'), asc(noteProposals.id))
+    .all();
+  const items: PendingProposalItem[] = [];
+  let mi = 0;
+  let ni = 0;
+  while (mi < memoryRows.length || ni < noteRows.length) {
+    const m = memoryRows[mi];
+    const n = noteRows[ni];
+    if (!n || (m && m.createdAt.getTime() >= n.createdAt.getTime())) {
+      items.push(pendingProposalItemFromEntry(memoryEntry(m as MemoryProposalRow)));
+      mi += 1;
+    } else {
+      items.push(pendingProposalItemFromEntry(noteEntry(n)));
+      ni += 1;
+    }
+  }
+  return items;
 }
 
 export interface ProposalRoutesOptions {
@@ -315,6 +424,8 @@ export function registerProposalRoutes(app: Hono, options: ProposalRoutesOptions
       return c.json(
         pendingProposalsResponseSchema.parse({
           count: result.count,
+          memoryCount: result.memoryCount,
+          noteCount: result.noteCount,
           items: result.entries.map((entry) => pendingProposalItemFromEntry(entry)),
           nextCursor: result.nextCursor,
           ...(result.requestedEntry !== undefined
@@ -336,5 +447,14 @@ export function registerProposalRoutes(app: Hono, options: ProposalRoutesOptions
       }
       return c.json({ error: "Proposal queue request failed" }, 500);
     }
+  });
+
+  app.get("/api/proposals/pending/counts", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(
+      pendingProposalCountsSchema.parse(countPendingProposals(options.db, userId)),
+      200,
+    );
   });
 }

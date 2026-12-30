@@ -2,6 +2,7 @@ import type { Citation } from "@refrisson/shared";
 import {
   type ComponentPropsWithoutRef,
   isValidElement,
+  memo,
   type ReactNode,
   useRef,
   useState,
@@ -60,6 +61,14 @@ function CodeBlock({ children }: ComponentPropsWithoutRef<"pre">) {
   );
 }
 
+function TableWrapper({ children }: ComponentPropsWithoutRef<"table">) {
+  return (
+    <div className="table-scroll">
+      <table>{children}</table>
+    </div>
+  );
+}
+
 interface MarkdownAnswerProps {
   content: string;
   citations: Citation[];
@@ -67,7 +76,7 @@ interface MarkdownAnswerProps {
   onCitationSelect: (citationId: string) => void;
 }
 
-export function MarkdownAnswer({
+export const MarkdownAnswer = memo(function MarkdownAnswer({
   content,
   citations,
   activeCitationId,
@@ -75,11 +84,7 @@ export function MarkdownAnswer({
 }: MarkdownAnswerProps) {
   const components: Components = {
     pre: CodeBlock,
-    table: ({ children }) => (
-      <div className="table-scroll">
-        <table>{children}</table>
-      </div>
-    ),
+    table: TableWrapper,
     a: ({ href, children }) => {
       const citationIndex = href ? citationIndexFromHref(href) : null;
       if (citationIndex !== null) {
@@ -126,4 +131,4 @@ export function MarkdownAnswer({
       {repairChatTableDelimiters(content)}
     </ReactMarkdown>
   );
-}
+});

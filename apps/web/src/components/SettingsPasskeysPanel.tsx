@@ -1,5 +1,4 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { formatDateTime } from "../lib/chat";
 import { passkeyErrorMessage } from "../lib/passkeyErrors";
@@ -16,8 +15,13 @@ interface PasskeyItem {
   backedUp?: boolean;
 }
 
-export function SettingsPasskeysPanel() {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsPasskeysPanel({
+  active,
+  refreshSignal,
+}: {
+  active: boolean;
+  refreshSignal: number;
+}) {
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -31,6 +35,7 @@ export function SettingsPasskeysPanel() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the list request.
   useEffect(() => {
+    if (!active) return undefined;
     let ignore = false;
     setLoading(true);
     setLoadError(null);
@@ -54,7 +59,7 @@ export function SettingsPasskeysPanel() {
     return () => {
       ignore = true;
     };
-  }, [reloadKey, refreshSignal]);
+  }, [active, reloadKey, refreshSignal]);
 
   async function handleAdd(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

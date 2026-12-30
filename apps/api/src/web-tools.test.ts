@@ -459,6 +459,172 @@ describe("web tools", () => {
     expect(run.citations()).toHaveLength(2);
   });
 
+  it("overlaps web_fetch_many loads in waves but finalizes in input order", async () => {
+    const { harness, account } = await createFixture();
+    const started: string[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const threeStartedDeferred = Promise.withResolvers<void>();
+    const threeStarted = threeStartedDeferred.promise;
+    const gates = new Map<string, PromiseWithResolvers<void>>();
+    const gateFor = (url: string) => {
+      let gate = gates.get(url);
+      if (!gate) {
+        gate = Promise.withResolvers<void>();
+        gates.set(url, gate);
+      }
+      return gate;
+    };
+    const fetchPage: PageFetcher = async (url) => {
+      started.push(url);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (started.length === 3) threeStartedDeferred.resolve();
+      await gateFor(url).promise;
+      inFlight -= 1;
+      return { url, status: 200, contentType: "text/plain", body: `Body text for ${url}.` };
+    };
+    const urls = ["a", "b", "c", "d"].map((name) => `https://public.test/${name}`);
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: [urls.join(" ")],
+    });
+    const emitted: Array<{ index: number }> = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+    const pending = invokeTool(run, WEB_FETCH_MANY_TOOL_NAME, {
+      items: urls.map((url) => ({ url })),
+    });
+    await threeStarted;
+    expect(started).toEqual(urls.slice(0, 3));
+    expect(maxInFlight).toBe(3);
+    for (const url of [...urls.slice(0, 3)].reverse()) gateFor(url).resolve();
+    const fourth = urls[3];
+    if (fourth) gateFor(fourth).resolve();
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    const items = resultDetails(result).items as Array<Record<string, unknown>>;
+    expect(items.map((item) => item.url)).toEqual(urls);
+    expect(items.map((item) => item.citationIndex)).toEqual([1, 2, 3, 4]);
+    expect(emitted.map((citation) => citation.index)).toEqual([1, 2, 3, 4]);
+    expect(maxInFlight).toBe(3);
+  });
+
+  it("uses cache for duplicate wave items and retries after a failed download", async () => {
+    const { harness, account } = await createFixture();
+    const fetched: string[] = [];
+    const fetchPage: PageFetcher = async (url) => {
+      fetched.push(url);
+      if (url.includes("bad")) {
+        throw new SafeFetchError("HTTP_ERROR", "Fetch failed with HTTP 404", 404);
+      }
+      return { url, status: 200, contentType: "text/plain", body: `Body for ${url} unique.` };
+    };
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: ["https://public.test/good https://public.test/bad"],
+    });
+    const many = await invokeTool(run, WEB_FETCH_MANY_TOOL_NAME, {
+      items: [
+        { url: "https://public.test/good" },
+        { url: "https://public.test/bad" },
+        { url: "https://public.test/good#section", query: "missing words" },
+        { url: "https://public.test/bad#again" },
+      ],
+    });
+    const items = resultDetails(many).items as Array<Record<string, unknown>>;
+    expect(items[0]).toMatchObject({ ok: true, url: "https://public.test/good" });
+    expect(items[1]).toMatchObject({ ok: false, code: "HTTP_ERROR" });
+    expect(items[2]).toMatchObject({ ok: false, code: "NO_QUERY_MATCH" });
+    expect(items[3]).toMatchObject({ ok: false, code: "HTTP_ERROR" });
+    // good fetched once (duplicate served from cache), bad fetched twice (retry).
+    expect(fetched.filter((url) => url.includes("good"))).toHaveLength(1);
+    expect(fetched.filter((url) => url.includes("bad"))).toHaveLength(2);
+  });
+
+  it("does not start new fetches or emit citations after web_fetch_many abort", async () => {
+    const { harness, account } = await createFixture();
+    const started: string[] = [];
+    const twoStartedDeferred = Promise.withResolvers<void>();
+    const gateDeferred = Promise.withResolvers<void>();
+    const fetchPage: PageFetcher = async (url) => {
+      started.push(url);
+      if (started.length === 2) twoStartedDeferred.resolve();
+      await gateDeferred.promise;
+      return { url, status: 200, contentType: "text/plain", body: `Body for ${url}.` };
+    };
+    const urls = ["a", "b", "c", "d"].map((name) => `https://public.test/${name}`);
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: [urls.join(" ")],
+    });
+    const emitted: unknown[] = [];
+    run.setCitationEmitter((citation) => emitted.push(citation));
+    const controller = new AbortController();
+    const pending = invokeTool(
+      run,
+      WEB_FETCH_MANY_TOOL_NAME,
+      { items: urls.map((url) => ({ url })) },
+      controller.signal,
+    );
+    await twoStartedDeferred.promise;
+    controller.abort();
+    gateDeferred.resolve();
+    const result = await pending;
+    const items = resultDetails(result).items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(4);
+    expect(items.every((item) => item.code === "ABORTED")).toBe(true);
+    expect(started).toHaveLength(3);
+    expect(emitted).toEqual([]);
+    expect(run.citations()).toEqual([]);
+  });
+
+  it("gives the last fetch attempt to the first eligible wave item and keeps cache hits free", async () => {
+    const { harness, account } = await createFixture();
+    const started: string[] = [];
+    const fetchPage: PageFetcher = async (url) => {
+      started.push(url);
+      return { url, status: 200, contentType: "text/plain", body: `Body for ${url}.` };
+    };
+    const burned = Array.from({ length: 7 }, (_, i) => `https://public.test/burn${i}`);
+    const firstBurned = burned[0];
+    if (!firstBurned) throw new Error("fixture missing burned url");
+    const cold1 = "https://public.test/cold1";
+    const cold2 = "https://public.test/cold2";
+    const run = createWebTools({
+      db: harness.db.db,
+      credentialConfig: harness.credentialConfig,
+      searchConfig,
+      userId: account.id,
+      fetchPage,
+      seedTexts: [[...burned, cold1, cold2].join(" ")],
+    });
+    for (const url of burned) {
+      const one = await invokeTool(run, WEB_FETCH_TOOL_NAME, { url });
+      expect(one.isError).toBe(false);
+    }
+    const many = await invokeTool(run, WEB_FETCH_MANY_TOOL_NAME, {
+      items: [{ url: cold1 }, { url: cold2 }, { url: firstBurned }],
+    });
+    const items = resultDetails(many).items as Array<Record<string, unknown>>;
+    expect(items[0]).toMatchObject({ ok: true, url: cold1 });
+    expect(items[1]).toMatchObject({ ok: false, code: "WEB_BUDGET_EXHAUSTED" });
+    expect(items[2]).toMatchObject({ ok: true, url: firstBurned, cached: true });
+    expect(started).not.toContain(cold2);
+    expect(started.filter((url) => url === cold1)).toHaveLength(1);
+  });
+
   it("maps search errors, safe-fetch errors, abort, and budget limits to tool failures", async () => {
     const { harness, account } = await createFixture();
     let failSearch = false;

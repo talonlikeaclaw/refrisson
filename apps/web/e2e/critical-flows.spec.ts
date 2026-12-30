@@ -33,6 +33,20 @@ async function showSettingsSection(page: Page, label: string): Promise<void> {
   ).toBeVisible();
 }
 
+async function chooseOption(page: Page, label: string, option: string): Promise<void> {
+  await page.getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+function trackRequests(page: Page) {
+  const counts = new Map<string, number>();
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    counts.set(pathname, (counts.get(pathname) ?? 0) + 1);
+  });
+  return (pathname: string) => counts.get(pathname) ?? 0;
+}
+
 async function slideToConfirm(page: Page, name: string): Promise<void> {
   const slider = page.getByRole("slider", { name });
   await expect(page.getByRole("alertdialog").getByRole("button", { name: "Cancel" })).toBeFocused();
@@ -1644,6 +1658,399 @@ test.describe("critical flows", () => {
     await link.click();
     await expect(page).toHaveURL(new RegExp(`conversation=${saved.id}`));
     await expect(page.getByText("The kitchen pantry shelf is oak.")).toBeVisible();
+  });
+  test("Performance: proposal queue shows rows immediately and scopes async work by generation", async ({
+    page,
+  }) => {
+    const countRequest = trackRequests(page);
+    const holdNote = Promise.withResolvers<void>();
+    const state = createMockApiState({
+      holdGetNote: holdNote.promise,
+      holdGetNoteIds: ["note-held"],
+    });
+    state.notes.push(
+      {
+        id: "note-held",
+        title: "Held note",
+        body: "Old held body.",
+        tags: [],
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: null,
+        createdAt: "2026-12-16T08:00:00.000Z",
+        updatedAt: "2026-12-16T08:00:00.000Z",
+      },
+      {
+        id: "note-fast",
+        title: "Fast note",
+        body: "Fast old body.",
+        tags: [],
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: null,
+        createdAt: "2026-12-16T08:00:00.000Z",
+        updatedAt: "2026-12-16T08:00:00.000Z",
+      },
+    );
+    const hugeBody = Array.from({ length: 2600 }, (_, i) => `l${i}`).join("\n");
+    const noteProposal = (id: string, targetNoteId: string, body: string, createdAt: string) => ({
+      id,
+      action: "update" as const,
+      targetNoteId,
+      targetTitle: "Note",
+      title: "Note",
+      body,
+      tags: [] as string[],
+      changedFields: ["body"] as Array<"body" | "tags" | "title">,
+      reason: "test",
+      status: "pending" as const,
+      createdAt,
+    });
+    state.pendingNoteProposals.push(
+      noteProposal("upd-held-1", "note-held", "New body one.", "2026-12-16T09:00:00.000Z"),
+      noteProposal("upd-held-2", "note-held", "New body two.", "2026-12-16T09:01:00.000Z"),
+      noteProposal("upd-fast", "note-fast", "Fast new body.", "2026-12-16T09:02:00.000Z"),
+      noteProposal("upd-missing", "note-missing", "Missing new.", "2026-12-16T09:03:00.000Z"),
+      noteProposal("upd-huge", "note-fast", hugeBody, "2026-12-16T09:04:00.000Z"),
+    );
+    for (let i = 0; i < 51; i += 1) {
+      state.pendingNoteProposals.push({
+        id: `filler-${i}`,
+        action: "create",
+        title: `Filler ${i}`,
+        body: `Filler body ${i}`,
+        tags: [],
+        reason: "filler",
+        status: "pending",
+        createdAt: "2026-12-16T08:30:00.000Z",
+      });
+    }
+    state.pendingProposals.push({
+      id: "mem-1",
+      action: "create",
+      text: "A pending memory fact.",
+      reason: "test",
+      status: "pending",
+      createdAt: "2026-12-16T09:05:00.000Z",
+    });
+    await installMockApi(page, state);
+    const holdLoadMore = Promise.withResolvers<void>();
+    try {
+      await page.goto("/proposals?kind=note");
+      const heldRow = page.locator('[data-proposal-id="upd-held-1"]');
+      await expect(heldRow).toBeVisible();
+      await expect(heldRow.getByLabel(/^Body \(/)).toHaveValue("New body one.");
+      await expect.poll(() => countRequest("/api/proposals/pending")).toBe(1);
+      expect(countRequest("/api/proposals/pending/counts")).toBe(0);
+      await expect(page.getByRole("link", { name: /Memory proposals \(1\)/ })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Note proposals \(56\)/ })).toBeVisible();
+      await expect(heldRow).toContainText("Loading current note");
+      await expect(page.locator('[data-proposal-id="upd-fast"]')).toContainText("Fast new body.");
+      await heldRow.getByLabel(/^Body \(/).fill("Edited while waiting.");
+      await expect.poll(() => countRequest("/api/notes/note-held")).toBe(1);
+      await heldRow.getByRole("checkbox").check();
+      await heldRow.getByRole("combobox", { name: /^Status \(/ }).click();
+      await page.getByRole("option", { name: "Stale", exact: true }).click();
+      holdNote.resolve();
+      await expect(heldRow.locator(".text-diff__line--add")).toContainText("Edited while waiting.");
+      await expect(heldRow.getByLabel(/^Body \(/)).toHaveValue("Edited while waiting.");
+      await expect(heldRow.getByRole("checkbox")).toBeChecked();
+      await expect(heldRow.getByRole("combobox", { name: /^Status \(/ })).toContainText("Stale");
+      await expect(page.locator('[data-proposal-id="upd-missing"]')).toContainText(
+        "Could not load the current note for comparison.",
+      );
+      const hugeRow = page.locator('[data-proposal-id="upd-huge"]');
+      await expect(hugeRow).toContainText("Inline diff unavailable for large changes.");
+      await expect(hugeRow.getByText("Before", { exact: true })).toBeVisible();
+      await expect(hugeRow.getByText("After", { exact: true })).toBeVisible();
+      expect((await hugeRow.getByLabel(/^Body \(/).inputValue()).length).toBe(hugeBody.length);
+      await heldRow.getByLabel(/^Body \(/).fill("New body one.");
+      await heldRow.getByRole("combobox", { name: /^Status \(/ }).click();
+      await page.getByRole("option", { name: "Active", exact: true }).click();
+      state.holdPendingProposals = holdLoadMore.promise;
+      await page.getByRole("button", { name: "Load more" }).click();
+      await expect.poll(() => countRequest("/api/proposals/pending")).toBe(2);
+      await page.getByRole("link", { name: /Memory proposals/ }).click();
+      await expect(page.locator('[data-proposal-id="mem-1"]')).toBeVisible();
+      holdLoadMore.resolve();
+      state.holdPendingProposals = null;
+      await page.waitForTimeout(300);
+      await expect(page.locator('[data-proposal-id="upd-held-1"]')).toHaveCount(0);
+    } finally {
+      holdNote.resolve();
+      holdLoadMore.resolve();
+    }
+  });
+
+  test("Performance: chat hydration and streaming stay decoupled from annotations", async ({
+    page,
+  }) => {
+    const countRequest = trackRequests(page);
+    let annotationRequests = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.endsWith("/message-annotations")) annotationRequests += 1;
+    });
+    const hold = Promise.withResolvers<void>();
+    const wideTable =
+      "| Alpha column heading | Beta column heading | Gamma column heading |\n| --- | --- | --- |\n| aaaaaaaaaaaaaaaaaaaaaaaaaaaa | bbbbbbbbbbbbbbbbbbbbbbbbbbbb | cccccccccccccccccccccccccccc |";
+    const state = createMockApiState({
+      holdMessageAnnotations: hold.promise,
+      replyText: "Streaming answer [1] with exact text.",
+      memoryToolProposal: { text: "Late pending memory fact" },
+      memoryCitations: [
+        {
+          id: "web-1",
+          index: 1,
+          kind: "memory",
+          title: "Source title",
+          meta: "public.test",
+        },
+      ],
+    });
+    const alpha = addMockConversation(state, "Alpha chat", [
+      {
+        id: "alpha-user",
+        conversationId: "conversation-1",
+        role: "user",
+        content: "Alpha question",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+      {
+        id: "alpha-assistant",
+        conversationId: "conversation-1",
+        role: "assistant",
+        content: `Alpha answer.\n\n${wideTable}`,
+        status: "complete",
+        model: "opencode-go/deepseek-v4.1-flash",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ]);
+    addMockConversation(state, "Beta chat", [
+      {
+        id: "beta-user",
+        conversationId: "conversation-2",
+        role: "user",
+        content: "Beta question",
+        status: "complete",
+        model: null,
+        sequence: 1,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+      {
+        id: "beta-assistant",
+        conversationId: "conversation-2",
+        role: "assistant",
+        content: "Beta answer.",
+        status: "complete",
+        model: "opencode-go/deepseek-v4.1-flash",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ]);
+    state.notes.push({
+      id: "alpha-saved-note",
+      title: "Alpha saved",
+      body: "Saved alpha body",
+      tags: [],
+      sourceUrl: null,
+      sourceMessageId: "alpha-assistant",
+      epistemic: null,
+      status: "active",
+      reviewBy: null,
+      createdAt: "2026-12-16T08:00:00.000Z",
+      updatedAt: "2026-12-16T08:00:00.000Z",
+    });
+    state.pendingProposals.push({
+      id: "alpha-memory",
+      action: "create",
+      text: "Alpha pending memory fact",
+      reason: "test",
+      status: "pending",
+      sourceMessageId: "alpha-assistant",
+      createdAt: "2026-12-16T09:01:00.000Z",
+    });
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    const annotationsPath = `/api/conversations/${alpha.id}/message-annotations`;
+    try {
+      await page.goto(`/?conversation=${alpha.id}`);
+      await expect(page.getByText("Alpha answer.")).toBeVisible();
+      await expect.poll(() => countRequest(annotationsPath)).toBe(1);
+      const composer = page.getByRole("textbox", { name: "Message", exact: true });
+      await expect(composer).toBeEnabled();
+      const openViaHistory = async (title: string) => {
+        await page.getByRole("button", { name: "History", exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: "Conversation history" });
+        await dialog.locator(".history-item", { hasText: title }).locator(".history-open").click();
+      };
+      const providerBefore = countRequest("/api/providers/credentials");
+      await composer.fill("Tell me more");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(page.getByText(/Streaming answer/)).toBeVisible();
+      expect(countRequest("/api/providers/credentials")).toBe(providerBefore);
+      await openViaHistory("Beta chat");
+      await expect(page.getByText("Beta answer.")).toBeVisible();
+      hold.resolve();
+      state.holdMessageAnnotations = null;
+      await page.waitForTimeout(300);
+      await expect(page.getByText("Alpha pending memory fact")).toHaveCount(0);
+      await openViaHistory("Alpha chat");
+      await expect(page.getByText("Alpha answer.")).toBeVisible();
+      const proposalBoxes = page.getByRole("textbox", { name: "Proposed memory text" });
+      await expect(proposalBoxes).toHaveCount(2);
+      const proposalValues = await Promise.all(
+        (await proposalBoxes.all()).map((box) => box.inputValue()),
+      );
+      expect(proposalValues).toContain("Alpha pending memory fact");
+      expect(proposalValues).toContain("Late pending memory fact");
+      await expect(page.getByText("Saved to notes.")).toBeVisible();
+      await page.evaluate(() => {
+        const el = document.querySelector(".table-scroll");
+        if (el) {
+          (window as unknown as Record<string, unknown>).__perfTable = el;
+          el.scrollLeft = 120;
+        }
+      });
+      await page.locator(".citation-bead").first().click();
+      await expect(page.locator(".provenance-shelf")).toContainText("Source title");
+      const tableState = await page.evaluate(() => {
+        const el = document.querySelector(".table-scroll");
+        const stored = (window as unknown as Record<string, unknown>).__perfTable;
+        return { same: stored === el, scrollLeft: el?.scrollLeft ?? 0 };
+      });
+      expect(tableState.same).toBe(true);
+      expect(tableState.scrollLeft).toBeGreaterThanOrEqual(100);
+      const annotationsBefore = countRequest(annotationsPath);
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect.poll(() => countRequest(annotationsPath)).toBeGreaterThan(annotationsBefore);
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+      const toolsToggle = page.getByRole("button", { name: /^(Show|Hide) chat tools/ });
+      if ((await toolsToggle.getAttribute("aria-expanded")) === "false") await toolsToggle.click();
+      await page.getByRole("button", { name: "Start incognito chat" }).click();
+      const annotationsBeforeIncognito = annotationRequests;
+      await page.getByRole("textbox", { name: "Message", exact: true }).fill("Private question");
+      await page.getByRole("button", { name: "Send message" }).click();
+      await expect(page.getByText(/Streaming answer/)).toBeVisible();
+      expect(annotationRequests).toBe(annotationsBeforeIncognito);
+    } finally {
+      hold.resolve();
+    }
+  });
+
+  test("Performance: active Settings panels only refresh and Providers data is shared", async ({
+    page,
+  }) => {
+    const countRequest = trackRequests(page);
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "00000000-0000-4000-8000-000000000401",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T09:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+    });
+    const holdSettings = Promise.withResolvers<void>();
+    try {
+      await page.goto("/settings");
+      await expect(page.getByLabel("Display name")).toBeVisible();
+      await showSettingsSection(page, "Access");
+      await expect(page.locator('section[aria-labelledby="passkeys-title"]')).toBeVisible();
+      await showSettingsSection(page, "Providers");
+      const checksPanel = page.locator('section[aria-labelledby="model-checks-title"]');
+      await expect(
+        checksPanel.getByRole("combobox", { name: "Check model", exact: true }),
+      ).toContainText("DeepSeek V4.1 Flash");
+      await chooseOption(page, "Check model", "DeepSeek V4 Pro");
+      await showSettingsSection(page, "Data");
+      await page.getByRole("button", { name: "Expand audit log" }).click();
+      await showSettingsSection(page, "General");
+      await page.getByLabel("Display name").fill("Unsaved Name");
+      const settingsBefore = countRequest("/api/settings");
+      const modelsBefore = countRequest("/api/models");
+      const credentialsBefore = countRequest("/api/providers/credentials");
+      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      await expect.poll(() => countRequest("/api/settings")).toBe(settingsBefore + 1);
+      await page.waitForTimeout(200);
+      expect(countRequest("/api/models")).toBe(modelsBefore);
+      expect(countRequest("/api/providers/credentials")).toBe(credentialsBefore);
+      await expect(page.getByLabel("Display name")).toHaveValue("Unsaved Name");
+      await showSettingsSection(page, "Providers");
+      await expect.poll(() => countRequest("/api/models")).toBe(modelsBefore + 1);
+      await expect(
+        checksPanel.getByRole("combobox", { name: "Check model", exact: true }),
+      ).toContainText("DeepSeek V4 Pro");
+      await expect(page.locator("#settings-general")).toBeHidden();
+      expect(await page.locator("#profile").count()).toBe(1);
+      const settingsBeforeSave = countRequest("/api/settings");
+      const modelsBeforeSave = countRequest("/api/models");
+      await page.getByLabel("Provider", { exact: true }).fill("deepseek");
+      await page.getByLabel("API key", { exact: true }).fill("sk-test-secret-9999");
+      await page.getByRole("button", { name: "Save credential" }).click();
+      await expect(page.getByText(/Saved deepseek credential/)).toBeVisible();
+      await expect.poll(() => countRequest("/api/settings")).toBe(settingsBeforeSave + 1);
+      await expect.poll(() => countRequest("/api/models")).toBe(modelsBeforeSave + 1);
+      await page.waitForTimeout(200);
+      expect(countRequest("/api/settings")).toBe(settingsBeforeSave + 1);
+      expect(countRequest("/api/models")).toBe(modelsBeforeSave + 1);
+      state.failModelCatalogOnce = true;
+      await showSettingsSection(page, "General");
+      await showSettingsSection(page, "Providers");
+      const catalogPanel = page.locator('section[aria-labelledby="model-catalog-title"]');
+      await expect(catalogPanel).toContainText("Catalog unavailable");
+      await expect(
+        page
+          .locator('section[aria-labelledby="default-model-title"]')
+          .getByRole("combobox", { name: "Default provider" }),
+      ).toContainText("OpenCode Go");
+      await catalogPanel.getByRole("button", { name: "Try again" }).click();
+      await expect(catalogPanel.locator(".model-catalog-row").first()).toBeVisible();
+      state.holdSettings = holdSettings.promise;
+      const settingsBeforeHold = countRequest("/api/settings");
+      await showSettingsSection(page, "General");
+      await expect.poll(() => countRequest("/api/settings")).toBe(settingsBeforeHold + 1);
+      await showSettingsSection(page, "Access");
+      holdSettings.resolve();
+      state.holdSettings = null;
+      await page.waitForTimeout(200);
+      await expect(page.locator("#settings-general")).not.toContainText(
+        "Could not load profile settings.",
+      );
+    } finally {
+      holdSettings.resolve();
+    }
   });
 });
 

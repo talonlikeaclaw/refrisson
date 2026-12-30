@@ -1,6 +1,5 @@
 import type { UsageSummary } from "@refrisson/shared";
 import { useEffect, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
 import { ApiError } from "../lib/conversationApi";
 import { getUsageSummary } from "../lib/settingsApi";
 import { userErrorMessage } from "../lib/userError";
@@ -16,8 +15,13 @@ function formatCost(value: number): string {
   return `$${value.toFixed(4)}`;
 }
 
-export function SettingsUsagePanel() {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsUsagePanel({
+  active,
+  refreshSignal,
+}: {
+  active: boolean;
+  refreshSignal: number;
+}) {
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -25,6 +29,7 @@ export function SettingsUsagePanel() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the request.
   useEffect(() => {
+    if (!active) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -45,7 +50,7 @@ export function SettingsUsagePanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+  }, [active, reloadKey, refreshSignal]);
 
   return (
     <section className="panel" aria-labelledby="usage-title" id="usage">

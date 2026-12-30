@@ -58,3 +58,126 @@ describe("ProposalClaimGate empty resurface", () => {
     expect(gate.emittedText()).toBe("The fence paint is sage green.");
   });
 });
+
+function feedTiny(gate: ProposalClaimGate, text: string): string {
+  const outputs: string[] = [];
+  for (const ch of text) outputs.push(...gate.pushDelta(ch));
+  outputs.push(...gate.finish());
+  return outputs.join("");
+}
+
+function makeProofGate(incognito = false) {
+  const entries = new Map<string, { kind: "memory" | "note"; id: string; action: string }>();
+  const gate = new ProposalClaimGate({
+    incognito,
+    verifyPending: (kind, id) => {
+      const entry = entries.get(`${kind}:${id}`);
+      if (!entry) return null;
+      return { ...entry, reviewPath: `/proposals?kind=${kind}&id=${id}` };
+    },
+    pendingCount: () => entries.size,
+  });
+  return { gate, entries };
+}
+
+describe("ProposalClaimGate checkpoint partitions", () => {
+  it("emits ordinary note prose and table fragments unchanged in tiny deltas", () => {
+    const prose = "A note about the fence paint is sage green. And more follows here.";
+    expect(feedTiny(makeGate(), prose)).toBe(prose);
+    const table =
+      "| Item | State |\n| --- | --- |\n| note colour | sage green |\n| fence | dry |\n";
+    expect(feedTiny(makeGate(), table)).toBe(table);
+  });
+
+  it("verifies a real claim split across deltas when proof arrives during the wait", () => {
+    const { gate, entries } = makeProofGate();
+    const outputs: string[] = [];
+    outputs.push(...gate.pushDelta("There are two pending"));
+    entries.set("note:note-1", { kind: "note", id: "note-1", action: "create" });
+    gate.addProof({ kind: "note", id: "note-1", action: "create", reviewPath: "/unused" });
+    for (const ch of " notes waiting for review.") outputs.push(...gate.pushDelta(ch));
+    outputs.push(...gate.finish());
+    expect(outputs.join("")).toBe(
+      "Note proposal (create, pending): note-1. [Review on Proposals](/proposals?kind=note&id=note-1)",
+    );
+  });
+
+  it("suppresses when proof is withdrawn during the wait, and in incognito", () => {
+    const { gate, entries } = makeProofGate();
+    entries.set("note:note-1", { kind: "note", id: "note-1", action: "create" });
+    gate.addProof({ kind: "note", id: "note-1", action: "create", reviewPath: "/unused" });
+    gate.pushDelta("There are two pending");
+    entries.delete("note:note-1");
+    gate.removeProof("note", "note-1");
+    const rest: string[] = [];
+    for (const ch of " notes waiting for review.") rest.push(...gate.pushDelta(ch));
+    rest.push(...gate.finish());
+    expect(rest.join("")).toBe("There are no pending proposals.");
+    expect(
+      feedTiny(makeProofGate(true).gate, "There are two pending notes waiting for review."),
+    ).toBe("Proposals are unavailable in incognito.");
+  });
+
+  it("releases a trigger invalidated by a word character at the frontier", () => {
+    const gate = makeGate();
+    const outputs: string[] = [];
+    outputs.push(...gate.pushDelta("A pending"));
+    outputs.push(...gate.pushDelta("x paint is sage green."));
+    outputs.push(...gate.finish());
+    expect(outputs.join("")).toBe("A pendingx paint is sage green.");
+    const confirmed = "Please confirm";
+    const gate2 = makeGate();
+    const out2: string[] = [];
+    out2.push(...gate2.pushDelta(confirmed));
+    out2.push(...gate2.pushDelta("ed the plan. Done."));
+    out2.push(...gate2.finish());
+    expect(out2.join("")).toBe("Please confirmed the plan. Done.");
+  });
+
+  it("re-evaluates quoted and fenced triggers after delimiters close", () => {
+    const quoted = '"note is pending" she said about it.';
+    // Tiny partitions emit the opening quote before the checkpoint, matching legacy partition behavior.
+    expect(feedTiny(makeGate(), quoted)).toBe('"There are no pending proposals.');
+    const chunked = makeGate();
+    const chunkedOut: string[] = [];
+    chunkedOut.push(...chunked.pushDelta('"note is pending'));
+    for (const ch of '" she said about it.') chunkedOut.push(...chunked.pushDelta(ch));
+    chunkedOut.push(...chunked.finish());
+    expect(chunkedOut.join("")).toBe(quoted);
+    const fenced = "```\nnote pending\n```\nDone here.";
+    expect(feedTiny(makeGate(), fenced)).toBe(
+      "```\nThere are no pending proposals.```\nDone here.",
+    );
+    const whole = makeGate();
+    expect([...whole.pushDelta(fenced), ...whole.finish()].join("")).toBe(fenced);
+  });
+
+  it("treats period+space as a boundary but splits of decimals are not", () => {
+    const decimal = "A note value is 3.14 metres long.";
+    expect(feedTiny(makeGate(), decimal)).toBe(decimal);
+    const gate = makeGate();
+    const outputs: string[] = [];
+    outputs.push(...gate.pushDelta("A note is kept"));
+    outputs.push(...gate.pushDelta("."));
+    // "." at fragment end has no successor yet in the full text either; next delta decides.
+    outputs.push(...gate.pushDelta(" Following sentence here."));
+    outputs.push(...gate.finish());
+    expect(outputs.join("")).toBe("There are no pending proposals. Following sentence here.");
+  });
+
+  it("discard releases the waiting clause without touching emitted text", () => {
+    const gate = makeGate();
+    gate.pushDelta("There are two pending notes");
+    gate.discard();
+    gate.pushDelta("The fence is sage.");
+    gate.finish();
+    expect(gate.emittedText()).toBe("The fence is sage.");
+    expect(gate.rawText()).toBe("There are two pending notesThe fence is sage.");
+  });
+
+  it("suppresses a final claim with no punctuation", () => {
+    expect(feedTiny(makeGate(), "There are two pending notes waiting for review")).toBe(
+      "There are no pending proposals.",
+    );
+  });
+});

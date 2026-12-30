@@ -5,11 +5,13 @@ import {
   type ConversationCompactResponse,
   type ConversationCreateInput,
   type ConversationListResponse,
+  type ConversationMessageAnnotationsResponse,
   type ConversationMessageListResponse,
   type ConversationUpdateInput,
   chatStreamEventSchema,
   conversationCompactResponseSchema,
   conversationListResponseSchema,
+  conversationMessageAnnotationsResponseSchema,
   conversationMessageListResponseSchema,
   conversationSchema,
   deleteConversationResponseSchema,
@@ -163,6 +165,23 @@ export async function listMessages(
     { signal },
   );
   return conversationMessageListResponseSchema.parse(json);
+}
+
+export async function getMessageAnnotations(
+  conversationId: string,
+  messageIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<ConversationMessageAnnotationsResponse> {
+  const json = await fetchJson(
+    `/api/conversations/${encodeURIComponent(conversationId)}/message-annotations`,
+    {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ messageIds: [...messageIds] }),
+      signal,
+    },
+  );
+  return conversationMessageAnnotationsResponseSchema.parse(json);
 }
 
 export interface StreamAccepted {

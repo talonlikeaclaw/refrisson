@@ -12,17 +12,14 @@ import {
 import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
 import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
-import { SettingsCredentialsPanel } from "../components/SettingsCredentialsPanel";
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
 import { SettingsInvitesPanel } from "../components/SettingsInvitesPanel";
-import { SettingsModelChecksPanel } from "../components/SettingsModelChecksPanel";
-import { SettingsModelPanel } from "../components/SettingsModelPanel";
 import { SettingsPasskeysPanel } from "../components/SettingsPasskeysPanel";
 import { SettingsProfilePanel } from "../components/SettingsProfilePanel";
+import { SettingsProvidersPanels } from "../components/SettingsProvidersPanels";
 import { SettingsRecoveryPanel } from "../components/SettingsRecoveryPanel";
 import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
-import { SettingsUsagePanel } from "../components/SettingsUsagePanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
@@ -120,7 +117,6 @@ export function SettingsPage() {
   const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
   const [textScale, setTextScale] = useState(readTextScale);
   const [version, setVersion] = useState<string | null>(null);
-  const [versionReloadKey, setVersionReloadKey] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [section, setSection] = useState<SettingsSection>(
@@ -184,19 +180,16 @@ export function SettingsPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [location.hash]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshSignal retries the version fetch only in General.
   useEffect(() => {
-    if (refreshSignal === 0) return;
-    setVersionReloadKey((current) => current + 1);
-  }, [refreshSignal]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: versionReloadKey retries the version fetch.
-  useEffect(() => {
-    let ignore = false;
-    fetch("/api/version")
+    if (section !== "general") return undefined;
+    const controller = new AbortController();
+    fetch("/api/version", { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((json: unknown) => {
+        if (controller.signal.aborted) return;
         const parsed = versionResponseSchema.safeParse(json);
-        if (!ignore && parsed.success) {
+        if (parsed.success) {
           setVersion(parsed.data.version);
         }
       })
@@ -204,9 +197,9 @@ export function SettingsPage() {
         // The About row falls back to the build label when offline.
       });
     return () => {
-      ignore = true;
+      controller.abort();
     };
-  }, [versionReloadKey]);
+  }, [section, refreshSignal]);
 
   function handleSectionChange(value: SettingsSection) {
     if (value === section) {
@@ -285,6 +278,8 @@ export function SettingsPage() {
               {entry.value === "general" ? (
                 <div className="settings-section__panels">
                   <SettingsProfilePanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
                     onSaved={() => {
                       void refetch();
                     }}
@@ -431,10 +426,19 @@ export function SettingsPage() {
 
               {entry.value === "access" ? (
                 <div className="settings-section__panels">
-                  <SettingsPasskeysPanel />
+                  <SettingsPasskeysPanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
                   <SettingsRecoveryPanel />
-                  <SettingsInvitesPanel />
-                  <SettingsSessionsPanel />
+                  <SettingsInvitesPanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
+                  <SettingsSessionsPanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
 
                   <section className="panel" id="account" aria-labelledby="account-title">
                     <div className="panel__head">
@@ -477,17 +481,20 @@ export function SettingsPage() {
 
               {entry.value === "providers" ? (
                 <div className="settings-section__panels">
-                  <SettingsCredentialsPanel />
-                  <SettingsModelPanel />
-                  <SettingsModelChecksPanel />
-                  <SettingsUsagePanel />
+                  <SettingsProvidersPanels
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
                 </div>
               ) : null}
 
               {entry.value === "data" ? (
                 <div className="settings-section__panels">
                   <SettingsExportPanel />
-                  <SettingsAuditPanel />
+                  <SettingsAuditPanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
                   <SettingsDeleteAccountPanel />
                 </div>
               ) : null}

@@ -376,8 +376,8 @@ describe("memory tools", () => {
       .from(memoryProposals)
       .where(eq(memoryProposals.userId, fixture.owner.id))
       .all();
-    expect(rows.map((row) => row.action)).toEqual(["create", "update", "delete"]);
-    expect(rows[1]).toMatchObject({
+    expect(rows.map((row) => row.action).sort()).toEqual(["create", "delete", "update"]);
+    expect(rows.find((row) => row.action === "update")).toMatchObject({
       targetMemoryId: fence.id,
       previousText: fence.text,
     });

@@ -1595,7 +1595,208 @@ describe("RC3 proposal lifecycle and queue", () => {
       `/api/proposals/pending?conversationId=${encodeURIComponent(otherConversation.id)}`,
     );
     expect(foreignConversation.status).toBe(403);
+    // Tied timestamp + BINARY id order (locale would put "a-" before "Z-").
+    const tiedAt = new Date("2026-12-19T10:10:00.000Z");
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values([
+        {
+          id: "a-tie-memory",
+          userId: owner.id,
+          conversationId: ownerConversation.id,
+          sourceMessageId: null,
+          action: "create",
+          text: "tied a",
+          status: "pending",
+          createdAt: tiedAt,
+          updatedAt: tiedAt,
+        },
+        {
+          id: "Z-tie-memory",
+          userId: owner.id,
+          conversationId: ownerConversation.id,
+          sourceMessageId: null,
+          action: "create",
+          text: "x".repeat(5000),
+          status: "pending",
+          createdAt: tiedAt,
+          updatedAt: tiedAt,
+        },
+        {
+          id: "closed-memory",
+          userId: owner.id,
+          conversationId: ownerConversation.id,
+          sourceMessageId: null,
+          action: "create",
+          text: "closed",
+          status: "accepted",
+          createdAt: tiedAt,
+          updatedAt: tiedAt,
+        },
+        {
+          id: "foreign-memory",
+          userId: other.id,
+          conversationId: otherConversation.id,
+          sourceMessageId: null,
+          action: "create",
+          text: "foreign",
+          status: "pending",
+          createdAt: tiedAt,
+          updatedAt: tiedAt,
+        },
+      ])
+      .run();
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values([
+        {
+          id: "A-tie-note",
+          userId: owner.id,
+          conversationId: ownerConversation.id,
+          sourceMessageId: null,
+          action: "create",
+          title: "Tied note",
+          body: "tied note body",
+          tagsJson: "[]",
+          status: "pending",
+          createdAt: tiedAt,
+          updatedAt: tiedAt,
+        },
+      ])
+      .run();
+    const expectedOrder = [
+      "Z-tie-memory",
+      "a-tie-memory",
+      "A-tie-note",
+      secondMemoryId,
+      noteId,
+      memoryId,
+    ];
+    const seenIds: string[] = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i += 1) {
+      const res = await requestAs(
+        fixture.harness.app,
+        owner,
+        `/api/proposals/pending?limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      expect(res.status).toBe(200);
+      const parsed = pendingProposalsResponseSchema.parse(await res.json());
+      expect(parsed.memoryCount).toBe(4);
+      expect(parsed.noteCount).toBe(2);
+      expect(parsed.count).toBe(6);
+      if (parsed.items.length === 0) break;
+      seenIds.push(parsed.items[0]?.proposal.id ?? "");
+      cursor = parsed.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seenIds).toEqual(expectedOrder);
+    expect(new Set(seenIds).size).toBe(seenIds.length);
+    // Non-second-aligned cursor (ms +500): tied rows are older by real-second comparison.
+    const fractional = Buffer.from(
+      JSON.stringify({ createdAt: tiedAt.getTime() + 500, kind: "note", id: "A-tie-note" }),
+      "utf8",
+    ).toString("base64url");
+    const fracRes = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?limit=1&cursor=${encodeURIComponent(fractional)}`,
+    );
+    expect(fracRes.status).toBe(200);
+    const fracParsed = pendingProposalsResponseSchema.parse(await fracRes.json());
+    expect(fracParsed.items.map((item) => item.proposal.id)).toEqual(["Z-tie-memory"]);
+    // Counts endpoint + conversation filter independence.
+    const countsRes = await requestAs(fixture.harness.app, owner, "/api/proposals/pending/counts");
+    expect(countsRes.status).toBe(200);
+    expect(await countsRes.json()).toEqual({ memoryCount: 4, noteCount: 2 });
+    expect((await apiRequest(fixture.harness.app, "/api/proposals/pending/counts")).status).toBe(
+      401,
+    );
+    const convRes = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/proposals/pending?conversationId=${encodeURIComponent(ownerConversation.id)}`,
+    );
+    const convParsed = pendingProposalsResponseSchema.parse(await convRes.json());
+    expect(convParsed.count).toBe(6);
+    expect(convParsed.memoryCount).toBe(4);
+    // Invalid-action row as sentinel: counts must not deserialize it.
+    const invalidAt = new Date("2026-12-19T10:09:00.000Z");
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values({
+        id: "invalid-action-row",
+        userId: owner.id,
+        conversationId: ownerConversation.id,
+        sourceMessageId: null,
+        action: "bogus",
+        text: "bad",
+        status: "pending",
+        createdAt: invalidAt,
+        updatedAt: invalidAt,
+      })
+      .run();
+    const countsAfterInvalid = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending/counts",
+    );
+    expect(countsAfterInvalid.status).toBe(200);
+    expect(await countsAfterInvalid.json()).toEqual({ memoryCount: 5, noteCount: 2 });
+    const firstAfterInvalid = await requestAs(
+      fixture.harness.app,
+      owner,
+      "/api/proposals/pending?limit=3",
+    );
+    expect(firstAfterInvalid.status).toBe(200);
+    expect(
+      pendingProposalsResponseSchema
+        .parse(await firstAfterInvalid.json())
+        .items.map((item) => item.proposal.id),
+    ).toEqual(["Z-tie-memory", "a-tie-memory", "A-tie-note"]);
+    // Remove invalid row so later assertions in this test are unaffected.
+    fixture.harness.db.db
+      .delete(memoryProposals)
+      .where(eq(memoryProposals.id, "invalid-action-row"))
+      .run();
+    // Ordered indexes, no temp sort, for both scopes.
+    const explain = (sqlText: string, ...params: string[]) =>
+      (
+        fixture.harness.db.sqlite.prepare(`EXPLAIN QUERY PLAN ${sqlText}`).all(...params) as Array<{
+          detail: string;
+        }>
+      ).map((row) => row.detail);
+    const accountPlan = explain(
+      `SELECT * FROM memory_proposals WHERE user_id = ? AND status = 'pending' ORDER BY "created_at" DESC, id ASC LIMIT 2`,
+      owner.id,
+    ).join("\n");
+    expect(accountPlan).toContain("memory_proposals_user_status_idx");
+    expect(accountPlan).not.toContain("USE TEMP B-TREE");
+    const convPlan = explain(
+      `SELECT * FROM memory_proposals WHERE conversation_id = ? AND user_id = ? AND status = 'pending' ORDER BY "created_at" DESC, id ASC LIMIT 2`,
+      ownerConversation.id,
+      owner.id,
+    ).join("\n");
+    expect(convPlan).toContain("memory_proposals_conversation_idx");
+    expect(convPlan).not.toContain("USE TEMP B-TREE");
 
+    fixture.harness.db.db
+      .delete(memoryProposals)
+      .where(eq(memoryProposals.id, "Z-tie-memory"))
+      .run();
+    fixture.harness.db.db
+      .delete(memoryProposals)
+      .where(eq(memoryProposals.id, "a-tie-memory"))
+      .run();
+    fixture.harness.db.db
+      .delete(memoryProposals)
+      .where(eq(memoryProposals.id, "closed-memory"))
+      .run();
+    fixture.harness.db.db
+      .delete(memoryProposals)
+      .where(eq(memoryProposals.id, "foreign-memory"))
+      .run();
+    fixture.harness.db.db.delete(noteProposals).where(eq(noteProposals.id, "A-tie-note")).run();
     // Withdraw one, then deep-link it: requestedItem is null but queue remains usable.
     const withdraw = await invokeTool(run, MEMORY_PENDING_PROPOSAL_WITHDRAW_TOOL_NAME, {
       kind: "memory",

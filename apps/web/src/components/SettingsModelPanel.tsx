@@ -1,6 +1,5 @@
-import type { ModelProvider, ThinkingLevel } from "@refrisson/shared";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
+import type { AccountSettings, ModelProvider, ThinkingLevel } from "@refrisson/shared";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatModelOptionMeta,
   formatModelRate,
@@ -9,7 +8,7 @@ import {
 } from "../lib/chat";
 import { readFavoriteModels, saveFavoriteModels } from "../lib/preferences";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
-import { getModelCatalog, getSettings, saveSettings } from "../lib/settingsApi";
+import { saveSettings } from "../lib/settingsApi";
 import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, ChatIcon, CheckIcon, SearchIcon, StarIcon } from "./Icons";
 import { LiquidInput } from "./LiquidControls";
@@ -46,16 +45,34 @@ export function modelOptionLabel(id: string, name: string): string {
   return name === id ? id : name;
 }
 
-export function SettingsModelPanel() {
-  const refreshSignal = useAppRefreshSignal();
-  const [providers, setProviders] = useState<ModelProvider[]>([]);
+export function SettingsModelPanel({
+  loading,
+  settings,
+  providers,
+  settingsError,
+  catalogError,
+  onRetry,
+  onSaved,
+}: {
+  loading: boolean;
+  settings: AccountSettings | null;
+  providers: ModelProvider[];
+  settingsError: string | null;
+  catalogError: string | null;
+  onRetry: () => void;
+  onSaved: (settings: AccountSettings) => void;
+}) {
   const [defaultProvider, setDefaultProvider] = useState("");
   const [defaultModel, setDefaultModel] = useState("");
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+  const loadError = settings === null ? settingsError : null;
+  const savedDefaultsRef = useRef<{
+    provider: string;
+    model: string;
+    thinkingLevel: ThinkingLevel | null;
+  } | null>(null);
+  const formRef = useRef({ provider: "", model: "", thinkingLevel: null as ThinkingLevel | null });
+  formRef.current = { provider: defaultProvider, model: defaultModel, thinkingLevel };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -167,39 +184,23 @@ export function SettingsModelPanel() {
       });
   }, [catalogEntries, catalogProvider, catalogQuery, catalogSort]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey and refreshSignal trigger the fetch.
   useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError(null);
-    setCatalogError(null);
-    const settingsRequest = getSettings(controller.signal);
-    const catalogRequest = getModelCatalog(controller.signal);
-    Promise.allSettled([settingsRequest, catalogRequest])
-      .then(([settingsResult, catalogResult]) => {
-        if (controller.signal.aborted) return;
-        if (settingsResult.status === "fulfilled") {
-          setDefaultProvider(settingsResult.value.settings.defaultProvider);
-          setDefaultModel(settingsResult.value.settings.defaultModel);
-          setThinkingLevel(settingsResult.value.settings.thinkingLevel);
-        } else {
-          const cause = settingsResult.reason;
-          if (redirectIfUnauthorized(cause)) return;
-          setLoadError(userErrorMessage(cause, "Could not load model settings."));
-        }
-        if (catalogResult.status === "fulfilled") {
-          setProviders(catalogResult.value.providers);
-        } else {
-          const cause = catalogResult.reason;
-          if (redirectIfUnauthorized(cause)) return;
-          setCatalogError(userErrorMessage(cause, "The model catalog is unavailable."));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+    if (!settings) return;
+    const previous = savedDefaultsRef.current;
+    const form = formRef.current;
+    savedDefaultsRef.current = {
+      provider: settings.defaultProvider,
+      model: settings.defaultModel,
+      thinkingLevel: settings.thinkingLevel,
+    };
+    if (!previous || (form.provider === previous.provider && form.model === previous.model)) {
+      setDefaultProvider(settings.defaultProvider);
+      setDefaultModel(settings.defaultModel);
+    }
+    if (!previous || form.thinkingLevel === previous.thinkingLevel) {
+      setThinkingLevel(settings.thinkingLevel);
+    }
+  }, [settings]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -217,9 +218,15 @@ export function SettingsModelPanel() {
         defaultModel,
         thinkingLevel,
       });
+      savedDefaultsRef.current = {
+        provider: response.settings.defaultProvider,
+        model: response.settings.defaultModel,
+        thinkingLevel: response.settings.thinkingLevel,
+      };
       setDefaultProvider(response.settings.defaultProvider);
       setDefaultModel(response.settings.defaultModel);
       setThinkingLevel(response.settings.thinkingLevel);
+      onSaved(response.settings);
       setStatus("Default model saved.");
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
@@ -258,7 +265,7 @@ export function SettingsModelPanel() {
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={() => setReloadKey((current) => current + 1)}
+              onClick={onRetry}
             >
               Try again
             </button>
@@ -412,7 +419,7 @@ export function SettingsModelPanel() {
             <button
               type="button"
               className="button button--primary button--compact"
-              onClick={() => setReloadKey((current) => current + 1)}
+              onClick={onRetry}
             >
               Try again
             </button>

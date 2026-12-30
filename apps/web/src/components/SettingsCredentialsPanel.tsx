@@ -1,6 +1,6 @@
 import type { ProviderCredentialMetadata } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
-import { requestAppRefresh, useAppRefreshSignal } from "../lib/appRefresh";
+import { requestScopedRefresh } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -69,8 +69,13 @@ const providerPresetGroups: readonly {
 
 const providerPresetOptions = providerPresetGroups.flatMap((group) => group.options);
 
-export function SettingsCredentialsPanel() {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsCredentialsPanel({
+  active,
+  refreshSignal,
+}: {
+  active: boolean;
+  refreshSignal: number;
+}) {
   const [credentials, setCredentials] = useState<ProviderCredentialMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -89,6 +94,7 @@ export function SettingsCredentialsPanel() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
+    if (!active) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -109,7 +115,7 @@ export function SettingsCredentialsPanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+  }, [active, reloadKey, refreshSignal]);
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,7 +152,7 @@ export function SettingsCredentialsPanel() {
         tone: "success",
         message: `Saved ${saved.provider} credential ending in ${saved.lastFour}.`,
       });
-      requestAppRefresh();
+      requestScopedRefresh("providers");
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       setFeedback({
@@ -189,7 +195,7 @@ export function SettingsCredentialsPanel() {
       setConfirmDeleteId(null);
       setCredentials((current) => current.filter((credential) => credential.id !== id));
       setFeedback({ scope: "list", tone: "success", message: "Credential removed." });
-      requestAppRefresh();
+      requestScopedRefresh("providers");
     } catch (cause) {
       if (redirectIfUnauthorized(cause)) return;
       const message = userErrorMessage(cause, "The credential could not be removed.");

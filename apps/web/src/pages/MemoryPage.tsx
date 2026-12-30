@@ -107,7 +107,7 @@ function listTitle(statusFilter: StatusFilter, query: string): string {
 
 export function MemoryPage() {
   const pendingProposalCount = usePendingProposalCount("memory");
-  const refreshSignal = useAppRefreshSignal();
+  const refreshSignal = useAppRefreshSignal("memory");
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

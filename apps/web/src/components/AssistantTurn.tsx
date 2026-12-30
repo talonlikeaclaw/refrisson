@@ -12,7 +12,7 @@ import type {
   ProposalAction,
 } from "@refrisson/shared";
 import { proposalReviewPath } from "@refrisson/shared";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   formatMessageTimestamp,
@@ -715,6 +715,20 @@ export function AssistantTurn({
   const [sourcesOpen, setSourcesOpen] = useState(() =>
     typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
   );
+  const handleCitationSelect = useCallback(
+    (id: string) => {
+      const next = activeCitationId === id ? null : id;
+      setSourcesOpen(true);
+      setActiveCitationId(next);
+      if (next) {
+        setCitationScroll((current) => ({
+          id: next,
+          nonce: (current?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [activeCitationId],
+  );
   const citedIndexes = new Set<number>();
   for (const match of message.content.matchAll(/\[(\d+)\]/g)) {
     citedIndexes.add(Number(match[1]));
@@ -1112,17 +1126,7 @@ export function AssistantTurn({
             content={message.content}
             citations={citations}
             activeCitationId={activeCitationId}
-            onCitationSelect={(id) => {
-              const next = activeCitationId === id ? null : id;
-              setSourcesOpen(true);
-              setActiveCitationId(next);
-              if (next) {
-                setCitationScroll((current) => ({
-                  id: next,
-                  nonce: (current?.nonce ?? 0) + 1,
-                }));
-              }
-            }}
+            onCitationSelect={handleCitationSelect}
           />
         ) : streaming && !runningTool ? (
           <span className="typing-indicator" aria-hidden="true">

@@ -12,6 +12,10 @@ export interface DiffLine {
   value: string;
 }
 
+const MAX_INPUT_CODE_UNITS = 40_000;
+const MAX_TOKENS = 2_000;
+const MAX_LCS_CELLS = 250_000;
+
 function appendSegment(segments: DiffSegment[], type: DiffSegmentType, value: string): void {
   if (!value) return;
   const last = segments[segments.length - 1];
@@ -26,7 +30,7 @@ function lcsSegments<T>(
   before: readonly T[],
   after: readonly T[],
   equals: (left: T, right: T) => boolean = (left, right) => left === right,
-): Array<{ type: DiffSegmentType; value: T }> {
+): Array<{ type: DiffSegmentType; value: T }> | null {
   let prefix = 0;
   while (
     prefix < before.length &&
@@ -45,27 +49,31 @@ function lcsSegments<T>(
     beforeEnd -= 1;
     afterEnd -= 1;
   }
-
+  const rows = beforeEnd - prefix;
+  const columns = afterEnd - prefix;
+  if (rows > 0 && columns > 0 && (rows + 1) * (columns + 1) > MAX_LCS_CELLS) return null;
   const beforeSlice = before.slice(prefix, beforeEnd);
   const afterSlice = after.slice(prefix, afterEnd);
-  const rows = beforeSlice.length;
-  const columns = afterSlice.length;
-  const table: Uint32Array[] = Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1));
-  for (let row = rows - 1; row >= 0; row -= 1) {
-    for (let column = columns - 1; column >= 0; column -= 1) {
-      table[row]![column] = equals(beforeSlice[row]!, afterSlice[column]!)
-        ? table[row + 1]![column + 1]! + 1
-        : Math.max(table[row + 1]![column]!, table[row]![column + 1]!);
+  const table: Uint32Array[] | null =
+    rows === 0 || columns === 0
+      ? null
+      : Array.from({ length: rows + 1 }, () => new Uint32Array(columns + 1));
+  if (table) {
+    for (let row = rows - 1; row >= 0; row -= 1) {
+      for (let column = columns - 1; column >= 0; column -= 1) {
+        table[row]![column] = equals(beforeSlice[row]!, afterSlice[column]!)
+          ? table[row + 1]![column + 1]! + 1
+          : Math.max(table[row + 1]![column]!, table[row]![column + 1]!);
+      }
     }
   }
-
   const result: Array<{ type: DiffSegmentType; value: T }> = [];
   for (let index = 0; index < prefix; index += 1) {
     result.push({ type: "same", value: before[index]! });
   }
   let row = 0;
   let column = 0;
-  while (row < rows && column < columns) {
+  while (table && row < rows && column < columns) {
     if (equals(beforeSlice[row]!, afterSlice[column]!)) {
       result.push({ type: "same", value: beforeSlice[row]! });
       row += 1;
@@ -96,18 +104,29 @@ function splitWords(value: string): string[] {
   return value.match(/\s+|[^\s]+/g) ?? [];
 }
 
-export function diffWords(before: string, after: string): DiffSegment[] {
+export function diffWords(before: string, after: string): DiffSegment[] | null {
   if (before === after) return [{ type: "same", value: before }];
+  if (before.length + after.length > MAX_INPUT_CODE_UNITS) return null;
+  const beforeTokens = splitWords(before);
+  const afterTokens = splitWords(after);
+  if (beforeTokens.length + afterTokens.length > MAX_TOKENS) return null;
+  const raw = lcsSegments(beforeTokens, afterTokens);
+  if (raw === null) return null;
   const segments: DiffSegment[] = [];
-  for (const segment of lcsSegments(splitWords(before), splitWords(after))) {
+  for (const segment of raw) {
     appendSegment(segments, segment.type, segment.value);
   }
   return segments;
 }
 
-export function diffLines(before: string, after: string): DiffLine[] {
+export function diffLines(before: string, after: string): DiffLine[] | null {
   if (before === after) return [];
-  const rows = lcsSegments(before.split("\n"), after.split("\n"));
+  if (before.length + after.length > MAX_INPUT_CODE_UNITS) return null;
+  const beforeLines = before.split("\n");
+  const afterLines = after.split("\n");
+  if (beforeLines.length + afterLines.length > MAX_TOKENS) return null;
+  const rows = lcsSegments(beforeLines, afterLines);
+  if (rows === null) return null;
   const keep = new Set<number>();
   const context = 2;
   for (let index = 0; index < rows.length; index += 1) {

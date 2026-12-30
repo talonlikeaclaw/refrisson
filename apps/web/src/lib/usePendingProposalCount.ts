@@ -2,18 +2,19 @@ import type { PendingProposalKind } from "@refrisson/shared";
 import { useEffect, useState } from "react";
 import { useAppRefreshSignal } from "./appRefresh";
 import { ApiError } from "./conversationApi";
-import { listPendingProposals } from "./proposalsApi";
+import { getPendingProposalCounts } from "./proposalsApi";
 
 export function usePendingProposalCount(kind: PendingProposalKind): number {
-  const refreshSignal = useAppRefreshSignal();
+  const refreshSignal = useAppRefreshSignal("proposals");
   const [count, setCount] = useState(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshSignal reloads pending proposal count.
   useEffect(() => {
     const controller = new AbortController();
-    listPendingProposals({ limit: 1, kind, signal: controller.signal })
-      .then((response) => {
-        if (!controller.signal.aborted) setCount(response.count);
+    getPendingProposalCounts(controller.signal)
+      .then((counts) => {
+        if (!controller.signal.aborted)
+          setCount(kind === "memory" ? counts.memoryCount : counts.noteCount);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;

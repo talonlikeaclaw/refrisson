@@ -1,6 +1,5 @@
 import type { InviteSummary } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
-import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
 import { ApiError } from "../lib/conversationApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
@@ -16,8 +15,13 @@ function inviteState(invite: InviteSummary): "Used" | "Expired" | "Open" {
   return "Open";
 }
 
-export function SettingsInvitesPanel() {
-  const refreshSignal = useAppRefreshSignal();
+export function SettingsInvitesPanel({
+  active,
+  refreshSignal,
+}: {
+  active: boolean;
+  refreshSignal: number;
+}) {
   const [invites, setInvites] = useState<InviteSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -33,6 +37,7 @@ export function SettingsInvitesPanel() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadKey retries the fetch.
   useEffect(() => {
+    if (!active) return undefined;
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
@@ -53,7 +58,7 @@ export function SettingsInvitesPanel() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadKey, refreshSignal]);
+  }, [active, reloadKey, refreshSignal]);
 
   useEffect(() => {
     if (!copyStatus) return undefined;
