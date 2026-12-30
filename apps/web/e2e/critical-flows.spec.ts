@@ -2423,7 +2423,7 @@ test.describe("critical flows", () => {
     await expect(openNote("Opinion garden idea")).toBeVisible();
   });
 
-  test("RC3 gives note tags their own phone row", async ({ page }) => {
+  test("RC3 gives note tags their own phone row", async ({ page }, testInfo) => {
     const baseTime = "2026-12-18T12:00:00.000Z";
     const reviewBy = "2027-01-15T12:00:00.000Z";
     function seedNote(
@@ -2484,17 +2484,23 @@ test.describe("critical flows", () => {
     await expectDatesAtBottom("Long tag note");
     await expectNoHorizontalOverflow(page);
 
-    await page.setViewportSize({ width: 1280, height: 800 });
-    const desktopUpdated = await requiredBox(card("Tagged dated note").locator(".note-card__date"));
-    const desktopDate = await requiredBox(card("Tagged dated note").locator(".note-review-date"));
-    const desktopTags = await requiredBox(card("Tagged dated note").locator(".note-card__tags"));
-    expect(Math.abs(desktopDate.y - desktopUpdated.y)).toBeLessThan(desktopDate.height);
-    expect(desktopDate.x).toBeGreaterThan(desktopUpdated.x + desktopUpdated.width);
-    expect(desktopUpdated.y).toBeGreaterThanOrEqual(desktopTags.y + desktopTags.height - 1);
-    await expect(card("Date only note").locator(".note-card__tags")).toHaveCount(0);
-    await expect(card("Date only note").locator(".note-review-date")).toBeVisible();
-    await expect(card("Tags only note").locator(".note-review-date")).toHaveCount(0);
-    await expect(card("Tags only note").locator(".note-card__tags")).toBeVisible();
+    // iPhone emulation keeps the phone layout viewport at desktop window
+    // sizes, so desktop-row assertions only run in the desktop project.
+    if (testInfo.project.name === "webkit-desktop") {
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const desktopUpdated = await requiredBox(
+        card("Tagged dated note").locator(".note-card__date"),
+      );
+      const desktopDate = await requiredBox(card("Tagged dated note").locator(".note-review-date"));
+      const desktopTags = await requiredBox(card("Tagged dated note").locator(".note-card__tags"));
+      expect(Math.abs(desktopDate.y - desktopUpdated.y)).toBeLessThan(desktopDate.height);
+      expect(desktopDate.x).toBeGreaterThan(desktopUpdated.x + desktopUpdated.width);
+      expect(desktopUpdated.y).toBeGreaterThanOrEqual(desktopTags.y + desktopTags.height - 1);
+      await expect(card("Date only note").locator(".note-card__tags")).toHaveCount(0);
+      await expect(card("Date only note").locator(".note-review-date")).toBeVisible();
+      await expect(card("Tags only note").locator(".note-review-date")).toHaveCount(0);
+      await expect(card("Tags only note").locator(".note-card__tags")).toBeVisible();
+    }
     await expectNoHorizontalOverflow(page);
   });
 
