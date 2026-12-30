@@ -553,8 +553,10 @@ describe("note tools", () => {
       .from(noteProposals)
       .where(eq(noteProposals.userId, fixture.owner.id))
       .all();
-    expect(rows.map((row) => row.action)).toEqual(["update", "delete"]);
-    expect(rows[0]).toMatchObject({ targetNoteId: note.id, targetTitle: "Garden plan" });
+    expect(rows.map((row) => row.action).sort()).toEqual(["delete", "update"]);
+    for (const row of rows) {
+      expect(row).toMatchObject({ targetNoteId: note.id, targetTitle: "Garden plan" });
+    }
   });
 
   it("does not offer note_write without a proposal store", async () => {
