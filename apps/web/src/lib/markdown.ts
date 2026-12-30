@@ -142,3 +142,161 @@ export function repairChatTableDelimiters(content: string): string {
   if (!changed) return content;
   return lines.map((line) => `${line.text}${line.ending}`).join("");
 }
+
+const PIPE_ONLY_LINE = /^\|[\s|]*$/;
+
+function isTableDelimiterLine(text: string): boolean {
+  const cells = splitTableRow(text.trimStart());
+  return (
+    cells !== null && cells.length > 0 && cells.every((cell) => DELIMITER_CELL.test(cell.trim()))
+  );
+}
+
+export function repairNoteTables(content: string): string {
+  if (!content.includes("|")) return content;
+  const parts = content.split(/(\r\n|\n|\r)/);
+  const lines: Array<{ text: string; ending: string }> = [];
+  for (let index = 0; index < parts.length; index += 1) {
+    const ending = parts[index + 1] ?? "";
+    lines.push({ text: parts[index] as string, ending });
+    index += 1;
+  }
+  let changed = false;
+  let fence: { char: string; length: number } | null = null;
+  let inTable = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const target = lines[index];
+    if (!target) continue;
+    const line = target.text;
+    const fenceMatch = FENCE_OPEN.exec(line);
+    if (fence) {
+      const close = new RegExp(`^ {0,3}${fence.char === "`" ? "`" : "~"}{${fence.length},}\\s*$`);
+      if (close.test(line)) fence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      const marker = fenceMatch[1] as string;
+      fence = { char: marker[0] as string, length: marker.length };
+      inTable = false;
+      continue;
+    }
+    if (line.trim() === "") {
+      inTable = false;
+      continue;
+    }
+    if (/^( {4}|\t)/.test(line)) continue;
+    if (PIPE_ONLY_LINE.test(line.trim())) {
+      target.text = "";
+      changed = true;
+      inTable = false;
+      continue;
+    }
+    if (!inTable) {
+      if (isTableDelimiterLine(line)) {
+        target.text = "";
+        changed = true;
+        continue;
+      }
+      if (isTableDelimiterLine(lines[index + 1]?.text ?? "")) {
+        inTable = true;
+        continue;
+      }
+      if (line.trimStart().startsWith("|")) {
+        const cells = splitTableRow(line.trimStart());
+        if (cells) {
+          target.text = cells
+            .map((cell) => cell.trim())
+            .filter((cell) => cell.length > 0)
+            .join(" ");
+        } else {
+          target.text = line
+            .trim()
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .join(" ")
+            .replace(/[ \t]{2,}/g, " ");
+        }
+        changed = true;
+      }
+    }
+  }
+  const rowCells = (text: string): string[] | null => {
+    const trimmed = text.trim();
+    const parsed = splitTableRow(trimmed);
+    if (parsed) return parsed;
+    if (!trimmed.startsWith("|")) {
+      const prefixed = splitTableRow(`|${trimmed}`);
+      if (prefixed) return prefixed;
+    }
+    return trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|");
+  };
+  let blockFence: { char: string; length: number } | null = null;
+  for (let index = 0; index + 1 < lines.length; index += 1) {
+    const current = lines[index];
+    if (!current) continue;
+    const fenceMatch = FENCE_OPEN.exec(current.text);
+    if (blockFence) {
+      const close = new RegExp(
+        `^ {0,3}${blockFence.char === "`" ? "`" : "~"}{${blockFence.length},}\\s*$`,
+      );
+      if (close.test(current.text)) blockFence = null;
+      continue;
+    }
+    if (fenceMatch) {
+      const marker = fenceMatch[1] as string;
+      blockFence = { char: marker[0] as string, length: marker.length };
+      continue;
+    }
+    if (!isTableDelimiterLine(lines[index + 1]?.text ?? "")) continue;
+    const headerCells = rowCells(current.text);
+    if (!headerCells || headerCells.length === 0) continue;
+    let end = index + 2;
+    while (end < lines.length && (lines[end]?.text ?? "").trim() !== "") end += 1;
+    if (end === index + 2) {
+      current.text = headerCells
+        .map((cell) => cell.trim())
+        .filter((cell) => cell.length > 0)
+        .join(" ");
+      const delimiter = lines[index + 1];
+      if (delimiter) delimiter.text = "";
+      changed = true;
+      index += 1;
+      continue;
+    }
+    if (headerCells.length < 2) {
+      index = end - 1;
+      continue;
+    }
+    const bodyIndexes: number[] = [];
+    for (let bodyIndex = index + 2; bodyIndex < end; bodyIndex += 1) bodyIndexes.push(bodyIndex);
+    const bodyCellsList = bodyIndexes.map((bodyIndex) => rowCells(lines[bodyIndex]?.text ?? ""));
+    const keepColumns = headerCells
+      .map((_, column) => column)
+      .filter(
+        (column) =>
+          (headerCells[column] ?? "").trim() !== "" ||
+          bodyCellsList.some((cells) => (cells?.[column] ?? "").trim() !== ""),
+      );
+    if (keepColumns.length === headerCells.length || keepColumns.length === 0) {
+      index = end - 1;
+      continue;
+    }
+    current.text = `|${keepColumns.map((column) => headerCells[column] ?? "").join("|")}|`;
+    const delimiter = lines[index + 1];
+    const delimiterCells = delimiter ? rowCells(delimiter.text) : null;
+    if (delimiter && delimiterCells) {
+      delimiter.text = `|${keepColumns.map((column) => delimiterCells[column] ?? " --- ").join("|")}|`;
+    }
+    for (const [position, bodyIndex] of bodyIndexes.entries()) {
+      const bodyLine = lines[bodyIndex];
+      if (!bodyLine || !splitTableRow(bodyLine.text.trim())) continue;
+      const cells = bodyCellsList[position] ?? [];
+      bodyLine.text = `|${keepColumns.map((column) => cells[column] ?? "").join("|")}|`;
+    }
+    changed = true;
+    index = end - 1;
+  }
+  if (!changed) return content;
+  return lines.map((line) => `${line.text}${line.ending}`).join("");
+}

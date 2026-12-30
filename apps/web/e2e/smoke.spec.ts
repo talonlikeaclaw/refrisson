@@ -1266,7 +1266,7 @@ test.describe("chat UI", () => {
       replyText: "I have drafted that as a note for your review.",
       noteToolProposal: {
         title: "Staging deploy",
-        body: "Clear the cache before deploying.",
+        body: "Clear the cache before deploying.\n\n- Restart the service\n- Verify staging",
         tags: ["deploy"],
         reason: "User asked to record the deploy step",
       },
@@ -1290,10 +1290,28 @@ test.describe("chat UI", () => {
     const createBodyDisclosure = page.locator(".note-capture .note-body-disclosure");
     await expect(createBodyDisclosure).not.toHaveAttribute("open", "");
     await expect(page.locator(".note-capture .note-preview")).toBeVisible();
+    const proposalParity = await page.locator(".note-capture .note-preview").evaluate((element) => {
+      const read = (node: Element | null) => {
+        if (!node) throw new Error("missing prose node");
+        const style = getComputedStyle(node);
+        return {
+          color: style.color,
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+          lineHeight: style.lineHeight,
+          opacity: style.opacity,
+        };
+      };
+      return {
+        paragraph: read(element.querySelector("p")),
+        listItem: read(element.querySelector("li")),
+      };
+    });
+    expect(proposalParity.listItem).toEqual(proposalParity.paragraph);
     await page.locator(".note-capture .note-disclosure__summary").click();
     await expect(createBodyDisclosure).toHaveAttribute("open", "");
     await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
-      "Clear the cache before deploying.",
+      "Clear the cache before deploying.\n\n- Restart the service\n- Verify staging",
     );
 
     // Reload restores the still-pending proposal from the server list.
@@ -1308,7 +1326,7 @@ test.describe("chat UI", () => {
     await page.locator(".note-capture .note-disclosure__summary").click();
     await expect(createBodyDisclosure).toHaveAttribute("open", "");
     await expect(page.getByRole("textbox", { name: "Proposed note body" })).toHaveValue(
-      "Clear the cache before deploying.",
+      "Clear the cache before deploying.\n\n- Restart the service\n- Verify staging",
     );
 
     await page

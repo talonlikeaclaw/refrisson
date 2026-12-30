@@ -1910,6 +1910,8 @@ export function noteExcerpt(body: string): string {
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/^[>\-*+]\s+/gm, "")
     .replace(/^\d+[.)]\s+/gm, "")
+    .replace(/^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/gm, " ")
+    .replace(/\|/g, " ")
     .replace(/[*_~]+/g, "")
     .replace(/\s+/g, " ")
     .trim();

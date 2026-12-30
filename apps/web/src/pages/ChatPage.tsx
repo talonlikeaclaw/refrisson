@@ -59,6 +59,7 @@ import {
   GlassPopoverTitle,
   GlassPopoverTrigger,
 } from "../components/liquid-glass/glass-popover";
+import { MarkdownContent } from "../components/MarkdownContent";
 import { SunlitCarafe } from "../components/SunlitCarafe";
 import { requestScopedRefresh, useAppRefreshSignal } from "../lib/appRefresh";
 import {
@@ -2550,8 +2551,8 @@ export function ChatPage() {
                   ) : (
                     <>
                       <div className="message-row message-row--user">
-                        <div className="user-bubble">
-                          <p>{message.content}</p>
+                        <div className="user-bubble markdown-prose markdown-prose--prompt">
+                          <MarkdownContent content={message.content} mode="prompt" />
                         </div>
                       </div>
                       <div className="message-footer message-footer--user">

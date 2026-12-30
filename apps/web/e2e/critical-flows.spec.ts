@@ -103,6 +103,82 @@ async function captureScreen(page: Page, path: string): Promise<void> {
   );
 }
 
+async function expectProseParity(root: Locator): Promise<void> {
+  const metrics = await root.evaluate((element) => {
+    const read = (node: Element | null) => {
+      if (!node) throw new Error("missing prose node");
+      const style = getComputedStyle(node);
+      return {
+        color: style.color,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        opacity: style.opacity,
+      };
+    };
+    return {
+      paragraph: read(element.querySelector("p")),
+      listItem: read(element.querySelector("li")),
+    };
+  });
+  expect(metrics.listItem).toEqual(metrics.paragraph);
+}
+
+async function proseContrastRatio(root: Locator): Promise<{ body: number; link: number }> {
+  return root.evaluate((element) => {
+    const parse = (value: string) => {
+      const trimmed = value.trim();
+      if (trimmed.startsWith("#") && trimmed.length === 7) {
+        return {
+          r: Number.parseInt(trimmed.slice(1, 3), 16),
+          g: Number.parseInt(trimmed.slice(3, 5), 16),
+          b: Number.parseInt(trimmed.slice(5, 7), 16),
+          a: 1,
+        };
+      }
+      const parts = trimmed.match(/[\d.]+/g)?.map(Number) ?? [];
+      const scale = trimmed.startsWith("color(") ? 255 : 1;
+      return {
+        r: (parts[0] ?? 0) * scale,
+        g: (parts[1] ?? 0) * scale,
+        b: (parts[2] ?? 0) * scale,
+        a: parts[3] ?? 1,
+      };
+    };
+    const surface = parse(
+      getComputedStyle(document.documentElement).getPropertyValue("--color-surface").trim() ||
+        "rgb(255, 255, 255)",
+    );
+    const composite = (
+      fg: { r: number; g: number; b: number; a: number },
+      bg: { r: number; g: number; b: number },
+    ) => ({
+      r: fg.r * fg.a + bg.r * (1 - fg.a),
+      g: fg.g * fg.a + bg.g * (1 - fg.a),
+      b: fg.b * fg.a + bg.b * (1 - fg.a),
+    });
+    const backdrop = composite(parse(getComputedStyle(element).backgroundColor), surface);
+    const luminance = (c: { r: number; g: number; b: number }) => {
+      const channel = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
+    };
+    const ratio = (fgValue: string) => {
+      const fg = composite(parse(fgValue), backdrop);
+      const [hi, lo] = [luminance(fg), luminance(backdrop)].sort((a, b) => b - a);
+      return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+    };
+    const paragraph = element.querySelector("p");
+    const link = element.querySelector("a");
+    return {
+      body: paragraph ? ratio(getComputedStyle(paragraph).color) : 0,
+      link: link ? ratio(getComputedStyle(link).color) : 0,
+    };
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     window.__cspViolations = [];
@@ -858,7 +934,7 @@ test.describe("critical flows", () => {
         {
           id: "inbox-capture-1",
           title: "Captured guide",
-          body: "## Captured heading\n\nUse sage green paint for fences.",
+          body: "## Captured heading\n\nUse sage green paint for fences.\n\n- Fence bullet one\n- Fence bullet two",
           tags: [],
           sourceUrl: "https://public.test/guide",
           epistemic: null,
@@ -891,6 +967,7 @@ test.describe("critical flows", () => {
     const card = page.locator(".capture-review");
     await expect(card.getByText("Review this capture")).toBeVisible();
     await expect(card.getByRole("heading", { name: "Captured heading" })).toBeVisible();
+    await expectProseParity(card.locator(".note-preview"));
     await card.getByLabel("Capture title").fill("Moved guide");
     await card.getByRole("button", { name: "Move to note" }).click();
     await expect(page.getByText("Capture moved to notes.")).toBeVisible();
@@ -907,7 +984,7 @@ test.describe("critical flows", () => {
         {
           id: "inbox-preview-1",
           title: "Preview guide",
-          body: "## Preview heading\n\nUse sage green **paint**.",
+          body: "## Preview heading\n\nUse sage green **paint**.\n\n- Preview bullet one\n- Preview bullet two",
           tags: [],
           sourceUrl: "https://public.test/guide",
           epistemic: null,
@@ -924,8 +1001,598 @@ test.describe("critical flows", () => {
     await expect(page.getByRole("heading", { name: "Review capture" })).toBeVisible();
     const preview = page.locator(".note-editor-pane .note-preview");
     await expect(preview.getByRole("heading", { name: "Preview heading" })).toBeVisible();
+    await expectProseParity(preview);
     await expect(page.locator("#note-inbox-body-input")).toBeVisible();
     await expectNoHorizontalOverflow(page);
+  });
+
+  test("renders readable Markdown in the Notes reader and Inbox", async ({ page }, testInfo) => {
+    const token = "x".repeat(120);
+    const longCodeLine = `const padding = "${"a".repeat(220)}";`;
+    const columns = Array.from({ length: 10 }, (_, index) => `Col${index + 1}`);
+    const fixture = [
+      `Intro paragraph with **bold words**, *emphasis*, ~~deleted words~~, and \`inline code\` plus ${token}. Save at https://example.test/autolink and see the [saved source](https://example.test/source). First claim[^note] and second claim[^note].`,
+      "",
+      "## Confirmed or revealed",
+      "",
+      "- Tight one",
+      "- Tight two",
+      "  - Nested tight",
+      "",
+      "# Level one",
+      "",
+      "## Level two",
+      "",
+      "### Level three",
+      "",
+      "#### Level four",
+      "",
+      "##### Level five",
+      "",
+      "###### Level six",
+      "",
+      "- Loose item first paragraph",
+      "",
+      "  Continuation paragraph here.",
+      "",
+      "- Second loose item",
+      "",
+      "3. Third ordered",
+      "4. Fourth ordered",
+      "",
+      "- [ ] unchecked task",
+      "- [x] checked task",
+      "- Regular mixed bullet",
+      "",
+      "> Quote first paragraph.",
+      ">",
+      "> Quote second paragraph.",
+      "",
+      "---",
+      "",
+      "```js",
+      longCodeLine,
+      "```",
+      "",
+      "```unknownlang",
+      "plain fence <>& text",
+      "```",
+      "",
+      `| ${columns.join(" | ")} |`,
+      `| ${[...columns.slice(0, 9).map(() => "---"), "---:"].join(" | ")} |`,
+      `| ${columns.slice(0, 9).join(" | ")} | ${"y".repeat(60)} |`,
+      "",
+      "![Oversized chart](__ORIGIN__/oversized.svg)",
+      "",
+      "![Remote chart](https://example.test/remote.png)",
+      "",
+      "![Broken chart](__ORIGIN__/missing.svg)",
+      "",
+      "![Rejected chart](javascript:alert(1))",
+      "",
+      "[^note]: Footnote explanation.",
+    ].join("\n");
+    const noteSeed = {
+      id: "note-prose-fixture",
+      title: "Prose fixture",
+      body: fixture,
+      tags: [],
+      sourceUrl: null,
+      sourceMessageId: null,
+      epistemic: null,
+      status: "active" as const,
+      reviewBy: null,
+      createdAt: "2026-12-18T12:00:00.000Z",
+      updatedAt: "2026-12-18T12:00:00.000Z",
+    };
+    const state = createMockApiState({
+      notes: [noteSeed],
+      noteInbox: [
+        {
+          id: "inbox-prose-fixture",
+          title: "Prose fixture capture",
+          body: fixture,
+          tags: [],
+          sourceUrl: "https://public.test/capture",
+          epistemic: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+    });
+    let remoteImageRequests = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("example.test/remote.png")) remoteImageRequests += 1;
+    });
+    await page.route("**/oversized.svg", (route) =>
+      route.fulfill({
+        contentType: "image/svg+xml",
+        body: `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="400"><rect width="1200" height="400" fill="#175844"/></svg>`,
+      }),
+    );
+    await page.route("**/missing.svg", (route) =>
+      route.fulfill({ status: 404, contentType: "text/plain", body: "missing" }),
+    );
+    await page.addInitScript(() => {
+      if (!window.localStorage.getItem("refrisson.theme")) {
+        window.localStorage.setItem("refrisson.theme", "light");
+      }
+    });
+    await installMockApi(page, state);
+    await page.setViewportSize(
+      testInfo.project.name === "webkit-phone"
+        ? { width: 390, height: 844 }
+        : { width: 1280, height: 800 },
+    );
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    const origin = await page.evaluate(() => location.origin);
+    const seededNote = state.notes[0];
+    if (seededNote) seededNote.body = fixture.replaceAll("__ORIGIN__", origin);
+    const seededCapture = state.noteInbox[0];
+    if (seededCapture) seededCapture.body = fixture.replaceAll("__ORIGIN__", origin);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+
+    const openSavedNote = async () => {
+      await page.goto("/notes");
+      const opened = page.locator(".note-preview.markdown-prose").first();
+      const heading = opened.getByRole("heading", { name: "Confirmed or revealed" });
+      try {
+        await expect(heading).toBeVisible({ timeout: 3_000 });
+      } catch {
+        await page.locator(".note-card").filter({ hasText: "Prose fixture" }).first().click();
+        await expect(heading).toBeVisible();
+      }
+      return opened;
+    };
+
+    const preview = await openSavedNote();
+    const chartImage = preview.locator('img[alt="Oversized chart"]');
+    await chartImage.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() => chartImage.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+    const metrics = await preview.evaluate((root) => {
+      const read = (node: Element | null) => {
+        if (!node) throw new Error("missing prose node");
+        const style = getComputedStyle(node);
+        return {
+          color: style.color,
+          fontSize: style.fontSize,
+          fontWeight: style.fontWeight,
+          lineHeight: style.lineHeight,
+          opacity: style.opacity,
+          fontStyle: style.fontStyle,
+        };
+      };
+      const rect = (node: Element | null) => node?.getBoundingClientRect() ?? null;
+      const intro = root.querySelector("p");
+      const tightLi =
+        [...root.querySelectorAll("li")].find(
+          (node) =>
+            node.querySelector("p") === null &&
+            (node.textContent ?? "").trim().startsWith("Tight one"),
+        ) ?? null;
+      const looseP =
+        [...root.querySelectorAll("li > p")].find((node) =>
+          (node.textContent ?? "").includes("Continuation"),
+        ) ?? null;
+      const quoteP = root.querySelector("blockquote p");
+      const confirmed =
+        [...root.querySelectorAll("h2")].find((node) => node.textContent?.includes("Confirmed")) ??
+        null;
+      const strong = intro?.querySelector("strong") ?? null;
+      const emphasis = intro?.querySelector("em") ?? null;
+      const deleted = intro?.querySelector("del") ?? null;
+      const autoLink =
+        [...root.querySelectorAll("a")].find(
+          (node) => node.getAttribute("href") === "https://example.test/autolink",
+        ) ?? null;
+      const headings = [...root.querySelectorAll("h1, h2, h3, h4, h5, h6")]
+        .filter((node) => (node.textContent ?? "").includes("Level"))
+        .map((node) => ({
+          tag: node.tagName,
+          size: Number.parseFloat(getComputedStyle(node).fontSize),
+        }));
+      const checkboxes = [...root.querySelectorAll('input[type="checkbox"]')].map((node) => ({
+        checked: (node as HTMLInputElement).checked,
+        disabled: (node as HTMLInputElement).disabled,
+      }));
+      const regularLi =
+        [...root.querySelectorAll("li")].find((node) =>
+          (node.textContent ?? "").trim().startsWith("Regular mixed"),
+        ) ?? null;
+      const taskLi =
+        [...root.querySelectorAll("li")].find((node) =>
+          (node.textContent ?? "").trim().startsWith("checked task"),
+        ) ?? null;
+      const orderedList =
+        [...root.querySelectorAll("ol")].find((node) =>
+          (node.querySelector("li")?.textContent ?? "").trim().startsWith("Third"),
+        ) ?? null;
+      const cells = [...root.querySelectorAll("table th")];
+      const dataCells = [...root.querySelectorAll("table td")];
+      const numericCell = dataCells[dataCells.length - 1] ?? null;
+      const jsPre =
+        [...root.querySelectorAll("pre")].find((node) =>
+          (node.textContent ?? "").includes("const padding"),
+        ) ?? null;
+      const tableScroll = root.querySelector(".table-scroll");
+      const image = root.querySelector('img[alt="Oversized chart"]') as HTMLImageElement | null;
+      const refAnchors = [...root.querySelectorAll("a[data-footnote-ref]")];
+      const firstRef = refAnchors[0] ?? null;
+      const describedBy = firstRef?.getAttribute("aria-describedby") ?? null;
+      const introRect = rect(intro);
+      const confirmedRect = rect(confirmed);
+      const listRect = rect(confirmed?.nextElementSibling ?? null);
+      return {
+        intro: read(intro),
+        tight: read(tightLi),
+        loose: read(looseP),
+        quote: read(quoteP),
+        strongWeight: strong ? getComputedStyle(strong).fontWeight : null,
+        emphasisStyle: emphasis ? getComputedStyle(emphasis).fontStyle : null,
+        deletedDecoration: deleted ? getComputedStyle(deleted).textDecorationLine : null,
+        linkUnderline: autoLink ? getComputedStyle(autoLink).textDecorationLine : null,
+        headings,
+        h2Gap: introRect && confirmedRect ? confirmedRect.top - introRect.bottom : null,
+        headingToList: confirmedRect && listRect ? listRect.top - confirmedRect.bottom : null,
+        checkboxes,
+        regularListStyle: regularLi ? getComputedStyle(regularLi).listStyleType : null,
+        taskListStyle: taskLi ? getComputedStyle(taskLi).listStyleType : null,
+        orderedStart: orderedList?.getAttribute("start") ?? null,
+        headerCount: cells.length,
+        headerTags: [...new Set(cells.map((node) => node.tagName))],
+        numericAlign: numericCell ? getComputedStyle(numericCell).textAlign : null,
+        codeOverflow: jsPre ? jsPre.scrollWidth - jsPre.clientWidth : null,
+        tableOverflow: tableScroll ? tableScroll.scrollWidth - tableScroll.clientWidth : null,
+        image: {
+          naturalWidth: image?.naturalWidth ?? 0,
+          width: image?.clientWidth ?? 0,
+          alt: image?.alt ?? null,
+          previewWidth: root.clientWidth,
+        },
+        footnote: {
+          refs: refAnchors.length,
+          backs: root.querySelectorAll("a[data-footnote-backref]").length,
+          describedTargetExists: describedBy
+            ? root.querySelector(`#${CSS.escape(describedBy)}`) !== null
+            : false,
+        },
+      };
+    });
+    expect(metrics.tight).toEqual(metrics.intro);
+    expect(metrics.loose).toEqual(metrics.intro);
+    expect(metrics.quote).toEqual(metrics.intro);
+    expect(Number.parseFloat(metrics.intro.fontSize)).toBeCloseTo(16, 0);
+    expect(metrics.strongWeight).toBe("650");
+    expect(metrics.emphasisStyle).toBe("italic");
+    expect(metrics.deletedDecoration).toContain("line-through");
+    expect(metrics.linkUnderline).toContain("underline");
+    for (let index = 1; index < metrics.headings.length; index += 1) {
+      const previous = metrics.headings[index - 1];
+      const current = metrics.headings[index];
+      if (previous && current) expect(current.size).toBeLessThan(previous.size);
+    }
+    expect(metrics.h2Gap).not.toBeNull();
+    expect(metrics.h2Gap ?? 0).toBeGreaterThanOrEqual(20);
+    expect(metrics.headingToList).not.toBeNull();
+    expect(metrics.headingToList ?? 0).toBeLessThan(metrics.h2Gap ?? 0);
+    expect(metrics.checkboxes).toEqual([
+      { checked: false, disabled: true },
+      { checked: true, disabled: true },
+    ]);
+    expect(metrics.regularListStyle).not.toBe("none");
+    expect(metrics.taskListStyle).toBe("none");
+    expect(metrics.orderedStart).toBe("3");
+    expect(metrics.headerCount).toBe(10);
+    expect(metrics.headerTags).toEqual(["TH"]);
+    expect(metrics.numericAlign).toBe("right");
+    expect(metrics.codeOverflow ?? 0).toBeGreaterThan(0);
+    expect(metrics.tableOverflow ?? 0).toBeGreaterThan(0);
+    expect(metrics.image.naturalWidth).toBeGreaterThan(0);
+    expect(metrics.image.width).toBeLessThanOrEqual(metrics.image.previewWidth + 1);
+    expect(metrics.image.alt).toBe("Oversized chart");
+    expect(metrics.footnote.refs).toBe(2);
+    expect(metrics.footnote.backs).toBe(2);
+    expect(metrics.footnote.describedTargetExists).toBe(true);
+    await expect(preview.getByText("Remote chart")).toBeVisible();
+    await expect(preview.getByText("Broken chart")).toBeVisible();
+    await expect(preview.getByText("Rejected chart")).toBeVisible();
+    expect(remoteImageRequests).toBe(0);
+    const lightContrast = await proseContrastRatio(preview);
+    expect(lightContrast.body).toBeGreaterThanOrEqual(4.5);
+    expect(lightContrast.link).toBeGreaterThanOrEqual(4.5);
+    await preview.getByRole("heading", { name: "Confirmed or revealed" }).scrollIntoViewIfNeeded();
+    await captureScreen(page, testInfo.outputPath("markdown-note-light.png"));
+    const codeRegion = preview.locator("pre").filter({ hasText: "const padding" }).first();
+    await codeRegion.scrollIntoViewIfNeeded();
+    await codeRegion.focus();
+    await expect
+      .poll(async () => {
+        await page.keyboard.press("ArrowRight");
+        return codeRegion.evaluate((element) => element.scrollLeft);
+      })
+      .toBeGreaterThan(0);
+    const fencedCodeStyle = await codeRegion.locator("code").evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        padding: style.padding,
+        borderTopWidth: style.borderTopWidth,
+        fontSize: style.fontSize,
+        preFontSize: getComputedStyle(element.closest("pre") as HTMLElement).fontSize,
+      };
+    });
+    expect(fencedCodeStyle.padding).toBe("0px");
+    expect(fencedCodeStyle.borderTopWidth).toBe("0px");
+    expect(fencedCodeStyle.fontSize).toBe(fencedCodeStyle.preFontSize);
+    const tableRegion = preview.locator(".table-scroll").first();
+    await tableRegion.scrollIntoViewIfNeeded();
+    await tableRegion.focus();
+    await expect
+      .poll(async () => {
+        await page.keyboard.press("ArrowRight");
+        return tableRegion.evaluate((element) => element.scrollLeft);
+      })
+      .toBeGreaterThan(0);
+    const footnoteRefs = preview.locator("a[data-footnote-ref]");
+    await footnoteRefs.first().focus();
+    await page.keyboard.press("Enter");
+    const afterRef = await preview.evaluate((root) => {
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      return {
+        inside: target ? root.contains(target) : false,
+        isItem: target?.tagName === "LI",
+        text: target?.textContent ?? "",
+      };
+    });
+    expect(afterRef.inside).toBe(true);
+    expect(afterRef.isItem).toBe(true);
+    expect(afterRef.text).toContain("Footnote explanation.");
+    const footnoteBacks = preview.locator("a[data-footnote-backref]");
+    await footnoteBacks.nth(1).focus();
+    await page.keyboard.press("Enter");
+    const afterBack = await preview.evaluate((root) => {
+      const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+      return {
+        inside: target ? root.contains(target) : false,
+        isRef: target?.tagName === "A",
+        id: target?.id ?? "",
+        text: target?.textContent ?? "",
+      };
+    });
+    expect(afterBack.inside).toBe(true);
+    expect(afterBack.isRef).toBe(true);
+    expect(afterBack.id).toContain("fnref-note-2");
+    expect(afterBack.text).toContain("1");
+    await expectNoHorizontalOverflow(page);
+
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Captures to review" })).toBeVisible();
+    await page
+      .locator(".note-inbox .note-card")
+      .filter({ hasText: "Prose fixture capture" })
+      .click();
+    const inboxPreview = page.locator(".note-editor-pane .note-preview");
+    await expect(
+      inboxPreview.getByRole("heading", { name: "Confirmed or revealed" }),
+    ).toBeVisible();
+    await expectProseParity(inboxPreview);
+    await captureScreen(page, testInfo.outputPath("markdown-inbox-light.png"));
+    await expectNoHorizontalOverflow(page);
+
+    await page.evaluate(() => window.localStorage.setItem("refrisson.theme", "dark"));
+    await page.reload();
+    const darkPreview = await openSavedNote();
+    const darkIntroColor = await darkPreview
+      .locator("p")
+      .first()
+      .evaluate((element) => getComputedStyle(element).color);
+    expect(darkIntroColor).not.toBe(metrics.intro.color);
+    const darkContrast = await proseContrastRatio(darkPreview);
+    expect(darkContrast.body).toBeGreaterThanOrEqual(4.5);
+    expect(darkContrast.link).toBeGreaterThanOrEqual(4.5);
+    await captureScreen(page, testInfo.outputPath("markdown-note-dark.png"));
+
+    await page.evaluate(() => window.localStorage.setItem("refrisson.transparency", "solid"));
+    await page.reload();
+    const solidPreview = await openSavedNote();
+    expect(await page.evaluate(() => document.documentElement.dataset.transparency)).toBe("solid");
+    const solidBackground = await solidPreview.evaluate(
+      (element) => getComputedStyle(element).backgroundColor,
+    );
+    expect(solidBackground).not.toBe("transparent");
+    expect(solidBackground).not.toBe("rgba(0, 0, 0, 0)");
+    await captureScreen(page, testInfo.outputPath("markdown-note-dark-solid.png"));
+
+    await page.evaluate(() => window.localStorage.setItem("refrisson.textScale", "120"));
+    await page.reload();
+    const scaledPreview = await openSavedNote();
+    const scaledSize = Number.parseFloat(
+      await scaledPreview
+        .locator("p")
+        .first()
+        .evaluate((element) => getComputedStyle(element).fontSize),
+    );
+    expect(Math.abs(scaledSize - 19.2)).toBeLessThanOrEqual(1);
+    await expectNoHorizontalOverflow(page);
+    await captureScreen(page, testInfo.outputPath("markdown-note-scaled.png"));
+  });
+
+  test("renders flattened navbox note tables without stray pipes", async ({ page }, testInfo) => {
+    const body = [
+      "|",
+      "[v](https://example.test/v) [t](https://example.test/t) [e](https://example.test/e)",
+      "",
+      "[Tutorials](https://example.test/tutorials) |  |",
+      "| --- | --- |",
+      "|",
+      "",
+      "|  Introductory |  |",
+      "| --- | --- |",
+      "| Basics |",
+      "Menu screen",
+      "",
+      " |",
+      "| Beginner guides |",
+      "",
+      " [Beginner's guide](https://example.test/beginner) [Your first 10 minutes](https://example.test/first)",
+      " |",
+      "| Newcomer survival |",
+      "",
+      " [Best biomes](https://example.test/biomes)",
+    ].join("\n");
+    const state = createMockApiState({
+      notes: [
+        {
+          id: "note-navbox-fixture",
+          title: "Navbox fixture",
+          body,
+          tags: [],
+          sourceUrl: null,
+          sourceMessageId: null,
+          epistemic: null,
+          status: "active" as const,
+          reviewBy: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/notes");
+    await expect(page.getByRole("heading", { name: "Notes", exact: true })).toBeVisible();
+    await page.locator(".note-card").filter({ hasText: "Navbox fixture" }).first().click();
+    const preview = page.locator(".note-preview.markdown-prose").first();
+    await expect(preview.getByText("Beginner guides", { exact: true })).toBeVisible();
+    await expect(preview.getByText("Introductory")).toBeVisible();
+    const strayPipes = await preview.evaluate(
+      (root) =>
+        [...root.querySelectorAll("p")].filter((node) =>
+          (node.textContent ?? "").trim().startsWith("|"),
+        ).length,
+    );
+    expect(strayPipes).toBe(0);
+    await expect(preview.locator("table")).toHaveCount(1);
+    await expect(preview.getByRole("link", { name: "Tutorials" })).toBeVisible();
+    const introCells = await preview.locator("table th, table td").count();
+    expect(introCells).toBe(3);
+    await expectNoHorizontalOverflow(page);
+    await captureScreen(page, testInfo.outputPath("markdown-navbox.png"));
+  });
+
+  test("renders sent Markdown prompts without changing their source", async ({
+    page,
+  }, testInfo) => {
+    const promptText = [
+      "## Prompt heading",
+      "",
+      "Bold **sentence** here",
+      "Second line",
+      "",
+      "- Outer item",
+      "  - Nested item",
+      "",
+      "[safe link](https://example.test/prompt)",
+      "",
+      "Literal <example>markup</example> here",
+      "",
+      "```js",
+      "const promptAnswer = 42;",
+      "```",
+      "",
+      "Prompt claim[^note]",
+      "",
+      "[^note]: Prompt footnote.",
+    ].join("\n");
+    const state = createMockApiState({
+      replyText: "Short reply with a footnote.[^note]\n\n[^note]: Assistant footnote.",
+    });
+    await installMockApi(page, state);
+    await page.goto("/");
+    await sendMessage(page, promptText);
+    await expect(page.getByText("Short reply with a footnote.")).toBeVisible({ timeout: 10_000 });
+    await expect(
+      page.locator(".assistant-answer--chat").getByText("Assistant footnote."),
+    ).toBeVisible();
+
+    const bubble = page.locator(".user-bubble.markdown-prose--prompt");
+    await expect(bubble.getByRole("heading", { name: "Prompt heading" })).toBeVisible();
+    await expect(bubble.locator("strong", { hasText: "sentence" })).toBeVisible();
+    const strongWeight = await bubble
+      .locator("strong")
+      .first()
+      .evaluate((element) => getComputedStyle(element).fontWeight);
+    expect(strongWeight).toBe("650");
+    await expect(bubble.locator("li", { hasText: "Outer item" }).first()).toBeVisible();
+    await expect(bubble.locator("li li", { hasText: "Nested item" })).toBeVisible();
+    await expect(bubble.locator("pre", { hasText: "const promptAnswer" })).toBeVisible();
+    await expect(bubble).toContainText("<example>markup</example>");
+    await expect(bubble.locator("example")).toHaveCount(0);
+    await expect(bubble.locator("br")).toHaveCount(1);
+    const linePositions = await bubble.evaluate((root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const locate = (needle: string) => {
+        let node = walker.nextNode();
+        while (node) {
+          if (node.textContent?.includes(needle)) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getBoundingClientRect().top;
+          }
+          node = walker.nextNode();
+        }
+        return null;
+      };
+      return { first: locate("Bold"), second: locate("Second line") };
+    });
+    expect(linePositions.first).not.toBeNull();
+    expect(linePositions.second ?? 0).toBeGreaterThan(linePositions.first ?? 0);
+    const promptLink = bubble.getByRole("link", { name: "safe link" });
+    await expect(promptLink).toHaveAttribute("href", "https://example.test/prompt");
+    await expect(promptLink).toHaveAttribute("target", "_blank");
+    await expect(promptLink).toHaveAttribute("rel", /noopener/);
+    const linkDecoration = await promptLink.evaluate(
+      (element) => getComputedStyle(element).textDecorationLine,
+    );
+    expect(linkDecoration).toContain("underline");
+    await promptLink.focus();
+    await expect(promptLink).toBeFocused();
+    const promptPre = bubble.locator("pre").first();
+    await page.keyboard.press("Tab");
+    await expect(promptPre).toBeFocused();
+    const preOutline = await promptPre.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        outlineStyle: style.outlineStyle,
+        outlineColor: style.outlineColor,
+        color: style.color,
+      };
+    });
+    expect(preOutline.outlineStyle).toBe("solid");
+    expect(preOutline.outlineColor).toBe(preOutline.color);
+    const footnoteIds = await page.evaluate(() => {
+      const collect = (selector: string) =>
+        [...document.querySelectorAll(`${selector} [id]`)].map((node) => node.id);
+      const promptIds = collect(".user-bubble").filter((id) => /fn(ref)?-|footnote-label/.test(id));
+      const answerIds = collect(".assistant-answer--chat").filter((id) =>
+        /fn(ref)?-|footnote-label/.test(id),
+      );
+      return { promptIds, answerIds, overlap: promptIds.filter((id) => answerIds.includes(id)) };
+    });
+    expect(footnoteIds.promptIds.length).toBeGreaterThan(0);
+    expect(footnoteIds.answerIds.length).toBeGreaterThan(0);
+    expect(footnoteIds.overlap).toEqual([]);
+    expect(new Set(footnoteIds.promptIds).size).toBe(footnoteIds.promptIds.length);
+    expect(new Set(footnoteIds.answerIds).size).toBe(footnoteIds.answerIds.length);
+    await expectNoHorizontalOverflow(page);
+    await captureScreen(page, testInfo.outputPath("markdown-prompt.png"));
+
+    await page.locator(".message-footer--user").getByRole("button", { name: "Edit" }).click();
+    await expect(page.locator(".edit-message__input")).toHaveValue(promptText);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(bubble.getByRole("heading", { name: "Prompt heading" })).toBeVisible();
   });
 
   test("keeps the web search toggle state per chat across navigation", async ({ page }) => {

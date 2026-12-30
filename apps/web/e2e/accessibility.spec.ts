@@ -41,9 +41,8 @@ async function auditPage(page: Page): Promise<TargetIssue[]> {
     };
     const isProseLink = (element: Element): boolean =>
       element.tagName === "A" &&
-      element.closest(
-        ".assistant-answer, .note-preview, .privacy-body, .auth-footnote, .tool-step__output",
-      ) !== null;
+      element.closest(".markdown-prose, .privacy-body, .auth-footnote, .tool-step__output") !==
+        null;
     for (const element of document.querySelectorAll(selector)) {
       if (!visible(element) || isProseLink(element)) continue;
       const rect = element.getBoundingClientRect();

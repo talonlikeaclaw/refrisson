@@ -780,6 +780,9 @@ describe("shared contracts", () => {
     expect(noteExcerpt("## Tasks\n\n- Buy **sage green** paint")).toBe(
       "Tasks Buy sage green paint",
     );
+    expect(noteExcerpt("|\n\n| Beginner guides |\n\n| A | B |\n| --- | --- |\n| 1 | 2 |")).toBe(
+      "Beginner guides A B 1 2",
+    );
     expect(noteExcerpt("x".repeat(200))).toHaveLength(160);
   });
 

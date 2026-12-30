@@ -7,24 +7,9 @@ import {
   useRef,
   useState,
 } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import remarkGfm from "remark-gfm";
-import {
-  canonicalAppPath,
-  citationIndexFromHref,
-  expandCitationNodes,
-  type MarkdownNode,
-  repairChatTableDelimiters,
-  safeMarkdownUrl,
-} from "../lib/markdown";
-
-function remarkCitations() {
-  return (tree: unknown) => {
-    if (typeof tree !== "object" || tree === null) return;
-    expandCitationNodes(tree as MarkdownNode);
-  };
-}
+import type { Components } from "react-markdown";
+import { canonicalAppPath, citationIndexFromHref } from "../lib/markdown";
+import { MarkdownContent } from "./MarkdownContent";
 
 function extractLanguage(children: ReactNode): string | null {
   if (!isValidElement<{ className?: string }>(children)) return null;
@@ -56,15 +41,10 @@ function CodeBlock({ children }: ComponentPropsWithoutRef<"pre">) {
           {status === "copied" ? "Copied" : status === "error" ? "Copy failed" : "Copy code"}
         </button>
       </div>
-      <pre ref={preRef}>{children}</pre>
-    </div>
-  );
-}
-
-function TableWrapper({ children }: ComponentPropsWithoutRef<"table">) {
-  return (
-    <div className="table-scroll">
-      <table>{children}</table>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable code region must be keyboard-focusable. */}
+      <pre ref={preRef} tabIndex={0}>
+        {children}
+      </pre>
     </div>
   );
 }
@@ -82,9 +62,8 @@ export const MarkdownAnswer = memo(function MarkdownAnswer({
   activeCitationId,
   onCitationSelect,
 }: MarkdownAnswerProps) {
-  const components: Components = {
+  const components: Pick<Components, "a" | "pre"> = {
     pre: CodeBlock,
-    table: TableWrapper,
     a: ({ href, children }) => {
       const citationIndex = href ? citationIndexFromHref(href) : null;
       if (citationIndex !== null) {
@@ -120,15 +99,5 @@ export const MarkdownAnswer = memo(function MarkdownAnswer({
     },
   };
 
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm, remarkCitations]}
-      rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
-      urlTransform={safeMarkdownUrl}
-      components={components}
-      skipHtml
-    >
-      {repairChatTableDelimiters(content)}
-    </ReactMarkdown>
-  );
+  return <MarkdownContent content={content} mode="answer" components={components} />;
 });

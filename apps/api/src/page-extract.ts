@@ -328,6 +328,30 @@ export function extractPageContent(
               brParent.insertBefore(document.createTextNode(" "), br);
               brParent.removeChild(br);
             });
+            [...created.querySelectorAll("table")].forEach((nested) => {
+              const nestedParent = nested.parentElement;
+              if (!nestedParent) return;
+              const nestedRows = [...nested.querySelectorAll("tr")].filter(
+                (nestedRow) => nestedRow.closest("table") === nested,
+              );
+              nestedRows.forEach((nestedRow, rowIndex2) => {
+                if (rowIndex2 > 0) {
+                  nestedParent.insertBefore(document.createTextNode(" · "), nested);
+                }
+                const nestedCells = [...nestedRow.childNodes].filter(
+                  (nestedCell) => nestedCell.nodeName === "TD" || nestedCell.nodeName === "TH",
+                );
+                nestedCells.forEach((nestedCell, cellIndex) => {
+                  if (cellIndex > 0) {
+                    nestedParent.insertBefore(document.createTextNode(" "), nested);
+                  }
+                  while (nestedCell.firstChild) {
+                    nestedParent.insertBefore(nestedCell.firstChild, nested);
+                  }
+                });
+              });
+              nestedParent.removeChild(nested);
+            });
             if (created.childNodes.length === 0) created.textContent = cell.textContent ?? "";
             for (let dCol = 0; dCol < colspan; dCol += 1) {
               currentRow[column + dCol] =

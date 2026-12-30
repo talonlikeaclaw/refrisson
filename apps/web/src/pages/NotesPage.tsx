@@ -153,7 +153,33 @@ export function NotesPage() {
   const pendingProposalCount = usePendingProposalCount("note");
   const location = useLocation();
   const navigate = useNavigate();
-  const pane = notesPaneFromState(location.state);
+  const paneFromState = notesPaneFromState(location.state);
+  const committedLocationRef = useRef({
+    pathname: location.pathname,
+    search: location.search,
+    hash: location.hash,
+    pane: paneFromState,
+    navigationKey: location.key,
+  });
+  const committed = committedLocationRef.current;
+  const isHashOnlyChange =
+    committed.pathname === location.pathname &&
+    committed.search === location.search &&
+    committed.hash !== location.hash &&
+    location.hash !== "" &&
+    paneFromState === null;
+  const pane = paneFromState ?? (isHashOnlyChange ? committed.pane : null);
+  const navigationKey = isHashOnlyChange ? committed.navigationKey : location.key;
+  useLayoutEffect(() => {
+    if (isHashOnlyChange) return;
+    committedLocationRef.current = {
+      pathname: location.pathname,
+      search: location.search,
+      hash: location.hash,
+      pane,
+      navigationKey,
+    };
+  }, [location.pathname, location.search, location.hash, pane, navigationKey, isHashOnlyChange]);
   const creating = pane?.kind === "new";
   const captureOpen = pane?.kind === "capture";
   const editingId = pane?.kind === "note" ? pane.id : null;
@@ -234,7 +260,7 @@ export function NotesPage() {
   const prevEditorOpenRef = useRef<boolean | null>(null);
   const editorPaneRef = useRef<HTMLElement>(null);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key identifies each route entry; pane derives from it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: navigationKey identifies each route entry; pane derives from it.
   useLayoutEffect(() => {
     const wasEditor = prevEditorOpenRef.current;
     if (editorPaneRef.current) editorPaneRef.current.scrollTop = 0;
@@ -269,7 +295,7 @@ export function NotesPage() {
     setConfirmDelete(false);
     setNoteActionError(null);
     if (wasEditor && pane === null) restoreFocus();
-  }, [location.key]);
+  }, [navigationKey]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(appliedQuery), 250);
@@ -360,9 +386,9 @@ export function NotesPage() {
         if (!controller.signal.aborted) setNoteLoading(false);
       });
     return () => controller.abort();
-  }, [editingId, noteReloadKey, location.key]);
+  }, [editingId, noteReloadKey, navigationKey]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: location.key re-enters a pane after replace navigation to the same id.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: navigationKey re-enters a pane after replace navigation to the same id.
   useEffect(() => {
     if (!inboxEditingId) return undefined;
     const hydrated = hydratedRef.current;
@@ -400,7 +426,7 @@ export function NotesPage() {
         if (!controller.signal.aborted) setInboxLoading(false);
       });
     return () => controller.abort();
-  }, [inboxEditingId, location.key]);
+  }, [inboxEditingId, navigationKey]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reviewsReloadKey retries the fetch.
   useEffect(() => {
@@ -954,6 +980,13 @@ export function NotesPage() {
     noteDirty || captureDirty || inboxDirty,
     (nextLocation) => {
       if (bypassSameUrlRef.current === location.key) return false;
+      if (
+        nextLocation.pathname === location.pathname &&
+        nextLocation.search === location.search &&
+        nextLocation.hash !== location.hash &&
+        nextLocation.hash !== ""
+      )
+        return false;
       if (!editorOpen) return false;
       if (notesPaneFromState(nextLocation.state) !== null) return false;
       return busy || hasUnsavedDraft();
@@ -990,27 +1023,6 @@ export function NotesPage() {
           >
             <section className="notes-list-pane" aria-label="Notes list">
               <div className="notes-toolbar">
-                <div className="notes-toolbar__row">
-                  <LiquidButton
-                    id="notes-new-button"
-                    className="notes-new-button"
-                    icon={<PlusIcon />}
-                    onClick={() => requestStartCreate()}
-                    size="lg"
-                  >
-                    New note
-                  </LiquidButton>
-                  <LiquidButton
-                    id="notes-capture-button"
-                    className="notes-capture-button"
-                    icon={<NotesIcon />}
-                    onClick={() => requestStartCapture()}
-                    size="lg"
-                    variant="quiet"
-                  >
-                    Capture
-                  </LiquidButton>
-                </div>
                 <GlassSearch
                   key={searchResetKey}
                   className="notes-search-glass w-full"
@@ -1107,6 +1119,27 @@ export function NotesPage() {
                     </button>
                   </div>
                 ) : null}
+                <div className="notes-toolbar__row">
+                  <LiquidButton
+                    id="notes-new-button"
+                    className="notes-new-button"
+                    icon={<PlusIcon />}
+                    onClick={() => requestStartCreate()}
+                    size="lg"
+                  >
+                    New note
+                  </LiquidButton>
+                  <LiquidButton
+                    id="notes-capture-button"
+                    className="notes-capture-button"
+                    icon={<NotesIcon />}
+                    onClick={() => requestStartCapture()}
+                    size="lg"
+                    variant="quiet"
+                  >
+                    Capture
+                  </LiquidButton>
+                </div>
               </div>
               <h2 id="notes-list-title" className="memory-list-title">
                 {listTitle(appliedQuery, tagFilter, statusFilter, evidenceFilter)}

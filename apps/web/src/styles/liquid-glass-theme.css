@@ -131,16 +131,16 @@
     inset 0 1px 0 var(--glass-highlight);
 }
 
-.panel h2 {
+.panel h2:not(:where(.markdown-prose *)) {
   font-size: 1.12rem;
   letter-spacing: -0.018em;
 }
 
-.panel p {
+.panel p:not(:where(.markdown-prose *)) {
   color: var(--color-muted);
 }
 
-.panel h2,
+.panel h2:not(:where(.markdown-prose *)),
 .empty-feature h2,
 .install-hint h2,
 .history-head h2 {
@@ -1095,10 +1095,6 @@ button[role="switch"][aria-checked="true"]:not(.liquid-switch-solid)::before {
     inset 0 1px 0 rgba(247, 244, 236, 0.24);
   -webkit-backdrop-filter: blur(14px) saturate(130%);
   backdrop-filter: blur(14px) saturate(130%);
-}
-
-.assistant-answer {
-  line-height: 1.68;
 }
 
 .message-actions {

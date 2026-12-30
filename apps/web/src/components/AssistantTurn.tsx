@@ -1304,7 +1304,7 @@ export function AssistantTurn({
           <span>{toolActivityLabel(runningTool)}</span>
         </p>
       ) : null}
-      <div className="assistant-answer assistant-answer--chat" aria-busy={streaming}>
+      <div className="assistant-answer assistant-answer--chat markdown-prose" aria-busy={streaming}>
         {message.content.length > 0 ? (
           <MarkdownAnswer
             content={message.content}

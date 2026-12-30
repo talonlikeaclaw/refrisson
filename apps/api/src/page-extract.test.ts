@@ -230,6 +230,32 @@ describe("extractPageContent", () => {
     expect(extracted.markdown).not.toContain("<table>");
   });
 
+  it("flattens nested tables inside cells into readable row text", () => {
+    const html = `<!doctype html>
+      <html><head><title>Navbox</title></head><body><main><article>
+        <h1>Navbox</h1>
+        <p>Guide links follow in the nested table below.</p>
+        <table>
+          <tbody>
+            <tr><th colspan="2">Tutorials</th></tr>
+            <tr><th>Beginner guides</th><td><table><tbody>
+              <tr><td><a href="https://example.test/beginner">Beginner's guide</a></td><td><a href="https://example.test/first">Your first 10 minutes</a></td></tr>
+              <tr><td><a href="https://example.test/biomes">Best biomes</a></td><td>Survival tips</td></tr>
+            </tbody></table></td></tr>
+          </tbody>
+        </table>
+      </article></main></body></html>`;
+    const extracted = extractPageContent(html, "text/html; charset=utf-8");
+    const guideLine = extracted.markdown
+      .split("\n")
+      .find((line) => line.includes("Beginner guides"));
+    expect(guideLine).toContain("[Beginner's guide](https://example.test/beginner)");
+    expect(guideLine).toContain("Your first 10 minutes");
+    expect(guideLine).toContain("Best biomes");
+    expect(guideLine).toContain("Survival tips");
+    expect(extracted.markdown).not.toMatch(/^\s*\|+\s*$/m);
+  });
+
   it("falls back to the best prose candidate when Readability returns only chrome", () => {
     const html = `<!doctype html>
       <html><head><title>Install the package</title></head><body>
