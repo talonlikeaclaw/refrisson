@@ -307,7 +307,7 @@ Provider credentials use one record per account and provider: `user_id`, `provid
 - Return `403` for cross-account resource access.
 - Use cursor pagination and idempotency keys on sends and retries.
 - Write audit events for sign-in, credential changes, memory deletes, exports, and account deletion.
-- Allow only these assistant tools in V1: `note_search`, `note_read`, `note_list`, `note_write`, `memory_search`, `memory_get`, `memory_list`, `memory_propose`, `pending_proposals_list`, `memory_conflicts_list`, `memory_conflict_dismiss`, `memory_conflict_resolve`, `memory_review_summary`, `rename_chat`, `web_search`, and `web_fetch`.
+- Allow only these assistant tools in V1: `note_search`, `note_read`, `note_list`, `note_write`, `note_capture_url`, `memory_search`, `memory_get`, `memory_list`, `memory_propose`, `pending_proposals_list`, `pending_proposal_withdraw`, `memory_conflicts_list`, `memory_conflict_inspect`, `memory_conflict_dismiss`, `memory_conflict_resolve`, `memory_review_summary`, `rename_chat`, `conversation_search`, `conversation_read`, `web_search`, `web_fetch`, and `web_fetch_many`.
 
 ## Web and PWA
 
