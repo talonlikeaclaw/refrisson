@@ -1,7 +1,8 @@
 import type { UsageSummary } from "@refrisson/shared";
 import { useEffect, useState } from "react";
-import { ApiError } from "../lib/conversationApi";
+import { ApiError } from "../lib/apiClient";
 import { getUsageSummary } from "../lib/settingsApi";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, HistoryIcon } from "./Icons";
 
@@ -41,7 +42,7 @@ export function SettingsUsagePanel({
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
+          redirectIfUnauthorized(cause);
           return;
         }
         setLoadError(userErrorMessage(cause, "Could not load usage."));

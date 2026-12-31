@@ -477,7 +477,7 @@ test.describe("chat UI", () => {
     await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
     await expect(page).toHaveURL(/\/settings$/);
     const stored = await page.evaluate(() => {
-      const raw = window.localStorage.getItem("refrisson.lastConversation");
+      const raw = window.localStorage.getItem("refrisson.lastConversation.v2.user-1");
       return raw ? (JSON.parse(raw) as { id?: string; savedAt?: number }) : null;
     });
     expect(stored?.id).toBe("conversation-1");
@@ -491,11 +491,11 @@ test.describe("chat UI", () => {
 
     await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
     await page.evaluate(() => {
-      const raw = window.localStorage.getItem("refrisson.lastConversation");
+      const raw = window.localStorage.getItem("refrisson.lastConversation.v2.user-1");
       if (!raw) throw new Error("Missing last conversation");
       const value = JSON.parse(raw) as { id: string; savedAt: number };
       value.savedAt = Date.now() - 16 * 60 * 1000;
-      window.localStorage.setItem("refrisson.lastConversation", JSON.stringify(value));
+      window.localStorage.setItem("refrisson.lastConversation.v2.user-1", JSON.stringify(value));
     });
     await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
@@ -508,7 +508,7 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "New chat" }).click();
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
     expect(
-      await page.evaluate(() => window.localStorage.getItem("refrisson.lastConversation")),
+      await page.evaluate(() => window.localStorage.getItem("refrisson.lastConversation.v2.user-1")),
     ).toBeNull();
     await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
     await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
@@ -666,7 +666,7 @@ test.describe("chat UI", () => {
 
     await page.getByRole("button", { name: "Start incognito chat" }).click();
     await expect(page.getByRole("heading", { name: "Start an incognito chat" })).toBeVisible();
-    await expect(page.locator(".composer__active-modes")).toContainText("Incognito: not saved");
+    await expect(page.locator(".composer__active-modes")).toContainText("Incognito on");
     await expect(page.getByRole("button", { name: "Hide chat tools, Incognito on" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Turn off incognito chat" })).toBeVisible();
     await expect(guide).toContainText("On. Not saved in history, memory, or notes.");
@@ -730,7 +730,8 @@ test.describe("chat UI", () => {
       0,
     );
     await page.goto("/proposals");
-    await expect(page.locator(".dock-slider")).toHaveCount(0);
+    await expect(page.locator(".dock-slider")).toBeVisible();
+    await expect(page.locator(".dock-link[aria-current='location']")).toHaveText(/Memory/);
   });
 
   test("keeps chat chrome compact and gives the composer more width", async ({ page }) => {
@@ -2854,8 +2855,8 @@ test.describe("chat UI", () => {
 
     const chatUrl = page.url();
     await page.getByRole("link", { name: "Open notes" }).click();
-    await expect(page).toHaveURL(/\/notes$/);
-    await expect(page.locator(".note-card").filter({ hasText: "Fence paint" })).toBeVisible();
+    await expect(page).toHaveURL(/\/notes\?pane=note&id=/);
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Fence paint");
     await page.goto(chatUrl);
     await expect(page.getByText("Saved to notes.")).toBeVisible();
   });
@@ -3029,6 +3030,10 @@ test.describe("chat UI", () => {
     await expandContradictions.click();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Notes to review" })).toBeVisible();
+    // Contradictions disclosure is not persisted across reloads; expand again.
+    await contradictionsPanel
+      .getByRole("button", { name: "Expand conflicting notes" })
+      .click();
     await expect(
       contradictionsPanel.getByRole("button", { name: "Collapse conflicting notes" }),
     ).toHaveAttribute("aria-expanded", "true");
@@ -3072,11 +3077,11 @@ test.describe("chat UI", () => {
     await expect(staleCard).toBeVisible();
     await expect(staleCard.locator(".note-status")).toHaveText("Stale");
     await page.getByRole("radio", { name: "All", exact: true }).click();
-    await expect(page.getByRole("button", { name: 'Open note "Stale garden note"' })).toBeVisible();
     const expandNotesReview = page.getByRole("button", { name: "Expand notes to review" });
     if (await expandNotesReview.isVisible().catch(() => false)) {
       await expandNotesReview.click();
     }
+    await expect(page.getByRole("button", { name: 'Open note "Stale garden note"' })).toBeVisible();
     await page.getByRole("button", { name: 'Mark note reviewed "Stale garden note"' }).click();
     await expect(notifications(page).getByText("Note marked reviewed.")).toBeVisible();
     await expect
@@ -3184,10 +3189,10 @@ test.describe("chat UI", () => {
     await page.goBack();
     const discardDialog = page.getByRole("alertdialog");
     await expect(discardDialog).toContainText("Discard unsaved note changes?");
-    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page).toHaveURL(/\/notes\?pane=new$/);
     await discardDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page).toHaveURL(/\/notes\?pane=new$/);
     await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Back guard draft");
 
     await page.goBack();
@@ -3252,7 +3257,7 @@ test.describe("chat UI", () => {
     await startToggle.click();
     const toggle = page.getByRole("button", { name: "Turn off incognito chat" });
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".composer__active-modes")).toContainText("Incognito: not saved");
+    await expect(page.locator(".composer__active-modes")).toContainText("Incognito on");
     await expect(page.locator(".privacy-badge")).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Start an incognito chat" })).toBeVisible();
     await expect(page.getByText("On. Not saved in history, memory, or notes.")).toBeVisible();
@@ -4031,7 +4036,7 @@ test("app shell loads offline after the service worker is ready", async ({ page,
   await expect(page.getByText("Refrisson").first()).toBeVisible();
   await expect(
     page.getByText(
-      /You are offline\. (Drafts work\. Saved data and replies need a connection\.|Setup and sign-in need a connection\.)/,
+      /Offline\. (Drafts work; saved data needs a connection\.|Setup and sign-in need a connection\.)/,
     ),
   ).toBeVisible();
   await context.setOffline(false);

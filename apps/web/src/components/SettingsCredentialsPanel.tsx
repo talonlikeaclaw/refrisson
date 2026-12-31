@@ -2,7 +2,7 @@ import type { ProviderCredentialMetadata } from "@refrisson/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { requestScopedRefresh } from "../lib/appRefresh";
 import { formatDateTime } from "../lib/chat";
-import { ApiError } from "../lib/conversationApi";
+import { ApiError } from "../lib/apiClient";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import {
   deleteProviderCredential,
@@ -106,7 +106,7 @@ export function SettingsCredentialsPanel({
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
+          redirectIfUnauthorized(cause);
           return;
         }
         setLoadError(userErrorMessage(cause, "Could not load credentials."));

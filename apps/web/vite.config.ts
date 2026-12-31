@@ -14,8 +14,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: "autoUpdate",
-      injectRegister: "script",
+      registerType: "prompt",
+      injectRegister: false,
       includeAssets: ["icons/apple-touch-icon.png", "icons/favicon.svg"],
       manifest: {
         name: "Refrisson",
@@ -41,7 +41,7 @@ export default defineConfig({
             name: "New chat",
             short_name: "Chat",
             description: "Start a new conversation with Refrisson.",
-            url: "/",
+            url: "/?new=1",
             icons: [{ src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" }],
           },
           {
@@ -65,8 +65,8 @@ export default defineConfig({
         navigateFallback: "index.html",
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
-        clientsClaim: true,
-        skipWaiting: true,
+        clientsClaim: false,
+        skipWaiting: false,
       },
       devOptions: { enabled: false },
     }),

@@ -8,11 +8,10 @@ import type {
 } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertIcon,
   CheckIcon,
-  ChevronIcon,
   ExternalLinkIcon,
   HistoryIcon,
   MemoryIcon,
@@ -29,9 +28,11 @@ import {
   GlassPopoverTrigger,
 } from "../components/liquid-glass/glass-popover";
 import { GlassSearch } from "../components/liquid-glass/glass-search";
+import { MemoryCard, memorySnippet, reviewKindLabel, statusLabel } from "../components/MemoryCard";
+import { ReviewDisclosure } from "../components/ReviewDisclosure";
+import { ApiError } from "../lib/apiClient";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatDateTime, formatMemoryDate, formatReviewWeek } from "../lib/chat";
-import { ApiError } from "../lib/conversationApi";
 import {
   deleteMemory,
   forgetDeletedMemories,
@@ -44,6 +45,7 @@ import {
   updateMemory,
 } from "../lib/memoryApi";
 import { readMemoryReviewOpen, saveMemoryReviewOpen } from "../lib/preferences";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { formatReviewDate } from "../lib/reviewDates";
 import { useUnsavedChanges } from "../lib/unsavedChanges";
 import { usePendingProposalCount } from "../lib/usePendingProposalCount";
@@ -55,49 +57,6 @@ const statusTabs: Array<{ value: StatusFilter; label: string }> = [
   { value: "superseded", label: "Deleted" },
   { value: "all", label: "All" },
 ];
-
-function sourceHref(entry: MemoryEntry): string {
-  const params = new URLSearchParams({ conversation: entry.sourceConversationId ?? "" });
-  if (entry.sourceMessageId) params.set("message", entry.sourceMessageId);
-  return `/?${params.toString()}`;
-}
-
-function statusLabel(entry: MemoryEntry): string {
-  return entry.status === "active" ? "active" : "deleted";
-}
-
-function historyActionLabel(action: MemoryHistoryAction): string {
-  if (action === "edited") return "Before edit";
-  if (action === "deleted") return "Before delete";
-  if (action === "reviewed") return "Before review";
-  return "Before restore";
-}
-
-function reviewKindLabel(kind: MemoryReviewKind): string {
-  if (kind === "stale") return "Review due";
-  if (kind === "duplicate") return "Duplicate";
-  return "Conflict";
-}
-
-function memorySnippet(text: string): string {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  return normalized.length > 64 ? `${normalized.slice(0, 63)}…` : normalized;
-}
-
-function epistemicLabel(value: string): string {
-  if (value === "verified") return "Verified";
-  if (value === "assumption") return "Assumption";
-  if (value === "opinion") return "Opinion";
-  return value;
-}
-
-function redirectIfUnauthorized(cause: unknown): boolean {
-  if (cause instanceof ApiError && cause.status === 401) {
-    window.location.assign("/sign-in");
-    return true;
-  }
-  return false;
-}
 
 function listTitle(statusFilter: StatusFilter, query: string): string {
   if (query.trim()) return "Search results";
@@ -113,10 +72,23 @@ export function MemoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [appliedQuery, setAppliedQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [appliedQuery, setAppliedQuery] = useState(() => searchParams.get("q") ?? "");
+  const location = useLocation();
+  const targetedReview = location.hash === "#memory-review-title";
+  const fromReview = (location.state as { returnTo?: unknown } | null)?.returnTo === "/review";
+  const [debouncedQuery, setDebouncedQuery] = useState(() => searchParams.get("q") ?? "");
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => {
+    const status = searchParams.get("status");
+    return status === "all" || status === "active" || status === "superseded" ? status : "active";
+  });
+  const lastFilterSerialRef = useRef(
+    JSON.stringify({
+      q: searchParams.get("q") ?? "",
+      status: searchParams.get("status") ?? "active",
+    }),
+  );
   const [editingEntry, setEditingEntry] = useState<MemoryEntry | null>(null);
   const editingId = editingEntry?.id ?? null;
   const [editText, setEditText] = useState("");
@@ -141,7 +113,9 @@ export function MemoryPage() {
   const [reviewData, setReviewData] = useState<MemoryReviewResponse | null>(null);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
-  const [reviewOpen, setReviewOpen] = useState(readMemoryReviewOpen);
+  const [reviewOpen, setReviewOpen] = useState(
+    () => readMemoryReviewOpen() || location.hash === "#memory-review-title",
+  );
 
   const editingVisible =
     editingEntry !== null && memories.some((entry) => entry.id === editingEntry.id);
@@ -209,13 +183,43 @@ export function MemoryPage() {
     });
   }
 
+  function replaceFilterParams(mutate: (params: URLSearchParams) => void) {
+    const params = new URLSearchParams(searchParams);
+    mutate(params);
+    lastFilterSerialRef.current = JSON.stringify({
+      q: params.get("q") ?? "",
+      status: params.get("status") ?? "active",
+    });
+    setSearchParams(params, { replace: true });
+  }
+
+  useEffect(() => {
+    const serial = JSON.stringify({
+      q: searchParams.get("q") ?? "",
+      status: searchParams.get("status") ?? "active",
+    });
+    if (serial === lastFilterSerialRef.current) return;
+    lastFilterSerialRef.current = serial;
+    const status = searchParams.get("status");
+    setAppliedQuery(searchParams.get("q") ?? "");
+    setStatusFilter(
+      status === "all" || status === "active" || status === "superseded" ? status : "active",
+    );
+    setSearchResetKey((current) => current + 1);
+  }, [searchParams]);
+
   function handleSearchChange(next: string) {
-    setAppliedQuery(next.trim());
+    const trimmed = next.trim();
+    setAppliedQuery(trimmed);
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
     setConfirmForgetDeleted(false);
     setHistoryOpenId(null);
     setHistoryError(null);
+    replaceFilterParams((params) => {
+      if (trimmed) params.set("q", trimmed);
+      else params.delete("q");
+    });
   }
 
   function clearSearch() {
@@ -225,6 +229,7 @@ export function MemoryPage() {
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
     setConfirmForgetDeleted(false);
+    replaceFilterParams((params) => params.delete("q"));
   }
 
   function selectStatusFilter(next: StatusFilter) {
@@ -234,6 +239,10 @@ export function MemoryPage() {
     setConfirmForgetDeleted(false);
     setHistoryOpenId(null);
     setHistoryError(null);
+    replaceFilterParams((params) => {
+      if (next === "active") params.delete("status");
+      else params.set("status", next);
+    });
   }
 
   function revealFilteredEntry(entry: MemoryEntry) {
@@ -245,6 +254,20 @@ export function MemoryPage() {
     if (statusFilter !== "all" && statusFilter !== entry.status) {
       setStatusFilter(entry.status);
     }
+    replaceFilterParams((params) => {
+      params.delete("q");
+      if (statusFilter !== "all" && statusFilter !== entry.status) {
+        if (entry.status === "active") params.delete("status");
+        else params.set("status", entry.status);
+      }
+    });
+  }
+
+  function focusMemoryCard(entry: MemoryEntry) {
+    const card = document.querySelector<HTMLElement>(`[data-memory-id="${entry.id}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: "nearest" });
+    card.focus();
   }
 
   function startEdit(entry: MemoryEntry, reveal = false) {
@@ -508,6 +531,25 @@ export function MemoryPage() {
       reviewFlags.set(memory.id, kinds);
     }
   }
+  const memoryReviewDigest = reviewData ? (
+    <p className="memory-review__digest">
+      <span>
+        Week of <time dateTime={reviewData.weekOf}>{formatReviewWeek(reviewData.weekOf)}</time>
+      </span>
+      <span>
+        <GlassCounter value={reviewCounts.total} /> need review
+      </span>
+      <span>
+        <GlassCounter value={reviewCounts.conflict} /> conflicts
+      </span>
+      <span>
+        <GlassCounter value={reviewCounts.stale} /> review due
+      </span>
+      <span>
+        <GlassCounter value={reviewCounts.duplicate} /> duplicates
+      </span>
+    </p>
+  ) : null;
   function toggleReviewOpen() {
     setReviewOpen((current) => {
       const next = !current;
@@ -516,10 +558,28 @@ export function MemoryPage() {
     });
   }
 
+  useEffect(() => {
+    if (!targetedReview || !reviewData) return;
+    const heading = document.getElementById("memory-review-title");
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus();
+  }, [targetedReview, reviewData]);
+
+  const memoryFilterParams = new URLSearchParams();
+  if (appliedQuery.trim()) memoryFilterParams.set("q", appliedQuery.trim());
+  if (statusFilter !== "active") memoryFilterParams.set("status", statusFilter);
+  const memoryProposalsReturnTo = `/memory${memoryFilterParams.toString() ? `?${memoryFilterParams.toString()}` : ""}`;
   return (
     <>
       <div className="page-scroll">
         <div className="page-column">
+          {fromReview ? (
+            <p>
+              <Link className="button button--quiet button--compact" to="/review">
+                Back to Review
+              </Link>
+            </p>
+          ) : null}
           <p className="page-intro">
             The assistant uses active memories in chat. Delete stops use of a memory until you
             restore it. Forget deletes a memory and its history permanently.
@@ -546,7 +606,7 @@ export function MemoryPage() {
               blur={8}
               onAction={(item) => {
                 const entry = memories.find((memory) => memory.id === item.value);
-                if (entry) requestStartEdit(entry);
+                if (entry) focusMemoryCard(entry);
               }}
               onQueryChange={handleSearchChange}
               placeholder="Search memories"
@@ -559,150 +619,102 @@ export function MemoryPage() {
               size="lg"
               value={statusFilter}
             />
-            {pendingProposalCount > 0 ? (
+            {pendingProposalCount.state === "unavailable" ||
+            (pendingProposalCount.state === "ready" && pendingProposalCount.count > 0) ? (
               <Link
                 className="button button--quiet button--compact"
-                state={{ from: "/memory" }}
+                state={{ returnTo: memoryProposalsReturnTo }}
                 to="/proposals?kind=memory"
               >
                 <span>Review pending proposals</span>
               </Link>
             ) : null}
+            <Link className="button button--quiet button--compact" to="/review">
+              Review
+            </Link>
           </section>
 
-          {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
-            <section className="panel memory-review" aria-labelledby="memory-review-title">
-              <div className="panel__head memory-review__head">
-                <span className="panel__icon" aria-hidden="true">
-                  <HistoryIcon />
-                </span>
-                <div className="memory-review__heading">
-                  <h2 id="memory-review-title">Memories to review</h2>
-                  {reviewData ? (
-                    <p className="memory-review__digest">
-                      <span>
-                        Week of{" "}
-                        <time dateTime={reviewData.weekOf}>
-                          {formatReviewWeek(reviewData.weekOf)}
-                        </time>
-                      </span>
-                      <span>
-                        <GlassCounter value={reviewCounts.total} /> need review
-                      </span>
-                      <span>
-                        <GlassCounter value={reviewCounts.conflict} /> conflicts
-                      </span>
-                      <span>
-                        <GlassCounter value={reviewCounts.stale} /> review due
-                      </span>
-                      <span>
-                        <GlassCounter value={reviewCounts.duplicate} /> duplicates
-                      </span>
-                    </p>
-                  ) : null}
-                </div>
-                <button
-                  type="button"
-                  className="memory-review__toggle"
-                  aria-expanded={reviewOpen}
-                  aria-controls="memory-review-body"
-                  aria-label={
-                    reviewOpen ? "Collapse memories to review" : "Expand memories to review"
-                  }
-                  onClick={toggleReviewOpen}
-                >
-                  <ChevronIcon
-                    className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`}
-                  />
-                </button>
-              </div>
-              {reviewsError || reviewOpen ? (
-                <div id="memory-review-body" className="memory-review__body">
-                  {reviewsError ? (
-                    <div className="memory-review__error" role="alert">
-                      <p>
-                        <AlertIcon />
-                        <span>{reviewsError}</span>
-                      </p>
-                      <button
-                        type="button"
-                        className="button button--quiet button--compact"
-                        onClick={refreshReviews}
+          {targetedReview || reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
+            <ReviewDisclosure
+              bodyId="memory-review-body"
+              titleId="memory-review-title"
+              title="Memories to review"
+              toggleLabel="memories to review"
+              icon={<HistoryIcon />}
+              digest={memoryReviewDigest}
+              open={reviewOpen}
+              onToggle={toggleReviewOpen}
+              error={reviewsError}
+              onRetry={refreshReviews}
+            >
+              {reviewData && reviewData.reviews.length === 0 ? (
+                <p className="memory-review__empty">No memories to review.</p>
+              ) : reviewData ? (
+                <ul className="memory-review-list">
+                  {reviewData.reviews.map((review) => {
+                    const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
+                    return (
+                      <li
+                        key={review.id}
+                        className={`memory-review-item memory-review-item--${review.kind}`}
                       >
-                        Try again
-                      </button>
-                    </div>
-                  ) : reviewData ? (
-                    <ul className="memory-review-list">
-                      {reviewData.reviews.map((review) => {
-                        const staleMemory =
-                          review.kind === "stale" ? review.memories[0] : undefined;
-                        return (
-                          <li
-                            key={review.id}
-                            className={`memory-review-item memory-review-item--${review.kind}`}
-                          >
-                            <span className="memory-review-kind">
-                              {reviewKindLabel(review.kind)}
-                            </span>
-                            <p className="memory-review-item__summary">{review.summary}</p>
-                            {review.reason ? (
-                              <p className="memory-review-item__reason">
-                                Why it was flagged: {review.reason}
-                              </p>
-                            ) : null}
-                            <div className="memory-review-item__memories">
-                              {review.memories.map((memory) => (
-                                <div key={memory.id} className="memory-review-item__memories">
-                                  <p className="memory-review-item__text">{memory.text}</p>
-                                  <div className="memory-actions">
-                                    <button
-                                      type="button"
-                                      className="button button--quiet button--compact"
-                                      aria-label={`Open memory: ${memorySnippet(memory.text)}`}
-                                      onClick={() => requestStartEdit(memory, true)}
-                                    >
-                                      Open memory
-                                    </button>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                            {staleMemory ? (
+                        <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
+                        <p className="memory-review-item__summary">{review.summary}</p>
+                        {review.reason ? (
+                          <p className="memory-review-item__reason">
+                            Why it was flagged: {review.reason}
+                          </p>
+                        ) : null}
+                        <div className="memory-review-item__memories">
+                          {review.memories.map((memory) => (
+                            <div key={memory.id} className="memory-review-item__memories">
+                              <p className="memory-review-item__text">{memory.text}</p>
                               <div className="memory-actions">
                                 <button
                                   type="button"
-                                  className="button button--primary button--compact"
-                                  aria-label={`Mark memory reviewed: ${memorySnippet(staleMemory.text)}`}
-                                  onClick={() =>
-                                    void handleReview(staleMemory, {
-                                      type: "review",
-                                      reviewId: review.id,
-                                    })
-                                  }
-                                  disabled={workingId === staleMemory.id}
+                                  className="button button--quiet button--compact"
+                                  aria-label={`Open memory: ${memorySnippet(memory.text)}`}
+                                  onClick={() => requestStartEdit(memory, true)}
                                 >
-                                  <CheckIcon />
-                                  <span>
-                                    {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
-                                  </span>
+                                  Open memory
                                 </button>
                               </div>
-                            ) : null}
-                            {reviewError?.id === review.id ? (
-                              <p className="memory-feedback memory-feedback--error" role="alert">
-                                <AlertIcon />
-                                <span>{reviewError.message}</span>
-                              </p>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  ) : null}
-                </div>
+                            </div>
+                          ))}
+                        </div>
+                        {staleMemory ? (
+                          <div className="memory-actions">
+                            <button
+                              type="button"
+                              className="button button--primary button--compact"
+                              aria-label={`Mark memory reviewed: ${memorySnippet(staleMemory.text)}`}
+                              onClick={() =>
+                                void handleReview(staleMemory, {
+                                  type: "review",
+                                  reviewId: review.id,
+                                })
+                              }
+                              disabled={workingId === staleMemory.id}
+                            >
+                              <CheckIcon />
+                              <span>
+                                {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
+                              </span>
+                            </button>
+                          </div>
+                        ) : null}
+                        {reviewError?.id === review.id ? (
+                          <p className="memory-feedback memory-feedback--error" role="alert">
+                            <AlertIcon />
+                            <span>{reviewError.message}</span>
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
               ) : null}
-            </section>
+            </ReviewDisclosure>
           ) : null}
 
           {editingEntry && !loading && !editingVisible && !error ? (
@@ -818,289 +830,47 @@ export function MemoryPage() {
                 ) : null}
               </div>
               <ul className="memory-list">
-                {memories.map((entry) => {
-                  const editing = editingId === entry.id;
-                  const historyOpen = historyOpenId === entry.id;
-                  const history = histories[entry.id];
-                  return (
-                    <li
-                      key={entry.id}
-                      className={`memory-card${entry.status === "superseded" ? " memory-card--deleted" : ""}`}
-                    >
-                      {editing ? (
-                        <form
-                          className="memory-edit"
-                          onSubmit={(event) => handleSaveEdit(event, entry)}
-                        >
-                          <label className="memory-edit__label" htmlFor={`memory-edit-${entry.id}`}>
-                            Edit memory text
-                          </label>
-                          <textarea
-                            ref={editInputRef}
-                            id={`memory-edit-${entry.id}`}
-                            className="memory-edit__input"
-                            value={editText}
-                            onChange={(event) => setEditText(event.target.value)}
-                            maxLength={2000}
-                            required
-                            disabled={savingId === entry.id}
-                          />
-                          {editError ? (
-                            <p className="memory-feedback memory-feedback--error" role="alert">
-                              <AlertIcon />
-                              <span>{editError}</span>
-                            </p>
-                          ) : null}
-                          <div className="memory-actions">
-                            <button
-                              type="submit"
-                              className="button button--primary button--compact"
-                              disabled={
-                                savingId === entry.id ||
-                                editText.trim().length === 0 ||
-                                editText === entry.text
-                              }
-                            >
-                              {savingId === entry.id ? "Saving…" : "Save"}
-                            </button>
-                            <button
-                              type="button"
-                              className="button button--quiet button--compact"
-                              onClick={requestCancelEdit}
-                              disabled={savingId === entry.id}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <>
-                          <p className="memory-card__text">{entry.text}</p>
-                          <div className="memory-card__meta">
-                            <span
-                              className={`memory-status${entry.status === "superseded" ? " memory-status--deleted" : ""}`}
-                            >
-                              {statusLabel(entry)}
-                            </span>
-                            {[...(reviewFlags.get(entry.id) ?? [])].map((kind) => (
-                              <span
-                                key={kind}
-                                className={`memory-review-badge memory-review-badge--${kind}`}
-                              >
-                                {reviewKindLabel(kind)}
-                              </span>
-                            ))}
-                            <span>
-                              Saved{" "}
-                              <time dateTime={entry.createdAt}>
-                                {formatMemoryDate(entry.createdAt)}
-                              </time>
-                            </span>
-                            {entry.updatedAt !== entry.createdAt ? (
-                              <span>
-                                Updated{" "}
-                                <time dateTime={entry.updatedAt}>
-                                  {formatMemoryDate(entry.updatedAt)}
-                                </time>
-                              </span>
-                            ) : null}
-                            {entry.epistemic ? (
-                              <span>Evidence: {epistemicLabel(entry.epistemic)}</span>
-                            ) : null}
-                            <span>{Math.round(entry.confidence * 100)}% confident</span>
-                            {entry.reviewBy ? (
-                              <span>
-                                Review by{" "}
-                                <time dateTime={entry.reviewBy}>
-                                  {formatReviewDate(entry.reviewBy)}
-                                </time>
-                              </span>
-                            ) : null}
-                          </div>
-                          {entry.sourceConversationId ? (
-                            <Link
-                              className="source-link memory-source-link"
-                              aria-label={`${
-                                entry.sourceMessageId
-                                  ? "Open source message"
-                                  : "Open source conversation"
-                              }: ${memorySnippet(entry.text)}`}
-                              to={sourceHref(entry)}
-                            >
-                              <span>
-                                {entry.sourceMessageId
-                                  ? "Open source message"
-                                  : "Open source conversation"}
-                              </span>
-                              <ExternalLinkIcon />
-                            </Link>
-                          ) : null}
-                          {cardError?.id === entry.id ? (
-                            <p className="memory-feedback memory-feedback--error" role="alert">
-                              <AlertIcon />
-                              <span>{cardError.message}</span>
-                            </p>
-                          ) : null}
-                          {entry.status === "active" && reviewFlags.get(entry.id)?.has("stale") ? (
-                            <div className="memory-card__review-action">
-                              <button
-                                type="button"
-                                className="button button--primary button--compact"
-                                aria-label={`Mark memory reviewed: ${memorySnippet(entry.text)}`}
-                                onClick={() => void handleReview(entry, { type: "card" })}
-                                disabled={workingId === entry.id}
-                              >
-                                <CheckIcon />
-                                <span>{workingId === entry.id ? "Saving…" : "Mark reviewed"}</span>
-                              </button>
-                            </div>
-                          ) : null}
-                          <div className="memory-actions">
-                            <GlassPopover
-                              open={historyOpen}
-                              tempo="quick"
-                              onOpenChange={(open) => {
-                                if (open !== historyOpen) void toggleHistory(entry);
-                              }}
-                            >
-                              <GlassPopoverTrigger
-                                className="memory-history-trigger"
-                                aria-label={`Memory history: ${memorySnippet(entry.text)}`}
-                              >
-                                <HistoryIcon />
-                                <span>History</span>
-                              </GlassPopoverTrigger>
-                              <GlassPopoverContent
-                                align="start"
-                                className="memory-history-popover"
-                                over="edge"
-                                side="bottom"
-                              >
-                                <GlassPopoverTitle>Memory history</GlassPopoverTitle>
-                                <div className="memory-history" id={`memory-history-${entry.id}`}>
-                                  {historyLoadingId === entry.id ? (
-                                    <span
-                                      className="skeleton skeleton--short"
-                                      role="status"
-                                      aria-label="Loading memory history"
-                                    />
-                                  ) : historyError ? (
-                                    <p className="memory-proposal__error" role="alert">
-                                      <AlertIcon />
-                                      <span>{historyError}</span>
-                                    </p>
-                                  ) : !history || history.length === 0 ? (
-                                    <p className="memory-history__empty">
-                                      No earlier versions for this memory.
-                                    </p>
-                                  ) : (
-                                    <ul className="memory-history__list">
-                                      {history.map((event) => (
-                                        <li key={event.eventId} className="memory-history__item">
-                                          <div className="memory-history__meta">
-                                            <span className="memory-history__action">
-                                              {historyActionLabel(event.action)}
-                                            </span>
-                                            <time dateTime={event.at}>
-                                              {formatDateTime(event.at)}
-                                            </time>
-                                          </div>
-                                          <p className="memory-history__text">
-                                            {event.snapshot.text}
-                                          </p>
-                                          <button
-                                            type="button"
-                                            className="button button--quiet button--compact"
-                                            aria-label={`Restore version from ${formatDateTime(event.at)}: ${memorySnippet(event.snapshot.text)}`}
-                                            onClick={() => void handleRestore(entry, event.eventId)}
-                                            disabled={workingId === entry.id}
-                                          >
-                                            Restore this version
-                                          </button>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                                <GlassPopoverClose>Close</GlassPopoverClose>
-                              </GlassPopoverContent>
-                            </GlassPopover>
-                            {entry.status === "active" ? (
-                              <>
-                                <button
-                                  type="button"
-                                  className="button button--quiet button--compact"
-                                  aria-label={`Edit memory: ${memorySnippet(entry.text)}`}
-                                  onClick={() => requestStartEdit(entry)}
-                                >
-                                  Edit
-                                </button>
-                                {confirmDeleteId === entry.id ? (
-                                  <InlineConfirm
-                                    message="Move this memory to Deleted? You can restore it later."
-                                    confirmLabel="Move to Deleted"
-                                    busy={workingId === entry.id}
-                                    onConfirm={() => handleDelete(entry)}
-                                    onCancel={() => setConfirmDeleteId(null)}
-                                  />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="button button--quiet button--compact"
-                                    aria-label={`Move memory to Deleted: ${memorySnippet(entry.text)}`}
-                                    title="Move to Deleted. You can restore it later."
-                                    onClick={() => {
-                                      setCardError(null);
-                                      setConfirmForgetId(null);
-                                      setConfirmDeleteId(entry.id);
-                                    }}
-                                  >
-                                    Move to Deleted
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <button
-                                type="button"
-                                className="button button--primary button--compact"
-                                aria-label={`Restore memory: ${memorySnippet(entry.text)}`}
-                                onClick={() => void handleRestore(entry)}
-                                disabled={workingId === entry.id}
-                              >
-                                <RefreshIcon />
-                                <span>{workingId === entry.id ? "Restoring…" : "Restore"}</span>
-                              </button>
-                            )}
-                            {confirmForgetId === entry.id ? (
-                              <InlineConfirm
-                                message="Forget this memory permanently? You cannot undo this. Recall stops and its history is deleted."
-                                confirmLabel="Forget permanently"
-                                slideInstruction="Slide to forget permanently"
-                                busy={workingId === entry.id}
-                                onConfirm={() => handleForget(entry)}
-                                onCancel={() => setConfirmForgetId(null)}
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                className="button button--danger button--compact"
-                                aria-label={`Forget memory permanently: ${memorySnippet(entry.text)}`}
-                                title="Permanently forget this memory and its history."
-                                onClick={() => {
-                                  setCardError(null);
-                                  setConfirmDeleteId(null);
-                                  setConfirmForgetId(entry.id);
-                                }}
-                              >
-                                Forget permanently
-                              </button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </li>
-                  );
-                })}
+                {memories.map((entry) => (
+                  <MemoryCard
+                    key={entry.id}
+                    entry={entry}
+                    editing={editingId === entry.id}
+                    editText={editText}
+                    onEditTextChange={setEditText}
+                    editInputRef={editInputRef}
+                    editError={editError}
+                    savingId={savingId}
+                    onSaveEdit={(event) => handleSaveEdit(event, entry)}
+                    onCancelEdit={requestCancelEdit}
+                    reviewFlags={reviewFlags}
+                    cardError={cardError}
+                    workingId={workingId}
+                    historyOpen={historyOpenId === entry.id}
+                    history={histories[entry.id]}
+                    historyLoading={historyLoadingId === entry.id}
+                    historyError={historyError}
+                    onToggleHistory={() => void toggleHistory(entry)}
+                    onRestore={(eventId) => void handleRestore(entry, eventId)}
+                    onStartEdit={() => requestStartEdit(entry)}
+                    confirmDelete={confirmDeleteId === entry.id}
+                    onConfirmDelete={() => handleDelete(entry)}
+                    onCancelConfirmDelete={() => setConfirmDeleteId(null)}
+                    onRequestDelete={() => {
+                      setCardError(null);
+                      setConfirmForgetId(null);
+                      setConfirmDeleteId(entry.id);
+                    }}
+                    confirmForget={confirmForgetId === entry.id}
+                    onConfirmForget={() => handleForget(entry)}
+                    onCancelConfirmForget={() => setConfirmForgetId(null)}
+                    onRequestForget={() => {
+                      setCardError(null);
+                      setConfirmDeleteId(null);
+                      setConfirmForgetId(entry.id);
+                    }}
+                    onReview={() => void handleReview(entry, { type: "card" })}
+                  />
+                ))}
               </ul>
             </section>
           )}

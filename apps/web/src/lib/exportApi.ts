@@ -2,28 +2,11 @@ import {
   ACCOUNT_DELETE_CONFIRMATION,
   accountDeleteInputSchema,
   accountDeleteResponseSchema,
-  apiErrorResponseSchema,
   MEMORY_EXPORT_FORMAT,
   type MemoryImportResponse,
   memoryImportResponseSchema,
 } from "@refrisson/shared";
-import { ApiError } from "./conversationApi";
-
-async function toApiError(response: Response): Promise<ApiError> {
-  let message = response.status === 401 ? "Sign in to continue." : "The request failed.";
-  let code: string | undefined;
-  try {
-    const parsed = apiErrorResponseSchema.safeParse(await response.json());
-    if (parsed.success) {
-      const bodyMessage = parsed.data.error ?? parsed.data.message;
-      if (bodyMessage && bodyMessage.trim().length > 0) message = bodyMessage;
-      code = parsed.data.code;
-    }
-  } catch {
-    // Keep the status-based message when the response is not JSON.
-  }
-  return new ApiError(message, response.status, code);
-}
+import { toApiError } from "./apiClient";
 
 export async function importMemoriesFile(file: File): Promise<MemoryImportResponse> {
   const text = await file.text();

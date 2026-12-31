@@ -93,16 +93,14 @@ export function InlineConfirm({
         ) : null}
         <GlassDialogFooter stack={Boolean(slideInstruction)}>
           <GlassDialogClose disabled={pending}>Cancel</GlassDialogClose>
-          {slideInstruction ? null : (
-            <button
-              type="button"
-              className="button button--primary button--compact"
-              disabled={pending}
-              onClick={confirmFromButton}
-            >
-              {pending ? "Working…" : confirmLabel}
-            </button>
-          )}
+          <button
+            type="button"
+            className="button button--primary button--compact"
+            disabled={pending}
+            onClick={confirmFromButton}
+          >
+            {pending ? "Working…" : confirmLabel}
+          </button>
         </GlassDialogFooter>
       </GlassDialogContent>
     </GlassDialog>

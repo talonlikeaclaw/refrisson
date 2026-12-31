@@ -20,6 +20,7 @@ import {
   type GlassTabsProps,
 } from "@/components/liquid-glass/glass-tabs";
 import { useSolidSurfaces } from "@/lib/solidSurfaces";
+import { resolvedActionColor } from "@/lib/actionColor";
 
 function subscribeTheme(onStoreChange: () => void): () => void {
   if (typeof window === "undefined") return () => {};
@@ -404,7 +405,7 @@ export function LiquidSwitch({
   disabled = false,
   size = "md",
   labelSide = "right",
-  color = "#1d6a54",
+  color = resolvedActionColor(),
   ...rest
 }: LiquidSwitchProps) {
   const solid = useSolidSurfaces();

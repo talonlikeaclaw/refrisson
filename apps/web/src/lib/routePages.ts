@@ -10,6 +10,8 @@ const loadProposalsPage = () =>
   import("../pages/ProposalsPage").then((module) => ({ default: module.ProposalsPage }));
 const loadSettingsPage = () =>
   import("../pages/SettingsPage").then((module) => ({ default: module.SettingsPage }));
+const loadReviewPage = () =>
+  import("../pages/ReviewPage").then((module) => ({ default: module.ReviewPage }));
 const loadPrivacyPage = () =>
   import("../pages/PrivacyPage").then((module) => ({ default: module.PrivacyPage }));
 const loadOnboardingPage = () =>
@@ -25,6 +27,7 @@ export const NotesPage = lazy(loadNotesPage);
 export const ProposalsPage = lazy(loadProposalsPage);
 export const SettingsPage = lazy(loadSettingsPage);
 export const PrivacyPage = lazy(loadPrivacyPage);
+export const ReviewPage = lazy(loadReviewPage);
 export const OnboardingPage = lazy(loadOnboardingPage);
 export const SetupPage = lazy(loadSetupPage);
 export const SignInPage = lazy(loadSignInPage);
@@ -36,6 +39,7 @@ const routeLoaders: Record<string, () => Promise<unknown>> = {
   "/proposals": loadProposalsPage,
   "/settings": loadSettingsPage,
   "/settings/privacy": loadPrivacyPage,
+  "/review": loadReviewPage,
   "/onboarding": loadOnboardingPage,
   "/setup": loadSetupPage,
   "/sign-in": loadSignInPage,

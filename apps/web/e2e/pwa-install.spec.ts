@@ -43,7 +43,7 @@ test.describe("PWA install onboarding and shortcuts", () => {
     });
 
     expect(shortcuts.map(({ name, url }) => ({ name, url }))).toEqual([
-      { name: "New chat", url: "/" },
+      { name: "New chat", url: "/?new=1" },
       { name: "Notes", url: "/notes" },
       { name: "Memory", url: "/memory" },
     ]);
@@ -114,7 +114,7 @@ test.describe("PWA install onboarding and shortcuts", () => {
     const hint = page.getByRole("complementary", { name: "Install Refrisson" });
     await expect(hint).toBeVisible();
     await expect(
-      hint.getByText("Add Refrisson to your Home Screen. The installed app works offline."),
+      hint.getByText("Add Refrisson to your Home Screen. The app opens offline, but saved items and replies require a connection."),
     ).toBeVisible();
     await expect(hint.getByText("Tap Share.")).toBeVisible();
     await expect(hint.getByText("Tap Add to Home Screen.")).toBeVisible();
@@ -170,7 +170,7 @@ test.describe("PWA install onboarding and shortcuts", () => {
     await dispatchInstallPrompt(page);
     await expect(hint).toBeVisible();
     await expect(
-      hint.getByText("Add Refrisson to your device. The installed app works offline."),
+      hint.getByText("Add Refrisson to your device. The app opens offline, but saved items and replies require a connection."),
     ).toBeVisible();
     await hint.getByRole("button", { name: "Install app" }).click();
     await expect
@@ -279,5 +279,49 @@ test.describe("PWA install onboarding and shortcuts", () => {
     await headerBack.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+  });
+
+  test("Modernization: launch and Back preserve intent", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", {
+        configurable: true,
+        get: () => 5,
+      });
+      localStorage.setItem(
+        "refrisson.lastConversation.v2.user-1",
+        JSON.stringify({ id: "conversation-1", savedAt: Date.now() }),
+      );
+    });
+    const state = createMockApiState();
+    await installMockApi(page, state);
+
+    await page.goto("/?new=1");
+    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    await expect(page).toHaveURL(/new=1/);
+
+    await page.goto("/");
+    await expect(page).toHaveURL(/conversation=conversation-1/, { timeout: 10_000 });
+
+    await page.goto("/notes");
+    await expect(page.locator(".page-title")).toHaveText("Notes");
+    const headerBack = page
+      .getByLabel("App controls")
+      .getByRole("button", { name: "Back", exact: true });
+    await expect(headerBack).toBeVisible();
+    await headerBack.click();
+    await expect(page).toHaveURL(/\/(?:\?conversation=conversation-1)?$/, { timeout: 10_000 });
+
+    state.signedIn = false;
+    await page.goto("/notes");
+    await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Fnotes/, { timeout: 10_000 });
+    const returnTo = new URL(page.url()).searchParams.get("returnTo");
+    expect(returnTo).toBe("/notes");
+    state.signedIn = true;
+    await page.goto(returnTo ?? "/");
+    await expect(page.locator(".page-title")).toHaveText("Notes");
+
+    await page.goto("/sign-in?returnTo=https%3A%2F%2Fevil.example%2Fnotes");
+    await expect(page).toHaveURL(/\/(?!sign-in)/, { timeout: 10_000 });
   });
 });

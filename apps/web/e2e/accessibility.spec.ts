@@ -115,7 +115,12 @@ test.describe("accessibility and state polish", () => {
     const composer = page.getByRole("textbox", { name: "Message", exact: true });
     await composer.fill("first new-chat draft");
     await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("refrisson.draft.new")))
+      .poll(() =>
+        page.evaluate(() => {
+          const raw = localStorage.getItem("refrisson.draft.v2.user-1.new");
+          return raw ? (JSON.parse(raw) as { text?: string }).text : null;
+        }),
+      )
       .toBe("first new-chat draft");
     await page.reload();
     await expect(composer).toHaveValue("first new-chat draft");
@@ -135,7 +140,11 @@ test.describe("accessibility and state polish", () => {
       timeout: 10_000,
     });
     await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("refrisson.draft.conversation-1")))
+      .poll(() =>
+        page.evaluate(() =>
+          localStorage.getItem("refrisson.draft.v2.user-1.conversation.conversation-1"),
+        ),
+      )
       .toBeNull();
 
     await page.getByRole("button", { name: "New chat" }).click();
@@ -156,9 +165,12 @@ test.describe("accessibility and state polish", () => {
     expect(
       await page.evaluate(() => `${JSON.stringify(localStorage)}${JSON.stringify(sessionStorage)}`),
     ).not.toContain("incognito secret draft");
-    expect(await page.evaluate(() => localStorage.getItem("refrisson.draft.new"))).toBe(
-      "first new-chat draft",
-    );
+    expect(
+      await page.evaluate(() => {
+        const raw = localStorage.getItem("refrisson.draft.v2.user-1.new");
+        return raw ? (JSON.parse(raw) as { text?: string }).text : null;
+      }),
+    ).toBe("first new-chat draft");
   });
 
   test("accepts a draft offline and keeps send disabled until reconnected", async ({
@@ -177,7 +189,7 @@ test.describe("accessibility and state polish", () => {
       window.dispatchEvent(new Event("offline"));
     });
     await expect(
-      page.getByText("You are offline. Drafts work. Saved data and replies need a connection."),
+      page.getByText("Offline. Drafts work; saved data needs a connection."),
     ).toBeVisible();
     await expect(composer).toBeEnabled();
     await composer.fill("offline draft");
@@ -190,7 +202,7 @@ test.describe("accessibility and state polish", () => {
       window.dispatchEvent(new Event("online"));
     });
     await expect(
-      page.getByText("You are offline. Drafts work. Saved data and replies need a connection."),
+      page.getByText("Offline. Drafts work; saved data needs a connection."),
     ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
     await page.reload();
@@ -482,7 +494,7 @@ test.describe("accessibility and state polish", () => {
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
       window.dispatchEvent(new Event("offline"));
     });
-    await expect(page.getByText("You are offline")).toBeVisible();
+    await expect(page.getByText("Offline. Drafts work; saved data needs a connection.")).toBeVisible();
     await composer.fill("offline draft");
     await page.keyboard.press("End");
     await page.keyboard.press("Enter");
@@ -496,7 +508,7 @@ test.describe("accessibility and state polish", () => {
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
       window.dispatchEvent(new Event("online"));
     });
-    await expect(page.getByText("You are offline")).toHaveCount(0);
+    await expect(page.getByText("Offline. Drafts work; saved data needs a connection.")).toHaveCount(0);
 
     await composer.fill("Streaming question");
     state.gateNextSend = true;
@@ -517,6 +529,179 @@ test.describe("accessibility and state polish", () => {
     await expect(page.getByText("Partial answer")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
     await expect(composer).toHaveValue("draft line\nsecond line");
+  });
+
+  test("Modernization: draft ownership and send recovery", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    let blockSession = false;
+    await page.route("**/api/auth/get-session", async (route) => {
+      if (blockSession) {
+        await route.abort("internetdisconnected");
+        return;
+      }
+      await route.fallback();
+    });
+    let failCreate401 = false;
+    await page.route("**/api/conversations", async (route) => {
+      if (failCreate401 && route.request().method() === "POST") {
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Unauthorized" }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem("modernization-seeded")) return;
+      sessionStorage.setItem("modernization-seeded", "1");
+      localStorage.setItem("refrisson.draft.new", "someone else legacy");
+      localStorage.setItem(
+        "refrisson.lastConversation",
+        JSON.stringify({ id: "conversation-1", savedAt: Date.now() }),
+      );
+      localStorage.setItem("refrisson.chatSearch.conversation-1", "1");
+      localStorage.setItem("unrelated.key", "keep");
+      localStorage.setItem(
+        "refrisson.draft.v2.user-1.new",
+        JSON.stringify({ text: "versioned keep", revision: "r1" }),
+      );
+    });
+
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await expect(composer).toHaveValue("versioned keep", { timeout: 10_000 });
+    const keys = await page.evaluate(() => ({
+      legacyDraft: localStorage.getItem("refrisson.draft.new"),
+      legacyLast: localStorage.getItem("refrisson.lastConversation"),
+      legacySearch: localStorage.getItem("refrisson.chatSearch.conversation-1"),
+      unrelated: localStorage.getItem("unrelated.key"),
+      versioned: localStorage.getItem("refrisson.draft.v2.user-1.new"),
+    }));
+    expect(keys.legacyDraft).toBeNull();
+    expect(keys.legacyLast).toBeNull();
+    expect(keys.legacySearch).toBeNull();
+    expect(keys.unrelated).toBe("keep");
+    expect(keys.versioned).toContain("versioned keep");
+
+    blockSession = true;
+    await page.goto("/notes");
+    await expect(page.getByText("Can't reach Refrisson")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Message", exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/notes$/);
+    blockSession = false;
+    state.signedIn = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page).toHaveURL(/\/sign-in\?returnTo=%2Fnotes/, { timeout: 10_000 });
+    state.signedIn = true;
+
+    await page.goto("/?new=1");
+    await expect(composer).toHaveValue("versioned keep");
+    await composer.fill("recover after sign in");
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const raw = localStorage.getItem("refrisson.draft.v2.user-1.new");
+          return raw ? (JSON.parse(raw) as { text?: string }).text : null;
+        }),
+      )
+      .toBe("recover after sign in");
+    failCreate401 = true;
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page).toHaveURL(/\/sign-in\?/, { timeout: 10_000 });
+    const returnTo = new URL(page.url()).searchParams.get("returnTo");
+    expect(returnTo).toBe("/?new=1");
+    failCreate401 = false;
+    await page.goto(returnTo ?? "/");
+    await expect(composer).toHaveValue("recover after sign in");
+    await expect(page.locator(".assistant-answer")).toHaveCount(0);
+
+    state.gateNextSend = true;
+    state.failStopConversation = true;
+    await composer.fill("stop test question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    await page.getByRole("button", { name: "Stop reply" }).click();
+    await expect(page.getByText("Couldn't confirm the reply stopped. Try again.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    state.failStopConversation = false;
+    await page.getByRole("button", { name: "Stop reply" }).click();
+    await expect(page.getByText("Partial answer")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Stop reply" })).toHaveCount(0);
+  });
+
+  test("Modernization: retry preserves a newer composer draft", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    let failFirstSend = true;
+    await page.route("**/api/conversations/*/messages", async (route) => {
+      if (failFirstSend && route.request().method() === "POST") {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Unavailable" }),
+        });
+        return;
+      }
+      await route.fallback();
+    });
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("first version");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(composer).toHaveValue("first version");
+    await composer.fill("second version");
+    failFirstSend = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.locator(".assistant-answer")).toContainText("Here is a plan.", {
+      timeout: 10_000,
+    });
+    await expect(composer).toHaveValue("second version");
+    await expect
+      .poll(() =>
+        Object.values(state.messages)
+          .flat()
+          .filter((message) => message.role === "user")
+          .map((message) => message.content),
+      )
+      .toEqual(["first version"]);
+  });
+
+  test("Modernization: leaving a live incognito chat asks first", async ({ page }) => {
+    const state = createMockApiState();
+    await installMockApi(page, state);
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    const toolsToggle = page.getByRole("button", { name: /Show chat tools|Hide chat tools/ });
+    if ((await toolsToggle.getAttribute("aria-expanded")) === "false") {
+      await toolsToggle.click();
+    }
+    await page.getByRole("button", { name: "Start incognito chat" }).click();
+    await composer.fill("secret question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.locator(".assistant-answer")).toContainText("Here is a plan.", {
+      timeout: 10_000,
+    });
+
+    await page.locator('a[href="/notes"]:visible').first().click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("Leave this incognito chat?");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.locator(".assistant-answer")).toContainText("Here is a plan.");
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.locator('a[href="/notes"]:visible').first().click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Leave and end chat" }).click();
+    await expect(page).toHaveURL(/\/notes$/, { timeout: 10_000 });
+    await expect
+      .poll(() => state.conversations.some((conversation) => conversation.incognito))
+      .toBe(false);
   });
 
   test("removes glass blur and highlights when solid surfaces are selected", async ({ page }) => {

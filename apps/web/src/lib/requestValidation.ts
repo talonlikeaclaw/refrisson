@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import { ApiError } from "./conversationApi";
+import { currentReturnTo, signInPath } from "./authNavigation";
+import { ApiError } from "./apiClient";
 
 export function parseRequest<S extends z.ZodType>(
   schema: S,
@@ -13,11 +14,19 @@ export function parseRequest<S extends z.ZodType>(
   return parsed.data;
 }
 
-export function redirectIfUnauthorized(cause: unknown): boolean {
+let unauthorizedRedirectStarted = false;
+
+/** Reset only for tests that simulate a second unauthorized response in a fresh document. */
+export function resetUnauthorizedRedirectForTests(): void {
+  unauthorizedRedirectStarted = false;
+}
+
+export function redirectIfUnauthorized(cause: unknown, returnTo?: string): boolean {
   if (typeof cause !== "object" || cause === null || !("status" in cause)) return false;
-  if (cause.status === 401) {
-    window.location.assign("/sign-in");
-    return true;
+  if (cause.status !== 401) return false;
+  if (!unauthorizedRedirectStarted) {
+    unauthorizedRedirectStarted = true;
+    window.location.replace(signInPath(returnTo ?? currentReturnTo()));
   }
-  return false;
+  return true;
 }

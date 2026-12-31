@@ -1,0 +1,13 @@
+/* Chat feature styles moved from app.css. */
+.chat-notices {
+  grid-row: 3;
+  grid-column: 1;
+  min-width: 0;
+}
+
+.chat-error-wrap {
+  width: 100%;
+  max-width: var(--content-width);
+  margin: 0 auto;
+  padding: 6px 16px 6px;
+}

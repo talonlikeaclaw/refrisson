@@ -1,12 +1,18 @@
 import type { PendingProposalKind } from "@refrisson/shared";
 import { useEffect, useState } from "react";
 import { useAppRefreshSignal } from "./appRefresh";
-import { ApiError } from "./conversationApi";
+import { ApiError } from "./apiClient";
 import { getPendingProposalCounts } from "./proposalsApi";
+import { redirectIfUnauthorized } from "./requestValidation";
 
-export function usePendingProposalCount(kind: PendingProposalKind): number {
+export type PendingProposalCount =
+  | { state: "loading" }
+  | { state: "ready"; count: number }
+  | { state: "unavailable" };
+
+export function usePendingProposalCount(kind: PendingProposalKind): PendingProposalCount {
   const refreshSignal = useAppRefreshSignal("proposals");
-  const [count, setCount] = useState(0);
+  const [result, setResult] = useState<PendingProposalCount>({ state: "loading" });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshSignal reloads pending proposal count.
   useEffect(() => {
@@ -14,18 +20,21 @@ export function usePendingProposalCount(kind: PendingProposalKind): number {
     getPendingProposalCounts(controller.signal)
       .then((counts) => {
         if (!controller.signal.aborted)
-          setCount(kind === "memory" ? counts.memoryCount : counts.noteCount);
+          setResult({
+            state: "ready",
+            count: kind === "memory" ? counts.memoryCount : counts.noteCount,
+          });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 401) {
-          window.location.assign("/sign-in");
+          redirectIfUnauthorized(cause);
           return;
         }
-        setCount(0);
+        setResult({ state: "unavailable" });
       });
     return () => controller.abort();
   }, [refreshSignal, kind]);
 
-  return count;
+  return result;
 }

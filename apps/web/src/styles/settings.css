@@ -1,0 +1,31 @@
+/* Settings feature styles moved from app.css. */
+.settings-slider-row {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: min(28rem, 100%);
+  padding: 8px 12px 0 2px;
+}
+
+.settings-slider-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.settings-native-range {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 44px;
+}
+
+.settings-native-range input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--action-primary);
+}
+
+.settings-native-range label {
+  font-size: var(--type-meta);
+}

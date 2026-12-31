@@ -1,5 +1,4 @@
 import {
-  apiErrorResponseSchema,
   type MemoryCreateInput,
   type MemoryEntry,
   type MemoryHistoryResponse,
@@ -25,33 +24,8 @@ import {
   memoryReviewResponseSchema,
   memoryUpdateInputSchema,
 } from "@refrisson/shared";
-import { ApiError } from "./conversationApi";
+import { fetchJson } from "./apiClient";
 import { parseRequest } from "./requestValidation";
-
-async function toApiError(response: Response): Promise<ApiError> {
-  let message = response.status === 401 ? "Sign in to continue." : "The request failed.";
-  let code: string | undefined;
-  try {
-    const body: unknown = await response.json();
-    const parsed = apiErrorResponseSchema.safeParse(body);
-    if (parsed.success) {
-      const bodyMessage = parsed.data.error ?? parsed.data.message;
-      if (bodyMessage && bodyMessage.trim().length > 0) {
-        message = bodyMessage;
-      }
-      code = parsed.data.code;
-    }
-  } catch {
-    // Keep the status-based message when the response is not JSON.
-  }
-  return new ApiError(message, response.status, code);
-}
-
-async function fetchJson(path: string, init: RequestInit = {}): Promise<unknown> {
-  const response = await fetch(path, { credentials: "same-origin", ...init });
-  if (!response.ok) throw await toApiError(response);
-  return response.json();
-}
 
 function memoryPath(id: string): string {
   return `/api/memories/${encodeURIComponent(id)}`;

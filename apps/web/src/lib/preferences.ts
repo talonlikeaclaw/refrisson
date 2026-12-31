@@ -8,9 +8,9 @@ const MEMORY_REVIEW_OPEN_KEY = "refrisson.memoryReviewOpen";
 const NOTE_REVIEW_OPEN_KEY = "refrisson.noteReviewOpen";
 const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
-const DRAFT_KEY_PREFIX = "refrisson.draft.";
-const CHAT_SEARCH_KEY_PREFIX = "refrisson.chatSearch.";
-const LAST_CONVERSATION_KEY = "refrisson.lastConversation";
+const DRAFT_KEY_PREFIX = "refrisson.draft.v2.";
+const CHAT_SEARCH_KEY_PREFIX = "refrisson.chatSearch.v2.";
+const LAST_CONVERSATION_KEY_PREFIX = "refrisson.lastConversation.v2.";
 const LAST_CONVERSATION_TTL_MS = 15 * 60 * 1000;
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
 
@@ -38,37 +38,115 @@ function removeStorage(key: string): void {
   }
 }
 
-function draftStorageKey(conversationId: string | null): string {
-  return `${DRAFT_KEY_PREFIX}${conversationId ?? "new"}`;
+function encodeKeyPart(value: string): string {
+  return encodeURIComponent(value);
 }
 
-export function readChatDraft(conversationId: string | null): string {
-  return readStorage(draftStorageKey(conversationId)) ?? "";
+function draftStorageKey(accountId: string, conversationId: string | null): string {
+  return conversationId
+    ? `${DRAFT_KEY_PREFIX}${encodeKeyPart(accountId)}.conversation.${encodeKeyPart(conversationId)}`
+    : `${DRAFT_KEY_PREFIX}${encodeKeyPart(accountId)}.new`;
 }
 
-export function saveChatDraft(conversationId: string | null, value: string): void {
+export interface StoredChatDraft {
+  text: string;
+  revision: string;
+}
+
+export function readChatDraft(accountId: string, conversationId: string | null): StoredChatDraft | null {
+  const raw = readStorage(draftStorageKey(accountId, conversationId));
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const { text, revision } = parsed as { text?: unknown; revision?: unknown };
+    if (typeof text !== "string" || text.length === 0 || typeof revision !== "string" || !revision) {
+      return null;
+    }
+    return { text, revision };
+  } catch {
+    return null;
+  }
+}
+
+export function writeChatDraft(accountId: string, conversationId: string | null, value: string): void {
+  const key = draftStorageKey(accountId, conversationId);
   if (value.length === 0) {
-    removeStorage(draftStorageKey(conversationId));
+    removeStorage(key);
     return;
   }
-  writeStorage(draftStorageKey(conversationId), value);
+  const revision = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  writeStorage(key, JSON.stringify({ text: value, revision }));
 }
 
-export function clearChatDraft(conversationId: string | null): void {
-  removeStorage(draftStorageKey(conversationId));
+export function clearChatDraft(
+  accountId: string,
+  conversationId: string | null,
+  expectedRevision?: string,
+): void {
+  const key = draftStorageKey(accountId, conversationId);
+  if (expectedRevision !== undefined) {
+    const current = readChatDraft(accountId, conversationId);
+    if (!current || current.revision !== expectedRevision) return;
+  }
+  removeStorage(key);
 }
 
-export function readChatSearchEnabled(conversationId: string): boolean | null {
-  const value = readStorage(`${CHAT_SEARCH_KEY_PREFIX}${conversationId}`);
+export function transferChatDraft(
+  accountId: string,
+  fromConversationId: string | null,
+  toConversationId: string,
+  expectedRevision: string,
+): boolean {
+  const source = readChatDraft(accountId, fromConversationId);
+  if (!source || source.revision !== expectedRevision) return false;
+  if (readChatDraft(accountId, toConversationId)) return false;
+  writeStorage(
+    draftStorageKey(accountId, toConversationId),
+    JSON.stringify({ text: source.text, revision: expectedRevision }),
+  );
+  removeStorage(draftStorageKey(accountId, fromConversationId));
+  return true;
+}
+
+export function clearLegacyChatStorage(): void {
+  try {
+    const keys: string[] = [];
+    for (let index = 0; index < window.localStorage.length; index += 1) {
+      const key = window.localStorage.key(index);
+      if (key) keys.push(key);
+    }
+    for (const key of keys) {
+      const isLegacy =
+        key === "refrisson.lastConversation" ||
+        ((key.startsWith("refrisson.draft.") || key.startsWith("refrisson.chatSearch.")) &&
+          !key.includes(".v2."));
+      if (isLegacy) removeStorage(key);
+    }
+  } catch {
+    // Storage can be unavailable; nothing to clean.
+  }
+}
+
+export function readChatSearchEnabled(accountId: string, conversationId: string): boolean | null {
+  const value = readStorage(`${CHAT_SEARCH_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`);
   return value === "1" ? true : value === "0" ? false : null;
 }
 
-export function saveChatSearchEnabled(conversationId: string, enabled: boolean): void {
-  writeStorage(`${CHAT_SEARCH_KEY_PREFIX}${conversationId}`, enabled ? "1" : "0");
+export function saveChatSearchEnabled(accountId: string, conversationId: string, enabled: boolean): void {
+  writeStorage(
+    `${CHAT_SEARCH_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`,
+    enabled ? "1" : "0",
+  );
 }
 
-export function readLastConversationId(now = Date.now()): string | null {
-  const raw = readStorage(LAST_CONVERSATION_KEY);
+function lastConversationStorageKey(accountId: string): string {
+  return `${LAST_CONVERSATION_KEY_PREFIX}${encodeKeyPart(accountId)}`;
+}
+
+export function readLastConversationId(accountId: string, now = Date.now()): string | null {
+  const key = lastConversationStorageKey(accountId);
+  const raw = readStorage(key);
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -81,22 +159,22 @@ export function readLastConversationId(now = Date.now()): string | null {
     }
     const age = now - savedAt;
     if (!Number.isFinite(age) || age < 0 || age > LAST_CONVERSATION_TTL_MS) {
-      removeStorage(LAST_CONVERSATION_KEY);
+      removeStorage(key);
       return null;
     }
     return id;
   } catch {
-    removeStorage(LAST_CONVERSATION_KEY);
+    removeStorage(key);
     return null;
   }
 }
 
-export function saveLastConversation(id: string, now = Date.now()): void {
-  writeStorage(LAST_CONVERSATION_KEY, JSON.stringify({ id, savedAt: now }));
+export function saveLastConversation(accountId: string, id: string, now = Date.now()): void {
+  writeStorage(lastConversationStorageKey(accountId), JSON.stringify({ id, savedAt: now }));
 }
 
-export function clearLastConversation(): void {
-  removeStorage(LAST_CONVERSATION_KEY);
+export function clearLastConversation(accountId: string): void {
+  removeStorage(lastConversationStorageKey(accountId));
 }
 
 export function isThemePreference(value: string | null): value is ThemePreference {
@@ -126,6 +204,15 @@ export function applyPreferences(theme: ThemePreference, reducedTransparency: bo
     root.dataset.transparency = "solid";
   } else {
     delete root.dataset.transparency;
+  }
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeMeta) {
+    try {
+      const shellDeep = window.getComputedStyle(root).getPropertyValue("--color-shell-deep").trim();
+      if (shellDeep) themeMeta.content = shellDeep;
+    } catch {
+      // Keep the static theme-color when computed styles are unavailable.
+    }
   }
 }
 

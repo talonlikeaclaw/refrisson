@@ -161,6 +161,7 @@ export interface MockApiState {
   failConversationDelete?: boolean;
   failForgetDeletedMemories?: boolean;
   failDeleteArchivedConversations?: boolean;
+  failStopConversation?: boolean;
   setupStatusError?: boolean;
   exportError?: string | null;
   exportDelayMs?: number;
@@ -2872,6 +2873,10 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
     const stopMatch = /^\/api\/conversations\/([^/]+)\/stop$/.exec(path);
     if (stopMatch && method === "POST") {
       const id = decodeURIComponent(stopMatch[1] ?? "");
+      if (state.failStopConversation) {
+        await json(route, { error: "Stop failed" }, 500);
+        return;
+      }
       const pending = state.pendingStream;
       if (!pending || pending.conversationId !== id) {
         await json(route, { ok: true, stopped: false });

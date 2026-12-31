@@ -4,7 +4,7 @@ import { AuthLayout } from "../components/AuthLayout";
 import { AlertIcon, ArrowRightIcon } from "../components/Icons";
 import { LiquidButton, LiquidInput } from "../components/LiquidControls";
 import { authClient } from "../lib/authClient";
-import { ApiError } from "../lib/conversationApi";
+import { ApiError } from "../lib/apiClient";
 import { createSetupInvite, getSetupStatus } from "../lib/settingsApi";
 
 type SetupStatus = "loading" | "required" | "complete" | "error";

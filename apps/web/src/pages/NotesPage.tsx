@@ -12,7 +12,8 @@ import type {
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import type { ShellContext } from "../components/AppShell";
 import {
   AlertIcon,
   BackIcon,
@@ -38,10 +39,21 @@ import {
 import { GlassSearch } from "../components/liquid-glass/glass-search";
 import { GlassSelect } from "../components/liquid-glass/glass-select";
 import { NotePreview } from "../components/NotePreview";
+import { CaptureForm, type CaptureKind } from "../components/notes/CaptureForm";
+import { NoteEditor } from "../components/notes/NoteEditor";
+import { NotesLibrary } from "../components/notes/NotesLibrary";
+import {
+  captureSourceLabel,
+  epistemicLabels,
+  epistemicValues,
+  statusLabels,
+  statusValues,
+} from "../components/notes/noteLabels";
 import { ReviewDateField } from "../components/ReviewDateField";
+import { ReviewDisclosure } from "../components/ReviewDisclosure";
+import { ApiError } from "../lib/apiClient";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { formatMemoryDate, formatReviewWeek, parseNoteTags } from "../lib/chat";
-import { ApiError } from "../lib/conversationApi";
 import {
   createNote,
   deleteNote,
@@ -58,8 +70,16 @@ import {
   reviewNote,
   updateNote,
 } from "../lib/notesApi";
-import { type NotesPane, notesPaneFromState } from "../lib/notesNavigation";
+import {
+  type NotesPane,
+  notesInboxListPath,
+  notesLibraryPath,
+  notesPaneFromSearch,
+  notesPaneKey,
+  notesPanePath,
+} from "../lib/notesNavigation";
 import { readNoteReviewOpen, saveNoteReviewOpen } from "../lib/preferences";
+import { redirectIfUnauthorized } from "../lib/requestValidation";
 import {
   formatReviewDate,
   reviewByFromDateInput,
@@ -69,117 +89,45 @@ import {
 import { useUnsavedChanges } from "../lib/unsavedChanges";
 import { usePendingProposalCount } from "../lib/usePendingProposalCount";
 
-function redirectIfUnauthorized(cause: unknown): boolean {
-  if (cause instanceof ApiError && cause.status === 401) {
-    window.location.assign("/sign-in");
-    return true;
-  }
-  return false;
-}
-
 function collectTags(notes: readonly NoteSummary[]): string[] {
   return [...new Set(notes.flatMap((note) => note.tags))].sort((left, right) =>
     left.localeCompare(right),
   );
 }
 
-function captureSourceLabel(sourceUrl: string): string {
-  try {
-    return new URL(sourceUrl).hostname;
-  } catch {
-    return sourceUrl;
-  }
+function parseStatusParam(value: string | null): NoteStatus | null {
+  if (value === "all") return null;
+  return statusValues.includes(value as NoteStatus) ? (value as NoteStatus) : "active";
 }
 
-type CaptureKind = "url" | "text";
-
-const epistemicLabels: Record<NoteEpistemic, string> = {
-  verified: "Verified",
-  assumption: "Assumption",
-  opinion: "Opinion",
-};
-
-const epistemicValues: NoteEpistemic[] = ["verified", "assumption", "opinion"];
-
-const statusLabels: Record<NoteStatus, string> = {
-  active: "Active",
-  stale: "Stale",
-  archived: "Archived",
-};
-
-const statusValues: NoteStatus[] = ["active", "stale", "archived"];
-
-const statusTabs: Array<{ value: NoteStatus | "all"; label: string }> = [
-  { value: "all", label: "All" },
-  { value: "active", label: "Active" },
-  { value: "stale", label: "Stale" },
-  { value: "archived", label: "Archived" },
-];
-
-const evidenceFilterTabs: Array<{ value: NoteEpistemicFilter; label: string }> = [
-  { value: "verified", label: "Verified" },
-  { value: "assumption", label: "Assumption" },
-  { value: "opinion", label: "Opinion" },
-  { value: "none", label: "No evidence set" },
-];
-
-const reviewKindLabels = {
-  stale: "Review due",
-  duplicate: "Duplicate",
-  conflict: "Conflict",
-} as const;
-
-function listTitle(
-  query: string,
-  tag: string | null,
-  status: NoteStatus | null,
-  epistemic: NoteEpistemicFilter | null,
-): string {
-  if (query.trim()) return "Search results";
-  if (tag) return `Notes tagged ${tag}`;
-  const statusPart = status ? statusLabels[status] : null;
-  if (epistemic === "none") {
-    return statusPart ? `${statusPart} notes with no evidence set` : "Notes with no evidence set";
-  }
-  const evidencePart = epistemic ? epistemicLabels[epistemic] : null;
-  if (statusPart && evidencePart) return `${statusPart} ${evidencePart.toLowerCase()} notes`;
-  if (statusPart) return `${statusPart} notes`;
-  if (evidencePart) return `${evidencePart} notes`;
-  return "All notes";
+function parseEvidenceParam(value: string | null): NoteEpistemicFilter | null {
+  return value === "verified" || value === "assumption" || value === "opinion" || value === "none"
+    ? value
+    : null;
 }
+
+function listFilterSerial(params: URLSearchParams): string {
+  return JSON.stringify({
+    q: params.get("q") ?? "",
+    status: params.get("status") ?? "active",
+    tag: params.get("tag") ?? "",
+    evidence: params.get("evidence") ?? "",
+  });
+}
+// Last full tag list for this document, keyed by account so the tags
+// selector renders immediately on return visits instead of popping in
+// after the notes fetch. Refreshed in the background on every load.
+let allTagsCache: { accountId: string; tags: string[] } | null = null;
 
 export function NotesPage() {
   const refreshSignal = useAppRefreshSignal("notes");
+  const { accountId } = useOutletContext<ShellContext>();
   const pendingProposalCount = usePendingProposalCount("note");
   const location = useLocation();
   const navigate = useNavigate();
-  const paneFromState = notesPaneFromState(location.state);
-  const committedLocationRef = useRef({
-    pathname: location.pathname,
-    search: location.search,
-    hash: location.hash,
-    pane: paneFromState,
-    navigationKey: location.key,
-  });
-  const committed = committedLocationRef.current;
-  const isHashOnlyChange =
-    committed.pathname === location.pathname &&
-    committed.search === location.search &&
-    committed.hash !== location.hash &&
-    location.hash !== "" &&
-    paneFromState === null;
-  const pane = paneFromState ?? (isHashOnlyChange ? committed.pane : null);
-  const navigationKey = isHashOnlyChange ? committed.navigationKey : location.key;
-  useLayoutEffect(() => {
-    if (isHashOnlyChange) return;
-    committedLocationRef.current = {
-      pathname: location.pathname,
-      search: location.search,
-      hash: location.hash,
-      pane,
-      navigationKey,
-    };
-  }, [location.pathname, location.search, location.hash, pane, navigationKey, isHashOnlyChange]);
+  const searchParams = new URLSearchParams(location.search);
+  const pane = notesPaneFromSearch(searchParams);
+  const navigationKey = notesPaneKey(pane);
   const creating = pane?.kind === "new";
   const captureOpen = pane?.kind === "capture";
   const editingId = pane?.kind === "note" ? pane.id : null;
@@ -187,19 +135,39 @@ export function NotesPage() {
   const inboxOpen = inboxEditingId !== null;
   const noteEditing = creating || editingId !== null;
   const editorOpen = pane !== null;
+  const inboxListView = searchParams.get("view") === "inbox";
+  const directEntryPaneRef = useRef(pane !== null);
+  const targetedMaintenance = location.hash === "#note-review-title";
+  const targetedContradictions = location.hash === "#note-contradictions-title";
+  const fromReview = (location.state as { returnTo?: unknown } | null)?.returnTo === "/review";
   const [notes, setNotes] = useState<NoteSummary[]>([]);
-  const [allTags, setAllTags] = useState<string[]>([]);
+  const [allTags, setAllTags] = useState<string[]>(() =>
+    allTagsCache?.accountId === accountId ? allTagsCache.tags : [],
+  );
+  useEffect(() => {
+    if (allTags.length > 0) allTagsCache = { accountId, tags: allTags };
+  }, [accountId, allTags]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [appliedQuery, setAppliedQuery] = useState("");
-  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState(() => searchParams.get("q") ?? "");
+  const [debouncedQuery, setDebouncedQuery] = useState(() => searchParams.get("q") ?? "");
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<NoteStatus | null>("active");
-  const [evidenceFilter, setEvidenceFilter] = useState<NoteEpistemicFilter | null>(null);
+  const [tagFilter, setTagFilter] = useState<string | null>(() => searchParams.get("tag"));
+  const [statusFilter, setStatusFilter] = useState<NoteStatus | null>(() =>
+    parseStatusParam(searchParams.get("status")),
+  );
+  const [evidenceFilter, setEvidenceFilter] = useState<NoteEpistemicFilter | null>(() =>
+    parseEvidenceParam(searchParams.get("evidence")),
+  );
+  const lastFilterSerialRef = useRef(listFilterSerial(searchParams));
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(readNoteReviewOpen);
+  const [reviewOpen, setReviewOpen] = useState(
+    () => readNoteReviewOpen() || location.hash === "#note-review-title",
+  );
+  const [contradictionsOpen, setContradictionsOpen] = useState(
+    () => location.hash === "#note-contradictions-title",
+  );
   const [contradictions, setContradictions] = useState<NoteContradiction[]>([]);
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
@@ -213,6 +181,7 @@ export function NotesPage() {
     noteId: string;
   } | null>(null);
   const [inboxItems, setInboxItems] = useState<NoteInboxSummary[]>([]);
+  const [inboxLoaded, setInboxLoaded] = useState(false);
   const [inboxListError, setInboxListError] = useState<string | null>(null);
   const [inboxReloadKey, setInboxReloadKey] = useState(0);
   const [inboxItem, setInboxItem] = useState<NoteInboxItem | null>(null);
@@ -256,8 +225,8 @@ export function NotesPage() {
   const hydratedRef = useRef<
     { kind: "note"; note: Note } | { kind: "inbox"; item: NoteInboxItem } | null
   >(null);
-  const bypassSameUrlRef = useRef<string | null>(null);
   const prevEditorOpenRef = useRef<boolean | null>(null);
+  const panePushedRef = useRef(false);
   const editorPaneRef = useRef<HTMLElement>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigationKey identifies each route entry; pane derives from it.
@@ -265,7 +234,6 @@ export function NotesPage() {
     const wasEditor = prevEditorOpenRef.current;
     if (editorPaneRef.current) editorPaneRef.current.scrollTop = 0;
     prevEditorOpenRef.current = pane !== null;
-    bypassSameUrlRef.current = null;
     const hydrated = hydratedRef.current;
     const hydratedMatches =
       (pane?.kind === "note" && hydrated?.kind === "note" && hydrated.note.id === pane.id) ||
@@ -294,8 +262,23 @@ export function NotesPage() {
     setNoteError(null);
     setConfirmDelete(false);
     setNoteActionError(null);
-    if (wasEditor && pane === null) restoreFocus();
+    if (wasEditor && pane === null) {
+      panePushedRef.current = false;
+      restoreFocus();
+    }
   }, [navigationKey]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const serial = listFilterSerial(params);
+    if (serial === lastFilterSerialRef.current) return;
+    lastFilterSerialRef.current = serial;
+    setAppliedQuery(params.get("q") ?? "");
+    setTagFilter(params.get("tag"));
+    setStatusFilter(parseStatusParam(params.get("status")));
+    setEvidenceFilter(parseEvidenceParam(params.get("evidence")));
+    setSearchResetKey((current) => current + 1);
+  }, [location.search]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(appliedQuery), 250);
@@ -450,15 +433,18 @@ export function NotesPage() {
   useEffect(() => {
     const controller = new AbortController();
     setInboxListError(null);
+    setInboxLoaded(false);
     listNoteInbox(controller.signal)
       .then((response) => {
         if (controller.signal.aborted) return;
         setInboxItems(response.items);
+        setInboxLoaded(true);
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
         setInboxListError(cause instanceof Error ? cause.message : "Could not load the inbox.");
+        setInboxLoaded(true);
       });
     return () => controller.abort();
   }, [inboxReloadKey, refreshSignal]);
@@ -499,9 +485,22 @@ export function NotesPage() {
     heading.focus();
   }
 
+  function replaceListParams(mutate: (params: URLSearchParams) => void) {
+    const params = new URLSearchParams(location.search);
+    mutate(params);
+    lastFilterSerialRef.current = listFilterSerial(params);
+    const query = params.toString();
+    navigate(query ? `/notes?${query}` : "/notes", { replace: true });
+  }
+
   function handleSearchChange(next: string) {
-    setAppliedQuery(next.trim());
+    const trimmed = next.trim();
+    setAppliedQuery(trimmed);
     setConfirmDelete(false);
+    replaceListParams((params) => {
+      if (trimmed) params.set("q", trimmed);
+      else params.delete("q");
+    });
   }
 
   function clearFilters() {
@@ -512,21 +511,40 @@ export function NotesPage() {
     setStatusFilter("active");
     setEvidenceFilter(null);
     setConfirmDelete(false);
+    replaceListParams((params) => {
+      params.delete("q");
+      params.delete("tag");
+      params.delete("evidence");
+      params.delete("status");
+    });
   }
 
   function selectTag(tag: string | null) {
     setTagFilter(tag);
     setConfirmDelete(false);
+    replaceListParams((params) => {
+      if (tag) params.set("tag", tag);
+      else params.delete("tag");
+    });
   }
 
   function selectStatusFilter(value: NoteStatus | null) {
     setStatusFilter(value);
     setConfirmDelete(false);
+    replaceListParams((params) => {
+      if (value === null) params.set("status", "all");
+      else if (value === "active") params.delete("status");
+      else params.set("status", value);
+    });
   }
 
   function selectEvidenceFilter(value: NoteEpistemicFilter | null) {
     setEvidenceFilter(value);
     setConfirmDelete(false);
+    replaceListParams((params) => {
+      if (value) params.set("evidence", value);
+      else params.delete("evidence");
+    });
   }
 
   function resetCaptureFields() {
@@ -538,10 +556,12 @@ export function NotesPage() {
   }
 
   function openPane(next: NotesPane, replace = pane !== null) {
-    navigate(`${location.pathname}${location.search}${location.hash}`, {
-      state: { notesPane: next },
-      replace,
-    });
+    panePushedRef.current = !replace;
+    navigate(notesPanePath(next, location.search), { replace });
+  }
+
+  function openPaneAfterCommit(next: NotesPane) {
+    unsavedGuard.navigateAfterCommit(notesPanePath(next, location.search), { replace: true });
   }
 
   function requestOpenNote(note: NoteSummary, trigger?: HTMLElement | null) {
@@ -587,14 +607,18 @@ export function NotesPage() {
   }
 
   function requestCloseEditor() {
-    navigate(-1);
+    if (panePushedRef.current || !directEntryPaneRef.current) {
+      navigate(-1);
+    } else {
+      navigate(notesLibraryPath(location.search), { replace: true });
+    }
   }
 
   function confirmPendingSwitch() {
     const action = pendingSwitch;
     setPendingSwitch(null);
     if (!action) return;
-    openPane(action);
+    unsavedGuard.navigateAfterCommit(notesPanePath(action, location.search), { replace: true });
   }
 
   async function handleSave(event: FormEvent<HTMLFormElement>) {
@@ -637,7 +661,7 @@ export function NotesPage() {
       );
       if (creating) {
         hydratedRef.current = { kind: "note", note: saved };
-        openPane({ kind: "note", id: saved.id }, true);
+        openPaneAfterCommit({ kind: "note", id: saved.id });
       } else {
         setActiveNote(saved);
         setTitle(saved.title);
@@ -698,7 +722,7 @@ export function NotesPage() {
       setAllTags((current) =>
         [...new Set([...current, ...item.tags])].sort((left, right) => left.localeCompare(right)),
       );
-      openPane({ kind: "inbox", id: item.id }, true);
+      openPaneAfterCommit({ kind: "inbox", id: item.id });
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
@@ -738,7 +762,7 @@ export function NotesPage() {
       setAllTags((current) =>
         [...new Set([...current, ...saved.tags])].sort((left, right) => left.localeCompare(right)),
       );
-      openPane({ kind: "note", id: saved.id }, true);
+      openPaneAfterCommit({ kind: "note", id: saved.id });
       refreshInbox();
       refreshReviews();
       setReloadKey((current) => current + 1);
@@ -757,8 +781,7 @@ export function NotesPage() {
     setInboxError(null);
     try {
       await discardNoteInboxItem(inboxEditingId);
-      bypassSameUrlRef.current = location.key;
-      navigate(-1);
+      unsavedGuard.navigateAfterCommit(notesInboxListPath(location.search), { replace: true });
       refreshInbox();
       toast.success("Capture discarded.", { id: "notes-status" });
     } catch (cause) {
@@ -845,8 +868,7 @@ export function NotesPage() {
     try {
       await deleteNote(editingId);
       setConfirmDelete(false);
-      bypassSameUrlRef.current = location.key;
-      navigate(-1);
+      unsavedGuard.navigateAfterCommit(notesLibraryPath(location.search), { replace: true });
       refreshReviews();
       setReloadKey((current) => current + 1);
       toast.success("Note deleted.", { id: "notes-status" });
@@ -975,33 +997,74 @@ export function NotesPage() {
     return () => window.cancelAnimationFrame(frame);
   }, [activePane]);
 
+  useEffect(() => {
+    if (!inboxListView || !inboxLoaded || editorOpen) return;
+    const heading = inboxSectionHeadingRef.current;
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus();
+  }, [inboxListView, inboxLoaded, editorOpen]);
+
+  useEffect(() => {
+    const targetId = targetedMaintenance
+      ? "note-review-title"
+      : targetedContradictions
+        ? "note-contradictions-title"
+        : null;
+    if (!targetId || !reviewData) return;
+    const heading = document.getElementById(targetId);
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus();
+  }, [targetedMaintenance, targetedContradictions, reviewData]);
+
+  useEffect(() => {
+    const paneTitle =
+      (inboxOpen ? inboxItem?.title : activeNote?.title) ?? (editorOpen ? null : "Notes");
+    document.title = `${paneTitle ?? (creating ? "New note" : inboxOpen ? "Review capture" : "Notes")}: Refrisson`;
+  }, [activeNote?.title, inboxItem?.title, inboxOpen, editorOpen, creating]);
+
   const busy = saving || deleting || capturing || inboxSaving;
-  const unsavedGuard = useUnsavedChanges(
-    noteDirty || captureDirty || inboxDirty,
-    (nextLocation) => {
-      if (bypassSameUrlRef.current === location.key) return false;
-      if (
-        nextLocation.pathname === location.pathname &&
-        nextLocation.search === location.search &&
-        nextLocation.hash !== location.hash &&
-        nextLocation.hash !== ""
-      )
-        return false;
-      if (!editorOpen) return false;
-      if (notesPaneFromState(nextLocation.state) !== null) return false;
-      return busy || hasUnsavedDraft();
-    },
-  );
+  const unsavedGuard = useUnsavedChanges(noteDirty || captureDirty || inboxDirty, () => busy, {
+    isSameDraft: (previous, next) =>
+      previous.pathname === next.pathname &&
+      notesPaneKey(notesPaneFromSearch(new URLSearchParams(previous.search))) ===
+        notesPaneKey(notesPaneFromSearch(new URLSearchParams(next.search))),
+  });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: cancelNavigation is stable enough for this one-shot reset.
   useEffect(() => {
     if (unsavedGuard.pendingSameUrlPop && busy) unsavedGuard.cancelNavigation();
   }, [unsavedGuard.pendingSameUrlPop, busy]);
+  const noteReviewDigest = reviewData ? (
+    <p className="memory-review__digest">
+      <span>
+        Week of <time dateTime={reviewData.weekOf}>{formatReviewWeek(reviewData.weekOf)}</time>
+      </span>
+      <span>
+        <GlassCounter value={reviewData.counts.total} /> need review
+      </span>
+      <span>
+        <GlassCounter value={reviewData.counts.conflict} /> conflicts
+      </span>
+      <span>
+        <GlassCounter value={reviewData.counts.stale} /> review due
+      </span>
+      <span>
+        <GlassCounter value={reviewData.counts.duplicate} /> duplicates
+      </span>
+    </p>
+  ) : null;
   const filtered =
     appliedQuery.trim().length > 0 ||
     tagFilter !== null ||
     (statusFilter !== null && statusFilter !== "active") ||
     evidenceFilter !== null;
+  const notesFilterParams = new URLSearchParams();
+  if (appliedQuery.trim()) notesFilterParams.set("q", appliedQuery.trim());
+  if (statusFilter !== "active")
+    notesFilterParams.set("status", statusFilter === null ? "all" : statusFilter);
+  if (tagFilter) notesFilterParams.set("tag", tagFilter);
+  if (evidenceFilter) notesFilterParams.set("evidence", evidenceFilter);
+  const notesProposalsReturnTo = `/notes${notesFilterParams.toString() ? `?${notesFilterParams.toString()}` : ""}`;
   const emptyTitle = filtered ? "No matching notes" : "No notes yet";
   const emptyBody = filtered
     ? "Try a different search or clear the filters."
@@ -1011,6 +1074,13 @@ export function NotesPage() {
     <>
       <div className="page-scroll page-scroll--wide">
         <div className="page-column page-column--wide">
+          {fromReview ? (
+            <p>
+              <Link className="button button--quiet button--compact" to="/review">
+                Back to Review
+              </Link>
+            </p>
+          ) : null}
           <div className={`notes-top${editorOpen ? "" : " notes-top--single"}`}>
             <p className="page-intro">
               Save Markdown notes here. The assistant can use active notes to answer you. It does
@@ -1021,563 +1091,61 @@ export function NotesPage() {
           <div
             className={`notes-layout${editorOpen ? " notes-layout--editing" : " notes-layout--single"}`}
           >
-            <section className="notes-list-pane" aria-label="Notes list">
-              <div className="notes-toolbar">
-                <GlassSearch
-                  key={searchResetKey}
-                  className="notes-search-glass w-full"
-                  empty="No notes match this search."
-                  label="Search notes"
-                  layers={[
-                    {
-                      value: "notes",
-                      label: "Notes",
-                      icon: <NotesIcon />,
-                      items: notes.map((note) => ({
-                        value: note.id,
-                        label: note.title,
-                        description: note.excerpt ?? undefined,
-                      })),
-                    },
-                  ]}
-                  blur={8}
-                  onAction={(item) => {
-                    const note = notes.find((entry) => entry.id === item.value);
-                    if (note) requestOpenNote(note);
-                  }}
-                  onQueryChange={handleSearchChange}
-                  placeholder="Search notes"
-                />
-                <LiquidTabs
-                  aria-label="Note status"
-                  className="notes-status-filters tabs-equal"
-                  onValueChange={(value) => selectStatusFilter(value === "all" ? null : value)}
-                  options={statusTabs}
-                  size="lg"
-                  value={statusFilter ?? "all"}
-                />
-                <div className="notes-filter-menus">
-                  <GlassMenu tempo="quick">
-                    <GlassMenuTrigger className="notes-tag-filter notes-filter-menu-trigger">
-                      Evidence:{" "}
-                      {evidenceFilter === null
-                        ? "All"
-                        : evidenceFilter === "none"
-                          ? "None"
-                          : epistemicLabels[evidenceFilter]}
-                    </GlassMenuTrigger>
-                    <GlassMenuContent align="start" className="max-h-72 overflow-y-auto">
-                      <GlassMenuRadioGroup
-                        onValueChange={(value) =>
-                          selectEvidenceFilter(
-                            value === "__all__" ? null : (value as NoteEpistemicFilter),
-                          )
-                        }
-                        value={evidenceFilter ?? "__all__"}
-                      >
-                        <GlassMenuLabel>Filter by evidence</GlassMenuLabel>
-                        <GlassMenuRadioItem value="__all__">All evidence</GlassMenuRadioItem>
-                        {evidenceFilterTabs.map(({ value, label }) => (
-                          <GlassMenuRadioItem key={value} value={value}>
-                            {label}
-                          </GlassMenuRadioItem>
-                        ))}
-                      </GlassMenuRadioGroup>
-                    </GlassMenuContent>
-                  </GlassMenu>
-                  {allTags.length > 0 ? (
-                    <GlassMenu tempo="quick">
-                      <GlassMenuTrigger className="notes-tag-filter notes-filter-menu-trigger">
-                        Tags: {tagFilter ?? "All"}
-                      </GlassMenuTrigger>
-                      <GlassMenuContent align="start" className="max-h-72 overflow-y-auto">
-                        <GlassMenuRadioGroup
-                          onValueChange={(value) => selectTag(value === "__all__" ? null : value)}
-                          value={tagFilter ?? "__all__"}
-                        >
-                          <GlassMenuLabel>Filter by tag</GlassMenuLabel>
-                          <GlassMenuRadioItem value="__all__">All tags</GlassMenuRadioItem>
-                          {allTags.map((tag) => (
-                            <GlassMenuRadioItem key={tag} value={tag}>
-                              {tag}
-                            </GlassMenuRadioItem>
-                          ))}
-                        </GlassMenuRadioGroup>
-                      </GlassMenuContent>
-                    </GlassMenu>
-                  ) : null}
-                </div>
-                {inboxItems.length > 0 || inboxListError ? (
-                  <div className="memory-actions">
-                    <button
-                      type="button"
-                      className="button button--quiet button--compact"
-                      onClick={() => jumpToHeading(inboxSectionHeadingRef.current)}
-                    >
-                      Captures to review
-                      {inboxListError ? "" : ` (${inboxItems.length})`}
-                    </button>
-                  </div>
-                ) : null}
-                <div className="notes-toolbar__row">
-                  <LiquidButton
-                    id="notes-new-button"
-                    className="notes-new-button"
-                    icon={<PlusIcon />}
-                    onClick={() => requestStartCreate()}
-                    size="lg"
-                  >
-                    New note
-                  </LiquidButton>
-                  <LiquidButton
-                    id="notes-capture-button"
-                    className="notes-capture-button"
-                    icon={<NotesIcon />}
-                    onClick={() => requestStartCapture()}
-                    size="lg"
-                    variant="quiet"
-                  >
-                    Capture
-                  </LiquidButton>
-                </div>
-              </div>
-              <h2 id="notes-list-title" className="memory-list-title">
-                {listTitle(appliedQuery, tagFilter, statusFilter, evidenceFilter)}
-              </h2>
-              {reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
-                <section className="panel memory-review" aria-labelledby="note-review-title">
-                  <div className="panel__head memory-review__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <HistoryIcon />
-                    </span>
-                    <div className="memory-review__heading">
-                      <h2 id="note-review-title">Notes to review</h2>
-                      {reviewData ? (
-                        <p className="memory-review__digest">
-                          <span>
-                            Week of{" "}
-                            <time dateTime={reviewData.weekOf}>
-                              {formatReviewWeek(reviewData.weekOf)}
-                            </time>
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.total} /> need review
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.conflict} /> conflicts
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.stale} /> review due
-                          </span>
-                          <span>
-                            <GlassCounter value={reviewData.counts.duplicate} /> duplicates
-                          </span>
-                        </p>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      className="memory-review__toggle"
-                      aria-expanded={reviewOpen}
-                      aria-controls="note-review-body"
-                      aria-label={
-                        reviewOpen ? "Collapse notes to review" : "Expand notes to review"
-                      }
-                      onClick={toggleReviewOpen}
-                    >
-                      <ChevronIcon
-                        className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`}
-                      />
-                    </button>
-                  </div>
-                  {reviewsError || reviewOpen ? (
-                    <div id="note-review-body" className="memory-review__body">
-                      {reviewsError ? (
-                        <div className="memory-review__error" role="alert">
-                          <p>
-                            <AlertIcon />
-                            <span>{reviewsError}</span>
-                          </p>
-                          <button
-                            type="button"
-                            className="button button--quiet button--compact"
-                            onClick={refreshReviews}
-                          >
-                            Try again
-                          </button>
-                        </div>
-                      ) : reviewData ? (
-                        <ul className="memory-review-list">
-                          {reviewData.reviews.map((review) => {
-                            const staleNote = review.kind === "stale" ? review.notes[0] : undefined;
-                            return (
-                              <li
-                                key={review.id}
-                                className={`memory-review-item memory-review-item--${review.kind}`}
-                              >
-                                <span className="memory-review-kind">
-                                  {reviewKindLabels[review.kind]}
-                                </span>
-                                <p className="memory-review-item__summary">{review.summary}</p>
-                                {review.reason ? (
-                                  <p className="memory-review-item__reason">
-                                    Why it was flagged: {review.reason}
-                                  </p>
-                                ) : null}
-                                <div className="memory-review-item__memories">
-                                  {review.notes.map((note) => (
-                                    <div key={note.id} className="memory-review-item__memories">
-                                      <p className="memory-review-item__text">{note.title}</p>
-                                      <p className="memory-review-item__summary">
-                                        {note.excerpt || "Empty note"}
-                                      </p>
-                                      <div className="memory-actions">
-                                        <button
-                                          type="button"
-                                          className="button button--quiet button--compact"
-                                          aria-label={`Open note "${note.title}"`}
-                                          onClick={(event) =>
-                                            requestOpenNote(note, event.currentTarget)
-                                          }
-                                        >
-                                          Open note
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                                {staleNote ? (
-                                  <div className="memory-actions">
-                                    <button
-                                      type="button"
-                                      className="button button--primary button--compact"
-                                      aria-label={`Mark note reviewed "${staleNote.title}"`}
-                                      onClick={() => void handleReview(staleNote, review.id)}
-                                      disabled={reviewWorkingId === staleNote.id}
-                                    >
-                                      <CheckIcon />
-                                      <span>
-                                        {reviewWorkingId === staleNote.id
-                                          ? "Saving…"
-                                          : "Mark reviewed"}
-                                      </span>
-                                    </button>
-                                  </div>
-                                ) : null}
-                                {reviewActionError?.id === review.id ? (
-                                  <p className="note-feedback note-feedback--error" role="alert">
-                                    <AlertIcon />
-                                    <span>{reviewActionError.message}</span>
-                                  </p>
-                                ) : null}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
-
-              {contradictions.length > 0 ? (
-                <section
-                  className="panel memory-review note-contradictions"
-                  aria-labelledby="note-contradictions-title"
-                >
-                  <div className="panel__head memory-review__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <AlertIcon />
-                    </span>
-                    <div className="memory-review__heading">
-                      <h2 id="note-contradictions-title">Conflicting notes</h2>
-                    </div>
-                    <button
-                      type="button"
-                      className="memory-review__toggle"
-                      aria-expanded={reviewOpen}
-                      aria-controls="note-contradictions-body"
-                      aria-label={
-                        reviewOpen ? "Collapse conflicting notes" : "Expand conflicting notes"
-                      }
-                      onClick={toggleReviewOpen}
-                    >
-                      <ChevronIcon
-                        className={`memory-review__chevron${reviewOpen ? " is-open" : ""}`}
-                      />
-                    </button>
-                  </div>
-                  {reviewOpen ? (
-                    <div id="note-contradictions-body" className="memory-review__body">
-                      <ul className="memory-review-list">
-                        {contradictions.map((item) => (
-                          <li
-                            key={item.id}
-                            className="memory-review-item memory-review-item--conflict"
-                          >
-                            <span className="memory-review-kind">Conflict</span>
-                            <p className="memory-review-item__summary">{item.summary}</p>
-                            <p className="memory-review-item__summary">
-                              Archive one note to resolve the conflict, or keep both notes. The
-                              assistant does not use archived notes in answers or saved-note search.
-                            </p>
-                            <div className="memory-review-item__memories">
-                              {[item.left, item.right].map((side) => (
-                                <div key={side.id} className="memory-review-item__memories">
-                                  <p className="memory-review-item__text">{side.title}</p>
-                                  <p className="memory-review-item__summary">
-                                    {side.excerpt || "Empty note"}
-                                  </p>
-                                  <div className="memory-actions">
-                                    <button
-                                      type="button"
-                                      className="button button--quiet button--compact"
-                                      aria-label={`Open note "${side.title}"`}
-                                      onClick={(event) =>
-                                        requestOpenNote(side, event.currentTarget)
-                                      }
-                                    >
-                                      Open note
-                                    </button>
-                                    {archiveConfirm?.itemId === item.id &&
-                                    archiveConfirm.noteId === side.id ? (
-                                      <InlineConfirm
-                                        message={`Archive "${side.title}"? The assistant does not use archived notes in answers or saved-note search. Change the status to active to restore the note.`}
-                                        confirmLabel="Archive note"
-                                        busy={reviewWorkingId === item.id}
-                                        onConfirm={() => handleResolveContradiction(item, side.id)}
-                                        onCancel={() => setArchiveConfirm(null)}
-                                      />
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        className="button button--quiet button--compact"
-                                        aria-label={`Archive note "${side.title}"`}
-                                        onClick={() => {
-                                          setReviewActionError(null);
-                                          setArchiveConfirm({ itemId: item.id, noteId: side.id });
-                                        }}
-                                        disabled={reviewWorkingId === item.id}
-                                      >
-                                        Archive note
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                            <div className="memory-actions">
-                              <button
-                                type="button"
-                                className="button button--quiet button--compact"
-                                onClick={() => {
-                                  void handleResolveContradiction(item).catch(() => undefined);
-                                }}
-                                disabled={reviewWorkingId === item.id}
-                              >
-                                <span>Keep both</span>
-                              </button>
-                            </div>
-                            {reviewActionError?.id === item.id ? (
-                              <p className="note-feedback note-feedback--error" role="alert">
-                                <AlertIcon />
-                                <span>{reviewActionError.message}</span>
-                              </p>
-                            ) : null}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </section>
-              ) : null}
-              {pendingProposalCount > 0 ? (
-                <Link
-                  className="button button--quiet button--compact"
-                  state={{ from: "/notes" }}
-                  to="/proposals?kind=note"
-                >
-                  <span>Review pending proposals</span>
-                </Link>
-              ) : null}
-
-              {error ? (
-                <section className="panel" role="alert">
-                  <div className="panel__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <AlertIcon />
-                    </span>
-                    <h2>Notes could not load</h2>
-                  </div>
-                  <p>{error}</p>
-                  <div className="panel__actions">
-                    <button
-                      type="button"
-                      className="button button--primary button--compact"
-                      onClick={() => setReloadKey((current) => current + 1)}
-                    >
-                      Try again
-                    </button>
-                  </div>
-                </section>
-              ) : loading && notes.length === 0 ? (
-                <section className="panel" role="status" aria-label="Loading notes">
-                  <span className="skeleton skeleton--short" />
-                  <span className="skeleton skeleton--bubble" />
-                </section>
-              ) : notes.length === 0 ? (
-                <section className="panel empty-feature" aria-labelledby="notes-empty-title">
-                  <span className="empty-feature__icon" aria-hidden="true">
-                    <NotesIcon />
-                  </span>
-                  <h2 id="notes-empty-title">{emptyTitle}</h2>
-                  <p>{emptyBody}</p>
-                  <div className="empty-feature__action">
-                    {filtered ? (
-                      <button
-                        type="button"
-                        className="button button--primary"
-                        onClick={clearFilters}
-                      >
-                        Clear filters
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="button button--primary"
-                        onClick={() => requestStartCreate()}
-                      >
-                        <PlusIcon />
-                        <span>Create a note</span>
-                      </button>
-                    )}
-                  </div>
-                </section>
-              ) : (
-                <section aria-labelledby="notes-list-title" aria-busy={loading}>
-                  <ul className="notes-list">
-                    {notes.map((note) => (
-                      <li key={note.id}>
-                        <button
-                          type="button"
-                          className="note-card"
-                          aria-pressed={!creating && editingId === note.id}
-                          onClick={(event) => requestOpenNote(note, event.currentTarget)}
-                        >
-                          <span className="note-card__title">{note.title}</span>
-                          <span
-                            className={`note-card__excerpt${note.excerpt ? "" : " note-card__excerpt--empty"}`}
-                          >
-                            {note.excerpt || "Empty note"}
-                          </span>
-                          <span className="note-card__badges">
-                            <span className={`note-status note-status--${note.status}`}>
-                              {statusLabels[note.status]}
-                            </span>
-                            {note.epistemic ? (
-                              <span className={`note-epistemic note-epistemic--${note.epistemic}`}>
-                                {epistemicLabels[note.epistemic]}
-                              </span>
-                            ) : null}
-                          </span>
-                          {note.tags.length > 0 ? (
-                            <span className="note-card__submeta">
-                              <span className="note-card__tags">
-                                {note.tags.map((tag) => (
-                                  <span key={tag} className="note-tag">
-                                    {tag}
-                                  </span>
-                                ))}
-                              </span>
-                            </span>
-                          ) : null}
-                          <span className="note-card__meta">
-                            <span className="note-card__date">
-                              Updated{" "}
-                              <time dateTime={note.updatedAt}>
-                                {formatMemoryDate(note.updatedAt)}
-                              </time>
-                            </span>
-                            {note.reviewBy ? (
-                              <span className="note-review-date">
-                                Review by{" "}
-                                <time dateTime={note.reviewBy}>
-                                  {formatReviewDate(note.reviewBy)}
-                                </time>
-                              </span>
-                            ) : null}
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-
-              {inboxListError || inboxItems.length > 0 ? (
-                <section className="panel note-inbox" aria-labelledby="note-inbox-title">
-                  <div className="panel__head">
-                    <span className="panel__icon" aria-hidden="true">
-                      <NotesIcon />
-                    </span>
-                    <h2 id="note-inbox-title" ref={inboxSectionHeadingRef} tabIndex={-1}>
-                      Captures to review
-                    </h2>
-                  </div>
-                  {inboxListError ? (
-                    <div className="memory-review__error" role="alert">
-                      <p>
-                        <AlertIcon />
-                        <span>{inboxListError}</span>
-                      </p>
-                      <button
-                        type="button"
-                        className="button button--quiet button--compact"
-                        onClick={refreshInbox}
-                      >
-                        Try again
-                      </button>
-                    </div>
-                  ) : (
-                    <ul className="notes-list">
-                      {inboxItems.map((item) => (
-                        <li key={item.id}>
-                          <button
-                            type="button"
-                            className="note-card"
-                            aria-pressed={inboxEditingId === item.id}
-                            onClick={(event) => requestOpenInbox(item, event.currentTarget)}
-                          >
-                            <span className="note-card__title">{item.title}</span>
-                            <span
-                              className={`note-card__excerpt${item.excerpt ? "" : " note-card__excerpt--empty"}`}
-                            >
-                              {item.excerpt || "Empty capture"}
-                            </span>
-                            <span className="note-card__meta">
-                              <span className="note-status note-status--quarantined">
-                                Needs review
-                              </span>
-                              {item.sourceUrl ? (
-                                <span className="note-card__date">
-                                  {captureSourceLabel(item.sourceUrl)}
-                                </span>
-                              ) : null}
-                              <span className="note-card__date">
-                                Captured{" "}
-                                <time dateTime={item.createdAt}>
-                                  {formatMemoryDate(item.createdAt)}
-                                </time>
-                              </span>
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              ) : null}
-            </section>
+            <NotesLibrary
+              notes={notes}
+              allTags={allTags}
+              searchResetKey={searchResetKey}
+              handleSearchChange={handleSearchChange}
+              requestOpenNote={requestOpenNote}
+              statusFilter={statusFilter}
+              selectStatusFilter={selectStatusFilter}
+              evidenceFilter={evidenceFilter}
+              selectEvidenceFilter={selectEvidenceFilter}
+              tagFilter={tagFilter}
+              selectTag={selectTag}
+              inboxListView={inboxListView}
+              jumpToHeading={jumpToHeading}
+              inboxSectionHeadingRef={inboxSectionHeadingRef}
+              onOpenInboxList={() => navigate(notesInboxListPath(location.search))}
+              requestStartCreate={() => requestStartCreate()}
+              requestStartCapture={() => requestStartCapture()}
+              appliedQuery={appliedQuery}
+              targetedMaintenance={targetedMaintenance}
+              targetedContradictions={targetedContradictions}
+              reviewsError={reviewsError}
+              reviewData={reviewData}
+              reviewOpen={reviewOpen}
+              toggleReviewOpen={toggleReviewOpen}
+              refreshReviews={refreshReviews}
+              noteReviewDigest={noteReviewDigest}
+              contradictionsOpen={contradictionsOpen}
+              setContradictionsOpen={setContradictionsOpen}
+              contradictions={contradictions}
+              reviewWorkingId={reviewWorkingId}
+              reviewActionError={reviewActionError}
+              setReviewActionError={setReviewActionError}
+              archiveConfirm={archiveConfirm}
+              setArchiveConfirm={setArchiveConfirm}
+              handleReview={handleReview}
+              handleResolveContradiction={handleResolveContradiction}
+              pendingProposalCount={pendingProposalCount}
+              notesProposalsReturnTo={notesProposalsReturnTo}
+              error={error}
+              setReloadKey={setReloadKey}
+              loading={loading}
+              emptyTitle={emptyTitle}
+              emptyBody={emptyBody}
+              filtered={filtered}
+              clearFilters={clearFilters}
+              creating={creating}
+              editingId={editingId}
+              inboxEditingId={inboxEditingId}
+              inboxItems={inboxItems}
+              inboxListError={inboxListError}
+              inboxLoaded={inboxLoaded}
+              refreshInbox={refreshInbox}
+              requestOpenInbox={requestOpenInbox}
+            />
 
             {captureOpen ? (
               <section
@@ -1597,112 +1165,21 @@ export function NotesPage() {
                     </div>
                   </div>
                 </div>
-                <form
-                  id="note-capture-form"
-                  className="note-editor__form"
+                <CaptureForm
+                  kind={captureKind}
+                  onKindChange={setCaptureKind}
+                  url={captureUrl}
+                  onUrlChange={setCaptureUrl}
+                  text={captureText}
+                  onTextChange={setCaptureText}
+                  title={captureTitle}
+                  onTitleChange={setCaptureTitle}
+                  tags={captureTags}
+                  onTagsChange={setCaptureTags}
+                  error={captureError}
+                  capturing={capturing}
                   onSubmit={(event) => void handleCapture(event)}
-                >
-                  <fieldset className="note-field note-capture-modes">
-                    <legend className="note-field__label">Source</legend>
-                    <div className="choice-row">
-                      <label className="choice">
-                        <input
-                          type="radio"
-                          name="note-capture-kind"
-                          checked={captureKind === "url"}
-                          onChange={() => setCaptureKind("url")}
-                          disabled={capturing}
-                        />
-                        <span>URL</span>
-                      </label>
-                      <label className="choice">
-                        <input
-                          type="radio"
-                          name="note-capture-kind"
-                          checked={captureKind === "text"}
-                          onChange={() => setCaptureKind("text")}
-                          disabled={capturing}
-                        />
-                        <span>Text</span>
-                      </label>
-                    </div>
-                  </fieldset>
-                  {captureKind === "url" ? (
-                    <div className="note-field">
-                      <label className="note-field__label" htmlFor="note-capture-url">
-                        Page URL
-                      </label>
-                      <LiquidInput
-                        clearLabel="Clear capture URL"
-                        disabled={capturing}
-                        id="note-capture-url"
-                        inputMode="url"
-                        onValueChange={setCaptureUrl}
-                        placeholder="https://example.com/article"
-                        required
-                        type="url"
-                        value={captureUrl}
-                      />
-                      <p className="note-field__hint">
-                        This saves the main article as Markdown. Your configured model cleans the
-                        text. New captures wait for your review. Move a capture to a note to use it.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="note-field">
-                      <label className="note-field__label" htmlFor="note-capture-text">
-                        Captured text
-                      </label>
-                      <textarea
-                        id="note-capture-text"
-                        className="note-field__textarea note-capture__textarea"
-                        value={captureText}
-                        onChange={(event) => setCaptureText(event.target.value)}
-                        placeholder="Paste text to save as a note..."
-                        maxLength={NOTE_BODY_MAX_CHARS}
-                        rows={8}
-                        required
-                        disabled={capturing}
-                      />
-                    </div>
-                  )}
-                  <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-capture-title-input">
-                      Title (optional)
-                    </label>
-                    <LiquidInput
-                      clearLabel="Clear capture title"
-                      disabled={capturing}
-                      id="note-capture-title-input"
-                      maxLength={200}
-                      onValueChange={setCaptureTitle}
-                      placeholder="Derived automatically"
-                      type="text"
-                      value={captureTitle}
-                    />
-                  </div>
-                  <div className="note-field">
-                    <label className="note-field__label" htmlFor="note-capture-tags">
-                      Tags
-                    </label>
-                    <LiquidInput
-                      clearLabel="Clear capture tags"
-                      disabled={capturing}
-                      id="note-capture-tags"
-                      onValueChange={setCaptureTags}
-                      placeholder="garden, home"
-                      type="text"
-                      value={captureTags}
-                    />
-                    <p className="note-field__hint">Separate tags with commas.</p>
-                  </div>
-                  {captureError ? (
-                    <p className="note-feedback note-feedback--error" role="alert">
-                      <AlertIcon />
-                      <span>{captureError}</span>
-                    </p>
-                  ) : null}
-                </form>
+                />
               </section>
             ) : inboxOpen ? (
               <section
@@ -1829,188 +1306,33 @@ export function NotesPage() {
                 )}
               </section>
             ) : editorOpen ? (
-              <section
-                ref={editorPaneRef}
-                className="panel note-editor-pane"
-                aria-labelledby="note-editor-title"
-              >
-                <div className="note-editor__head">
-                  <div className="note-editor__heading">
-                    <span className="panel__icon" aria-hidden="true">
-                      <NotesIcon />
-                    </span>
-                    <div>
-                      <h2 id="note-editor-title" ref={editorHeadingRef} tabIndex={-1}>
-                        {creating ? "New note" : "Edit note"}
-                      </h2>
-                      {!creating && activeNote ? (
-                        <p className="note-editor__meta">
-                          Updated{" "}
-                          <time dateTime={activeNote.updatedAt}>
-                            {formatMemoryDate(activeNote.updatedAt)}
-                          </time>
-                        </p>
-                      ) : null}
-                      {!creating && activeNote?.sourceUrl ? (
-                        <p className="note-editor__source">
-                          <ExternalLinkIcon />
-                          <a href={activeNote.sourceUrl} target="_blank" rel="noreferrer noopener">
-                            {captureSourceLabel(activeNote.sourceUrl)}
-                          </a>
-                        </p>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-
-                {noteLoading ? (
-                  <div className="note-editor__loading" role="status" aria-label="Loading note">
-                    <span className="skeleton skeleton--short" />
-                    <span className="skeleton skeleton--bubble" />
-                  </div>
-                ) : noteError ? (
-                  <div className="settings-inline-error" role="alert">
-                    <p className="form-error">
-                      <AlertIcon />
-                      <span>{noteError}</span>
-                    </p>
-                    <div className="panel__actions">
-                      <button
-                        type="button"
-                        className="button button--primary button--compact"
-                        onClick={() => setNoteReloadKey((current) => current + 1)}
-                      >
-                        Try again
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <form
-                    id="note-editor-form"
-                    className="note-editor__form"
-                    onSubmit={(event) => void handleSave(event)}
-                  >
-                    <div className="note-field">
-                      <label className="note-field__label" htmlFor="note-title-input">
-                        Note title
-                      </label>
-                      <LiquidInput
-                        clearLabel="Clear note title"
-                        disabled={saving || deleting}
-                        id="note-title-input"
-                        maxLength={200}
-                        onValueChange={setTitle}
-                        required
-                        type="text"
-                        value={title}
-                      />
-                    </div>
-                    <div className="note-field">
-                      <label className="note-field__label" htmlFor="note-tags-input">
-                        Tags
-                      </label>
-                      <LiquidInput
-                        aria-describedby="note-tags-hint"
-                        clearLabel="Clear note tags"
-                        disabled={saving || deleting}
-                        id="note-tags-input"
-                        onValueChange={setTagsInput}
-                        placeholder="garden, home"
-                        type="text"
-                        value={tagsInput}
-                      />
-                      <p id="note-tags-hint" className="note-field__hint">
-                        Separate tags with commas.
-                      </p>
-                    </div>
-                    {body.trim().length > 0 ? (
-                      <section className="note-field" aria-label="Note preview">
-                        <span className="note-field__label">Preview</span>
-                        <NotePreview content={body} />
-                      </section>
-                    ) : null}
-                    <div className="note-field">
-                      <details
-                        className="note-disclosure note-body-disclosure"
-                        open={bodyOpen}
-                        onToggle={(event) => setBodyOpen(event.currentTarget.open)}
-                      >
-                        <summary className="note-disclosure__summary">
-                          <span className="note-field__label">Note body</span>
-                          <ChevronIcon className="note-disclosure__chevron" />
-                        </summary>
-                        <div className="note-disclosure__body">
-                          <label className="sr-only" htmlFor="note-body-input">
-                            Note body
-                          </label>
-                          <textarea
-                            id="note-body-input"
-                            className="note-field__textarea"
-                            value={body}
-                            onChange={(event) => setBody(event.target.value)}
-                            placeholder="Write Markdown..."
-                            maxLength={NOTE_BODY_MAX_CHARS}
-                            rows={12}
-                            disabled={saving || deleting}
-                          />
-                        </div>
-                      </details>
-                    </div>
-                    <GlassSelect
-                      className="w-full"
-                      tempo="quick"
-                      disabled={saving || deleting}
-                      label="Status"
-                      onValueChange={(value) => {
-                        if (value) setStatus(value as NoteStatus);
-                      }}
-                      options={statusValues.map((value) => ({ value, label: statusLabels[value] }))}
-                      value={status}
-                    />
-                    <p className="note-field__hint">
-                      The assistant can use active notes to answer you. It does not use archived
-                      notes.
-                    </p>
-                    <GlassSelect
-                      className="w-full"
-                      tempo="quick"
-                      disabled={saving || deleting}
-                      label="Evidence"
-                      onValueChange={(value) =>
-                        setEpistemic(value && value !== "none" ? (value as NoteEpistemic) : "")
-                      }
-                      options={[
-                        { value: "none", label: "Not specified" },
-                        ...epistemicValues.map((value) => ({
-                          value,
-                          label: epistemicLabels[value],
-                        })),
-                      ]}
-                      value={epistemic || "none"}
-                    />
-                    <div className="note-field">
-                      <span className="note-field__label" id="note-review-date-label">
-                        Review by
-                      </span>
-                      <ReviewDateField
-                        labelledBy="note-review-date-label"
-                        disabled={saving || deleting}
-                        onChange={setReviewDate}
-                        value={reviewDate}
-                      />
-                      <p className="note-field__hint">
-                        Optional. Leave empty to skip scheduling a review.
-                      </p>
-                    </div>
-                    {noteActionError ? (
-                      <p className="note-feedback note-feedback--error" role="alert">
-                        <AlertIcon />
-                        <span>{noteActionError}</span>
-                      </p>
-                    ) : null}
-                  </form>
-                )}
-              </section>
+              <NoteEditor
+                editorPaneRef={editorPaneRef}
+                editorHeadingRef={editorHeadingRef}
+                creating={creating}
+                activeNote={activeNote}
+                noteLoading={noteLoading}
+                noteError={noteError}
+                setNoteReloadKey={setNoteReloadKey}
+                handleSave={handleSave}
+                title={title}
+                setTitle={setTitle}
+                tagsInput={tagsInput}
+                setTagsInput={setTagsInput}
+                body={body}
+                setBody={setBody}
+                bodyOpen={bodyOpen}
+                setBodyOpen={setBodyOpen}
+                saving={saving}
+                deleting={deleting}
+                status={status}
+                setStatus={setStatus}
+                epistemic={epistemic}
+                setEpistemic={setEpistemic}
+                reviewDate={reviewDate}
+                setReviewDate={setReviewDate}
+                noteActionError={noteActionError}
+              />
             ) : null}
           </div>
         </div>
@@ -2020,7 +1342,7 @@ export function NotesPage() {
           <button
             type="button"
             className="button button--compact"
-            onClick={() => navigate(-1)}
+            onClick={requestCloseEditor}
             disabled={busy}
           >
             <BackIcon />
@@ -2160,39 +1482,6 @@ export function NotesPage() {
               >
                 Undo
               </button>
-              <button
-                type="submit"
-                form={
-                  unsavedContext === "note"
-                    ? "note-editor-form"
-                    : unsavedContext === "capture"
-                      ? "note-capture-form"
-                      : "note-inbox-form"
-                }
-                className="button button--primary button--compact note-unsaved-bar__submit"
-                disabled={
-                  unsavedContext === "note"
-                    ? saving || deleting || title.trim().length === 0
-                    : unsavedContext === "capture"
-                      ? capturing ||
-                        (captureKind === "url"
-                          ? captureUrl.trim().length === 0
-                          : captureText.trim().length === 0)
-                      : inboxSaving || inboxTitle.trim().length === 0
-                }
-              >
-                {unsavedContext === "note"
-                  ? saving
-                    ? "Saving…"
-                    : "Save changes"
-                  : unsavedContext === "capture"
-                    ? capturing
-                      ? "Capturing…"
-                      : "Capture for review"
-                    : inboxSaving
-                      ? "Saving…"
-                      : "Move to note"}
-              </button>
             </div>
           </div>
         </section>
@@ -2200,11 +1489,15 @@ export function NotesPage() {
       {unsavedGuard.pendingNavigation ? (
         <InlineConfirm
           message={
-            unsavedGuard.pendingSameUrlPop
+            editorOpen && unsavedGuard.pendingPathname === "/notes"
               ? discardMessage
               : "Leave this page? Your unsaved changes will be lost."
           }
-          confirmLabel={unsavedGuard.pendingSameUrlPop ? "Discard changes" : "Leave page"}
+          confirmLabel={
+            editorOpen && unsavedGuard.pendingPathname === "/notes"
+              ? "Discard changes"
+              : "Leave page"
+          }
           onConfirm={unsavedGuard.confirmNavigation}
           onCancel={unsavedGuard.cancelNavigation}
         />

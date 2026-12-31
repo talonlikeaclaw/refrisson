@@ -21,7 +21,7 @@
 ## Automated checks
 
 - `apps/web/e2e/pwa-install.spec.ts` runs on `webkit-desktop` and `webkit-phone`.
-- Manifest shortcuts return `New chat` (`/`), `Notes` (`/notes`), and `Memory` (`/memory`) with 192px icons, and each route opens the expected screen.
+- Manifest shortcuts return `New chat` (`/?new=1`, always a fresh composer), `Notes` (`/notes`), and `Memory` (`/memory`) with 192px icons, and each route opens the expected screen. The manifest `start_url` stays `/` and resumes the last conversation.
 - The iOS browser-tab hint shows Share and Add to Home Screen steps, persists dismissal, and hides after `appinstalled`.
 - Standalone mode hides the install hint even when a browser install prompt is offered.
 - A synthetic `beforeinstallprompt` event shows the `Install app` action in Chat and Settings, invokes the browser prompt, and clears the action after the choice resolves.
@@ -41,9 +41,15 @@
 - Build the web app and start the production server.
 - Load the app once and wait for the service worker to activate.
 - Turn off the network and reload.
-- Confirm the app shell loads, the offline banner shows, and no private API response is served from cache. A signed-in reload without a network connection renders the shell instead of redirecting.
+- Confirm a cold offline launch with no verified session shows the neutral `Can't reach Refrisson` shell with `Try again` (no composer, no sign-in redirect, no private draft text), and that a previously verified open document can still draft offline. No private API response is served from cache.
 - Confirm a private API response has `Cache-Control: no-store`.
 - Confirm logout clears local storage, session storage, and non-precache caches while keeping the app-shell precache.
+
+## Service worker updates
+
+- The worker registers in prompt mode: a waiting update shows `Update ready. Close all Refrisson windows, then reopen to update.` and never reloads or activates under open windows, so in-progress edits and older lazy chunks in other windows stay intact.
+- To verify manually, build two web bundles, serve the first, open the app in two windows with an unsaved edit, swap the served bundle, then confirm the notice in a third window, save/discard the edit, close all windows, reopen, and confirm the new bundle controls with the notice gone.
+- Real-device rows below remain unsigned: install, shortcuts, rotation/keyboard, VoiceOver, passkey, and SSE on physical iOS/Chromium are not covered by the automated WebKit runs.
 
 ## Layout and accessibility checks
 

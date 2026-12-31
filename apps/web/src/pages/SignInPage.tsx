@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { AuthLayout } from "../components/AuthLayout";
 import { KeyIcon } from "../components/Icons";
 import { LiquidActionButton, LiquidButton, LiquidInput } from "../components/LiquidControls";
@@ -8,11 +8,14 @@ import { AuthApiError, verifyRecoveryCode } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
 import { passkeyErrorMessage } from "../lib/passkeyErrors";
 import { getSetupStatus } from "../lib/settingsApi";
+import { safeReturnTo } from "../lib/authNavigation";
 
 type Mode = "passkey" | "recovery";
 
 export function SignInPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const returnTo = safeReturnTo(searchParams.get("returnTo"));
   const { data, isPending } = authClient.useSession();
   const [mode, setMode] = useState<Mode>("passkey");
   const [email, setEmail] = useState("");
@@ -34,7 +37,7 @@ export function SignInPage() {
   }, []);
 
   if (!isPending && data) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={returnTo} replace />;
   }
 
   if (!isPending && !data && setupRequired === true) {
@@ -81,7 +84,7 @@ export function SignInPage() {
     setError(null);
     try {
       await verifyRecoveryCode(trimmedEmail, trimmedCode);
-      window.location.assign("/");
+      window.location.replace(returnTo);
     } catch (cause) {
       if (cause instanceof AuthApiError) {
         if (cause.status === 401) {

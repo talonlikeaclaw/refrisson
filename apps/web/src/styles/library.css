@@ -1,0 +1,74 @@
+/* Notes/Memory library styles moved from app.css. */
+.memory-list-title {
+  margin: 0 0 12px;
+  font-size: 1.08rem;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.panel {
+  padding: var(--space-4);
+}
+
+@media (min-width: 900px) {
+  .panel {
+    padding: var(--space-5);
+  }
+}
+
+.note-card {
+  padding: var(--space-4);
+  background: var(--panel-background-strong);
+}
+
+.memory-card {
+  background: var(--panel-background-strong);
+}
+
+.side-link {
+  font-size: var(--type-meta);
+}
+
+.memory-card__text {
+  font-size: var(--type-body);
+}
+
+.note-card {
+  transition:
+    border-color var(--motion-press) ease,
+    background-color var(--motion-press) ease,
+    transform var(--motion-press) ease,
+    box-shadow var(--motion-press) ease;
+}
+
+.panel__head h2 {
+  font-size: var(--type-title);
+}
+
+.panel__head h3 {
+  font-size: var(--type-heading);
+}
+
+@media (max-width: 899px) {
+  .note-editor-pane {
+    animation: notes-pane-in var(--motion-pane) var(--ease-ui);
+  }
+}
+
+@keyframes notes-pane-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-editor-pane {
+    animation: none;
+  }
+}

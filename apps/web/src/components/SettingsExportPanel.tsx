@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ApiError } from "../lib/conversationApi";
+import { ApiError } from "../lib/apiClient";
 import { importMemoriesFile } from "../lib/exportApi";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { userErrorMessage } from "../lib/userError";

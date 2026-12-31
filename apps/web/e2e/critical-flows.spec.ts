@@ -623,10 +623,8 @@ test.describe("critical flows", () => {
     await expect(page.getByText("Saved to notes.")).toBeVisible();
 
     await page.getByRole("link", { name: "Open notes" }).click();
-    await expect(page).toHaveURL(/\/notes$/);
-    const noteCard = page.locator(".note-card").filter({ hasText: "Fence paint" });
-    await expect(noteCard).toBeVisible();
-    await noteCard.click();
+    await expect(page).toHaveURL(/\/notes\?pane=note&id=[^&]+$/);
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Fence paint");
     await expect(page.locator(".note-body-disclosure")).not.toHaveAttribute("open", "");
     await expect(
       page.locator(".note-preview").getByRole("heading", { name: "Paint plan" }),
@@ -794,7 +792,7 @@ test.describe("critical flows", () => {
     await expect(saveNoteButton).toBeDisabled();
 
     await page.goBack();
-    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page).toHaveURL(/\/notes\?q=garden$/);
     await expect(page.locator(".note-editor-pane")).toHaveCount(0);
     await expect(gardenPlanCard).toBeVisible();
     await expect(page.locator(".note-card").filter({ hasText: "Filler note 6" })).toHaveCount(0);
@@ -817,7 +815,7 @@ test.describe("critical flows", () => {
         0,
       );
       await page.goBack();
-      await expect(page).toHaveURL(/\/notes$/);
+      await expect(page).toHaveURL(/\/notes\?q=garden$/);
       await expect(page.locator(".note-editor-pane")).toHaveCount(0);
       await expect(gardenPlanCard).toBeVisible();
       await page.goForward();
@@ -869,11 +867,12 @@ test.describe("critical flows", () => {
     await gardenPlanCard.click();
     await expect(editorTitle).toHaveValue("Garden plan");
     await notesNavLink.click();
-    await expect(page).toHaveURL(/\/notes$/);
+    await expect(page).toHaveURL(/\/notes\?q=garden$/);
     await expect(page.locator(".note-editor-pane")).toHaveCount(0);
     await page.goBack();
-    await expect(page).toHaveURL(/\/$/);
-    await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
+    // Pane entry was replaced on close, so Back lands on the list, not the pane.
+    await expect(page).toHaveURL(/\/notes\?q=garden$/);
+    await expect(page.locator(".note-editor-pane")).toHaveCount(0);
   });
 
   test("renders saved note citations as links without chat history", async ({ page }) => {
@@ -972,10 +971,155 @@ test.describe("critical flows", () => {
     await card.getByRole("button", { name: "Move to note" }).click();
     await expect(page.getByText("Capture moved to notes.")).toBeVisible();
 
-    await page.getByRole("link", { name: "Open notes" }).click();
-    await expect(page).toHaveURL(/\/notes$/);
-    await expect(page.locator(".note-card").filter({ hasText: "Moved guide" })).toBeVisible();
+    await page.getByRole("link", { name: "Open note" }).click();
+    await expect(page).toHaveURL(/\/notes\?pane=note&id=/);
+    await expect(page.getByLabel("Note title", { exact: true })).toHaveValue("Moved guide");
     await expectNoHorizontalOverflow(page);
+  });
+
+  test("Modernization: capture and review destinations", async ({ page }) => {
+    const state = createMockApiState({
+      replyText: "Page captured for review.",
+      noteInbox: [
+        {
+          id: "inbox-capture-1",
+          title: "Captured guide",
+          body: "## Captured heading\n\nUse sage green paint for fences.",
+          tags: [],
+          sourceUrl: "https://public.test/guide",
+          epistemic: null,
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:00:00.000Z",
+        },
+      ],
+      pendingProposals: [
+        {
+          id: "proposal-memory-1",
+          action: "create",
+          text: "The fence paint is sage green.",
+          reason: "User confirmed the colour",
+          status: "pending",
+          createdAt: "2026-12-16T09:00:00.000Z",
+        },
+        {
+          id: "proposal-memory-2",
+          action: "create",
+          text: "The gate needs oil.",
+          reason: "User mentioned the gate",
+          status: "pending",
+          createdAt: "2026-12-16T09:01:00.000Z",
+        },
+      ],
+      toolEvents: [
+        {
+          toolCallId: "call-capture-1",
+          toolName: "note_capture_url",
+          args: { url: "https://public.test/guide" },
+          output: "Page captured for review.",
+          details: { inboxItemId: "inbox-capture-1" },
+        },
+      ],
+    });
+    await installMockApi(page, state);
+
+    await page.goto("/notes?view=inbox");
+    await expect(page.getByRole("heading", { name: "Captures to review" })).toBeVisible();
+    await expect(page.locator(".note-card").filter({ hasText: "Captured guide" })).toBeVisible();
+
+    let failCaptureLoad = true;
+    await page.route("**/api/note-inbox/inbox-capture-1", async (route) => {
+      if (failCaptureLoad && route.request().method() === "GET") {
+        await route.abort("internetdisconnected");
+        return;
+      }
+      await route.fallback();
+    });
+    await page.goto("/");
+    await openChatTools(page);
+    await page.getByRole("button", { name: "Web search", exact: true }).click();
+    await sendMessage(page, "Capture https://public.test/guide for review");
+    const card = page.locator(".capture-review");
+    await expect(card.getByText("Review this capture")).toBeVisible({ timeout: 10_000 });
+    await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+    failCaptureLoad = false;
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect(card.getByLabel("Capture title")).toHaveValue("Captured guide");
+
+    const openInNotes = card.getByRole("link", { name: "Open in Notes" });
+    await expect(openInNotes).toHaveAttribute("href", /pane=inbox&id=inbox-capture-1/);
+    const notesTab = await page.context().newPage();
+    await installMockApi(notesTab, state);
+    const href = await openInNotes.evaluate((el) => el.getAttribute("href") ?? "");
+    await notesTab.goto(new URL(href, page.url()).toString());
+    await expect(notesTab.getByRole("heading", { name: "Review capture" })).toBeVisible();
+    await expect(notesTab.getByLabel("Note title", { exact: true })).toHaveValue("Captured guide");
+    await notesTab.close();
+
+    await page.goto("/review");
+    await expect(page.getByRole("heading", { name: "Assistant proposals" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Captures" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Record maintenance" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Captures to review" })).toBeVisible();
+    await expect(page.getByText("1 waiting").first()).toBeVisible();
+
+    await page.getByRole("link", { name: "Memory proposals" }).click();
+    await expect(page).toHaveURL(/\/proposals\?kind=memory/);
+    await expect(page.getByRole("link", { name: "Back to Review" })).toBeVisible();
+    await page.getByRole("checkbox", { name: /The fence paint is sage green/ }).check();
+    await page.getByRole("checkbox", { name: /The gate needs oil/ }).check();
+    await expect(page.getByText("2 of 2 selected")).toBeVisible();
+    await page
+      .getByRole("button", { name: /Dismiss this memory proposal/ })
+      .first()
+      .click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("Dismiss this proposal?");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("2 of 2 selected")).toBeVisible();
+  });
+
+  test("Modernization: provider recovery returns to chat", async ({ page }) => {
+    const state = createMockApiState({ requireCredential: true });
+    state.settings.defaultProvider = "opencode";
+    state.settings.defaultModel = "claude-haiku-4-5";
+    await installMockApi(page, state);
+
+    await page.goto("/");
+    const composer = page.getByRole("textbox", { name: "Message", exact: true });
+    await composer.fill("keep this draft");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("link", { name: "Configure provider" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await page.getByRole("link", { name: "Configure provider" }).click();
+    await expect(page).toHaveURL(/\/settings#provider-credentials$/);
+    await expect(page.getByText("Finish setting up your provider")).toBeVisible();
+    await expect(page.getByText("1. Add a provider credential")).toBeVisible();
+    await expect(page.getByText("2. Choose a default model")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Return to chat" })).toHaveCount(0);
+
+    const credentialsPanel = page.locator("#provider-credentials");
+    await credentialsPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
+    await credentialsPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
+    await credentialsPanel.getByRole("button", { name: "Save credential" }).click();
+    await expect(credentialsPanel.locator(".settings-item").filter({ hasText: "opencode-go" })).toBeVisible();
+    await expect(page.getByText("1. Add a provider credential — Done")).toBeVisible({
+      timeout: 10_000,
+    });
+    expect(state.settings.defaultProvider).toBe("opencode");
+    await expect(page.getByRole("link", { name: "Return to chat" })).toHaveCount(0);
+
+    const modelPanel = page.locator('section[aria-labelledby="default-model-title"]');
+    await chooseOption(page, "Default provider", "OpenCode Go (opencode-go)");
+    await modelPanel.getByRole("button", { name: "Save default model" }).click();
+    await expect(modelPanel.getByText("Default model saved.")).toBeVisible();
+    await page.getByRole("link", { name: "Return to chat" }).click();
+    await expect(page).toHaveURL(/conversation=conversation-1/, { timeout: 10_000 });
+    await expect(composer).toHaveValue("keep this draft");
+
+    await page.goto("/settings");
+    await showSettingsSection(page, "Providers");
+    await expect(page.getByText("Finish setting up your provider")).toHaveCount(0);
   });
 
   test("shows the rendered capture preview alongside the body in review", async ({ page }) => {
@@ -1628,7 +1772,7 @@ test.describe("critical flows", () => {
       "aria-pressed",
       "true",
     );
-    await expect(page.locator(".composer__active-modes")).toContainText("Incognito: not saved");
+    await expect(page.locator(".composer__active-modes")).toContainText("Incognito on");
     await expect(page.locator(".privacy-badge")).toHaveCount(0);
     await sendMessage(page, "Private question");
     await expect(page.getByText("Replied without saved sources.")).toBeVisible();
@@ -1739,7 +1883,10 @@ test.describe("critical flows", () => {
     await page.addInitScript(
       (drafts: string[]) => {
         for (let index = 0; index < drafts.length; index += 2) {
-          localStorage.setItem(`refrisson.draft.${drafts[index]}`, drafts[index + 1] ?? "");
+          localStorage.setItem(
+            `refrisson.draft.v2.user-1.conversation.${drafts[index]}`,
+            JSON.stringify({ text: drafts[index + 1] ?? "", revision: `seed-${drafts[index]}` }),
+          );
         }
       },
       [
@@ -1812,8 +1959,11 @@ test.describe("critical flows", () => {
     expect(new URL(page.url()).searchParams.get("conversation")).toBeNull();
     const storage = await page.evaluate(
       (ids) => ({
-        drafts: ids.map((id) => localStorage.getItem(`refrisson.draft.${id}`)),
-        last: localStorage.getItem("refrisson.lastConversation"),
+        drafts: ids.map((id) => {
+          const raw = localStorage.getItem(`refrisson.draft.v2.user-1.conversation.${id}`);
+          return raw ? (JSON.parse(raw) as { text?: string }).text : null;
+        }),
+        last: localStorage.getItem("refrisson.lastConversation.v2.user-1"),
       }),
       [firstArchived.id, secondArchived.id, survivor.id],
     );
@@ -2949,6 +3099,44 @@ test.describe("critical flows", () => {
     expect(Math.round(restoredDock.y)).toBe(Math.round(initialDock.y));
     expect(Math.round(restoredDock.height)).toBe(Math.round(initialDock.height));
 
+    // Layout-resizing path: innerHeight itself shrinks while the visual
+    // viewport reports the shrunk height, so the frame must not be resized
+    // again; only the keyboard-active marker (dock hidden) applies.
+    await page.locator("#chat-message").focus();
+    await page.evaluate(() => {
+      const original = window.innerHeight;
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        get: () => original - 230,
+      });
+      const fake = (
+        window as unknown as { __fakeVisualViewport: { height: number } }
+      ).__fakeVisualViewport;
+      fake.height = original - 230;
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect
+      .poll(() => frame.evaluate((element) => element.getAttribute("data-keyboard-active")))
+      .toBe("true");
+    await expect
+      .poll(() => frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")))
+      .toBe("");
+    await page.evaluate(() => {
+      const current = window.innerHeight + 230;
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        get: () => current,
+      });
+      const fake = (
+        window as unknown as { __fakeVisualViewport: { height: number } }
+      ).__fakeVisualViewport;
+      fake.height = current;
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect
+      .poll(() => frame.evaluate((element) => element.getAttribute("data-keyboard-active")))
+      .toBeNull();
+
     await page.evaluate(() => {
       const fake = (window as unknown as { __fakeVisualViewport: EventTarget & { scale: number } })
         .__fakeVisualViewport;
@@ -3473,7 +3661,7 @@ test("app shell loads offline after the service worker is ready", async ({ page,
   await expect(page.getByText("Refrisson").first()).toBeVisible();
   await expect(
     page.getByText(
-      /You are offline\. (Drafts work\. Saved data and replies need a connection\.|Setup and sign-in need a connection\.)/,
+      /Offline\. (Drafts work; saved data needs a connection\.|Setup and sign-in need a connection\.)/,
     ),
   ).toBeVisible();
   await expectNoHorizontalOverflow(page);

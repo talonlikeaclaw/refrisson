@@ -1,5 +1,5 @@
 import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   contextUsagePercent,
   formatDateTime,
@@ -29,6 +29,16 @@ import {
 } from "./markdown";
 import { shouldShowInstallHint } from "./pwa";
 import { parseSseChunk } from "./sse";
+import { safeReturnTo, signInPath } from "./authNavigation";
+import {
+  clearChatDraft,
+  clearLegacyChatStorage,
+  readChatDraft,
+  readLastConversationId,
+  saveLastConversation,
+  transferChatDraft,
+  writeChatDraft,
+} from "./preferences";
 
 describe("parseSseChunk", () => {
   it("parses complete frames and keeps the rest", () => {
@@ -340,5 +350,85 @@ describe("chat helpers", () => {
     const paragraph = tree.children?.[0];
     const links = paragraph?.children?.filter((child) => child.type === "link") ?? [];
     expect(links.map((link) => link.url)).toEqual(["#citation-1", "#citation-2"]);
+  });
+});
+
+describe("account-scoped chat storage", () => {
+  function installFakeStorage() {
+    const store = new Map<string, string>();
+    const localStorage = {
+      get length() {
+        return store.size;
+      },
+      key: (index: number) => [...store.keys()][index] ?? null,
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+      removeItem: (key: string) => void store.delete(key),
+    };
+    vi.stubGlobal("window", {
+      localStorage,
+      location: { origin: "http://localhost:4179" },
+    });
+    return store;
+  }
+
+  it("isolates drafts by account and clears only the matching revision", () => {
+    installFakeStorage();
+    writeChatDraft("alice", null, "alice draft");
+    const stored = readChatDraft("alice", null);
+    expect(stored?.text).toBe("alice draft");
+    expect(readChatDraft("bob", null)).toBeNull();
+    clearChatDraft("alice", null, "stale-revision");
+    expect(readChatDraft("alice", null)?.text).toBe("alice draft");
+    clearChatDraft("alice", null, stored?.revision);
+    expect(readChatDraft("alice", null)).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("transfers an unaccepted new draft only into an empty conversation slot", () => {
+    installFakeStorage();
+    writeChatDraft("alice", null, "first message");
+    const revision = readChatDraft("alice", null)?.revision ?? "";
+    expect(transferChatDraft("alice", null, "conv-1", revision)).toBe(true);
+    expect(readChatDraft("alice", null)).toBeNull();
+    expect(readChatDraft("alice", "conv-1")).toEqual({ text: "first message", revision });
+    writeChatDraft("alice", "conv-2", "occupied");
+    writeChatDraft("alice", null, "second");
+    const secondRevision = readChatDraft("alice", null)?.revision ?? "";
+    expect(transferChatDraft("alice", null, "conv-2", secondRevision)).toBe(false);
+    expect(readChatDraft("alice", null)?.text).toBe("second");
+    vi.unstubAllGlobals();
+  });
+
+  it("scopes the resume pointer and removes only legacy unscoped keys", () => {
+    const store = installFakeStorage();
+    saveLastConversation("alice", "conv-1", 1000);
+    expect(readLastConversationId("alice", 2000)).toBe("conv-1");
+    expect(readLastConversationId("bob", 2000)).toBeNull();
+    store.set("refrisson.draft.new", "legacy");
+    store.set("refrisson.draft.conv-9", "legacy");
+    store.set("refrisson.chatSearch.conv-9", "1");
+    store.set("refrisson.lastConversation", "{}");
+    store.set("unrelated.key", "keep");
+    clearLegacyChatStorage();
+    expect(store.get("refrisson.draft.new")).toBeUndefined();
+    expect(store.get("refrisson.draft.conv-9")).toBeUndefined();
+    expect(store.get("refrisson.chatSearch.conv-9")).toBeUndefined();
+    expect(store.get("refrisson.lastConversation")).toBeUndefined();
+    expect(store.get("unrelated.key")).toBe("keep");
+    expect(readLastConversationId("alice", 2000)).toBe("conv-1");
+    vi.unstubAllGlobals();
+  });
+
+  it("validates return destinations", () => {
+    installFakeStorage();
+    expect(safeReturnTo("/notes?pane=note&id=1#title")).toBe("/notes?pane=note&id=1#title");
+    expect(safeReturnTo("https://evil.example/notes")).toBe("/");
+    expect(safeReturnTo("//evil.example/notes")).toBe("/");
+    expect(safeReturnTo("/sign-in?returnTo=/notes")).toBe("/");
+    expect(safeReturnTo("/api/notes")).toBe("/");
+    expect(safeReturnTo("/unknown")).toBe("/");
+    expect(signInPath("/memory?q=x")).toBe("/sign-in?returnTo=%2Fmemory%3Fq%3Dx");
+    vi.unstubAllGlobals();
   });
 });

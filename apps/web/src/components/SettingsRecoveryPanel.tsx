@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { generateRecoveryCodes } from "../lib/authApi";
+import { resolvedActionColor } from "../lib/actionColor";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { userErrorMessage } from "../lib/userError";
 import { AlertIcon, CheckIcon, CopyIcon, KeyIcon } from "./Icons";
@@ -113,7 +114,7 @@ export function SettingsRecoveryPanel() {
           <div className="auth-check liquid-checkbox">
             <Checkbox
               checked={codesSaved}
-              color="#1d6a54"
+              color={resolvedActionColor()}
               label="I saved these codes in a safe place."
               onChange={setCodesSaved}
             />

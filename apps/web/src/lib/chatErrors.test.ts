@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatErrorFromCause, messageFromCause } from "./chatErrors";
-import { ApiError } from "./conversationApi";
+import { ApiError } from "./apiClient";
 
 describe("messageFromCause", () => {
   afterEach(() => {

@@ -4,6 +4,7 @@ import { AuthLayout } from "../components/AuthLayout";
 import { AlertIcon, ArrowRightIcon, CheckIcon, CopyIcon, KeyIcon } from "../components/Icons";
 import { LiquidActionButton, LiquidButton, LiquidInput } from "../components/LiquidControls";
 import { Checkbox } from "../components/liquid-glass/controls/Checkbox";
+import { resolvedActionColor } from "../lib/actionColor";
 import { generateRecoveryCodes } from "../lib/authApi";
 import { authClient } from "../lib/authClient";
 import { passkeyErrorMessage } from "../lib/passkeyErrors";
@@ -398,7 +399,7 @@ export function OnboardingPage() {
           <div className="auth-check liquid-checkbox">
             <Checkbox
               checked={saved}
-              color="#1d6a54"
+              color={resolvedActionColor()}
               label="I saved these codes in a safe place."
               onChange={setSaved}
             />

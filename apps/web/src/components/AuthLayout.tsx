@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { useRef } from "react";
+import { useAppViewport } from "../lib/useAppViewport";
+import { isStandaloneDisplay } from "../lib/pwa";
 import { useOnlineStatus } from "../lib/online";
 import { LiquidCard } from "./LiquidControls";
 import { SunlitCarafe } from "./SunlitCarafe";
@@ -11,15 +14,17 @@ interface AuthLayoutProps {
 
 export function AuthLayout({ title, intro, children }: AuthLayoutProps) {
   const online = useOnlineStatus();
+  const frameRef = useRef<HTMLDivElement>(null);
+  useAppViewport(frameRef, isStandaloneDisplay());
 
   return (
-    <div className="auth-screen">
+    <div className="auth-screen" ref={frameRef}>
       <a className="skip-link" href="#auth-main">
         Skip to content
       </a>
       {!online ? (
         <div className="offline-banner" role="status">
-          You are offline. Setup and sign-in need a connection.
+          Offline. Setup and sign-in need a connection.
         </div>
       ) : null}
       <SunlitCarafe className="auth-carafe" />

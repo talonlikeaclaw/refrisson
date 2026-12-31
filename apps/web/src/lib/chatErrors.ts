@@ -1,4 +1,4 @@
-import { ApiError } from "./conversationApi";
+import { ApiError } from "./apiClient";
 
 export interface ChatError {
   message: string;

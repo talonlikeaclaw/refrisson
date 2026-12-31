@@ -5,14 +5,10 @@ import type {
   MessageFeedback,
   Note,
   NoteDraftResponse,
-  NoteEpistemic,
-  NoteInboxItem,
   NoteProposal,
   NoteProposalAcceptInput,
-  NoteStatus,
   ProposalAction,
 } from "@refrisson/shared";
-import { proposalReviewPath } from "@refrisson/shared";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -25,27 +21,11 @@ import {
   type UiToolStep,
   type UiToolStepStatus,
 } from "../lib/chat";
-import {
-  buildNoteProposalAcceptInput,
-  initialNoteProposalDraft,
-  type NoteProposalDraft,
-  noteEpistemicLabels,
-  noteEpistemicValues,
-  noteProposalContentChanged,
-  noteProposalRequiresBody,
-  noteProposalRequiresTitle,
-  noteStatusLabels,
-  noteStatusValues,
-  reviewByFromDateInput,
-  reviewDateInputValue,
-  withLiveNoteDefaults,
-} from "../lib/noteProposal";
-import {
-  discardNoteInboxItem,
-  getNote,
-  getNoteInboxItem,
-  promoteNoteInboxItem,
-} from "../lib/notesApi";
+import { notesPanePath } from "../lib/notesNavigation";
+import { CaptureReviewCard } from "./chat/CaptureReviewCard";
+import { MemoryProposalCard } from "./chat/MemoryProposalCard";
+import { NoteProposalCard } from "./chat/NoteProposalCard";
+import { ProvenanceShelf } from "./chat/ProvenanceShelf";
 import {
   AlertIcon,
   CheckIcon,
@@ -59,7 +39,6 @@ import {
   ThumbDownIcon,
   ThumbUpIcon,
 } from "./Icons";
-import { InlineConfirm } from "./InlineConfirm";
 import {
   GlassAccordion,
   GlassAccordionContent,
@@ -72,23 +51,14 @@ import {
   GlassDropdownMenuItem,
   GlassDropdownMenuTrigger,
 } from "./liquid-glass/glass-dropdown-menu";
-import { GlassSelect } from "./liquid-glass/glass-select";
 import { MarkdownAnswer } from "./MarkdownAnswer";
 import { NotePreview } from "./NotePreview";
-import { ReviewDateField } from "./ReviewDateField";
-import { TextDiff } from "./TextDiff";
 
 interface RibbonPath {
   id: string;
   kind: Citation["kind"];
   d: string;
 }
-
-const kindLabels: Record<Citation["kind"], string> = {
-  memory: "Memory",
-  web: "Web",
-  note: "Note",
-};
 
 const webToolNames: Record<string, true> = {
   web_search: true,
@@ -248,626 +218,6 @@ interface AssistantTurnProps {
     message: UiMessage,
     input: { title: string; body: string; tags: string[] },
   ) => Promise<Note>;
-}
-
-function CaptureReviewCard({ inboxItemId }: { inboxItemId: string }) {
-  const [item, setItem] = useState<NoteInboxItem | null>(null);
-  const [title, setTitle] = useState("");
-  const [tagsInput, setTagsInput] = useState("");
-  const [state, setState] = useState<"loading" | "ready" | "moved" | "discarded" | "gone">(
-    "loading",
-  );
-  const [busy, setBusy] = useState<"move" | "discard" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    getNoteInboxItem(inboxItemId)
-      .then((full) => {
-        if (!alive) return;
-        setItem(full);
-        setTitle(full.title);
-        setTagsInput(full.tags.join(", "));
-        setState("ready");
-      })
-      .catch(() => {
-        if (alive) setState("gone");
-      });
-    return () => {
-      alive = false;
-    };
-  }, [inboxItemId]);
-
-  async function move() {
-    if (!item || busy) return;
-    const normalizedTitle = title.trim().replace(/\s+/g, " ");
-    if (!normalizedTitle) {
-      setError("Enter a note title.");
-      return;
-    }
-    const tags = parseNoteTags(tagsInput);
-    if (tags.length > 20) {
-      setError("Use 20 tags or fewer.");
-      return;
-    }
-    setBusy("move");
-    setError(null);
-    try {
-      await promoteNoteInboxItem(inboxItemId, {
-        title: normalizedTitle,
-        body: item.body,
-        tags,
-        epistemic: item.epistemic ?? null,
-      });
-      setState("moved");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not move this capture to a note.");
-      setBusy(null);
-    }
-  }
-
-  async function discard() {
-    if (busy) return;
-    setBusy("discard");
-    setError(null);
-    try {
-      await discardNoteInboxItem(inboxItemId);
-      setState("discarded");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not discard this capture.");
-      setBusy(null);
-    }
-  }
-
-  if (state === "gone") return null;
-  if (state === "moved") {
-    return (
-      <div
-        className="memory-proposal memory-proposal--auto capture-review"
-        data-capture-id={inboxItemId}
-      >
-        <p className="memory-proposal__label">Capture moved to notes.</p>
-        <Link className="proposal-review-link" to="/notes">
-          Open notes
-        </Link>
-      </div>
-    );
-  }
-  if (state === "discarded") {
-    return (
-      <div
-        className="memory-proposal memory-proposal--auto capture-review"
-        data-capture-id={inboxItemId}
-      >
-        <p className="memory-proposal__label">Capture discarded.</p>
-      </div>
-    );
-  }
-  return (
-    <div
-      className="memory-proposal memory-proposal--auto capture-review"
-      data-capture-id={inboxItemId}
-    >
-      <p className="memory-proposal__label">Review this capture</p>
-      {item?.sourceUrl ? (
-        <p className="memory-proposal__reason">
-          <a href={item.sourceUrl} target="_blank" rel="noreferrer noopener">
-            {item.sourceUrl}
-          </a>
-        </p>
-      ) : null}
-      {state === "ready" && item ? (
-        <>
-          <input
-            className="memory-proposal__input"
-            aria-label="Capture title"
-            value={title}
-            maxLength={200}
-            onChange={(event) => setTitle(event.target.value)}
-            disabled={busy !== null}
-          />
-          <input
-            className="memory-proposal__input"
-            aria-label="Capture tags"
-            value={tagsInput}
-            placeholder="Tags (comma separated)"
-            onChange={(event) => setTagsInput(event.target.value)}
-            disabled={busy !== null}
-          />
-          <div className="capture-review__preview">
-            <NotePreview content={item.body} />
-          </div>
-        </>
-      ) : (
-        <p className="memory-proposal__reason">Loading capture…</p>
-      )}
-      {error ? (
-        <p className="memory-proposal__error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
-      ) : null}
-      <div className="memory-proposal__actions">
-        {confirmDiscard ? (
-          <InlineConfirm
-            message="Discard this capture? This cannot be undone."
-            confirmLabel="Discard capture"
-            slideInstruction="Slide to discard capture"
-            busy={busy !== null}
-            onConfirm={() => void discard()}
-            onCancel={() => setConfirmDiscard(false)}
-          />
-        ) : (
-          <button
-            type="button"
-            className="button button--compact"
-            onClick={() => setConfirmDiscard(true)}
-            disabled={busy !== null || state !== "ready"}
-          >
-            Discard capture
-          </button>
-        )}
-        <Link className="button button--compact" to="/notes">
-          Open in Notes
-        </Link>
-        <button
-          type="button"
-          className="button button--primary button--compact"
-          onClick={() => void move()}
-          disabled={busy !== null || state !== "ready" || title.trim().length === 0}
-        >
-          {busy === "move" ? "Moving…" : "Move to note"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function AutoProposalCard({
-  proposal,
-  onAccept,
-  onDismiss,
-}: {
-  proposal: MemoryProposal;
-  onAccept: (text: string) => Promise<void>;
-  onDismiss: () => Promise<void>;
-}) {
-  const [text, setText] = useState(proposal.text);
-  const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function save() {
-    if (busy) return;
-    setBusy("save");
-    setError(null);
-    try {
-      await onAccept(text.trim());
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save this memory.");
-      setBusy(null);
-    }
-  }
-
-  async function dismiss() {
-    if (busy) return;
-    setBusy("dismiss");
-    setError(null);
-    try {
-      await onDismiss();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not dismiss this proposal.");
-      setBusy(null);
-    }
-  }
-
-  const isDelete = proposal.action === "delete";
-  const isUpdate = proposal.action === "update";
-  const isMerge = proposal.action === "merge";
-  const actionLabel = isDelete
-    ? "Delete this memory?"
-    : isMerge
-      ? "Merge these memories?"
-      : isUpdate
-        ? "Update this memory?"
-        : "Save this as a memory?";
-  return (
-    <div className="memory-proposal memory-proposal--auto" data-proposal-id={proposal.id}>
-      <p className="memory-proposal__label">{actionLabel}</p>
-      {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      <Link className="proposal-review-link" to={proposalReviewPath("memory", proposal.id)}>
-        Review in Proposals
-      </Link>
-      {(isUpdate || isMerge) && proposal.previousText ? (
-        proposal.previousText.trim() === text.trim() ? (
-          <p className="memory-proposal__reason">No changes yet.</p>
-        ) : (
-          <div className="proposal-diff">
-            <span className="memory-proposal__label">{isMerge ? "Merged result" : "Changes"}</span>
-            <TextDiff
-              before={proposal.previousText}
-              after={text.trim()}
-              label={isMerge ? "Merged memory changes" : "Memory changes"}
-              mode="words"
-            />
-          </div>
-        )
-      ) : null}
-      {isDelete ? (
-        <p className="memory-proposal__reason">{proposal.text}</p>
-      ) : (
-        <textarea
-          className="memory-proposal__input"
-          aria-label="Proposed memory text"
-          value={text}
-          rows={2}
-          maxLength={500}
-          onChange={(event) => setText(event.target.value)}
-          disabled={busy !== null}
-        />
-      )}
-      {error ? (
-        <p className="memory-proposal__error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
-      ) : null}
-      <div className="memory-proposal__actions">
-        <button
-          type="button"
-          className="button button--compact"
-          onClick={() => void dismiss()}
-          disabled={busy !== null}
-        >
-          Dismiss
-        </button>
-        <button
-          type="button"
-          className={`button ${isDelete ? "button--danger" : "button--primary"} button--compact`}
-          onClick={() => void save()}
-          disabled={busy !== null || (!isDelete && text.trim().length === 0)}
-        >
-          {busy === "save"
-            ? isDelete
-              ? "Deleting…"
-              : isMerge
-                ? "Merging…"
-                : "Saving…"
-            : isDelete
-              ? "Delete memory"
-              : isMerge
-                ? "Merge memories"
-                : isUpdate
-                  ? "Update memory"
-                  : "Save memory"}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function NoteProposalCard({
-  proposal,
-  onAccept,
-  onDismiss,
-}: {
-  proposal: NoteProposal;
-  onAccept: (input: NoteProposalAcceptInput) => Promise<void>;
-  onDismiss: () => Promise<void>;
-}) {
-  const [draft, setDraft] = useState<NoteProposalDraft>(() => initialNoteProposalDraft(proposal));
-  const [bodyOpen, setBodyOpen] = useState(false);
-  const [previousNote, setPreviousNote] = useState<Note | null>(null);
-  const [previousLoading, setPreviousLoading] = useState(false);
-  const [previousError, setPreviousError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"save" | "dismiss" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (proposal.action !== "update" || !proposal.targetNoteId) return undefined;
-    const controller = new AbortController();
-    setPreviousLoading(true);
-    setPreviousError(null);
-    getNote(proposal.targetNoteId, controller.signal)
-      .then((note) => {
-        if (controller.signal.aborted) return;
-        setPreviousNote(note);
-        setDraft((current) => withLiveNoteDefaults(proposal, current, note));
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setPreviousError("Could not load the current note for comparison.");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPreviousLoading(false);
-      });
-    return () => controller.abort();
-  }, [proposal.action, proposal.targetNoteId, proposal]);
-
-  async function save() {
-    if (busy) return;
-    setBusy("save");
-    setError(null);
-    try {
-      await onAccept(buildNoteProposalAcceptInput(proposal, draft));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not save this note.");
-      setBusy(null);
-    }
-  }
-
-  async function dismiss() {
-    if (busy) return;
-    setBusy("dismiss");
-    setError(null);
-    try {
-      await onDismiss();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not dismiss this proposal.");
-      setBusy(null);
-    }
-  }
-
-  function updateDraft(patch: Partial<NoteProposalDraft>) {
-    setDraft((current) => ({ ...current, ...patch }));
-  }
-
-  function touchMetadata(
-    patch: Partial<NoteProposalDraft>,
-    key: keyof NoteProposalDraft["touched"],
-  ) {
-    setDraft((current) => ({
-      ...current,
-      ...patch,
-      touched: { ...current.touched, [key]: true },
-    }));
-  }
-
-  const isDelete = proposal.action === "delete";
-  const isUpdate = proposal.action === "update";
-  const showTitle = noteProposalContentChanged(proposal, "title");
-  const showBody = noteProposalContentChanged(proposal, "body");
-  const showTags = noteProposalContentChanged(proposal, "tags");
-  const titleRequired = noteProposalRequiresTitle(proposal);
-  const bodyRequired = noteProposalRequiresBody(proposal);
-  const actionLabel = isDelete
-    ? "Delete this note?"
-    : isUpdate
-      ? "Update this note?"
-      : "Save this as a note?";
-  const draftTitle = draft.title.trim().replace(/\s+/g, " ");
-  const parsedTags = parseNoteTags(draft.tags);
-  const parsedTagsText = parsedTags.join(", ");
-  const previousTagsText = previousNote?.tags.join(", ") ?? "";
-  const hasTitleDiff = showTitle && previousNote !== null && previousNote.title !== draftTitle;
-  const hasTagsDiff = showTags && previousNote !== null && previousTagsText !== parsedTagsText;
-  const hasBodyDiff = showBody && previousNote !== null && previousNote.body !== draft.body;
-  const canSave =
-    isDelete ||
-    ((!titleRequired || draftTitle.length > 0) && (!bodyRequired || draft.body.trim().length > 0));
-  return (
-    <div
-      className="memory-proposal memory-proposal--auto note-capture"
-      data-proposal-id={proposal.id}
-    >
-      <p className="memory-proposal__label">{actionLabel}</p>
-      {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      <Link className="proposal-review-link" to={proposalReviewPath("note", proposal.id)}>
-        Review in Proposals
-      </Link>
-      {isDelete ? (
-        <>
-          <p className="memory-proposal__reason">{proposal.title}</p>
-          {proposal.body.trim().length > 0 ? <NotePreview content={proposal.body} /> : null}
-        </>
-      ) : (
-        <>
-          {isUpdate ? (
-            <div className="proposal-diff">
-              <span className="memory-proposal__label">Changes</span>
-              {previousLoading ? (
-                <p className="memory-proposal__reason">Loading current note…</p>
-              ) : previousNote ? (
-                hasTitleDiff || hasTagsDiff || hasBodyDiff ? (
-                  <>
-                    {hasTitleDiff ? (
-                      <div className="proposal-diff__row">
-                        <span className="proposal-diff__label">Title</span>
-                        <TextDiff
-                          before={previousNote.title}
-                          after={draftTitle}
-                          label="Title changes"
-                          mode="words"
-                        />
-                      </div>
-                    ) : null}
-                    {hasTagsDiff ? (
-                      <div className="proposal-diff__row">
-                        <span className="proposal-diff__label">Tags</span>
-                        <TextDiff
-                          before={previousTagsText}
-                          after={parsedTagsText}
-                          label="Tag changes"
-                          mode="words"
-                        />
-                      </div>
-                    ) : null}
-                    {hasBodyDiff ? (
-                      <div className="proposal-diff__row">
-                        <span className="proposal-diff__label">Body</span>
-                        <TextDiff
-                          before={previousNote.body}
-                          after={draft.body}
-                          label="Body changes"
-                          mode="lines"
-                        />
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="memory-proposal__reason">No content changes.</p>
-                )
-              ) : previousError ? (
-                <p className="memory-proposal__reason">{previousError}</p>
-              ) : null}
-            </div>
-          ) : null}
-          {showTitle ? (
-            <div className="note-field">
-              <label
-                className="memory-proposal__label"
-                htmlFor={`note-proposal-title-${proposal.id}`}
-              >
-                Note title
-              </label>
-              <input
-                id={`note-proposal-title-${proposal.id}`}
-                className="note-field__input"
-                aria-label="Proposed note title"
-                value={draft.title}
-                onChange={(event) => updateDraft({ title: event.target.value })}
-                maxLength={200}
-                disabled={busy !== null}
-              />
-            </div>
-          ) : null}
-          {showTags ? (
-            <div className="note-field">
-              <label
-                className="memory-proposal__label"
-                htmlFor={`note-proposal-tags-${proposal.id}`}
-              >
-                Tags
-              </label>
-              <input
-                id={`note-proposal-tags-${proposal.id}`}
-                className="note-field__input"
-                aria-label="Proposed note tags"
-                value={draft.tags}
-                onChange={(event) => updateDraft({ tags: event.target.value })}
-                placeholder="garden, home"
-                disabled={busy !== null}
-              />
-            </div>
-          ) : null}
-          {!isUpdate && showBody && draft.body.trim().length > 0 ? (
-            <div className="note-field">
-              <span className="memory-proposal__label">Preview</span>
-              <NotePreview content={draft.body} />
-            </div>
-          ) : null}
-          {showBody ? (
-            <div className="note-field">
-              <details
-                className="note-disclosure note-body-disclosure"
-                open={bodyOpen}
-                onToggle={(event) => setBodyOpen(event.currentTarget.open)}
-              >
-                <summary className="note-disclosure__summary">
-                  <span className="memory-proposal__label">Note body</span>
-                  <ChevronIcon className="note-disclosure__chevron" />
-                </summary>
-                <div className="note-disclosure__body">
-                  <label className="sr-only" htmlFor={`note-proposal-body-${proposal.id}`}>
-                    Proposed note body
-                  </label>
-                  <textarea
-                    id={`note-proposal-body-${proposal.id}`}
-                    className="note-field__textarea note-capture__textarea"
-                    aria-label="Proposed note body"
-                    value={draft.body}
-                    onChange={(event) => updateDraft({ body: event.target.value })}
-                    maxLength={20_000}
-                    rows={6}
-                    disabled={busy !== null}
-                  />
-                </div>
-              </details>
-            </div>
-          ) : null}
-          <GlassSelect
-            className="w-full"
-            tempo="quick"
-            disabled={busy !== null}
-            label="Status"
-            onValueChange={(value) => {
-              if (value) touchMetadata({ status: value as NoteStatus }, "status");
-            }}
-            options={noteStatusValues.map((value) => ({ value, label: noteStatusLabels[value] }))}
-            value={draft.status}
-          />
-          <GlassSelect
-            className="w-full"
-            tempo="quick"
-            disabled={busy !== null}
-            label="Evidence"
-            onValueChange={(value) =>
-              touchMetadata(
-                { epistemic: value && value !== "none" ? (value as NoteEpistemic) : null },
-                "epistemic",
-              )
-            }
-            options={[
-              { value: "none", label: "Not specified" },
-              ...noteEpistemicValues.map((value) => ({
-                value,
-                label: noteEpistemicLabels[value],
-              })),
-            ]}
-            value={draft.epistemic ?? "none"}
-          />
-          <div className="note-field">
-            <span
-              className="note-field__label"
-              id={`note-proposal-review-date-label-${proposal.id}`}
-            >
-              Review by
-            </span>
-            <ReviewDateField
-              labelledBy={`note-proposal-review-date-label-${proposal.id}`}
-              disabled={busy !== null}
-              onChange={(value) =>
-                touchMetadata({ reviewBy: reviewByFromDateInput(value) }, "reviewBy")
-              }
-              value={reviewDateInputValue(draft.reviewBy)}
-            />
-          </div>
-        </>
-      )}
-      {error ? (
-        <p className="memory-proposal__error" role="alert">
-          <AlertIcon />
-          <span>{error}</span>
-        </p>
-      ) : null}
-      <div className="memory-proposal__actions">
-        <button
-          type="button"
-          className="button button--compact"
-          onClick={() => void dismiss()}
-          disabled={busy !== null}
-        >
-          Dismiss
-        </button>
-        <button
-          type="button"
-          className={`button ${isDelete ? "button--danger" : "button--primary"} button--compact`}
-          onClick={() => void save()}
-          disabled={busy !== null || !canSave}
-        >
-          {busy === "save"
-            ? isDelete
-              ? "Deleting…"
-              : "Saving…"
-            : isDelete
-              ? "Delete note"
-              : isUpdate
-                ? "Update note"
-                : "Save note"}
-        </button>
-      </div>
-    </div>
-  );
 }
 
 export function AssistantTurn({
@@ -1324,123 +674,20 @@ export function AssistantTurn({
       </div>
 
       {citations.length > 0 ? (
-        <section
-          className={`provenance-shelf${sourcesOpen ? "" : " is-collapsed"}${sourcesOpen && activeCitationId !== null ? " is-tracing" : ""}`}
-          ref={shelfRef}
-          aria-label="Sources used in this answer"
-        >
-          {ribbonPaths.length > 0 ? (
-            <svg className="ribbon-layer" aria-hidden="true">
-              {ribbonPaths.map((path) =>
-                sourcesOpen && activeCitationId !== null && path.id !== activeCitationId ? null : (
-                  <path
-                    key={path.id}
-                    d={path.d}
-                    className={`ribbon ribbon--${path.kind}${path.id === activeCitationId ? " is-active" : ""}`}
-                  />
-                ),
-              )}
-            </svg>
-          ) : null}
-
-          <div className="shelf-head">
-            <h2 className="shelf-title">
-              Sources
-              <span className="shelf-count" aria-hidden="true">
-                {citations.length}
-              </span>
-            </h2>
-            <span className="shelf-hint">Select a number or source</span>
-            <button
-              type="button"
-              className="shelf-toggle"
-              aria-expanded={sourcesOpen}
-              aria-controls={`source-body-${message.id}`}
-              aria-label={sourcesOpen ? "Hide sources" : "Show sources"}
-              onClick={() => setSourcesOpen((current) => !current)}
-            >
-              <span>{sourcesOpen ? "Hide" : "Show"}</span>
-              <ChevronIcon className={`shelf-toggle__chevron${sourcesOpen ? " is-open" : ""}`} />
-            </button>
-          </div>
-
-          <div className="source-body" id={`source-body-${message.id}`} hidden={!sourcesOpen}>
-            <ul className="source-list">
-              {visibleCitations.map((citation) => {
-                const isActive = citation.id === activeCitationId;
-                const detailId = `source-detail-${message.id}-${citation.id}`;
-                const sourceUrl =
-                  citation.url && /^https?:\/\//i.test(citation.url) ? citation.url : null;
-                return (
-                  <li
-                    key={citation.id}
-                    className={`source-row source-row--${citation.kind}${isActive ? " is-active" : ""}`}
-                    data-source-id={citation.id}
-                    data-content-hash={citation.contentHash}
-                    data-excerpt-hash={citation.excerptHash}
-                  >
-                    <button
-                      type="button"
-                      className="source-row__toggle"
-                      aria-expanded={isActive}
-                      aria-controls={detailId}
-                      onClick={() =>
-                        setActiveCitationId((current) =>
-                          current === citation.id ? null : citation.id,
-                        )
-                      }
-                    >
-                      <span className="source-index" aria-hidden="true">
-                        {citation.index}
-                      </span>
-                      <span className="source-copy">
-                        <span className="source-eyebrow">
-                          <span className="source-kind">{kindLabels[citation.kind]}</span>
-                          {citation.meta ? (
-                            <span className="source-meta">{citation.meta}</span>
-                          ) : null}
-                        </span>
-                        <span className="source-title">{citation.title}</span>
-                      </span>
-                      <ChevronIcon className={`source-chevron${isActive ? " is-open" : ""}`} />
-                    </button>
-
-                    <div className="source-detail" id={detailId} hidden={!isActive}>
-                      {isActive && citation.quote ? (
-                        <blockquote>{citation.quote}</blockquote>
-                      ) : null}
-                      {isActive && citation.snippet ? <p>{citation.snippet}</p> : null}
-                      {isActive && sourceUrl ? (
-                        <a
-                          className="source-link"
-                          href={sourceUrl}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                        >
-                          <span>Open source</span>
-                          <ExternalLinkIcon />
-                        </a>
-                      ) : null}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {hiddenSourceCount > 0 || showAllSources ? (
-              <button
-                type="button"
-                className="button button--quiet button--compact source-show-more"
-                aria-expanded={showAllSources}
-                onClick={() => setShowAllSources((current) => !current)}
-              >
-                {showAllSources
-                  ? "Show fewer sources"
-                  : `Show ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
-              </button>
-            ) : null}
-          </div>
-        </section>
+        <ProvenanceShelf
+          messageId={message.id}
+          citations={citations}
+          visibleCitations={visibleCitations}
+          hiddenSourceCount={hiddenSourceCount}
+          showAllSources={showAllSources}
+          onToggleShowAllSources={() => setShowAllSources((current) => !current)}
+          sourcesOpen={sourcesOpen}
+          onToggleSources={() => setSourcesOpen((current) => !current)}
+          activeCitationId={activeCitationId}
+          onCitationToggle={(id) => setActiveCitationId((current) => (current === id ? null : id))}
+          ribbonPaths={ribbonPaths}
+          shelfRef={shelfRef}
+        />
       ) : null}
 
       {message.status === "error" ? (
@@ -1640,7 +887,7 @@ export function AssistantTurn({
 
       {onAcceptProposal && onDismissProposal
         ? message.proposals.map((proposal) => (
-            <AutoProposalCard
+            <MemoryProposalCard
               key={proposal.id}
               proposal={proposal}
               onAccept={async (text) => {
@@ -1788,7 +1035,7 @@ export function AssistantTurn({
                 ? "Updated note."
                 : "Saved to notes."}
           </span>
-          <Link to="/notes">Open notes</Link>
+          <Link to={notesPanePath({ kind: "note", id: savedNote.id })}>Open notes</Link>
         </p>
       ) : null}
     </div>

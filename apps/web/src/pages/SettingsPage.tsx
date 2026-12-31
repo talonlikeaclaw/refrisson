@@ -1,16 +1,10 @@
 import { versionResponseSchema } from "@refrisson/shared";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import {
-  AccountIcon,
-  AlertIcon,
-  ContrastIcon,
-  InfoIcon,
-  InstallIcon,
-  LockIcon,
-} from "../components/Icons";
-import { LiquidButton, LiquidSwitch, LiquidTabs } from "../components/LiquidControls";
-import { RangeSlider } from "../components/liquid-glass/controls/RangeSlider";
+import { AccountIcon, AlertIcon, InfoIcon, LockIcon } from "../components/Icons";
+import { LiquidButton, LiquidTabs } from "../components/LiquidControls";
+import { SettingsAppearancePanel } from "../components/SettingsAppearancePanel";
+import { SettingsInstallGuide } from "../components/SettingsInstallGuide";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
 import { SettingsExportPanel } from "../components/SettingsExportPanel";
@@ -23,24 +17,8 @@ import { SettingsSessionsPanel } from "../components/SettingsSessionsPanel";
 import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
-import { promptInstall, useInstallPromptState } from "../lib/installPrompt";
-import {
-  readReducedTransparency,
-  readTextScale,
-  readThemePreference,
-  saveReducedTransparency,
-  saveTextScale,
-  saveThemePreference,
-  type ThemePreference,
-} from "../lib/preferences";
-import { isIosDevice, isStandaloneDisplay } from "../lib/pwa";
 import { userErrorMessage } from "../lib/userError";
 
-const themeChoices: { value: ThemePreference; label: string }[] = [
-  { value: "system", label: "System" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 type SettingsSection = "general" | "access" | "providers" | "data";
 
@@ -113,9 +91,6 @@ export function SettingsPage() {
   const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement>(null);
   const refreshSignal = useAppRefreshSignal();
-  const [theme, setTheme] = useState<ThemePreference>(readThemePreference);
-  const [reducedTransparency, setReducedTransparency] = useState(readReducedTransparency);
-  const [textScale, setTextScale] = useState(readTextScale);
   const [version, setVersion] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
@@ -125,9 +100,6 @@ export function SettingsPage() {
   const [visitedSections, setVisitedSections] = useState<SettingsSection[]>(() => [section]);
   const headingRefs = useRef<Partial<Record<SettingsSection, HTMLHeadingElement | null>>>({});
   const pendingHeadingFocus = useRef<SettingsSection | null>(null);
-  const standalone = isStandaloneDisplay();
-  const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
-  const installPrompt = useInstallPromptState();
   const initial = (session?.user.name?.trim() || session?.user.email || "Refrisson")
     .slice(0, 1)
     .toUpperCase();
@@ -284,115 +256,10 @@ export function SettingsPage() {
                       void refetch();
                     }}
                   />
+                  <SettingsAppearancePanel />
+                  <SettingsInstallGuide />
 
-                  <section className="panel" id="appearance" aria-labelledby="appearance-title">
-                    <div className="panel__head">
-                      <span className="panel__icon" aria-hidden="true">
-                        <ContrastIcon />
-                      </span>
-                      <h3 id="appearance-title">Appearance</h3>
-                    </div>
-                    <p className="form-hint">Changes apply immediately.</p>
-                    <fieldset className="settings-group">
-                      <legend className="sr-only">Theme</legend>
-                      <LiquidTabs
-                        aria-label="Theme"
-                        className="max-w-full self-start"
-                        onValueChange={(value) => {
-                          setTheme(value);
-                          saveThemePreference(value);
-                        }}
-                        options={themeChoices}
-                        size="lg"
-                        value={theme}
-                      />
-                    </fieldset>
-                    <div className="settings-switch-row">
-                      <LiquidSwitch
-                        checked={reducedTransparency}
-                        className="settings-switch"
-                        color="#1d6a54"
-                        label="Use solid surfaces"
-                        onChange={(checked) => {
-                          setReducedTransparency(checked);
-                          saveReducedTransparency(checked);
-                        }}
-                      />
-                    </div>
-                    <div className="settings-slider-row">
-                      <RangeSlider
-                        color="#1d6a54"
-                        label="Text size"
-                        max={120}
-                        min={90}
-                        onChange={(value) => {
-                          setTextScale(value);
-                          saveTextScale(value);
-                        }}
-                        showValue
-                        size="md"
-                        step={5}
-                        value={textScale}
-                      />
-                    </div>
-                    <p className="form-hint">
-                      Solid surfaces remove glass depth and shadows. Refrisson also follows reduced
-                      motion and reduced transparency settings from your device.
-                    </p>
-                  </section>
 
-                  <section className="panel" id="install-guide" aria-labelledby="install-title">
-                    <div className="panel__head">
-                      <span className="panel__icon" aria-hidden="true">
-                        <InstallIcon />
-                      </span>
-                      <h3 id="install-title">Install guide</h3>
-                    </div>
-                    {standalone ? (
-                      <p>
-                        Refrisson is open as an installed app. Install steps below still help on
-                        another device.
-                      </p>
-                    ) : (
-                      <p>
-                        Install Refrisson from a browser tab over HTTPS. The install hint stays
-                        hidden inside the installed app.
-                      </p>
-                    )}
-                    {!standalone && installPrompt.available ? (
-                      <div className="panel__actions">
-                        <button
-                          type="button"
-                          className="button button--primary"
-                          onClick={() => void promptInstall()}
-                        >
-                          Install app
-                        </button>
-                      </div>
-                    ) : null}
-                    <ol className="install-steps">
-                      {ios ? (
-                        <>
-                          <li>Open Refrisson in a browser tab over HTTPS.</li>
-                          <li>Tap Share, then Add to Home Screen.</li>
-                          <li>Keep Open as Web App on, then tap Add.</li>
-                        </>
-                      ) : (
-                        <>
-                          <li>Open Refrisson in a browser tab over HTTPS.</li>
-                          <li>
-                            On Android, open the browser menu and choose Install app or Add to Home
-                            screen.
-                          </li>
-                          <li>On desktop, choose Install from the address bar or browser menu.</li>
-                        </>
-                      )}
-                    </ol>
-                    <p className="form-hint">
-                      Installed apps run as a standalone app, keep the offline app shell, remember
-                      the standalone controls, and add shortcuts for New chat, Notes, and Memory.
-                    </p>
-                  </section>
 
                   <section className="panel" id="privacy" aria-labelledby="privacy-title">
                     <div className="panel__head">

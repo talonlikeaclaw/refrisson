@@ -1,11 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { type Location, useBlocker, useLocation, useNavigate } from "react-router-dom";
+import {
+  type Location,
+  type NavigateOptions,
+  type To,
+  useBlocker,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 
 export interface UnsavedChangesGuard {
   pendingNavigation: boolean;
   pendingSameUrlPop: boolean;
+  pendingPathname: string | null;
   confirmNavigation: () => void;
   cancelNavigation: () => void;
+  navigateAfterCommit: (to: To, options?: NavigateOptions) => void;
+}
+
+export interface UnsavedChangesOptions {
+  /** True when both locations identify the same logical draft (e.g. same Notes pane). */
+  isSameDraft?: (previous: Location, next: Location) => boolean;
 }
 
 /**
@@ -20,6 +34,7 @@ export interface UnsavedChangesGuard {
 export function useUnsavedChanges(
   dirty: boolean,
   shouldBlockSameUrlPop?: (nextLocation: Location) => boolean,
+  options?: UnsavedChangesOptions,
 ): UnsavedChangesGuard {
   const navigate = useNavigate();
   const location = useLocation();
@@ -29,6 +44,7 @@ export function useUnsavedChanges(
   const bypassRef = useRef(false);
   const blocker = useBlocker(({ currentLocation, nextLocation, historyAction }) => {
     if (bypassRef.current) return false;
+    if (options?.isSameDraft?.(currentLocation, nextLocation)) return false;
     if (
       currentLocation.pathname !== nextLocation.pathname ||
       currentLocation.search !== nextLocation.search
@@ -123,6 +139,13 @@ export function useUnsavedChanges(
     if (blockerRef.current.state === "blocked") blockerRef.current.reset();
   }
 
+  function navigateAfterCommit(to: To, options?: NavigateOptions) {
+    setPendingHref(null);
+    if (blockerRef.current.state === "blocked") blockerRef.current.reset();
+    bypassRef.current = true;
+    navigate(to, options);
+  }
+
   const blockedLocation = blocker.state === "blocked" ? blocker.location : null;
   const pendingSameUrlPop =
     blockedLocation !== null &&
@@ -134,7 +157,19 @@ export function useUnsavedChanges(
   return {
     pendingNavigation: pendingHref !== null || blocker.state === "blocked",
     pendingSameUrlPop,
+    pendingPathname:
+      blockedLocation?.pathname ??
+      (pendingHref
+        ? (() => {
+            try {
+              return new URL(pendingHref).pathname;
+            } catch {
+              return null;
+            }
+          })()
+        : null),
     confirmNavigation,
     cancelNavigation,
+    navigateAfterCommit,
   };
 }
