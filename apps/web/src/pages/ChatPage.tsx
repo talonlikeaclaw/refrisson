@@ -1631,7 +1631,7 @@ export function ChatPage() {
 
       {autoApproveConfirmOpen ? (
         <InlineConfirm
-          message="Turn on auto-approval for this chat? Some note and memory proposals save automatically. Deletions, merges, sensitive content, web search, and links still need review. Automatic saves appear in Settings > Audit log."
+          message="Turn on auto-approval for this chat? Note and memory creates and edits save automatically. Deletions still need review. Automatic saves appear in Settings > Audit log."
           confirmLabel="Turn on"
           onConfirm={async () => {
             setAutoApproveConfirmOpen(false);

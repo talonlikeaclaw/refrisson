@@ -100,8 +100,8 @@ export function SettingsChatPanel({
             />
           </div>
           <p className="form-hint">
-            Some note and memory proposals save automatically. Deletions, merges, sensitive content,
-            web search, and links still need review. Automatic saves appear in the audit log.
+            New chats use this default. Note and memory creates and edits save automatically.
+            Deletions still need review. Automatic saves appear in the audit log.
           </p>
           {saveError ? (
             <p className="form-error" role="alert">

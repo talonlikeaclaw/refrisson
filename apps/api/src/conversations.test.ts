@@ -2018,13 +2018,6 @@ describe("conversation API", () => {
         streamText(response, ["Morning walks"]);
         return;
       }
-      if (bodyText.includes("classify proposed note and memory saves")) {
-        const at = bodyText.indexOf("candidates");
-        const candidateId =
-          at >= 0 ? (/\\"id\\":\\"([^\\"]+)\\"/.exec(bodyText.slice(at))?.[1] ?? "") : "";
-        streamText(response, [`{"eligibleProposalIds":["${candidateId}"]}`]);
-        return;
-      }
       const toolMessages =
         request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
       if (toolMessages === 0) {
@@ -2090,13 +2083,6 @@ describe("conversation API", () => {
       const bodyText = JSON.stringify(request.body);
       if (bodyText.includes("Write the conversation title now.")) {
         streamText(response, ["Morning walks"]);
-        return;
-      }
-      if (bodyText.includes("classify proposed note and memory saves")) {
-        const at = bodyText.indexOf("candidates");
-        const candidateId =
-          at >= 0 ? (/\\"id\\":\\"([^\\"]+)\\"/.exec(bodyText.slice(at))?.[1] ?? "") : "";
-        streamText(response, [`{"eligibleProposalIds":["${candidateId}"]}`]);
         return;
       }
       const toolMessages =
@@ -2227,6 +2213,389 @@ describe("conversation API", () => {
       await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
     );
     expect(memories.memories).toHaveLength(3);
+  });
+
+  it("auto-approves note and memory creates and edits even after benign tool calls", async () => {
+    let noteId = "";
+    let memoryId = "";
+    let turn = "";
+    let step = 0;
+    let verifierCalls = 0;
+    const { fixture } = await createFixture((request, response) => {
+      const bodyText = JSON.stringify(request.body);
+      if (bodyText.includes("Write the conversation title now.")) {
+        streamText(response, ["Auto journal"]);
+        return;
+      }
+      if (bodyText.includes("classify proposed note and memory saves")) {
+        verifierCalls += 1;
+        streamText(response, ["{}"]);
+        return;
+      }
+      const messages = (request.body?.messages ?? []) as Array<{
+        role?: string;
+        content?: unknown;
+      }>;
+      const last = messages.at(-1);
+      if (last?.role !== "tool") {
+        const lastUser = [...messages].reverse().find((message) => message.role === "user");
+        turn = JSON.stringify(lastUser?.content ?? "");
+        step = 1;
+        if (turn.includes("Walk note")) {
+          streamToolCall(response, {
+            id: "call-rename",
+            name: "rename_chat",
+            arguments: { title: "Walk journal" },
+          });
+          return;
+        }
+        if (turn.includes("Update walk note")) {
+          streamToolCall(response, {
+            id: "call-note-update",
+            name: "note_write",
+            arguments: {
+              action: "update",
+              noteId,
+              body: "Walked by the river at dawn.",
+            },
+          });
+          return;
+        }
+        if (turn.includes("Remember tea")) {
+          streamToolCall(response, {
+            id: "call-memory-create",
+            name: "memory_propose",
+            arguments: { action: "create", text: "I prefer jasmine tea." },
+          });
+          return;
+        }
+        if (turn.includes("Update tea")) {
+          streamToolCall(response, {
+            id: "call-memory-update",
+            name: "memory_propose",
+            arguments: { action: "update", memoryId, text: "I prefer oolong tea." },
+          });
+          return;
+        }
+      } else {
+        step += 1;
+      }
+      if (turn.includes("Walk note") && step === 3) {
+        const bodyText = JSON.stringify(last?.content ?? "");
+        const reviewPath = /\/proposals\?kind=note&id=[A-Za-z0-9._-]+/.exec(bodyText)?.[0];
+        streamText(response, [
+          reviewPath
+            ? `Review it here: ${reviewPath}. It is not saved yet.`
+            : "Note proposal recorded.",
+        ]);
+        return;
+      }
+      if (turn.includes("Walk note") && step === 2) {
+        streamToolCall(response, {
+          id: "call-note-create",
+          name: "note_write",
+          arguments: {
+            title: "Morning walk",
+            body: "Walked by the river.",
+            tags: ["journal"],
+          },
+        });
+        return;
+      }
+      streamText(response, ["Done."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const patch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(patch.status).toBe(200);
+
+    const createNote = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Walk note: I walked by the river.",
+    );
+    expect(createNote.status).toBe(200);
+    const createNoteEvents = parseSseEvents(await createNote.text());
+    expect(
+      createNoteEvents.some(
+        (event) =>
+          event.type === "proposal.closed" && event.kind === "note" && event.status === "accepted",
+      ),
+    ).toBe(true);
+    expect(eventText(createNoteEvents)).toContain("Automatically saved a note.");
+    expect(eventText(createNoteEvents)).not.toContain("not saved yet");
+    expect(eventText(createNoteEvents)).not.toContain("/proposals?");
+    const notesAfterCreate = noteListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/notes")).json(),
+    );
+    expect(notesAfterCreate.notes).toHaveLength(1);
+    noteId = notesAfterCreate.notes[0]?.id ?? "";
+    expect(noteId).toBeTruthy();
+    const createdNoteBody = noteSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, `/api/notes/${noteId}`)).json(),
+    );
+    expect(createdNoteBody.body).toBe("Walked by the river.");
+
+    const updateNote = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Update walk note with the time.",
+    );
+    expect(updateNote.status).toBe(200);
+    expect(
+      parseSseEvents(await updateNote.text()).some(
+        (event) =>
+          event.type === "proposal.closed" && event.kind === "note" && event.status === "accepted",
+      ),
+    ).toBe(true);
+    const updatedNoteBody = noteSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, `/api/notes/${noteId}`)).json(),
+    );
+    expect(updatedNoteBody.body).toBe("Walked by the river at dawn.");
+
+    const createMemory = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Remember tea: I prefer jasmine tea.",
+    );
+    expect(createMemory.status).toBe(200);
+    const createMemoryEvents = parseSseEvents(await createMemory.text());
+    expect(
+      createMemoryEvents.some(
+        (event) =>
+          event.type === "proposal.closed" &&
+          event.kind === "memory" &&
+          event.status === "accepted",
+      ),
+    ).toBe(true);
+    expect(eventText(createMemoryEvents)).toContain("Automatically saved a memory.");
+    const memoriesAfterCreate = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
+    );
+    expect(memoriesAfterCreate.memories).toHaveLength(1);
+    expect(memoriesAfterCreate.memories[0]?.text).toBe("I prefer jasmine tea.");
+    memoryId = memoriesAfterCreate.memories[0]?.id ?? "";
+    expect(memoryId).toBeTruthy();
+
+    const updateMemory = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Update tea to oolong.",
+    );
+    expect(updateMemory.status).toBe(200);
+    expect(
+      parseSseEvents(await updateMemory.text()).some(
+        (event) =>
+          event.type === "proposal.closed" &&
+          event.kind === "memory" &&
+          event.status === "accepted",
+      ),
+    ).toBe(true);
+    const memoriesAfterUpdate = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
+    );
+    expect(memoriesAfterUpdate.memories).toHaveLength(1);
+    expect(memoriesAfterUpdate.memories[0]?.text).toBe("I prefer oolong tea.");
+
+    expect(verifierCalls).toBe(0);
+    const audits = fixture.harness.db.db
+      .select({ action: auditEvents.action })
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, fixture.owner.id))
+      .all();
+    expect(audits.filter((audit) => audit.action === "note.proposal_auto_accepted")).toHaveLength(
+      2,
+    );
+    expect(audits.filter((audit) => audit.action === "memory.proposal_auto_accepted")).toHaveLength(
+      2,
+    );
+  });
+
+  it("auto-approves proposals created by edit and retry", async () => {
+    let mode: "initial" | "edit" | "retry" = "initial";
+    const { fixture } = await createFixture((request, response) => {
+      if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+        streamText(response, ["Auto routes"]);
+        return;
+      }
+      const messages = (request.body?.messages ?? []) as Array<{ role?: string }>;
+      const last = messages.at(-1);
+      if (mode === "initial") {
+        streamText(response, ["Initial reply."]);
+        return;
+      }
+      if (last?.role === "tool") {
+        streamText(response, ["Done."]);
+        return;
+      }
+      if (mode === "edit") {
+        streamToolCall(response, {
+          id: "call-edit-note",
+          name: "note_write",
+          arguments: { title: "Edited note", body: "From edit.", tags: ["journal"] },
+        });
+        return;
+      }
+      streamToolCall(response, {
+        id: "call-retry-memory",
+        name: "memory_propose",
+        arguments: { action: "create", text: "I like retries." },
+      });
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const patch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(patch.status).toBe(200);
+    const initial = await sendMessage(fixture, fixture.owner, conversation.id, "Initial");
+    expect(initial.status).toBe(200);
+    await initial.text();
+    const afterInitial = await listMessages(fixture, fixture.owner, conversation.id);
+    const userMessageId = afterInitial.messages[0]?.id;
+    if (!userMessageId) throw new Error("Missing user message");
+
+    mode = "edit";
+    const edited = await editMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      userMessageId,
+      "Make an edited note.",
+    );
+    expect(edited.status).toBe(200);
+    const editedEvents = parseSseEvents(await edited.text());
+    expect(
+      editedEvents.some(
+        (event) =>
+          event.type === "proposal.closed" && event.kind === "note" && event.status === "accepted",
+      ),
+    ).toBe(true);
+    expect(eventText(editedEvents)).toContain("Automatically saved a note.");
+    const notes = noteListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/notes")).json(),
+    );
+    expect(notes.notes).toMatchObject([{ title: "Edited note" }]);
+    const afterEdit = await listMessages(fixture, fixture.owner, conversation.id);
+    const assistantId = afterEdit.messages[1]?.id;
+    if (!assistantId) throw new Error("Missing assistant message");
+
+    mode = "retry";
+    const retried = await retryMessage(fixture, fixture.owner, conversation.id, assistantId);
+    expect(retried.status).toBe(200);
+    const retryEvents = parseSseEvents(await retried.text());
+    expect(
+      retryEvents.some(
+        (event) =>
+          event.type === "proposal.closed" &&
+          event.kind === "memory" &&
+          event.status === "accepted",
+      ),
+    ).toBe(true);
+    expect(eventText(retryEvents)).toContain("Automatically saved a memory.");
+    const memories = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
+    );
+    expect(memories.memories).toMatchObject([{ text: "I like retries." }]);
+  });
+
+  it("leaves auto-approval off for note and memory deletes", async () => {
+    let step = 0;
+    let noteId = "";
+    let memoryId = "";
+    const { fixture } = await createFixture((request, response) => {
+      if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
+        streamText(response, ["Delete test"]);
+        return;
+      }
+      const messages = (request.body?.messages ?? []) as Array<{ role?: string }>;
+      if (messages.at(-1)?.role === "user") step = 0;
+      if (step === 0) {
+        step = 1;
+        streamToolCall(response, {
+          id: "call-delete-memory",
+          name: "memory_propose",
+          arguments: { action: "delete", memoryId },
+        });
+        return;
+      }
+      if (step === 1) {
+        step = 2;
+        streamToolCall(response, {
+          id: "call-delete-note",
+          name: "note_write",
+          arguments: { action: "delete", noteId },
+        });
+        return;
+      }
+      streamText(response, ["Delete proposals ready."]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const createdMemory = await requestAs(fixture.harness.app, fixture.owner, "/api/memories", {
+      method: "POST",
+      body: { text: "The fence paint is sage green." },
+    });
+    expect(createdMemory.status).toBe(201);
+    memoryId = memoryEntrySchema.parse(await createdMemory.json()).id;
+    const createdNote = await requestAs(fixture.harness.app, fixture.owner, "/api/notes", {
+      method: "POST",
+      body: { title: "Fence paint", body: "Sage green.", tags: ["garden"] },
+    });
+    expect(createdNote.status).toBe(201);
+    noteId = noteSchema.parse(await createdNote.json()).id;
+    const conversation = await createConversation(fixture, fixture.owner);
+    const patch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(patch.status).toBe(200);
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Delete the fence note and memory.",
+    );
+    expect(sent.status).toBe(200);
+    const events = parseSseEvents(await sent.text());
+    expect(
+      events.some(
+        (event) =>
+          event.type === "proposal.closed" &&
+          (event.status === "accepted" || event.status === "superseded"),
+      ),
+    ).toBe(false);
+    expect(eventText(events)).not.toContain("Automatically saved");
+    const listedMemories = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
+    );
+    expect(listedMemories.memories.find((memory) => memory.id === memoryId)?.status).toBe("active");
+    const listedNotes = noteListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/notes")).json(),
+    );
+    expect(listedNotes.notes.find((note) => note.id === noteId)?.status).toBe("active");
+    const memoryProposalList = memoryProposalListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memory-proposals")).json(),
+    );
+    expect(memoryProposalList.proposals).toMatchObject([{ action: "delete", status: "pending" }]);
+    const noteProposalList = noteProposalListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/note-proposals")).json(),
+    );
+    expect(noteProposalList.proposals).toMatchObject([{ action: "delete", status: "pending" }]);
   });
 
   it("rejects incognito auto-approval overrides and busy-turn enabling", async () => {

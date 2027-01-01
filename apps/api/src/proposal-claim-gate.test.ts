@@ -290,6 +290,48 @@ describe("ProposalClaimGate auto-approval hold", () => {
     expect(gate.emittedText()).not.toContain("/proposals?kind=memory&id=m1");
   });
 
+  it("removes raw review links and unsaved wording after automatic approval", () => {
+    const gate = makeHoldGate();
+    gate.addProof({
+      kind: "note",
+      id: "note-1",
+      action: "create",
+      reviewPath: "/proposals?kind=note&id=note-1",
+    });
+    const streamed = gate
+      .pushDelta("Review it here: /proposals?kind=note&id=note-1. It is not saved yet.")
+      .join("");
+    expect(streamed).not.toContain("/proposals?kind=note&id=note-1");
+    gate.markAutoAccepted("note", "note-1");
+    const released = [...gate.releaseHeldClaims(), ...gate.finish()].join("");
+    expect(released).not.toContain("/proposals?kind=note&id=note-1");
+    expect(released).not.toContain("not saved yet");
+    expect(gate.emittedText()).toBe("Automatically saved a note.");
+  });
+
+  it("keeps unrelated prose after an auto-accepted proposal", () => {
+    const gate = makeHoldGate();
+    gate.addProof({
+      kind: "note",
+      id: "note-1",
+      action: "create",
+      reviewPath: "/proposals?kind=note&id=note-1",
+    });
+    gate
+      .pushDelta(
+        "Review it here: /proposals?kind=note&id=note-1. It is not saved yet.\nReview that recipe later. Open this note for details.",
+      )
+      .join("");
+    gate.markAutoAccepted("note", "note-1");
+    gate.releaseHeldClaims();
+    gate.finish();
+    expect(gate.emittedText()).toContain("Automatically saved a note.");
+    expect(gate.emittedText()).toContain("Review that recipe later.");
+    expect(gate.emittedText()).toContain("Open this note for details.");
+    expect(gate.emittedText()).not.toContain("/proposals?");
+    expect(gate.emittedText()).not.toContain("not saved yet");
+  });
+
   it("streams non-claim prose mentioning notes before any proof", () => {
     const gate = makeHoldGate();
     const streamed = gate.pushDelta("Here are your notes on the fence.").join("");

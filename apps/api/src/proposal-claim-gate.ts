@@ -65,6 +65,7 @@ const PARTIAL_TRIGGER_PHRASES = [
 ];
 
 const MARKER_PATTERN = /\[\[proposal:(memory|note):([^\]\s]+)\]\]/gi;
+const REVIEW_PATH_PATTERN = /\/proposals\?kind=(memory|note)&id=([A-Za-z0-9._-]{1,128})/gi;
 const OBJECT_NOUN = "(?:proposals?|drafts?|memor(?:y|ies)|notes?)";
 const PENDING_WORD = "(?:pending|queued|awaiting|waiting|ready)";
 const COMPLETION_WORD = "(?:saved|created|kept|added|proposed|drafted|recorded|stored)";
@@ -256,11 +257,19 @@ function dedupeProof(entries: readonly ProposalProofEntry[]): ProposalProofEntry
   return result;
 }
 
+function isSentenceBoundaryAfter(text: string, index: number): boolean {
+  const next = text[index + 1];
+  return next === undefined || /\s/.test(next) || next === '"' || next === ")" || next === "]";
+}
+
 function spanStart(text: string, index: number): number {
   let start = index;
   while (start > 0) {
     const ch = text[start - 1];
-    if (ch === "." || ch === "!" || ch === "?" || ch === "\n") break;
+    if (ch === "\n") break;
+    if ((ch === "." || ch === "!" || ch === "?") && isSentenceBoundaryAfter(text, start - 1)) {
+      break;
+    }
     start -= 1;
   }
   while (start < index && /\s/.test(text[start] ?? "")) start += 1;
@@ -270,12 +279,9 @@ function spanStart(text: string, index: number): number {
 function clauseEnd(text: string, from: number): number {
   for (let index = from; index < text.length; index += 1) {
     const ch = text[index];
-    if (ch === "\n" || ch === "!" || ch === "?") return index + 1;
-    if (ch === ".") {
-      const next = text[index + 1];
-      if (next === undefined || /\s/.test(next) || next === '"' || next === ")" || next === "]") {
-        return index + 1;
-      }
+    if (ch === "\n") return index + 1;
+    if ((ch === "!" || ch === "?" || ch === ".") && isSentenceBoundaryAfter(text, index)) {
+      return index + 1;
     }
   }
   return -1;
@@ -570,6 +576,11 @@ export class ProposalClaimGate {
         }
       }
       if (trigger === -1) {
+        if (this.autoAccepted.length > 0) {
+          outputs.push(...this.emit(this.evaluateClause(this.buffer)));
+          this.buffer = "";
+          break;
+        }
         if (final) {
           outputs.push(...this.emit(this.buffer));
           this.buffer = "";
@@ -585,7 +596,10 @@ export class ProposalClaimGate {
       }
       const start = spanStart(this.buffer, trigger);
       if (start > 0) {
-        outputs.push(...this.emit(this.buffer.slice(0, start)));
+        const prefix = this.buffer.slice(0, start);
+        outputs.push(
+          ...this.emit(this.autoAccepted.length > 0 ? this.evaluateClause(prefix) : prefix),
+        );
         this.buffer = this.buffer.slice(start);
         continue;
       }
@@ -697,8 +711,48 @@ export class ProposalClaimGate {
       : "I could not verify that proposal. Open Proposals to check the queue.";
   }
 
+  private isStalePendingFollowup(clause: string): boolean {
+    if (this.autoAccepted.length === 0) return false;
+    const filtered = kindFilter(clause);
+    if (filtered && !this.autoAccepted.some((entry) => entry.kind === filtered)) return false;
+    const lower = normalize(clause);
+    return (
+      /\b(?:not\s+(?:yet\s+)?(?:saved|applied|added|created|updated)|hasn't\s+been|isn't\s+saved|is\s+not\s+(?:yet\s+)?(?:saved|applied|added|created|updated))\b/.test(
+        lower,
+      ) ||
+      /\b(?:pending|awaiting|waiting\s+for|needs?)\b[^.!?\n]*\b(?:review|confirmation|approval|proposals?)\b/.test(
+        lower,
+      ) ||
+      /\b(?:review|confirm|approve|open|visit|check)\b[^.!?\n]*\b(?:proposals?|proposal|pending|queue)\b/.test(
+        lower,
+      )
+    );
+  }
+
   private evaluateClause(clause: string): string {
     const masked = maskIgnoredSegments(clause);
+    const reviewRefs = [...masked.matchAll(REVIEW_PATH_PATTERN)]
+      .map((match) => ({
+        kind: match[1] === "memory" ? ("memory" as const) : ("note" as const),
+        id: match[2] ?? "",
+      }))
+      .filter((ref) => ref.id.length > 0);
+    if (reviewRefs.length > 0) {
+      const accepted = reviewRefs.filter((ref) =>
+        this.autoAccepted.some((entry) => entry.kind === ref.kind && entry.id === ref.id),
+      );
+      if (accepted.length > 0) {
+        if (accepted.length === reviewRefs.length) return "";
+        const pending: ProposalProofEntry[] = [];
+        for (const ref of reviewRefs) {
+          if (accepted.some((entry) => entry.kind === ref.kind && entry.id === ref.id)) continue;
+          const current = this.options.verifyPending(ref.kind, ref.id);
+          if (current) pending.push(current);
+        }
+        return pending.length > 0 ? serverListText(dedupeProof(pending)) : "";
+      }
+    }
+    if (this.isStalePendingFollowup(masked)) return "";
     const markers = [...masked.matchAll(MARKER_PATTERN)];
     const hasClaimTerms = isProposalClaim(masked);
     if (markers.length === 0 && !hasClaimTerms) return clause;
