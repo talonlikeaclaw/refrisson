@@ -194,6 +194,7 @@ export function createMockApiState(overrides: Partial<MockApiState> = {}): MockA
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4.1-flash",
       thinkingLevel: null,
+      autoApproveProposals: false,
     },
     credentials: [],
     passkeys: [
@@ -445,6 +446,7 @@ export function addMockConversation(
     id: `conversation-${state.conversations.length + 1}`,
     title,
     incognito: false,
+    autoApproveProposals: null,
     provider: null,
     model: null,
     thinkingLevel: null,
@@ -931,7 +933,18 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           defaultProvider?: unknown;
           defaultModel?: unknown;
           thinkingLevel?: unknown;
+          autoApproveProposals?: unknown;
         };
+        if (body.autoApproveProposals !== undefined) {
+          if (typeof body.autoApproveProposals !== "boolean") {
+            await json(route, { error: "Invalid request" }, 400);
+            return;
+          }
+          state.settings = {
+            ...state.settings,
+            autoApproveProposals: body.autoApproveProposals,
+          };
+        }
         if (body.thinkingLevel !== undefined) {
           const valid =
             body.thinkingLevel === null ||
@@ -1450,6 +1463,92 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
       }
     }
 
+    if (path === "/api/notes/related" && method === "POST") {
+      const input = (request.postDataJSON() ?? {}) as {
+        noteId?: string;
+        title?: string;
+        tags?: string[];
+        body?: string;
+      };
+      const normalize = (value: string) =>
+        value.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+      const byTitle = new Map<string, MockNote[]>();
+      for (const note of state.notes) {
+        const key = normalize(note.title);
+        const existing = byTitle.get(key);
+        if (existing) existing.push(note);
+        else byTitle.set(key, [note]);
+      }
+      const draftBody = input.body ?? "";
+      const links = [...draftBody.matchAll(/\[\[([^\]\n]{1,200}?)\]\]/g)].map((match) => {
+        const title = (match[1] ?? "").trim();
+        const matches = byTitle.get(normalize(title)) ?? [];
+        const targetNote = matches.length === 1 ? matches[0] : undefined;
+        return {
+          start: match.index,
+          end: match.index + match[0].length,
+          title,
+          target: targetNote ? { id: targetNote.id, title: targetNote.title } : null,
+          issue: targetNote ? null : matches.length === 0 ? "missing" : "ambiguous",
+        };
+      });
+      const linkedIds = new Set(links.flatMap((link) => (link.target ? [link.target.id] : [])));
+      const draftTags = new Set((input.tags ?? []).map((tag) => tag.toLowerCase()));
+      const draftWords = new Set(
+        `${input.title ?? ""} ${draftBody}`.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [],
+      );
+      const related = state.notes
+        .filter(
+          (note) => note.status === "active" && note.id !== input.noteId && !linkedIds.has(note.id),
+        )
+        .map((note) => {
+          const sharedTags = note.tags.filter((tag) => draftTags.has(tag.toLowerCase()));
+          const words = new Set(
+            `${note.title} ${note.body}`.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? [],
+          );
+          const overlap = [...draftWords].filter((word) => words.has(word)).length;
+          return { note, sharedTags, overlap };
+        })
+        .filter((entry) => entry.sharedTags.length > 0 || entry.overlap >= 2)
+        .sort(
+          (left, right) =>
+            right.sharedTags.length - left.sharedTags.length ||
+            right.overlap - left.overlap ||
+            right.note.updatedAt.localeCompare(left.note.updatedAt),
+        )
+        .slice(0, 3)
+        .map(({ note, sharedTags }) => ({
+          id: note.id,
+          title: note.title,
+          reason: sharedTags.length > 0 ? "shared-tags" : "content-overlap",
+          tags: sharedTags,
+          linkable: (byTitle.get(normalize(note.title)) ?? []).length === 1,
+        }));
+      await json(route, { links, related });
+      return;
+    }
+
+    const backlinksMatch = /^\/api\/notes\/([^/]+)\/backlinks$/.exec(path);
+    if (backlinksMatch && method === "GET") {
+      const id = decodeURIComponent(backlinksMatch[1] ?? "");
+      const target = state.notes.find((note) => note.id === id);
+      if (!target) {
+        await json(route, { error: "Note not found" }, 404);
+        return;
+      }
+      const needle = new RegExp(
+        `\\[\\[${target.title.replace(/[.*+?^${"}"}()|[\]\\]/g, "\\$&")}\\]\\]`,
+        "i",
+      );
+      const backlinks = state.notes
+        .filter((note) => note.id !== target.id && needle.test(note.body))
+        .map((note) => ({ id: note.id, title: note.title }))
+        .sort(
+          (left, right) => left.title.localeCompare(right.title) || left.id.localeCompare(right.id),
+        );
+      await json(route, { backlinks });
+      return;
+    }
     if (path === "/api/note-reviews" && method === "GET") {
       await json(
         route,
@@ -1845,6 +1944,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           id: `conversation-${state.conversations.length + 1}`,
           title: body.title ?? null,
           incognito: body.incognito ?? false,
+          autoApproveProposals: false,
           provider: body.provider ?? null,
           model: body.model ?? null,
           thinkingLevel: body.thinkingLevel ?? null,
@@ -1929,6 +2029,7 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
           provider?: string | null;
           model?: string | null;
           thinkingLevel?: Conversation["thinkingLevel"];
+          autoApproveProposals?: boolean | null;
         };
         const timestamp = tick(state);
         if (body.title !== undefined) conversation.title = body.title;
@@ -1939,6 +2040,8 @@ export async function installMockApi(page: Page, state: MockApiState): Promise<v
         if (body.thinkingLevel !== undefined) conversation.thinkingLevel = body.thinkingLevel;
         if (body.pinned !== undefined) conversation.pinnedAt = body.pinned ? timestamp : null;
         if (body.archived !== undefined) conversation.archivedAt = body.archived ? timestamp : null;
+        if (body.autoApproveProposals !== undefined)
+          conversation.autoApproveProposals = body.autoApproveProposals;
         conversation.updatedAt = timestamp;
         await json(route, conversation);
         return;

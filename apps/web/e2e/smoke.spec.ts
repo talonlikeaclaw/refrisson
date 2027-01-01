@@ -508,7 +508,9 @@ test.describe("chat UI", () => {
     await page.getByRole("button", { name: "New chat" }).click();
     await expect(page.getByRole("heading", { name: "Start a conversation" })).toBeVisible();
     expect(
-      await page.evaluate(() => window.localStorage.getItem("refrisson.lastConversation.v2.user-1")),
+      await page.evaluate(() =>
+        window.localStorage.getItem("refrisson.lastConversation.v2.user-1"),
+      ),
     ).toBeNull();
     await page.locator(".bottom-dock").getByRole("link", { name: "Settings" }).click();
     await page.locator(".bottom-dock").getByRole("link", { name: "Chat" }).click();
@@ -1686,20 +1688,20 @@ test.describe("chat UI", () => {
     await page.goto("/memory");
     const reviewPanel = page.locator(".memory-review");
     await expect(reviewPanel.getByRole("heading", { name: "Memories to review" })).toBeVisible();
-    await expect(reviewPanel.locator("time")).toHaveAttribute("dateTime", "2026-12-14");
+    await expect(reviewPanel.locator("time").first()).toHaveAttribute("dateTime", "2026-12-14");
     await expect(reviewPanel).not.toContainText("2026-12-210");
     const digest = reviewPanel.locator(".memory-review__digest");
     await expect(digest).toContainText("3 need review");
     await expect(digest).toContainText("1 review due");
     await expect(digest).toContainText("1 duplicates");
     await expect(digest).toContainText("1 conflicts");
-    await expect(reviewPanel.getByText("Review due", { exact: true })).toHaveCount(0);
+    await expect(reviewPanel.locator("h3#memory-review-due")).toBeHidden();
     const expandReview = reviewPanel.getByRole("button", {
       name: "Expand memories to review",
     });
     await expect(expandReview).toHaveAttribute("aria-expanded", "false");
     await expandReview.click();
-    await expect(reviewPanel.getByText("Review due", { exact: true })).toBeVisible();
+    await expect(reviewPanel.getByRole("heading", { name: "Review due" })).toBeVisible();
     await expect(reviewPanel.getByText("Duplicate", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("Conflict", { exact: true })).toBeVisible();
     await expect(reviewPanel.getByText("The boiler service is due in March.")).toBeVisible();
@@ -1737,6 +1739,40 @@ test.describe("chat UI", () => {
     await expect(reviewPanel.getByText("The shed door paint is navy blue.")).toHaveCount(0);
     await expect(reviewPanel.getByText("The shed door paint is sage green.")).toHaveCount(0);
     await expect(digest).toContainText("1 duplicates");
+  });
+
+  test("RC4 review due deep link opens the disclosure and focuses its heading", async ({
+    page,
+  }) => {
+    const state = createMockApiState({
+      memories: [
+        {
+          id: "memory-stale",
+          scope: "private",
+          text: "The boiler service is due in March.",
+          sourceConversationId: null,
+          sourceMessageId: null,
+          status: "active",
+          confidence: 1,
+          reviewBy: "2026-01-01T00:00:00.000Z",
+          privacy: "private",
+          epistemic: null,
+          filePath: "MEMORY.md",
+          createdAt: "2026-12-16T09:00:00.000Z",
+          updatedAt: "2026-12-16T09:00:00.000Z",
+        },
+      ],
+    });
+    await installMockApi(page, state);
+    await page.goto("/review");
+    await page.getByRole("link", { name: /Memories due for review/ }).click();
+    await expect(page).toHaveURL(/\/memory#memory-review-due$/);
+    const heading = page.locator("h3#memory-review-due");
+    await expect(heading).toBeVisible();
+    await expect(heading).toBeFocused();
+    await expect(
+      page.locator(".memory-review").getByRole("button", { name: /^Mark memory reviewed:/ }),
+    ).toBeVisible();
   });
 
   test("reviews pending memory and note proposals in separate bulk screens", async ({ page }) => {
@@ -2048,7 +2084,7 @@ test.describe("chat UI", () => {
     await expect(memoryRow).not.toHaveClass(/is-active/);
     await expect(webRow.getByText("Dry until late afternoon with light cloud.")).toHaveCount(0);
     await expect(shelf.getByText("Uncited extra result")).toHaveCount(0);
-    await expect(shelf.getByRole("button", { name: "Show 1 more source" })).toBeVisible();
+    await expect(shelf.getByRole("button", { name: "Load 1 more source" })).toBeVisible();
 
     await webRow.locator(".source-row__toggle").click();
     await expect(webRow).toHaveClass(/is-active/);
@@ -2061,7 +2097,7 @@ test.describe("chat UI", () => {
     await expect(memoryBead).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".ribbon--memory.is-active")).toHaveCount(1);
 
-    await shelf.getByRole("button", { name: "Show 1 more source" }).click();
+    await shelf.getByRole("button", { name: "Load 1 more source" }).click();
     await expect(shelf.getByText("Uncited extra result")).toBeVisible();
   });
 
@@ -3031,9 +3067,7 @@ test.describe("chat UI", () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "Notes to review" })).toBeVisible();
     // Contradictions disclosure is not persisted across reloads; expand again.
-    await contradictionsPanel
-      .getByRole("button", { name: "Expand conflicting notes" })
-      .click();
+    await contradictionsPanel.getByRole("button", { name: "Expand conflicting notes" }).click();
     await expect(
       contradictionsPanel.getByRole("button", { name: "Collapse conflicting notes" }),
     ).toHaveAttribute("aria-expanded", "true");

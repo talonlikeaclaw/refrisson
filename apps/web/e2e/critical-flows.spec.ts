@@ -1102,7 +1102,9 @@ test.describe("critical flows", () => {
     await credentialsPanel.getByLabel("Provider", { exact: true }).fill("opencode-go");
     await credentialsPanel.getByLabel("API key", { exact: true }).fill("sk-test-secret-1234");
     await credentialsPanel.getByRole("button", { name: "Save credential" }).click();
-    await expect(credentialsPanel.locator(".settings-item").filter({ hasText: "opencode-go" })).toBeVisible();
+    await expect(
+      credentialsPanel.locator(".settings-item").filter({ hasText: "opencode-go" }),
+    ).toBeVisible();
     await expect(page.getByText("1. Add a provider credential — Done")).toBeVisible({
       timeout: 10_000,
     });
@@ -2179,6 +2181,7 @@ test.describe("critical flows", () => {
       incognito: false,
       provider: null,
       model: null,
+      autoApproveProposals: false,
       thinkingLevel: null,
       contextTokens: null,
       contextWindow: null,
@@ -3109,9 +3112,8 @@ test.describe("critical flows", () => {
         configurable: true,
         get: () => original - 230,
       });
-      const fake = (
-        window as unknown as { __fakeVisualViewport: { height: number } }
-      ).__fakeVisualViewport;
+      const fake = (window as unknown as { __fakeVisualViewport: { height: number } })
+        .__fakeVisualViewport;
       fake.height = original - 230;
       window.dispatchEvent(new Event("resize"));
     });
@@ -3119,7 +3121,9 @@ test.describe("critical flows", () => {
       .poll(() => frame.evaluate((element) => element.getAttribute("data-keyboard-active")))
       .toBe("true");
     await expect
-      .poll(() => frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")))
+      .poll(() =>
+        frame.evaluate((element) => element.style.getPropertyValue("--app-visible-height")),
+      )
       .toBe("");
     await page.evaluate(() => {
       const current = window.innerHeight + 230;
@@ -3127,9 +3131,8 @@ test.describe("critical flows", () => {
         configurable: true,
         get: () => current,
       });
-      const fake = (
-        window as unknown as { __fakeVisualViewport: { height: number } }
-      ).__fakeVisualViewport;
+      const fake = (window as unknown as { __fakeVisualViewport: { height: number } })
+        .__fakeVisualViewport;
       fake.height = current;
       window.dispatchEvent(new Event("resize"));
     });
@@ -3156,6 +3159,769 @@ test.describe("critical flows", () => {
         ),
       )
       .toBe("");
+  });
+
+  test("RC4 unfolded composer stays usable above the keyboard in both viewport modes", async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+      const target = new EventTarget();
+      const fake = Object.assign(target, {
+        scale: 1,
+        height: window.innerHeight,
+        width: window.innerWidth,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+      });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: fake });
+      (window as unknown as { __fakeVisualViewport?: typeof fake }).__fakeVisualViewport = fake;
+    });
+    const state = createMockApiState({
+      credentials: [
+        {
+          id: "00000000-0000-4000-8000-000000000401",
+          provider: "opencode-go",
+          lastFour: "1234",
+          algorithm: "aes-256-gcm",
+          keyVersion: 1,
+          createdAt: "2026-12-16T09:00:00.000Z",
+          lastUsedAt: null,
+        },
+      ],
+    });
+    const chat = addMockConversation(state, "RC4 history chat", [
+      {
+        id: "rc4-history-1",
+        conversationId: "conversation-2",
+        role: "assistant",
+        content: "Earlier answer with enough history to scroll.",
+        status: "complete",
+        model: "opencode-go/test",
+        sequence: 2,
+        citations: [],
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ]);
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    await expect(page.getByText("Earlier answer with enough history to scroll.")).toBeVisible();
+    await openChatTools(page);
+    const input = page.locator("#chat-message");
+    if (testInfo.project.name === "webkit-phone") {
+      const composer = page.locator(".composer");
+      await input.fill("short");
+      await expect(composer).not.toHaveClass(/composer--tall/);
+      await input.fill("short\nnext line");
+      const tallFromShort = await composer.evaluate((element) =>
+        element.classList.contains("composer--tall"),
+      );
+      await input.fill("short\nnext line\nthird line");
+      await expect(composer).toHaveClass(/composer--tall/);
+      await input.fill("short\nnext line");
+      const tallFromTall = await composer.evaluate((element) =>
+        element.classList.contains("composer--tall"),
+      );
+      expect(tallFromShort).toBe(tallFromTall);
+    }
+    await input.fill("line one\nline two\nline three");
+    await input.focus();
+    const geometry = () =>
+      page.evaluate(() => {
+        const rect = (sel: string) => {
+          const r = document.querySelector(sel)?.getBoundingClientRect();
+          return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right } : null;
+        };
+        const send = document.querySelector('[aria-label="Send message"]');
+        const sr = send?.getBoundingClientRect();
+        const hit = sr
+          ? document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2)
+          : null;
+        return {
+          frame: rect(".app-frame"),
+          composer: rect(".composer"),
+          input: rect("#chat-message"),
+          send: sr ? { top: sr.top, bottom: sr.bottom } : null,
+          sendHit: hit === send || send?.contains(hit ?? null),
+          scrollY: window.scrollY,
+          value: (document.querySelector("#chat-message") as HTMLTextAreaElement | null)?.value,
+        };
+      });
+    const setFake = (height: number, offsetTop: number) =>
+      page.evaluate(
+        ([h, o]) => {
+          const fake = (
+            window as unknown as {
+              __fakeVisualViewport: EventTarget & { height: number; offsetTop: number };
+            }
+          ).__fakeVisualViewport;
+          fake.height = h;
+          fake.offsetTop = o;
+          fake.dispatchEvent(new Event("resize"));
+          window.dispatchEvent(new Event("resize"));
+        },
+        [height, offsetTop] as const,
+      );
+    // Visual-only path: layout height stays 844, visual viewport shrinks to 320 at offset 36.
+    await setFake(320, 36);
+    await expect.poll(async () => (await geometry()).frame?.bottom ?? 0).toBeGreaterThan(300);
+    await expect
+      .poll(async () => {
+        const g = await geometry();
+        return g.frame && Math.round(g.frame.top) === 36 && Math.round(g.frame.bottom) === 356;
+      })
+      .toBe(true);
+    const visual = await geometry();
+    expect(visual.scrollY).toBe(0);
+    expect(visual.value).toContain("line three");
+    expect(visual.input?.bottom ?? 999).toBeLessThanOrEqual(356);
+    expect(visual.send?.bottom ?? 999).toBeLessThanOrEqual(356);
+    expect(visual.sendHit).toBe(true);
+    await expect(page.locator(".bottom-dock")).toBeHidden();
+    await expect(input).toBeFocused();
+    if (testInfo.project.name === "webkit-phone") {
+      const toolsToggle = page.getByRole("button", { name: /^(Hide|Show) chat tools/ });
+      await toolsToggle.click();
+      await expect(input).toBeFocused();
+      await toolsToggle.click();
+      await expect(input).toBeFocused();
+      const extraStyle = await page.locator(".composer__extra").evaluate((element) => {
+        const style = getComputedStyle(element);
+        return { overflowY: style.overflowY, touchAction: style.touchAction };
+      });
+      expect(extraStyle.overflowY).toBe("hidden");
+      expect(extraStyle.touchAction).toBe("pan-x");
+    }
+    // Restore, then layout-resizing path: innerHeight itself shrinks.
+    await setFake(844, 0);
+    if (testInfo.project.name === "webkit-phone") {
+      await expect.poll(() => page.locator(".bottom-dock").isVisible()).toBe(true);
+    }
+    const originalViewport = page.viewportSize() ?? { width: 390, height: 844 };
+    const shrunkHeight = originalViewport.height - 230;
+    await page.setViewportSize({ width: 390, height: shrunkHeight });
+    await page.evaluate((height) => {
+      const fake = (
+        window as unknown as {
+          __fakeVisualViewport: EventTarget & { height: number; offsetTop: number };
+        }
+      ).__fakeVisualViewport;
+      fake.height = height;
+      fake.offsetTop = 0;
+      fake.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+    }, shrunkHeight);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          document.querySelector(".app-frame")?.getAttribute("data-keyboard-active"),
+        ),
+      )
+      .toBe("true");
+    const layout = await geometry();
+    expect(layout.scrollY).toBe(0);
+    expect(layout.input?.bottom ?? 999).toBeLessThanOrEqual(shrunkHeight);
+    expect(layout.send?.bottom ?? 999).toBeLessThanOrEqual(shrunkHeight);
+    expect(layout.sendHit).toBe(true);
+    await page.setViewportSize(originalViewport);
+    await expect(page.locator(".bottom-dock")).toBeHidden();
+    await expect(input).toBeFocused();
+  });
+
+  test("RC4 desktop citation list caps at five and swaps in a selected bead", async ({
+    page,
+  }, testInfo) => {
+    const state = createMockApiState();
+    const citations = Array.from({ length: 8 }, (_, i) => ({
+      id: `web-${i + 1}`,
+      index: i + 1,
+      kind: "web" as const,
+      title: `Source title ${i + 1}`,
+      meta: "example.com",
+      snippet: `Snippet ${i + 1}`,
+      url: `https://example.com/source-${i + 1}`,
+    }));
+    const chat = addMockConversation(state, "RC4 citations", [
+      {
+        id: "rc4-citation-answer",
+        conversationId: "conversation-1",
+        role: "assistant",
+        content: "Points one [1] two [2] three [3] four [4] five [5] six [6] and eight [8].",
+        status: "complete",
+        model: "opencode-go/test",
+        sequence: 1,
+        citations,
+        feedback: null,
+        createdAt: "2026-12-16T09:00:00.000Z",
+        updatedAt: "2026-12-16T09:00:00.000Z",
+      },
+    ]);
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    const shelf = page.getByRole("region", { name: "Sources used in this answer" });
+    await expect(shelf).toBeVisible();
+    const showSources = shelf.getByRole("button", { name: "Show sources" });
+    if (await showSources.isVisible()) await showSources.click();
+    const rows = shelf.locator(".source-row");
+    if (testInfo.project.name === "webkit-desktop") {
+      await expect(rows).toHaveCount(5);
+      await expect(shelf.getByRole("button", { name: "Load 3 more sources" })).toBeVisible();
+      await expect(shelf.locator('[data-source-id="web-8"]')).toHaveCount(0);
+      await page.getByRole("button", { name: /Open source 8:/ }).click();
+      await expect(shelf.locator('[data-source-id="web-8"]')).toBeVisible();
+      await expect(shelf.locator('[data-source-id="web-5"]')).toHaveCount(0);
+      await expect(shelf.locator('[data-source-id="web-8"] .source-row__toggle')).toBeFocused();
+      await shelf.getByRole("button", { name: "Load 3 more sources" }).click();
+      await expect(rows).toHaveCount(8);
+      await shelf.getByRole("button", { name: "Show fewer sources" }).click();
+      await expect(rows).toHaveCount(5);
+      await expect(shelf.locator('[data-source-id="web-8"]')).toHaveCount(0);
+    } else {
+      // Phone keeps the mentioned-citation selection (seven markers here).
+      await expect(rows).toHaveCount(7);
+      await expect(shelf.locator('[data-source-id="web-8"]')).toBeVisible();
+    }
+  });
+
+  test("RC4 mobile Zen mode enters from the toolbar and swipe and exits cleanly", async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    });
+    const state = createMockApiState();
+    const messages: MockMessage[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `rc4-zen-${i + 1}`,
+      conversationId: "conversation-1",
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Zen history message ${i + 1} with enough text to make the thread scroll.`,
+      status: "complete",
+      model: i % 2 === 0 ? null : "opencode-go/test",
+      sequence: i + 1,
+      citations: [],
+      feedback: null,
+      createdAt: "2026-12-16T09:00:00.000Z",
+      updatedAt: "2026-12-16T09:00:00.000Z",
+    }));
+    const chat = addMockConversation(state, "RC4 Zen chat", messages);
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    await expect(
+      page.getByText("Zen history message 6 with enough text to make the thread scroll."),
+    ).toBeVisible();
+    if (testInfo.project.name === "webkit-desktop") {
+      await expect(page.getByRole("button", { name: "Enter Zen mode" })).toHaveCount(0);
+      return;
+    }
+    const input = page.locator("#chat-message");
+    await input.fill("draft kept in zen");
+    await page.getByRole("button", { name: "Enter Zen mode" }).click();
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    await expect(page.locator(".bottom-dock")).toBeHidden();
+    await expect(page.locator(".chat-toolbar")).toBeHidden();
+    await expect(input).toHaveValue("draft kept in zen");
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    // Scrolling from below the top back to the very top exits Zen.
+    await page.evaluate(() => {
+      const thread = document.querySelector<HTMLElement>(".thread-scroll");
+      if (!thread) return;
+      thread.scrollTop = 240;
+      thread.dispatchEvent(new Event("scroll"));
+      thread.scrollTop = 0;
+      thread.dispatchEvent(new Event("scroll"));
+    });
+    await expect(page.locator(".bottom-dock")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toHaveCount(0);
+    // Swipe down on non-interactive header space enters; horizontal does not.
+    const swipe = (dx: number, dy: number, pointerType = "touch") =>
+      page.evaluate(
+        ([moveX, moveY, kind]) => {
+          const header = document.querySelector(".topbar");
+          if (!header) return;
+          header.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              pointerId: 9,
+              pointerType: kind,
+              clientX: 100,
+              clientY: 100,
+              bubbles: true,
+            }),
+          );
+          header.dispatchEvent(
+            new PointerEvent("pointermove", {
+              pointerId: 9,
+              pointerType: kind,
+              clientX: moveX,
+              clientY: moveY,
+              bubbles: true,
+            }),
+          );
+          header.dispatchEvent(
+            new PointerEvent("pointerup", {
+              pointerId: 9,
+              pointerType: kind,
+              clientX: moveX,
+              clientY: moveY,
+              bubbles: true,
+            }),
+          );
+        },
+        [100 + dx, 100 + dy, pointerType] as const,
+      );
+    await swipe(90, 8);
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toHaveCount(0);
+    await swipe(0, 80, "mouse");
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toHaveCount(0);
+    await swipe(10, 70);
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    await page.getByRole("button", { name: "Exit Zen mode" }).click();
+    await expect(page.locator("[data-zen-focus]")).toBeFocused();
+    await expect(page.locator(".bottom-dock")).toBeVisible();
+    await expect(input).toHaveValue("draft kept in zen");
+  });
+
+  test("RC4 Zen stays open while typing and tools toggle keeps focus", async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+      const target = new EventTarget();
+      const fake = Object.assign(target, {
+        scale: 1,
+        height: window.innerHeight,
+        width: window.innerWidth,
+        offsetTop: 0,
+        offsetLeft: 0,
+        pageTop: 0,
+        pageLeft: 0,
+      });
+      Object.defineProperty(window, "visualViewport", { configurable: true, value: fake });
+      (window as unknown as { __fakeVisualViewport?: typeof fake }).__fakeVisualViewport = fake;
+    });
+    const state = createMockApiState();
+    const history: MockMessage[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `rc4-zen-keyboard-${i + 1}`,
+      conversationId: "conversation-1",
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Zen keyboard message ${i + 1} with enough text to scroll the thread.`,
+      status: "complete",
+      model: i % 2 === 0 ? null : "opencode-go/test",
+      sequence: i + 1,
+      citations: [],
+      feedback: null,
+      createdAt: "2026-12-16T09:00:00.000Z",
+      updatedAt: "2026-12-16T09:00:00.000Z",
+    }));
+    const chat = addMockConversation(state, "RC4 Zen keyboard chat", history);
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    await expect(
+      page.getByText("Zen keyboard message 6 with enough text to scroll the thread."),
+    ).toBeVisible();
+    if (testInfo.project.name === "webkit-desktop") {
+      await expect(page.getByRole("button", { name: "Enter Zen mode" })).toHaveCount(0);
+      return;
+    }
+    const input = page.locator("#chat-message");
+    await input.fill("typing in zen");
+    await page.getByRole("button", { name: "Enter Zen mode" }).click();
+    await input.focus();
+    const setFake = (height: number, offsetTop: number) =>
+      page.evaluate(
+        ([h, o]) => {
+          const fake = (
+            window as unknown as {
+              __fakeVisualViewport: EventTarget & { height: number; offsetTop: number };
+            }
+          ).__fakeVisualViewport;
+          fake.height = h;
+          fake.offsetTop = o;
+          fake.dispatchEvent(new Event("resize"));
+          window.dispatchEvent(new Event("resize"));
+        },
+        [height, offsetTop] as const,
+      );
+    await setFake(320, 36);
+    await expect(page.locator(".app-frame")).toHaveAttribute("data-keyboard-active", "true");
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    await page.evaluate(() => {
+      const thread = document.querySelector<HTMLElement>(".thread-scroll");
+      if (!thread) return;
+      thread.scrollTop = 0;
+      thread.dispatchEvent(new Event("scroll"));
+    });
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    const toolsToggle = page.getByRole("button", { name: /^(Show|Hide) chat tools/ });
+    await toolsToggle.tap();
+    await expect(input).toBeFocused();
+    await expect(page.locator(".app-frame")).toHaveAttribute("data-keyboard-active", "true");
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    await toolsToggle.tap();
+    await expect(input).toBeFocused();
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toBeVisible();
+    await setFake(844, 0);
+    await expect(page.getByRole("button", { name: "Exit Zen mode" })).toHaveCount(0);
+    await expect(input).toHaveValue("typing in zen");
+  });
+
+  test("RC4 installed-mobile streaming follows the answer end marker, desktop does not", async ({
+    page,
+  }, testInfo) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    });
+    const history: MockMessage[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `rc4-stream-${i + 1}`,
+      conversationId: "conversation-1",
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Stream history ${i + 1} ${"with trailing words to fill lines. ".repeat(6)}`,
+      status: "complete",
+      model: i % 2 === 0 ? null : "opencode-go/test",
+      sequence: i + 1,
+      citations: [],
+      feedback: null,
+      createdAt: "2026-12-16T09:00:00.000Z",
+      updatedAt: "2026-12-16T09:00:00.000Z",
+    }));
+    const state = createMockApiState();
+    const chat = addMockConversation(state, "RC4 streaming chat", history);
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    await expect(page.locator("#chat-message")).toBeVisible();
+    const userId = "slow-user-1";
+    const assistantId = "slow-assistant-1";
+    await page.evaluate(
+      ({ conversationId, slowUserId, slowAssistantId }) => {
+        const encoder = new TextEncoder();
+        let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+        const body = new ReadableStream<Uint8Array>({
+          start(next) {
+            controller = next;
+          },
+        });
+        type SlowStream = { push: (event: unknown) => void; close: () => void };
+        (window as unknown as { __slowStream?: SlowStream }).__slowStream = {
+          push(event) {
+            controller?.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          },
+          close() {
+            controller?.close();
+          },
+        };
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          const url =
+            typeof input === "string"
+              ? input
+              : input instanceof Request
+                ? input.url
+                : input.toString();
+          const method = (
+            init?.method ?? (input instanceof Request ? input.method : "GET")
+          ).toUpperCase();
+          if (method === "POST" && url === `/api/conversations/${conversationId}/messages`) {
+            return Promise.resolve(
+              new Response(body, {
+                status: 200,
+                headers: {
+                  "Content-Type": "text/event-stream",
+                  "x-user-message-id": slowUserId,
+                  "x-assistant-message-id": slowAssistantId,
+                  "x-model": "opencode-go/test",
+                },
+              }),
+            );
+          }
+          return originalFetch(input, init);
+        }) as typeof fetch;
+      },
+      { conversationId: chat.id, slowUserId: userId, slowAssistantId: assistantId },
+    );
+    const push = (event: unknown) =>
+      page.evaluate((payload) => {
+        (
+          window as unknown as { __slowStream: { push: (event: unknown) => void } }
+        ).__slowStream.push(payload);
+      }, event);
+    let streamClosed = false;
+    const closeStream = async () => {
+      if (streamClosed) return;
+      streamClosed = true;
+      await page
+        .evaluate(() => {
+          (window as unknown as { __slowStream: { close: () => void } }).__slowStream.close();
+        })
+        .catch(() => undefined);
+    };
+    const latest = page.getByRole("button", { name: "Jump to latest" });
+    const markerInView = () =>
+      page.evaluate(() => {
+        const thread = document.querySelector(".thread-scroll")?.getBoundingClientRect();
+        const marker = document.querySelector("[data-stream-end-marker]")?.getBoundingClientRect();
+        if (!thread || !marker) return false;
+        return marker.bottom <= thread.bottom + 1 && marker.bottom >= thread.top;
+      });
+    const answerInView = () =>
+      page.evaluate(() => {
+        const thread = document.querySelector(".thread-scroll");
+        const answers = document.querySelectorAll(".assistant-answer");
+        const answer = answers[answers.length - 1];
+        if (!thread || !answer) return false;
+        const threadRect = thread.getBoundingClientRect();
+        const answerRect = answer.getBoundingClientRect();
+        return answerRect.bottom <= threadRect.bottom + 1 && answerRect.bottom >= threadRect.top;
+      });
+    const layoutScroll = () =>
+      page.evaluate(() => {
+        const thread = document.querySelector<HTMLElement>(".thread-scroll");
+        if (!thread) return;
+        thread.scrollTop = Math.max(0, thread.scrollTop - 10);
+        thread.dispatchEvent(new Event("scroll"));
+      });
+    await page.locator("#chat-message").fill("Streaming question");
+    await page.getByRole("button", { name: "Send message" }).click();
+    await expect(page.getByRole("button", { name: "Stop reply" })).toBeVisible();
+    const proposal = {
+      id: "note-proposal-1",
+      action: "create",
+      title: "Streaming note",
+      body: "Body created after streaming.",
+      tags: ["stream"],
+      reason: "Worth keeping",
+      sourceMessageId: assistantId,
+    };
+    try {
+      await push({
+        type: "tool.start",
+        toolCallId: "slow-tool-1",
+        toolName: "note_write",
+        args: { title: "Streaming note" },
+      });
+      await expect(page.locator(".assistant-turn .tool-steps")).toBeVisible();
+      if (testInfo.project.name === "webkit-phone") {
+        await layoutScroll();
+        await expect(latest).toHaveCount(0);
+      }
+      const firstChunk =
+        "Here is a plan with enough detail to measure the answer end.\n\n- First step with a long line";
+      await push({ type: "message.delta", delta: firstChunk });
+      await expect(page.getByText("First step with a long line")).toBeVisible();
+      if (testInfo.project.name === "webkit-desktop") {
+        await expect(page.locator("[data-stream-end-marker]")).toHaveCount(0);
+      }
+      if (testInfo.project.name === "webkit-phone") {
+        await expect(page.locator("[data-stream-end-marker]")).toHaveCount(1);
+        await expect.poll(markerInView).toBe(true);
+        await expect(latest).toHaveCount(0);
+      }
+      await push({
+        type: "tool.result",
+        toolCallId: "slow-tool-1",
+        toolName: "note_write",
+        isError: false,
+        output: "Draft created.",
+      });
+      if (testInfo.project.name === "webkit-phone") {
+        await layoutScroll();
+        await expect(latest).toHaveCount(0);
+      }
+      const secondChunk =
+        "\n- Second step with another long line that stays visible while streaming.";
+      await push({ type: "message.delta", delta: secondChunk });
+      await expect(page.getByText("Second step with another long line")).toBeVisible();
+      if (testInfo.project.name === "webkit-phone") {
+        await expect(latest).toHaveCount(0);
+        await expect.poll(markerInView).toBe(true);
+      }
+      await push({ type: "note.proposed", proposal });
+      if (testInfo.project.name === "webkit-phone") {
+        await expect(page.locator('[data-proposal-id="note-proposal-1"]')).toHaveCount(0);
+        await expect.poll(markerInView).toBe(true);
+        await page.evaluate(() => {
+          const thread = document.querySelector<HTMLElement>(".thread-scroll");
+          if (!thread) return;
+          thread.dispatchEvent(new Event("touchstart", { bubbles: true }));
+          thread.scrollTop = Math.max(0, thread.scrollTop - 250);
+          thread.dispatchEvent(new Event("scroll"));
+        });
+        await expect(latest).toBeVisible();
+        await latest.click();
+        await expect.poll(markerInView).toBe(true);
+        await expect(latest).toHaveCount(0);
+      }
+      const finalText = `${firstChunk}${secondChunk}`;
+      const messages = state.messages[chat.id] ?? [];
+      messages.push(
+        {
+          id: userId,
+          conversationId: chat.id,
+          role: "user",
+          content: "Streaming question",
+          status: "complete",
+          model: null,
+          sequence: 9,
+          citations: [],
+          feedback: null,
+          createdAt: "2026-12-16T09:01:00.000Z",
+          updatedAt: "2026-12-16T09:01:00.000Z",
+        },
+        {
+          id: assistantId,
+          conversationId: chat.id,
+          role: "assistant",
+          content: finalText,
+          status: "complete",
+          model: "opencode-go/test",
+          sequence: 10,
+          citations: [],
+          feedback: null,
+          createdAt: "2026-12-16T09:01:00.000Z",
+          updatedAt: "2026-12-16T09:01:00.000Z",
+        },
+      );
+      state.messages[chat.id] = messages;
+      state.pendingNoteProposals.push({
+        id: proposal.id,
+        action: "create",
+        title: proposal.title,
+        body: proposal.body,
+        tags: proposal.tags,
+        reason: proposal.reason,
+        sourceMessageId: assistantId,
+        status: "pending",
+        createdAt: "2026-12-16T09:01:00.000Z",
+      });
+      await push({ type: "done" });
+    } finally {
+      await closeStream();
+    }
+    await expect(page.getByRole("button", { name: "Send message" })).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(page.locator("[data-stream-end-marker]")).toHaveCount(0);
+    await expect(page.locator('[data-proposal-id="note-proposal-1"]')).toHaveCount(1);
+    if (testInfo.project.name === "webkit-phone") {
+      await expect.poll(answerInView).toBe(true);
+      await expect(latest).toBeVisible();
+    }
+  });
+
+  test("RC4 mobile note proposal edits inline and saves in one step", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { configurable: true, value: true });
+      Object.defineProperty(navigator, "maxTouchPoints", { configurable: true, value: 5 });
+    });
+    const state = createMockApiState();
+    const conversation = addMockConversation(state, "RC4 inline proposal chat");
+    state.noteToolProposal = {
+      action: "create",
+      title: "RC4 inline note",
+      body: "Body for the inline editor.",
+      tags: ["home"],
+      reason: "Worth keeping",
+    };
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${conversation.id}`);
+    await sendMessage(page, "Save a note about the inline editor.");
+    const card = page.locator('[data-proposal-id="note-proposal-1"]');
+    await expect(card).toBeVisible();
+    const titleInput = card.getByLabel("Proposed note title");
+    await expect(titleInput).toHaveValue("RC4 inline note");
+    await expect(card.getByRole("link", { name: "Review in Proposals" })).toBeVisible();
+    await page.locator("#chat-message").fill("draft kept while editing");
+    await titleInput.fill("RC4 inline note edited");
+    await card.getByRole("button", { name: "Save note" }).click();
+    await expect.poll(() => state.notes.length).toBe(1);
+    expect(state.notes[0]?.title).toBe("RC4 inline note edited");
+    await expect(card).toHaveCount(0);
+    await expect(page.locator("#chat-message")).toHaveValue("draft kept while editing");
+  });
+
+  test("RC4 auto-approve follows the account default and chat override", async ({ page }) => {
+    const state = createMockApiState();
+    state.settings.autoApproveProposals = true;
+    const chat = addMockConversation(state, "RC4 auto-approve chat");
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    const chip = page.getByText("Auto-approve on", { exact: true });
+    const record = () => state.conversations.find((item) => item.id === chat.id);
+    const toggle = page.getByRole("button", { name: "Auto-approve proposals" });
+    await expect(chip).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect.poll(() => record()?.autoApproveProposals).toBe(false);
+    await expect(chip).toHaveCount(0);
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await page.getByRole("button", { name: "Turn on", exact: true }).click();
+    await expect.poll(() => record()?.autoApproveProposals).toBeNull();
+    await expect(chip).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  });
+
+  test("RC4 related notes insert links and backlinks resolve in the editor", async ({ page }) => {
+    const state = createMockApiState();
+    const stamp = "2026-12-19T12:00:00.000Z";
+    state.notes.push(
+      {
+        id: "note-rc4-release",
+        title: "RC4 release",
+        body: "Release body.",
+        tags: ["release"],
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+      },
+      {
+        id: "note-rc4-roadmap",
+        title: "RC4 roadmap",
+        body: "Ship per [[RC4 release]] and [[Missing target]].",
+        tags: ["release"],
+        sourceUrl: null,
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: null,
+        createdAt: stamp,
+        updatedAt: stamp,
+      },
+    );
+    await installMockApi(page, state);
+    await page.goto("/notes?pane=new");
+    await page.locator("#note-title-input").fill("Release checklist");
+    await page.locator("#note-tags-input").fill("release");
+    await page.locator("#note-body-input").fill("Shipping the release build on Friday.");
+    const related = page.getByRole("region", { name: "Related notes" });
+    await expect(related.getByText("RC4 release")).toBeVisible({ timeout: 10_000 });
+    await related.getByRole("button", { name: "Insert link" }).first().click();
+    await expect(page.locator("#note-body-input")).toHaveValue(/\[\[RC4 release\]\]/);
+    const previewLink = page.locator(
+      '.note-preview a[href="/notes?pane=note&id=note-rc4-release"]',
+    );
+    await expect(previewLink).toBeVisible();
+    await expect(previewLink).toHaveText("RC4 release");
+    await page.getByRole("button", { name: "Save note" }).click();
+    await expect
+      .poll(() => state.notes.some((note) => note.title === "Release checklist"))
+      .toBe(true);
+    await previewLink.click();
+    await expect(page).toHaveURL(/pane=note&id=note-rc4-release/);
+    await expect(page.locator("#note-title-input")).toHaveValue("RC4 release");
+    await expect(page.getByText("Linked from")).toBeVisible();
+    await expect(page.getByRole("button", { name: "RC4 roadmap", exact: true })).toBeVisible();
   });
 
   test("RC3 scrolls the empty chat inside its own thread without scrolling the document", async ({
