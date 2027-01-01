@@ -74,8 +74,14 @@
   {
     "id": "stale-memory-review",
     "status": "covered",
-    "tests": ["src/memory.test.ts"],
-    "note": "Covers stale review dates and marking a memory reviewed."
+    "tests": [
+      "src/memory.test.ts",
+      "src/rc2-tools.test.ts",
+      "src/note-tools.test.ts",
+      "src/note-links.test.ts",
+      "src/notes.test.ts"
+    ],
+    "note": "Covers stale review dates and marking a memory reviewed, date-only reviewBy PATCH leaving text and claim unchanged, review-summary stale candidates oldest-first with overflow pointer to memory_list reviewDueBefore, note evidence/review-due filters, and broken-link review rows that clear when the target title is fixed."
   },
   {
     "id": "memory-answer-provenance",
@@ -93,13 +99,18 @@
     "id": "memory-propose-pending",
     "status": "covered",
     "tests": ["src/conversations.test.ts", "src/memory-tools.test.ts", "src/memory.test.ts"],
-    "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
+    "note": "Covers the memory_propose assistant tool storing a pending proposal (memory.proposed SSE event, source message link, text-free audit event), no automatic memory write by default, the per-chat opt-in journal auto-approval accepting a grounded create with started-to-accepted audit and an auto-saved receipt while manual-only chats stay pending, sensitive/ambiguous exclusion via hard checks plus the verifier, invalid/oversized text and per-turn call-limit tool errors, absence of the tool on incognito turns, caller-only pending listing at GET /api/memory-proposals, accept creating the memory from confirmed text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable prompt with reload restore."
   },
   {
     "id": "note-write-proposal",
     "status": "covered",
-    "tests": ["src/note-tools.test.ts", "src/notes.test.ts", "src/conversations.test.ts"],
-    "note": "Covers the note_write assistant tool storing a pending proposal (note.proposed SSE event, source message link, text-free audit event), no automatic note write, invalid title/body/tags and per-turn call-limit tool errors, caller-only pending listing at GET /api/note-proposals, accept creating the note from confirmed (possibly edited) text with audit, dismiss without a write, already-resolved 409, cross-account 403, and the WebKit editable Save-note prompt with reload restore. Search-first prompting is asserted on the wire prompt; live model tool-choice remains a manual run."
+    "tests": [
+      "src/note-tools.test.ts",
+      "src/notes.test.ts",
+      "src/conversations.test.ts",
+      "src/note-links.test.ts"
+    ],
+    "note": "Covers the note_write assistant tool storing a pending proposal (note.proposed SSE event, source message link, text-free audit event), no automatic note write by default, invalid title/body/tags and per-turn call-limit tool errors, caller-only pending listing at GET /api/note-proposals, accept creating the note from confirmed (possibly edited) text with audit, dismiss without a write, already-resolved 409, cross-account 403, the WebKit editable Save-note prompt with reload restore, escape-aware [[Title]] link extraction and resolution, backlinks, tag/overlap related suggestions, broken-link reviews, and note_read linkDepth traversal. Search-first prompting is asserted on the wire prompt; live model tool-choice remains a manual run."
   },
   {
     "id": "memory-conflict-tools",
@@ -117,13 +128,13 @@
     "id": "memory-review-summary-tool",
     "status": "covered",
     "tests": ["src/rc2-tools.test.ts"],
-    "note": "Covers memory_review_summary counts plus duplicate and conflict pairs with detector reasons, scoped to the signed-in account."
+    "note": "Covers memory_review_summary counts, stale due candidates oldest-first with overflow items, duplicate and conflict pairs with detector reasons, scoped to the signed-in account."
   },
   {
     "id": "search-browse-note-hash-tools",
     "status": "covered",
-    "tests": ["src/rc2-tools.test.ts"],
-    "note": "Covers memory_list and note_list filters by scope, tag, status, and date with paging, account isolation, raised memory_search and note_search default limits, full note_read bodies with SHA-256 content hashes, and one citation sequence shared across memory, note, and web sources."
+    "tests": ["src/rc2-tools.test.ts", "src/note-tools.test.ts"],
+    "note": "Covers memory_list and note_list filters by scope, tag, status, evidence, review-due cutoff, and date with paging, account isolation, raised memory_search and note_search default limits, full note_read bodies with SHA-256 content hashes and always-present metadata fields, note_read linkDepth destinations without linked bodies or extra citations, and one citation sequence shared across memory, note, and web sources."
   },
   {
     "id": "rename-chat-tool",
