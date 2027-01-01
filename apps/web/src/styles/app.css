@@ -521,9 +521,79 @@ html[data-standalone="true"] .app-frame {
   padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
 }
 
-
 .app-frame[data-keyboard-active="true"] .bottom-dock {
   display: none;
+}
+
+/* With the keyboard up, keep the unfolded tools in one horizontally scrollable
+   row so the composer stays above the keyboard without clipping. */
+.app-frame[data-keyboard-active="true"] .composer-wrap {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+.app-frame[data-keyboard-active="true"] .chat-page {
+  grid-template-rows: auto minmax(0, 1fr) minmax(0, auto) auto;
+}
+
+.app-frame[data-keyboard-active="true"] .chat-notices {
+  display: none;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__extra {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__extra::-webkit-scrollbar {
+  display: none;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__tools,
+.app-frame[data-keyboard-active="true"] .composer__meta {
+  flex: none;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__tools .liquid-button-group {
+  width: auto;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__meta-row {
+  flex-wrap: nowrap;
+}
+
+.app-frame[data-keyboard-active="true"] .composer__meta-row > .model-chip--button {
+  flex: none;
+}
+
+.topbar__zen-exit {
+  display: none;
+  flex: none;
+}
+
+.topbar--zen-trigger {
+  touch-action: none;
+}
+
+@media (width < 900px) {
+  .app-frame--zen .bottom-dock,
+  .app-frame--zen .chat-toolbar,
+  .app-frame--zen .brand,
+  .app-frame--zen .topbar__divider,
+  .app-frame--zen .standalone-controls {
+    display: none;
+  }
+
+  .app-frame--zen .topbar__zen-exit {
+    display: inline-grid;
+  }
 }
 
 .app-body {
@@ -649,6 +719,33 @@ html[data-standalone="true"] .app-frame {
   width: 18px;
   height: 18px;
   color: var(--color-muted);
+}
+
+.chat-toolbar__toggle.is-active {
+  background: color-mix(in srgb, var(--color-link) 16%, var(--color-surface));
+  color: var(--color-link);
+}
+
+.stream-end-marker {
+  height: 0;
+  margin: 0;
+}
+
+.related-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related-notes-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .thread-scroll {
@@ -798,7 +895,6 @@ html[data-standalone="true"] .app-frame {
   font-size: 0.82rem;
   line-height: 1.4;
 }
-
 
 .chat-empty h2 {
   margin: 0;
@@ -2631,6 +2727,16 @@ html[data-standalone="true"] .app-frame {
   background: var(--source-memory-ink);
 }
 
+.composer__active-mode--auto {
+  border-color: color-mix(in srgb, var(--color-link) 55%, var(--color-border));
+  background: color-mix(in srgb, var(--color-link) 12%, var(--color-surface));
+  color: var(--color-ink);
+}
+
+.composer__active-mode--auto::before {
+  background: var(--color-link);
+}
+
 .composer__active-mode--incognito {
   border-color: color-mix(in srgb, var(--source-note) 55%, var(--color-border));
   background: color-mix(in srgb, var(--source-note) 14%, var(--color-surface));
@@ -3440,6 +3546,28 @@ html[data-standalone="true"] .app-frame {
   box-shadow: var(--shadow-panel);
 }
 
+.memory-proposal__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.proposal-review-link {
+  color: var(--color-link);
+  font-size: 0.78rem;
+  font-weight: 560;
+  line-height: 1.3;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.proposal-review-link:hover {
+  color: var(--color-ink);
+}
+
 .memory-proposal__label {
   color: var(--source-web-ink);
   font-family: var(--font-mono);
@@ -3654,7 +3782,6 @@ html[data-standalone="true"] .app-frame {
   font-weight: 600;
   text-underline-offset: 3px;
 }
-
 
 .memory-list-head {
   display: flex;
@@ -5616,7 +5743,6 @@ ol.install-steps {
   z-index: 1;
   flex: none;
 }
-
 
 .history-tabs,
 .memory-tabs {

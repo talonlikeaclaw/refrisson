@@ -14,6 +14,7 @@ export interface ChatThreadProps {
   threadRef: RefObject<HTMLDivElement | null>;
   threadContentRef: RefObject<HTMLDivElement | null>;
   handleThreadScroll: () => void;
+  onUserScrollIntent: () => void;
   threadCursor: string | null;
   hasMessages: boolean;
   olderLoadError: string | null;
@@ -49,6 +50,7 @@ export interface ChatThreadProps {
   handleSaveNote: TurnHandler<"onSaveNote">;
   showLatest: boolean;
   scrollToLatest: () => void;
+  mobileStreamFollow: boolean;
   reconnecting: boolean;
 }
 
@@ -72,6 +74,7 @@ export function ChatThread(props: ChatThreadProps) {
     handleSaveNote,
     handleThreadScroll,
     hasMessages,
+    onUserScrollIntent,
     incognitoActive,
     lastAssistantId,
     loadOlderMessages,
@@ -86,6 +89,7 @@ export function ChatThread(props: ChatThreadProps) {
     showLatest,
     startEditing,
     status,
+    mobileStreamFollow,
     streamingId,
     targetMessageId,
     threadContentRef,
@@ -95,7 +99,14 @@ export function ChatThread(props: ChatThreadProps) {
     visibleMessages,
   } = props;
   return (
-    <div className="thread-scroll" ref={threadRef} onScroll={handleThreadScroll}>
+    <div
+      className="thread-scroll"
+      ref={threadRef}
+      onScroll={handleThreadScroll}
+      onTouchStart={onUserScrollIntent}
+      onTouchMove={onUserScrollIntent}
+      onWheel={onUserScrollIntent}
+    >
       <div className="thread" ref={threadContentRef}>
         {threadCursor && hasMessages ? (
           olderLoadError ? (
@@ -271,6 +282,7 @@ export function ChatThread(props: ChatThreadProps) {
                   timeZone={timeZone}
                   streaming={status === "streaming" && streamingId === message.id}
                   errorText={messageErrors[message.id] ?? null}
+                  streamEndMarker={mobileStreamFollow}
                   isLastAssistant={message.id === lastAssistantId}
                   actionsDisabled={status === "streaming"}
                   onRegenerate={() => void handleRegenerate(message)}

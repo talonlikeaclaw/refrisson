@@ -15,7 +15,7 @@ import type {
 } from "@refrisson/shared";
 import { noteSummaryFrom } from "@refrisson/shared";
 import type { Dispatch, FormEvent, KeyboardEvent, SetStateAction } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useBlocker, useLocation, useOutletContext, useSearchParams } from "react-router-dom";
 import type { ShellContext } from "../components/AppShell";
 import { AssistantTurn } from "../components/AssistantTurn";
@@ -27,6 +27,7 @@ import { useChatHistory } from "../components/chat/useChatHistory";
 import { useChatSession } from "../components/chat/useChatSession";
 import {
   AlertIcon,
+  AutoApproveIcon,
   ChevronIcon,
   CloseIcon,
   EditIcon,
@@ -37,6 +38,7 @@ import {
   SearchIcon,
   SendIcon,
   StopIcon,
+  ZenIcon,
 } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { InstallHint } from "../components/InstallHint";
@@ -46,16 +48,6 @@ import {
   LiquidButtonGroupItem,
   LiquidCard,
 } from "../components/LiquidControls";
-import {
-  GlassMenu,
-  GlassMenuContent,
-  GlassMenuGroup,
-  GlassMenuItem,
-  GlassMenuLabel,
-  GlassMenuRadioGroup,
-  GlassMenuRadioItem,
-  GlassMenuTrigger,
-} from "../components/liquid-glass/glass-menu";
 import {
   GlassPopover,
   GlassPopoverClose,
@@ -92,9 +84,11 @@ import {
 } from "../lib/chatErrors";
 import {
   isNearThreadBottom,
+  nextEndMarkerFollowState,
   nextThreadFollowState,
   scrollElementInThread,
   scrollTopForBottom,
+  scrollTopForEndMarker,
 } from "../lib/chatScroll";
 import {
   attachConversationStream,
@@ -128,10 +122,12 @@ import {
   clearLastConversation,
   readChatDraft,
   readChatSearchEnabled,
+  readChatZen,
   readComposerCollapsed,
   readFavoriteModels,
   readLastConversationId,
   saveChatSearchEnabled,
+  saveChatZen,
   saveComposerCollapsed,
   saveLastConversation,
   transferChatDraft,
@@ -253,6 +249,52 @@ function scrollThreadToBottom(thread: HTMLDivElement, lastScrollTop: { current: 
   lastScrollTop.current = thread.scrollTop;
 }
 
+function activeStreamEndMarker(thread: HTMLDivElement): Element | null {
+  const marker = thread.querySelector("[data-stream-end-marker]");
+  if (!marker) return null;
+  const answer = marker.previousElementSibling;
+  return answer && (answer.textContent?.trim().length ?? 0) > 0 ? marker : null;
+}
+
+function scrollThreadToActiveEnd(
+  thread: HTMLDivElement,
+  lastScrollTop: { current: number },
+  mobileFollow: boolean,
+): boolean {
+  if (!mobileFollow) return false;
+  const marker = activeStreamEndMarker(thread);
+  if (!marker) return false;
+  const threadRect = thread.getBoundingClientRect();
+  const markerRect = marker.getBoundingClientRect();
+  thread.scrollTop = scrollTopForEndMarker({
+    scrollTop: thread.scrollTop,
+    markerOffset: markerRect.bottom - threadRect.bottom,
+    scrollHeight: thread.scrollHeight,
+    clientHeight: thread.clientHeight,
+  });
+  lastScrollTop.current = thread.scrollTop;
+  return true;
+}
+
+function scrollThreadToAnswerEnd(
+  thread: HTMLDivElement,
+  lastScrollTop: { current: number },
+): boolean {
+  const answers = thread.querySelectorAll<HTMLElement>(".assistant-answer");
+  const answer = answers[answers.length - 1];
+  if (!answer || (answer.textContent?.trim().length ?? 0) === 0) return false;
+  const threadRect = thread.getBoundingClientRect();
+  const answerRect = answer.getBoundingClientRect();
+  thread.scrollTop = scrollTopForEndMarker({
+    scrollTop: thread.scrollTop,
+    markerOffset: answerRect.bottom - threadRect.bottom,
+    scrollHeight: thread.scrollHeight,
+    clientHeight: thread.clientHeight,
+  });
+  lastScrollTop.current = thread.scrollTop;
+  return true;
+}
+
 export function ChatPage() {
   const { setChatMeta, accountId } = useOutletContext<ShellContext>();
   const location = useLocation();
@@ -270,6 +312,8 @@ export function ChatPage() {
   );
   const [composerCollapsed, setComposerCollapsed] = useState(readComposerCollapsed);
   const [composerTall, setComposerTall] = useState(false);
+  const syncComposerHeightRef = useRef<() => void>(() => {});
+  const [accountAutoApprove, setAccountAutoApprove] = useState(false);
   const [defaultModel, setDefaultModel] = useState<ModelSelection | null>(null);
   const [defaultThinkingLevel, setDefaultThinkingLevel] = useState<ThinkingLevel | null>(null);
   const [modelCatalog, setModelCatalog] = useState<ModelProvider[]>([]);
@@ -386,6 +430,102 @@ export function ChatPage() {
     setConversations: setConversationsStable,
     setHistoryOpen: setHistoryOpenStable,
   });
+  function computeZenEligible(): boolean {
+    return (
+      isStandaloneDisplay() &&
+      typeof window !== "undefined" &&
+      (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0) &&
+      window.matchMedia("(max-width: 899px)").matches
+    );
+  }
+  const [zenEligible, setZenEligible] = useState(computeZenEligible);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: eligibility is recomputed from browser media on change events.
+  useEffect(() => {
+    const sync = () => setZenEligible(computeZenEligible());
+    const coarseMedia = window.matchMedia("(pointer: coarse)");
+    const narrowMedia = window.matchMedia("(max-width: 899px)");
+    coarseMedia.addEventListener("change", sync);
+    narrowMedia.addEventListener("change", sync);
+    window.addEventListener("resize", sync);
+    return () => {
+      coarseMedia.removeEventListener("change", sync);
+      narrowMedia.removeEventListener("change", sync);
+      window.removeEventListener("resize", sync);
+    };
+  }, []);
+  const [zen, setZenState] = useState(false);
+  const zenRef = useRef(false);
+  const setZen = useCallback(
+    (on: boolean) => {
+      zenRef.current = on;
+      setZenState(on);
+      if (selectedId && !incognitoActive) saveChatZen(accountId, selectedId, on);
+    },
+    [accountId, incognitoActive, selectedId],
+  );
+  const zenConversationRef = useRef<string | null>(null);
+  const viewportGuardUntilRef = useRef(0);
+  const userScrollIntentRef = useRef(false);
+  const userScrollTimerRef = useRef<number | null>(null);
+  const markerFollowActiveRef = useRef(false);
+  useEffect(() => {
+    if (incognitoActive && zenRef.current) {
+      zenRef.current = false;
+      setZenState(false);
+    }
+    const key = selectedId ?? "__blank__";
+    if (key === zenConversationRef.current) return;
+    zenConversationRef.current = key;
+    const stored = selectedId && !incognitoActive ? readChatZen(accountId, selectedId) : false;
+    zenRef.current = stored;
+    setZenState(stored);
+  }, [accountId, incognitoActive, selectedId]);
+  useEffect(() => {
+    const frame = document.querySelector(".app-frame");
+    if (!frame) return undefined;
+    let keyboardWasActive = false;
+    const observer = new MutationObserver(() => {
+      viewportGuardUntilRef.current = performance.now() + 400;
+      const active = frame.getAttribute("data-keyboard-active") === "true";
+      if (keyboardWasActive && !active && zenRef.current) setZen(false);
+      keyboardWasActive = active;
+    });
+    observer.observe(frame, { attributes: true, attributeFilter: ["data-keyboard-active"] });
+    return () => observer.disconnect();
+  }, [setZen]);
+  useEffect(() => {
+    const markViewportChange = () => {
+      viewportGuardUntilRef.current = performance.now() + 400;
+    };
+    window.addEventListener("resize", markViewportChange);
+    window.addEventListener("orientationchange", markViewportChange);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", markViewportChange);
+    viewport?.addEventListener("scroll", markViewportChange);
+    return () => {
+      window.removeEventListener("resize", markViewportChange);
+      window.removeEventListener("orientationchange", markViewportChange);
+      viewport?.removeEventListener("resize", markViewportChange);
+      viewport?.removeEventListener("scroll", markViewportChange);
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current);
+    },
+    [],
+  );
+  const [mobileStreamFollow] = useState(
+    () =>
+      isStandaloneDisplay() &&
+      typeof window !== "undefined" &&
+      (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0) &&
+      window.matchMedia("(max-width: 899px)").matches,
+  );
+  const mobileStreamFollowRef = useRef(mobileStreamFollow);
+  mobileStreamFollowRef.current = mobileStreamFollow;
+  const lastThreadClientHeightRef = useRef(0);
+  const zenScrollConversationRef = useRef<string | null>(null);
   const {
     archivedView,
     conversations,
@@ -433,7 +573,40 @@ export function ChatPage() {
   const threadRef = useRef<HTMLDivElement>(null);
   const threadContentRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
-
+  const previousStatusRef = useRef(status);
+  const streamingConversationRef = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refs and scroll helpers are stable; status/selectedId drive the transition.
+  useLayoutEffect(() => {
+    const previous = previousStatusRef.current;
+    previousStatusRef.current = status;
+    if (status === "streaming") {
+      if (previous !== "streaming" || streamingConversationRef.current === null) {
+        streamingConversationRef.current = selectedId;
+      }
+      return;
+    }
+    if (previous !== "streaming" || !mobileStreamFollowRef.current) return;
+    if (
+      streamingConversationRef.current !== null &&
+      streamingConversationRef.current !== selectedIdRef.current
+    ) {
+      streamingConversationRef.current = null;
+      return;
+    }
+    streamingConversationRef.current = null;
+    const thread = threadRef.current;
+    if (!thread) return;
+    markerFollowActiveRef.current = false;
+    if (stickToBottomRef.current) scrollThreadToAnswerEnd(thread, lastThreadScrollTopRef);
+    stickToBottomRef.current = false;
+    setShowLatest(
+      !isNearThreadBottom({
+        scrollTop: thread.scrollTop,
+        scrollHeight: thread.scrollHeight,
+        clientHeight: thread.clientHeight,
+      }),
+    );
+  }, [status, selectedId]);
   const latestModel =
     [...visibleMessages].reverse().find((message) => message.role === "assistant" && message.model)
       ?.model ?? null;
@@ -553,26 +726,80 @@ export function ChatPage() {
 
   useEffect(() => {
     const textarea = composerRef.current;
-    if (!textarea) return undefined;
+    const composer = textarea?.closest<HTMLElement>(".composer");
+    const row = textarea?.parentElement;
+    const actions = row?.querySelector<HTMLElement>(".composer__actions");
+    if (!textarea || !composer || !row || !actions) return undefined;
     const media = window.matchMedia("(width < 900px)");
+    const mirror = document.createElement("div");
+    mirror.setAttribute("aria-hidden", "true");
+    Object.assign(mirror.style, {
+      position: "absolute",
+      left: "-9999px",
+      top: "0",
+      visibility: "hidden",
+      pointerEvents: "none",
+      boxSizing: "border-box",
+      whiteSpace: "pre-wrap",
+      overflowWrap: "break-word",
+      wordBreak: "break-word",
+    });
+    composer.appendChild(mirror);
     const sync = () => {
       if (!media.matches) {
         setComposerTall(false);
         return;
       }
-      const height = textarea.getBoundingClientRect().height;
-      // Wrapped text uses hysteresis so widening the draft cannot oscillate.
-      setComposerTall((current) => (current ? height > 54 : height >= 94));
+      const style = getComputedStyle(textarea);
+      const composerStyle = getComputedStyle(composer);
+      const rowStyle = getComputedStyle(row);
+      const actionsStyle = getComputedStyle(actions);
+      const buttons = actions.querySelectorAll<HTMLElement>("button");
+      const buttonWidth = buttons[0]?.getBoundingClientRect().width ?? 44;
+      const actionGap = Number.parseFloat(actionsStyle.columnGap || actionsStyle.gap) || 0;
+      const rowActionsWidth =
+        buttonWidth * buttons.length + actionGap * Math.max(0, buttons.length - 1);
+      const rowGap = Number.parseFloat(rowStyle.columnGap || rowStyle.gap) || 0;
+      const composerWidth =
+        composer.clientWidth -
+        (Number.parseFloat(composerStyle.paddingLeft) || 0) -
+        (Number.parseFloat(composerStyle.paddingRight) || 0);
+      const rowWidth = Math.max(80, composerWidth - rowActionsWidth - rowGap);
+      mirror.style.width = `${rowWidth}px`;
+      mirror.style.fontFamily = style.fontFamily;
+      mirror.style.fontSize = style.fontSize;
+      mirror.style.fontWeight = style.fontWeight;
+      mirror.style.fontStyle = style.fontStyle;
+      mirror.style.lineHeight = style.lineHeight;
+      mirror.style.letterSpacing = style.letterSpacing;
+      mirror.style.wordSpacing = style.wordSpacing;
+      mirror.style.padding = `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`;
+      mirror.style.borderLeft = `${style.borderLeftWidth} solid transparent`;
+      mirror.style.borderRight = `${style.borderRightWidth} solid transparent`;
+      mirror.textContent = textarea.value.length > 0 ? `${textarea.value}\u200b` : "";
+      const lineHeight = Number.parseFloat(style.lineHeight) || 22;
+      const paddingY =
+        (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0);
+      const contentHeight = mirror.getBoundingClientRect().height - paddingY;
+      setComposerTall(textarea.value.length > 0 && contentHeight > lineHeight * 1.5);
     };
     sync();
+    syncComposerHeightRef.current = sync;
     const observer = new ResizeObserver(sync);
     observer.observe(textarea);
+    observer.observe(composer);
     media.addEventListener("change", sync);
     return () => {
       observer.disconnect();
       media.removeEventListener("change", sync);
+      mirror.remove();
+      syncComposerHeightRef.current = () => {};
     };
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: input triggers the composer measurement ref.
+  useEffect(() => {
+    syncComposerHeightRef.current();
+  }, [input]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: thread refs are stable; listener registers once.
   useEffect(() => {
@@ -618,17 +845,52 @@ export function ChatPage() {
     };
   }, []);
 
+  const autoApproveOverride =
+    activeConversation?.autoApproveProposals === undefined
+      ? null
+      : activeConversation.autoApproveProposals;
+  const autoApproveOn = !incognitoActive && (autoApproveOverride ?? accountAutoApprove === true);
   useEffect(() => {
     setChatMeta({
       title: activeConversation?.title ?? (incognitoActive ? "Incognito chat" : "New chat"),
       ready: true,
+      zen: zenEligible ? zen : false,
+      onZenChange: zenEligible ? setZen : undefined,
     });
-  }, [activeConversation?.title, incognitoActive, setChatMeta]);
+  }, [activeConversation?.title, incognitoActive, setChatMeta, setZen, zen, zenEligible]);
+
+  function markUserScrollIntent() {
+    userScrollIntentRef.current = true;
+    if (userScrollTimerRef.current !== null) window.clearTimeout(userScrollTimerRef.current);
+    userScrollTimerRef.current = window.setTimeout(() => {
+      userScrollIntentRef.current = false;
+      userScrollTimerRef.current = null;
+    }, 250);
+  }
 
   function handleThreadScroll() {
     const thread = threadRef.current;
     if (!thread) return;
+    if (userScrollIntentRef.current) markUserScrollIntent();
     const previousScrollTop = lastThreadScrollTopRef.current;
+    const layoutShift =
+      lastThreadClientHeightRef.current !== 0 &&
+      thread.clientHeight !== lastThreadClientHeightRef.current;
+    lastThreadClientHeightRef.current = thread.clientHeight;
+    const zenConversation = selectedIdRef.current;
+    const sameConversationAsLastScroll = zenScrollConversationRef.current === zenConversation;
+    zenScrollConversationRef.current = zenConversation;
+    if (
+      zenRef.current &&
+      !suppressFollowRef.current &&
+      !layoutShift &&
+      performance.now() > viewportGuardUntilRef.current &&
+      sameConversationAsLastScroll &&
+      previousScrollTop > 24 &&
+      thread.scrollTop <= 0
+    ) {
+      setZen(false);
+    }
     lastThreadScrollTopRef.current = thread.scrollTop;
     const nearBottom = isNearThreadBottom({
       scrollTop: thread.scrollTop,
@@ -638,6 +900,34 @@ export function ChatPage() {
     if (suppressFollowRef.current) {
       setShowLatest((current) => (current === !nearBottom ? current : !nearBottom));
       return;
+    }
+    if (mobileStreamFollowRef.current) {
+      const marker = activeStreamEndMarker(thread);
+      if (marker) {
+        if (!userScrollIntentRef.current) {
+          markerFollowActiveRef.current = true;
+          const following = stickToBottomRef.current;
+          setShowLatest((current) => (current === !following ? current : !following));
+          return;
+        }
+        const markerOffset =
+          marker.getBoundingClientRect().bottom - thread.getBoundingClientRect().bottom;
+        const following = nextEndMarkerFollowState({
+          following: stickToBottomRef.current,
+          previousScrollTop,
+          scrollTop: thread.scrollTop,
+          markerOffset,
+          layoutShift,
+        });
+        stickToBottomRef.current = following;
+        setShowLatest((current) => (current === !following ? current : !following));
+        return;
+      }
+      if (status === "streaming" && !userScrollIntentRef.current) {
+        const following = stickToBottomRef.current;
+        setShowLatest((current) => (current === !following ? current : !following));
+        return;
+      }
     }
     const following = nextThreadFollowState({
       following: stickToBottomRef.current,
@@ -651,6 +941,11 @@ export function ChatPage() {
 
   function scrollToLatest() {
     stickToBottomRef.current = true;
+    userScrollIntentRef.current = false;
+    if (userScrollTimerRef.current !== null) {
+      window.clearTimeout(userScrollTimerRef.current);
+      userScrollTimerRef.current = null;
+    }
     lastThreadScrollTopRef.current = 0;
     suppressFollowRef.current = false;
     if (scrollRequestTimerRef.current !== null) {
@@ -659,6 +954,13 @@ export function ChatPage() {
     }
     setShowLatest(false);
     const thread = threadRef.current;
+    if (
+      thread &&
+      scrollThreadToActiveEnd(thread, lastThreadScrollTopRef, mobileStreamFollowRef.current)
+    ) {
+      markerFollowActiveRef.current = true;
+      return;
+    }
     if (thread) scrollThreadToBottom(thread, lastThreadScrollTopRef);
   }
 
@@ -667,16 +969,52 @@ export function ChatPage() {
     const thread = threadRef.current;
     const content = threadContentRef.current;
     if (!thread || !content) return undefined;
+    let pinFrame: number | null = null;
     const pin = (entries: ResizeObserverEntry[]) => {
       if (!stickToBottomRef.current || suppressFollowRef.current || !hasMessages) return;
       const contentOnly = entries.every((entry) => entry.target === content);
-      if (contentOnly && status !== "streaming" && !loadingMessages) return;
-      scrollThreadToBottom(thread, lastThreadScrollTopRef);
+      if (
+        contentOnly &&
+        status !== "streaming" &&
+        !loadingMessages &&
+        !markerFollowActiveRef.current
+      ) {
+        return;
+      }
+      if (pinFrame !== null) return;
+      pinFrame = window.requestAnimationFrame(() => {
+        pinFrame = null;
+        if (
+          scrollThreadToActiveEnd(thread, lastThreadScrollTopRef, mobileStreamFollowRef.current)
+        ) {
+          markerFollowActiveRef.current = true;
+          return;
+        }
+        if (mobileStreamFollowRef.current && markerFollowActiveRef.current) {
+          // Streaming ended and the marker was removed: keep the final answer
+          // text in view, then let idle Latest reflect attached cards below it.
+          markerFollowActiveRef.current = false;
+          if (stickToBottomRef.current) scrollThreadToAnswerEnd(thread, lastThreadScrollTopRef);
+          stickToBottomRef.current = false;
+          setShowLatest(
+            !isNearThreadBottom({
+              scrollTop: thread.scrollTop,
+              scrollHeight: thread.scrollHeight,
+              clientHeight: thread.clientHeight,
+            }),
+          );
+          return;
+        }
+        scrollThreadToBottom(thread, lastThreadScrollTopRef);
+      });
     };
     const observer = new ResizeObserver(pin);
     observer.observe(content);
     observer.observe(thread);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (pinFrame !== null) window.cancelAnimationFrame(pinFrame);
+    };
   }, [hasMessages, loadingMessages, status]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: thread refs are stable; effect tracks the target message.
@@ -721,6 +1059,7 @@ export function ChatPage() {
           model: response.settings.defaultModel,
         });
         setDefaultThinkingLevel(response.settings.thinkingLevel);
+        setAccountAutoApprove(response.settings.autoApproveProposals === true);
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted && cause instanceof ApiError && cause.status === 401) {
@@ -818,6 +1157,32 @@ export function ChatPage() {
     } finally {
       setModelSaving(false);
     }
+  }
+
+  const [autoApproveConfirmOpen, setAutoApproveConfirmOpen] = useState(false);
+  const canAutoApprove = Boolean(selectedId && activeConversation && !incognitoActive);
+  async function setAutoApprove(on: boolean | null) {
+    if (!selectedId) return;
+    setError(null);
+    try {
+      const updated = await updateConversation(selectedId, { autoApproveProposals: on });
+      setActiveConversation(updated);
+      setConversations((current) =>
+        sortConversations(
+          current.map((conversation) => (conversation.id === updated.id ? updated : conversation)),
+        ),
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        redirectIfUnauthorized(cause);
+        return;
+      }
+      setError(chatErrorFromCause(cause, "Could not update auto-approval."));
+    }
+  }
+
+  async function setAutoApprovePreference(next: boolean) {
+    await setAutoApprove(next === accountAutoApprove ? null : next);
   }
 
   async function handleCompactContext() {
@@ -1071,19 +1436,49 @@ export function ChatPage() {
 
   const composerDisabled =
     status === "streaming" || !online || selectionLoading || selectionUnavailable;
+  const chatActionButtons = (
+    <>
+      <LiquidButtonGroupItem data-zen-focus onClick={() => setHistoryOpen(true)}>
+        <HistoryIcon />
+        <span>History</span>
+      </LiquidButtonGroupItem>
+      <LiquidButtonGroupItem disabled={status === "streaming"} onClick={handleNewChat}>
+        <PlusIcon />
+        <span>New chat</span>
+      </LiquidButtonGroupItem>
+      {zenEligible && !zen ? (
+        <LiquidButtonGroupItem
+          aria-label="Enter Zen mode"
+          title="Zen mode"
+          onClick={() => setZen(true)}
+        >
+          <ZenIcon />
+          <span>Zen</span>
+        </LiquidButtonGroupItem>
+      ) : null}
+      {canAutoApprove ? (
+        <LiquidButtonGroupItem
+          aria-label="Auto-approve proposals"
+          aria-pressed={autoApproveOn}
+          className={`chat-toolbar__toggle${autoApproveOn ? " is-active" : ""}`}
+          title={autoApproveOn ? "Auto-approve: on" : "Auto-approve: off"}
+          onClick={() => {
+            if (autoApproveOn) void setAutoApprovePreference(false);
+            else setAutoApproveConfirmOpen(true);
+          }}
+        >
+          <AutoApproveIcon />
+          <span>Auto</span>
+        </LiquidButtonGroupItem>
+      ) : null}
+    </>
+  );
   return (
     <section className={`chat-page${emptyChat ? " chat-page--empty" : ""}`} aria-label="Chat">
       <div className="chat-toolbar">
         <div className="chat-toolbar__inner">
           <LiquidButtonGroup aria-label="Chat actions" size="md" tone="clear" tint={0.52} blur={5}>
-            <LiquidButtonGroupItem onClick={() => setHistoryOpen(true)}>
-              <HistoryIcon />
-              <span>History</span>
-            </LiquidButtonGroupItem>
-            <LiquidButtonGroupItem disabled={status === "streaming"} onClick={handleNewChat}>
-              <PlusIcon />
-              <span>New chat</span>
-            </LiquidButtonGroupItem>
+            {chatActionButtons}
           </LiquidButtonGroup>
         </div>
       </div>
@@ -1092,6 +1487,7 @@ export function ChatPage() {
         threadRef={threadRef}
         threadContentRef={threadContentRef}
         handleThreadScroll={handleThreadScroll}
+        onUserScrollIntent={markUserScrollIntent}
         threadCursor={threadCursor}
         hasMessages={hasMessages}
         olderLoadError={olderLoadError}
@@ -1127,6 +1523,7 @@ export function ChatPage() {
         handleSaveNote={handleSaveNote}
         showLatest={showLatest}
         scrollToLatest={scrollToLatest}
+        mobileStreamFollow={mobileStreamFollow}
         reconnecting={reconnecting}
       />
 
@@ -1151,6 +1548,7 @@ export function ChatPage() {
         composerTall={composerTall}
         handleSubmit={handleSubmit}
         searchEnabled={searchEnabled}
+        autoApproveActive={autoApproveOn}
         incognitoActive={incognitoActive}
         composerRef={composerRef}
         input={input}
@@ -1231,6 +1629,17 @@ export function ChatPage() {
         onDeleteArchived={handleDeleteArchived}
       />
 
+      {autoApproveConfirmOpen ? (
+        <InlineConfirm
+          message="Turn on auto-approval for this chat? Some note and memory proposals save automatically. Deletions, merges, sensitive content, web search, and links still need review. Automatic saves appear in Settings > Audit log."
+          confirmLabel="Turn on"
+          onConfirm={async () => {
+            setAutoApproveConfirmOpen(false);
+            await setAutoApprovePreference(true);
+          }}
+          onCancel={() => setAutoApproveConfirmOpen(false)}
+        />
+      ) : null}
       {incognitoConfirmOpen ? (
         <InlineConfirm
           message={incognitoConfirmMessage}

@@ -10,6 +10,7 @@ const TEXT_SCALE_KEY = "refrisson.textScale";
 const FAVORITE_MODELS_KEY = "refrisson.favoriteModels";
 const DRAFT_KEY_PREFIX = "refrisson.draft.v2.";
 const CHAT_SEARCH_KEY_PREFIX = "refrisson.chatSearch.v2.";
+const CHAT_ZEN_KEY_PREFIX = "refrisson.chatZen.v1.";
 const LAST_CONVERSATION_KEY_PREFIX = "refrisson.lastConversation.v2.";
 const LAST_CONVERSATION_TTL_MS = 15 * 60 * 1000;
 export const TRANSPARENCY_EVENT = "refrisson:transparency";
@@ -53,14 +54,22 @@ export interface StoredChatDraft {
   revision: string;
 }
 
-export function readChatDraft(accountId: string, conversationId: string | null): StoredChatDraft | null {
+export function readChatDraft(
+  accountId: string,
+  conversationId: string | null,
+): StoredChatDraft | null {
   const raw = readStorage(draftStorageKey(accountId, conversationId));
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
     const { text, revision } = parsed as { text?: unknown; revision?: unknown };
-    if (typeof text !== "string" || text.length === 0 || typeof revision !== "string" || !revision) {
+    if (
+      typeof text !== "string" ||
+      text.length === 0 ||
+      typeof revision !== "string" ||
+      !revision
+    ) {
       return null;
     }
     return { text, revision };
@@ -69,13 +78,20 @@ export function readChatDraft(accountId: string, conversationId: string | null):
   }
 }
 
-export function writeChatDraft(accountId: string, conversationId: string | null, value: string): void {
+export function writeChatDraft(
+  accountId: string,
+  conversationId: string | null,
+  value: string,
+): void {
   const key = draftStorageKey(accountId, conversationId);
   if (value.length === 0) {
     removeStorage(key);
     return;
   }
-  const revision = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
+  const revision =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random()}`;
   writeStorage(key, JSON.stringify({ text: value, revision }));
 }
 
@@ -129,14 +145,35 @@ export function clearLegacyChatStorage(): void {
 }
 
 export function readChatSearchEnabled(accountId: string, conversationId: string): boolean | null {
-  const value = readStorage(`${CHAT_SEARCH_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`);
+  const value = readStorage(
+    `${CHAT_SEARCH_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`,
+  );
   return value === "1" ? true : value === "0" ? false : null;
 }
 
-export function saveChatSearchEnabled(accountId: string, conversationId: string, enabled: boolean): void {
+export function saveChatSearchEnabled(
+  accountId: string,
+  conversationId: string,
+  enabled: boolean,
+): void {
   writeStorage(
     `${CHAT_SEARCH_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`,
     enabled ? "1" : "0",
+  );
+}
+
+export function readChatZen(accountId: string, conversationId: string): boolean {
+  return (
+    readStorage(
+      `${CHAT_ZEN_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`,
+    ) === "on"
+  );
+}
+
+export function saveChatZen(accountId: string, conversationId: string, on: boolean): void {
+  writeStorage(
+    `${CHAT_ZEN_KEY_PREFIX}${encodeKeyPart(accountId)}.${encodeKeyPart(conversationId)}`,
+    on ? "on" : "off",
   );
 }
 

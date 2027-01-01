@@ -148,7 +148,7 @@ export function ProvenanceShelf(props: ProvenanceShelfProps) {
           >
             {showAllSources
               ? "Show fewer sources"
-              : `Show ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
+              : `Load ${hiddenSourceCount} more source${hiddenSourceCount === 1 ? "" : "s"}`}
           </button>
         ) : null}
       </div>

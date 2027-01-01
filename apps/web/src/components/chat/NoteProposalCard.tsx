@@ -26,10 +26,10 @@ import {
 } from "../../lib/noteProposal";
 import { getNote } from "../../lib/notesApi";
 import { AlertIcon, ChevronIcon } from "../Icons";
+import { GlassSelect } from "../liquid-glass/glass-select";
 import { NotePreview } from "../NotePreview";
 import { ReviewDateField } from "../ReviewDateField";
 import { TextDiff } from "../TextDiff";
-import { GlassSelect } from "../liquid-glass/glass-select";
 export function NoteProposalCard({
   proposal,
   onAccept,
@@ -134,11 +134,13 @@ export function NoteProposalCard({
       className="memory-proposal memory-proposal--auto note-capture"
       data-proposal-id={proposal.id}
     >
-      <p className="memory-proposal__label">{actionLabel}</p>
+      <div className="memory-proposal__head">
+        <p className="memory-proposal__label">{actionLabel}</p>
+        <Link className="proposal-review-link" to={proposalReviewPath("note", proposal.id)}>
+          Review in Proposals
+        </Link>
+      </div>
       {proposal.reason ? <p className="memory-proposal__reason">{proposal.reason}</p> : null}
-      <Link className="proposal-review-link" to={proposalReviewPath("note", proposal.id)}>
-        Review in Proposals
-      </Link>
       {isDelete ? (
         <>
           <p className="memory-proposal__reason">{proposal.title}</p>
@@ -273,7 +275,7 @@ export function NoteProposalCard({
             className="w-full"
             tempo="quick"
             disabled={busy !== null}
-            label="Status"
+            label={<span className="memory-proposal__label">Status</span>}
             onValueChange={(value) => {
               if (value) touchMetadata({ status: value as NoteStatus }, "status");
             }}
@@ -284,7 +286,7 @@ export function NoteProposalCard({
             className="w-full"
             tempo="quick"
             disabled={busy !== null}
-            label="Evidence"
+            label={<span className="memory-proposal__label">Evidence</span>}
             onValueChange={(value) =>
               touchMetadata(
                 { epistemic: value && value !== "none" ? (value as NoteEpistemic) : null },
@@ -302,7 +304,7 @@ export function NoteProposalCard({
           />
           <div className="note-field">
             <span
-              className="note-field__label"
+              className="memory-proposal__label"
               id={`note-proposal-review-date-label-${proposal.id}`}
             >
               Review by

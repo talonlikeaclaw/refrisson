@@ -1,4 +1,8 @@
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
+import type {
+  CSSProperties,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { requestAppRefresh } from "../lib/appRefresh";
@@ -9,13 +13,15 @@ import { isStandaloneDisplay } from "../lib/pwa";
 import { checkForAppUpdate, useWaitingForUpdate } from "../lib/serviceWorker";
 import { useAppViewport } from "../lib/useAppViewport";
 import { AppNav, activeNavSection, navItems, pageTitleFor } from "./AppNav";
-import { BackIcon, RefreshIcon, SidebarIcon } from "./Icons";
+import { BackIcon, CloseIcon, RefreshIcon, SidebarIcon } from "./Icons";
 import { SunlitCarafe } from "./SunlitCarafe";
 import { useAppBack, useLocationScrollRestoration } from "./useAppBack";
 
 export interface ChatMeta {
   title: string;
   ready?: boolean;
+  zen?: boolean;
+  onZenChange?: (on: boolean) => void;
 }
 
 export interface ShellContext {
@@ -42,6 +48,95 @@ export function AppShell() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const mainRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const [coarsePointer, setCoarsePointer] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      (window.matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0),
+  );
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 899px)").matches,
+  );
+  const zenGestureRef = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(
+    null,
+  );
+  useEffect(() => {
+    const media = window.matchMedia("(pointer: coarse)");
+    const narrowMedia = window.matchMedia("(max-width: 899px)");
+    const sync = () => setCoarsePointer(media.matches || navigator.maxTouchPoints > 0);
+    const syncNarrow = () => setNarrowViewport(narrowMedia.matches);
+    media.addEventListener("change", sync);
+    narrowMedia.addEventListener("change", syncNarrow);
+    return () => {
+      media.removeEventListener("change", sync);
+      narrowMedia.removeEventListener("change", syncNarrow);
+    };
+  }, []);
+  const zenActive =
+    standalone &&
+    coarsePointer &&
+    narrowViewport &&
+    location.pathname === "/" &&
+    chatMeta.zen === true;
+  const zenEligible =
+    standalone &&
+    coarsePointer &&
+    narrowViewport &&
+    location.pathname === "/" &&
+    chatMeta.onZenChange !== undefined &&
+    chatMeta.zen !== true;
+  function handleZenGestureStart(event: ReactPointerEvent<HTMLElement>) {
+    if (!zenEligible) return;
+    if (event.pointerType !== "touch") return;
+    if (event.clientX < 24 || event.clientX > window.innerWidth - 24) return;
+    if (zenGestureRef.current) {
+      zenGestureRef.current.cancelled = true;
+      return;
+    }
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest("a,button,input,textarea,select,[role='button']")) return;
+    zenGestureRef.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      cancelled: false,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture is best-effort; the gesture still works inside the header.
+    }
+  }
+  function handleZenGestureMove(event: ReactPointerEvent<HTMLElement>) {
+    const gesture = zenGestureRef.current;
+    if (!gesture || gesture.cancelled || gesture.id !== event.pointerId) return;
+    const dy = event.clientY - gesture.y;
+    const dx = event.clientX - gesture.x;
+    if (dy >= 48 && dy >= Math.abs(dx) * 2) {
+      zenGestureRef.current = null;
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture may already be released by the browser.
+      }
+      chatMeta.onZenChange?.(true);
+    }
+  }
+  function handleZenGestureEnd(event: ReactPointerEvent<HTMLElement>) {
+    if (zenGestureRef.current?.id === event.pointerId) {
+      zenGestureRef.current = null;
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture may already be released by the browser.
+      }
+    }
+  }
+  function exitZen() {
+    chatMeta.onZenChange?.(false);
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-zen-focus]")?.focus();
+    });
+  }
   const lastPathnameRef = useRef(location.pathname);
   const documentTitle = pageTitleFor(location.pathname, location.search, chatMeta.title);
   const activeSection = activeNavSection(location.pathname, location.search);
@@ -93,7 +188,7 @@ export function AppShell() {
       </a>
       <div
         ref={frameRef}
-        className={`app-frame${sidebarCollapsed ? " app-frame--rail-collapsed" : ""}`}
+        className={`app-frame${sidebarCollapsed ? " app-frame--rail-collapsed" : ""}${zenActive ? " app-frame--zen" : ""}`}
       >
         <aside className="side-rail">
           <div className="side-rail__head">
@@ -132,7 +227,13 @@ export function AppShell() {
         </aside>
 
         <div className={`app-column${standalone ? " app-column--standalone" : ""}`}>
-          <header className="topbar">
+          <header
+            className={`topbar${zenEligible ? " topbar--zen-trigger" : ""}`}
+            onPointerDown={handleZenGestureStart}
+            onPointerMove={handleZenGestureMove}
+            onPointerUp={handleZenGestureEnd}
+            onPointerCancel={handleZenGestureEnd}
+          >
             <div className="topbar__start">
               <Link className="brand" to="/" aria-label="Refrisson home">
                 <span className="brand-mark" aria-hidden="true">
@@ -141,7 +242,20 @@ export function AppShell() {
                 <span className="brand-name">Refrisson</span>
               </Link>
               <span className="topbar__divider" aria-hidden="true" />
-              <h1 className="page-title">{documentTitle}</h1>
+              <h1 className="page-title" tabIndex={-1}>
+                {documentTitle}
+              </h1>
+              {zenActive ? (
+                <button
+                  type="button"
+                  className="icon-button topbar__zen-exit"
+                  aria-label="Exit Zen mode"
+                  title="Exit Zen mode"
+                  onClick={exitZen}
+                >
+                  <CloseIcon />
+                </button>
+              ) : null}
             </div>
             {standalone ? (
               <div className="topbar__meta">

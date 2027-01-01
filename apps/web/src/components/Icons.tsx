@@ -250,6 +250,22 @@ export function MoreIcon({ className }: IconProps) {
   );
 }
 
+export function ZenIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+    </svg>
+  );
+}
+
+export function AutoApproveIcon({ className }: IconProps) {
+  return (
+    <svg {...iconProps(className)}>
+      <path d="M13 3 5 13.5h5.5L10 21l8-10.5h-5.5L13 3Z" />
+    </svg>
+  );
+}
+
 export function PinIcon({ className }: IconProps) {
   return (
     <svg {...iconProps(className)}>

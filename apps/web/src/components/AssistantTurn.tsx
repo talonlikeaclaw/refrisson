@@ -194,6 +194,7 @@ interface AssistantTurnProps {
   message: UiMessage;
   timeZone: string;
   streaming: boolean;
+  streamEndMarker?: boolean;
   errorText?: string | null;
   isLastAssistant: boolean;
   actionsDisabled: boolean;
@@ -224,6 +225,7 @@ export function AssistantTurn({
   message,
   timeZone,
   streaming,
+  streamEndMarker = false,
   errorText,
   isLastAssistant,
   actionsDisabled,
@@ -245,6 +247,9 @@ export function AssistantTurn({
     id: string;
     nonce: number;
   } | null>(null);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window === "undefined" ? false : window.matchMedia("(min-width: 900px)").matches,
+  );
   const [showAllSources, setShowAllSources] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(() =>
     typeof window === "undefined" ? true : window.matchMedia("(min-width: 600px)").matches,
@@ -268,11 +273,21 @@ export function AssistantTurn({
     citedIndexes.add(Number(match[1]));
   }
   const citedCitations = citations.filter((citation) => citedIndexes.has(citation.index));
+  const desktopVisibleCitations = (() => {
+    const base = citedCitations.length > 0 ? citedCitations : citations;
+    const firstFive = base.slice(0, 5);
+    if (activeCitationId === null) return firstFive;
+    const active = citations.find((citation) => citation.id === activeCitationId);
+    if (!active || firstFive.some((citation) => citation.id === active.id)) return firstFive;
+    return [...firstFive.slice(0, 4), active];
+  })();
   const visibleCitations = showAllSources
     ? citations
-    : citedCitations.length > 0
-      ? citedCitations
-      : citations.slice(0, 3);
+    : isDesktop
+      ? desktopVisibleCitations
+      : citedCitations.length > 0
+        ? citedCitations
+        : citations.slice(0, 3);
   const visibleCitationsKey = visibleCitations.map((citation) => citation.id).join("\u0000");
   const hiddenSourceCount = citations.length - visibleCitations.length;
   const [ribbonPaths, setRibbonPaths] = useState<RibbonPath[]>([]);
@@ -329,9 +344,15 @@ export function AssistantTurn({
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 600px)");
+    const desktopMedia = window.matchMedia("(min-width: 900px)");
     const sync = () => setSourcesOpen(media.matches);
+    const syncDesktop = () => setIsDesktop(desktopMedia.matches);
     media.addEventListener("change", sync);
-    return () => media.removeEventListener("change", sync);
+    desktopMedia.addEventListener("change", syncDesktop);
+    return () => {
+      media.removeEventListener("change", sync);
+      desktopMedia.removeEventListener("change", syncDesktop);
+    };
   }, []);
 
   useEffect(() => {
@@ -378,6 +399,7 @@ export function AssistantTurn({
   }, [citationScroll]);
 
   useEffect(() => {
+    if (streaming) return undefined;
     const ids = [...message.proposals.map((p) => p.id), ...message.noteProposals.map((p) => p.id)];
     const seen = seenProposalIdsRef.current;
     if (seen === null) {
@@ -386,7 +408,7 @@ export function AssistantTurn({
     }
     const unseen = ids.filter((id) => !seen.has(id));
     for (const id of ids) seen.add(id);
-    if (unseen.length === 0) return undefined;
+    if (unseen.length === 0 || streamEndMarker) return undefined;
     const frame = window.requestAnimationFrame(() => {
       const id = unseen[0];
       if (!id) return;
@@ -396,7 +418,7 @@ export function AssistantTurn({
       requestChatScroll(target);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [message.noteProposals, message.proposals]);
+  }, [message.noteProposals, message.proposals, streamEndMarker, streaming]);
 
   useLayoutEffect(() => {
     const root = turnRef.current;
@@ -672,6 +694,9 @@ export function AssistantTurn({
           <p className="assistant-empty">Reply stopped.</p>
         ) : null}
       </div>
+      {streamEndMarker && streaming ? (
+        <div className="stream-end-marker" data-stream-end-marker aria-hidden="true" />
+      ) : null}
 
       {citations.length > 0 ? (
         <ProvenanceShelf
@@ -680,7 +705,15 @@ export function AssistantTurn({
           visibleCitations={visibleCitations}
           hiddenSourceCount={hiddenSourceCount}
           showAllSources={showAllSources}
-          onToggleShowAllSources={() => setShowAllSources((current) => !current)}
+          onToggleShowAllSources={() => {
+            if (showAllSources && isDesktop) {
+              const activeInFirstFive = citations
+                .slice(0, 5)
+                .some((citation) => citation.id === activeCitationId);
+              if (activeCitationId !== null && !activeInFirstFive) setActiveCitationId(null);
+            }
+            setShowAllSources((current) => !current);
+          }}
           sourcesOpen={sourcesOpen}
           onToggleSources={() => setSourcesOpen((current) => !current)}
           activeCitationId={activeCitationId}
@@ -885,7 +918,7 @@ export function AssistantTurn({
         ) : null,
       )}
 
-      {onAcceptProposal && onDismissProposal
+      {!streaming && onAcceptProposal && onDismissProposal
         ? message.proposals.map((proposal) => (
             <MemoryProposalCard
               key={proposal.id}
@@ -904,7 +937,7 @@ export function AssistantTurn({
           ))
         : null}
 
-      {onAcceptNoteProposal && onDismissNoteProposal
+      {!streaming && onAcceptNoteProposal && onDismissNoteProposal
         ? message.noteProposals.map((proposal) => (
             <NoteProposalCard
               key={proposal.id}

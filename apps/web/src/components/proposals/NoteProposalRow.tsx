@@ -192,11 +192,11 @@ export function NoteProposalRow({
                 className="memory-proposal__label"
                 htmlFor={`proposal-note-title-${proposal.id}`}
               >
-                Title ({noteContext})
+                Title<span className="sr-only"> ({noteContext})</span>
               </label>
               <input
                 id={`proposal-note-title-${proposal.id}`}
-                className="glass-input"
+                className="note-field__input"
                 value={draft.title}
                 maxLength={200}
                 onChange={(event) =>
@@ -215,11 +215,11 @@ export function NoteProposalRow({
                 className="memory-proposal__label"
                 htmlFor={`proposal-note-tags-${proposal.id}`}
               >
-                Tags ({noteContext})
+                Tags<span className="sr-only"> ({noteContext})</span>
               </label>
               <input
                 id={`proposal-note-tags-${proposal.id}`}
-                className="glass-input"
+                className="note-field__input"
                 value={draft.tags}
                 placeholder="garden, home"
                 onChange={(event) =>
@@ -238,7 +238,7 @@ export function NoteProposalRow({
                 className="memory-proposal__label"
                 htmlFor={`proposal-note-body-${proposal.id}`}
               >
-                Body ({noteContext})
+                Body<span className="sr-only"> ({noteContext})</span>
               </label>
               <textarea
                 id={`proposal-note-body-${proposal.id}`}
@@ -259,7 +259,11 @@ export function NoteProposalRow({
             className="w-full"
             tempo="quick"
             disabled={busy !== null}
-            label={`Status (${noteContext})`}
+            label={
+              <span className="memory-proposal__label">
+                Status<span className="sr-only"> ({noteContext})</span>
+              </span>
+            }
             onValueChange={(value) => {
               if (!value) return;
               setNoteDrafts((current) => ({
@@ -281,7 +285,11 @@ export function NoteProposalRow({
             className="w-full"
             tempo="quick"
             disabled={busy !== null}
-            label={`Evidence (${noteContext})`}
+            label={
+              <span className="memory-proposal__label">
+                Evidence<span className="sr-only"> ({noteContext})</span>
+              </span>
+            }
             onValueChange={(value) =>
               setNoteDrafts((current) => ({
                 ...current,
@@ -303,10 +311,10 @@ export function NoteProposalRow({
           />
           <div className="note-field">
             <span
-              className="note-field__label"
+              className="memory-proposal__label"
               id={`proposal-note-review-date-label-${proposal.id}`}
             >
-              Review by ({noteContext})
+              Review by<span className="sr-only"> ({noteContext})</span>
             </span>
             <ReviewDateField
               labelledBy={`proposal-note-review-date-label-${proposal.id}`}

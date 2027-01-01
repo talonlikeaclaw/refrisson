@@ -35,6 +35,7 @@ export interface ChatComposerProps {
   composerTall: boolean;
   handleSubmit: (event: FormEvent<HTMLFormElement>) => void;
   searchEnabled: boolean;
+  autoApproveActive: boolean;
   incognitoActive: boolean;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   input: string;
@@ -89,6 +90,7 @@ export interface ChatComposerProps {
 export function ChatComposer(props: ChatComposerProps) {
   const {
     activeConversation,
+    autoApproveActive,
     chatContextPercent,
     compacting,
     composerCollapsed,
@@ -151,7 +153,7 @@ export function ChatComposer(props: ChatComposerProps) {
         onSubmit={handleSubmit}
         aria-label="Message composer"
       >
-        {searchEnabled || incognitoActive ? (
+        {searchEnabled || incognitoActive || autoApproveActive ? (
           <div className="composer__active-modes" role="status" aria-live="polite">
             {searchEnabled ? (
               <span className="composer__active-mode composer__active-mode--search">
@@ -161,6 +163,11 @@ export function ChatComposer(props: ChatComposerProps) {
             {incognitoActive ? (
               <span className="composer__active-mode composer__active-mode--incognito">
                 Incognito on
+              </span>
+            ) : null}
+            {autoApproveActive ? (
+              <span className="composer__active-mode composer__active-mode--auto">
+                Auto-approve on
               </span>
             ) : null}
           </div>
@@ -194,6 +201,8 @@ export function ChatComposer(props: ChatComposerProps) {
               size="md"
               title={toolsToggleTitle}
               variant="quiet"
+              onPointerDown={(event) => event.preventDefault()}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 const next = !composerCollapsed;
                 setComposerCollapsed(next);

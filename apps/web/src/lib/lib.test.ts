@@ -1,5 +1,6 @@
 import { type Conversation, idempotencyKeySchema } from "@refrisson/shared";
 import { describe, expect, it, vi } from "vitest";
+import { safeReturnTo, signInPath } from "./authNavigation";
 import {
   contextUsagePercent,
   formatDateTime,
@@ -17,8 +18,10 @@ import {
 import {
   distanceFromBottom,
   isNearThreadBottom,
+  nextEndMarkerFollowState,
   nextThreadFollowState,
   scrollTopForBottom,
+  scrollTopForEndMarker,
 } from "./chatScroll";
 import { createIdempotencyKey } from "./conversationApi";
 import {
@@ -27,9 +30,6 @@ import {
   type MarkdownNode,
   safeMarkdownUrl,
 } from "./markdown";
-import { shouldShowInstallHint } from "./pwa";
-import { parseSseChunk } from "./sse";
-import { safeReturnTo, signInPath } from "./authNavigation";
 import {
   clearChatDraft,
   clearLegacyChatStorage,
@@ -39,6 +39,8 @@ import {
   transferChatDraft,
   writeChatDraft,
 } from "./preferences";
+import { shouldShowInstallHint } from "./pwa";
+import { parseSseChunk } from "./sse";
 
 describe("parseSseChunk", () => {
   it("parses complete frames and keeps the rest", () => {
@@ -109,6 +111,93 @@ describe("chat scroll helpers", () => {
         previousScrollTop: 200,
         scrollTop: 100,
         nearBottom: false,
+      }),
+    ).toBe(false);
+  });
+
+  it("pins the end marker above the viewport bottom and clamps to thread bounds", () => {
+    expect(
+      scrollTopForEndMarker({
+        scrollTop: 100,
+        markerOffset: 60,
+        scrollHeight: 900,
+        clientHeight: 400,
+      }),
+    ).toBe(168);
+    expect(
+      scrollTopForEndMarker({
+        scrollTop: 480,
+        markerOffset: 80,
+        scrollHeight: 900,
+        clientHeight: 400,
+      }),
+    ).toBe(500);
+    expect(
+      scrollTopForEndMarker({
+        scrollTop: 10,
+        markerOffset: -40,
+        scrollHeight: 900,
+        clientHeight: 400,
+      }),
+    ).toBe(0);
+  });
+
+  it("disengages on upward scroll and past the marker, rejoins within threshold", () => {
+    expect(
+      nextEndMarkerFollowState({
+        following: true,
+        previousScrollTop: 300,
+        scrollTop: 240,
+        markerOffset: -8,
+      }),
+    ).toBe(false);
+    expect(
+      nextEndMarkerFollowState({
+        following: true,
+        previousScrollTop: 300,
+        scrollTop: 360,
+        markerOffset: -300,
+      }),
+    ).toBe(false);
+    expect(
+      nextEndMarkerFollowState({
+        following: false,
+        previousScrollTop: 200,
+        scrollTop: 300,
+        markerOffset: 100,
+      }),
+    ).toBe(true);
+    expect(
+      nextEndMarkerFollowState({
+        following: true,
+        previousScrollTop: 300,
+        scrollTop: 340,
+        markerOffset: -8,
+      }),
+    ).toBe(false);
+    expect(
+      nextEndMarkerFollowState({
+        following: true,
+        previousScrollTop: 300,
+        scrollTop: 340,
+        markerOffset: 40,
+      }),
+    ).toBe(true);
+    expect(
+      nextEndMarkerFollowState({
+        following: true,
+        previousScrollTop: 300,
+        scrollTop: 120,
+        markerOffset: 200,
+        layoutShift: true,
+      }),
+    ).toBe(true);
+    expect(
+      nextEndMarkerFollowState({
+        following: false,
+        previousScrollTop: 200,
+        scrollTop: 300,
+        markerOffset: 400,
       }),
     ).toBe(false);
   });
@@ -256,6 +345,7 @@ describe("chat helpers", () => {
       id: "conversation-a",
       title: "A",
       incognito: false,
+      autoApproveProposals: false,
       pinnedAt: null,
       archivedAt: null,
       provider: null,

@@ -10,7 +10,6 @@ import type {
   ProposalAction,
 } from "@refrisson/shared";
 import { toast } from "@ui-sdk/react/toast";
-import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { AlertIcon, BackIcon, CheckIcon } from "../components/Icons";
 import { InlineConfirm } from "../components/InlineConfirm";
@@ -182,7 +181,6 @@ export function ProposalsPage() {
       ? `Dismiss ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This removes ${selectionText} from the list. ${activeKind === "note" ? "Notes do" : "Memory does"} not change.`
       : `Confirm ${selectedCount} selected ${selectedCount === 1 ? "proposal" : "proposals"}? This applies ${selectionText}.${deleteSentence}`;
   const confirmLabel = confirmState?.type === "dismiss" ? "Dismiss selected" : "Confirm selected";
-
   return (
     <div className="page-scroll">
       <div className="page-column">
