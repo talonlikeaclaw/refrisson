@@ -28,11 +28,13 @@ import {
   memoryUpdateInputSchema,
   parseMemoryClaim,
   proposalActionSchema,
+  type StoredMemoryProposal,
 } from "@refrisson/shared";
 import { and, desc, eq, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppAuth } from "./auth.js";
+import { resolveAutoApprove } from "./auto-approval.js";
 import type { AppDatabase } from "./db/index.js";
 import {
   auditEvents,
@@ -694,6 +696,494 @@ function hasPlanTransitionTarget(
   return findPlanTransitionTargets(entries, claim).length > 0;
 }
 
+export type MemoryProposalAcceptInput = z.infer<typeof memoryProposalAcceptInputSchema>;
+
+type ProposalRow = typeof memoryProposals.$inferSelect;
+
+function toStoredProposal(row: ProposalRow) {
+  return {
+    id: row.id,
+    action: proposalActionSchema.parse(row.action),
+    text: row.text,
+    ...(row.previousText ? { previousText: row.previousText } : {}),
+    ...(row.targetMemoryId ? { targetMemoryId: row.targetMemoryId } : {}),
+    ...(row.secondaryMemoryId ? { secondaryMemoryId: row.secondaryMemoryId } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
+    status: memoryProposalStatusSchema.parse(row.status),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export type { StoredMemoryProposal };
+
+function findMemoryProposal(db: AppDatabase, id: string): ProposalRow | undefined {
+  return db.select().from(memoryProposals).where(eq(memoryProposals.id, id)).get();
+}
+
+function insertMemoryAuditEvent(
+  options: MemoryRoutesOptions,
+  now: () => Date,
+  userId: string,
+  action: string,
+  targetId: string,
+  targetType = "memory",
+  metadataJson = "{}",
+): string {
+  const id = randomUUID();
+  options.db
+    .insert(auditEvents)
+    .values({
+      id,
+      userId,
+      action,
+      targetType,
+      targetId,
+      metadataJson,
+      createdAt: now(),
+    })
+    .run();
+  return id;
+}
+
+async function persistMemory(
+  options: MemoryRoutesOptions,
+  userId: string,
+  text: string,
+  source: { sourceConversationId: string | null; sourceMessageId: string | null },
+  createId: string = randomUUID(),
+): Promise<{ entry: MemoryEntry; created: boolean }> {
+  const now = options.now ?? (() => new Date());
+  const entries = await readMemories(options.vaultRoot, userId);
+  const duplicate = entries.find(
+    (entry) =>
+      entry.status === "active" &&
+      entry.text === text &&
+      entry.sourceMessageId === source.sourceMessageId,
+  );
+  if (duplicate) return { entry: memoryEntrySchema.parse(duplicate), created: false };
+
+  const timestamp = now();
+  const entry = memoryEntrySchema.parse({
+    id: createId,
+    scope: "private",
+    text,
+    sourceConversationId: source.sourceConversationId,
+    sourceMessageId: source.sourceMessageId,
+    status: "active",
+    confidence: 1,
+    reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
+    privacy: "private",
+    epistemic: null,
+    filePath: MEMORY_FILE_PATH,
+    createdAt: timestamp.toISOString(),
+    updatedAt: timestamp.toISOString(),
+    ...(parseMemoryClaim(text, timestamp.toISOString())
+      ? { claim: parseMemoryClaim(text, timestamp.toISOString()) }
+      : {}),
+  });
+  const nextEntries = [...entries, entry];
+  await writeVaultFile(
+    options.vaultRoot,
+    userId,
+    MEMORY_FILE_PATH,
+    serializeMemoryFile(nextEntries),
+  );
+  syncMemoryIndex(options.db, userId, nextEntries);
+  return { entry, created: true };
+}
+
+export type AcceptStoredMemoryResult =
+  | { ok: true; proposal: StoredMemoryProposal; memory: MemoryEntry }
+  | { ok: false; status: number; code?: string; error: string };
+
+function memoryAcceptFailure(error: unknown): AcceptStoredMemoryResult {
+  if (error instanceof MemoryFileError) {
+    return { ok: false, status: 500, code: "MEMORY_FILE_INVALID", error: error.message };
+  }
+  return { ok: false, status: 500, error: "Memory request failed" };
+}
+
+export async function acceptStoredMemoryProposal(
+  options: MemoryRoutesOptions,
+  args: {
+    userId: string;
+    proposalId: string;
+    input: MemoryProposalAcceptInput;
+    mode: "manual" | "automatic";
+    autoContext?: { conversationId: string; messageId: string };
+  },
+): Promise<AcceptStoredMemoryResult> {
+  const now = options.now ?? (() => new Date());
+  const userId = args.userId;
+  return memoryUserLock(userId, async (): Promise<AcceptStoredMemoryResult> => {
+    const row = findMemoryProposal(options.db, args.proposalId);
+    if (!row) return { ok: false, status: 404, error: "Memory proposal not found" };
+    if (row.userId !== userId) return { ok: false, status: 403, error: "Forbidden" };
+    if (row.status !== "pending") {
+      return {
+        ok: false,
+        status: 409,
+        code: "MEMORY_PROPOSAL_RESOLVED",
+        error: "Memory proposal already resolved",
+      };
+    }
+
+    const automatic = args.mode === "automatic";
+    const input = automatic ? {} : args.input;
+    const action = proposalActionSchema.parse(row.action);
+    if (automatic) {
+      if (action !== "create" && action !== "update") {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (action === "update" && row.previousText === null) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (!args.autoContext) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (
+        row.conversationId !== args.autoContext.conversationId ||
+        row.sourceMessageId !== args.autoContext.messageId
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      const conversationRow = options.db
+        .select({
+          userId: conversations.userId,
+          archivedAt: conversations.archivedAt,
+          autoApproveProposals: conversations.autoApproveProposals,
+        })
+        .from(conversations)
+        .where(eq(conversations.id, args.autoContext.conversationId))
+        .get();
+      if (
+        !conversationRow ||
+        conversationRow.userId !== userId ||
+        conversationRow.archivedAt !== null ||
+        !resolveAutoApprove(options.db, userId, conversationRow.autoApproveProposals)
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+    }
+
+    try {
+      let entry: MemoryEntry;
+      let startedAuditId: string | null = null;
+      let recoveredEntry: MemoryEntry | null = null;
+      if (action === "create") {
+        const createText = input.text ?? row.text;
+        const existingEntries = await readMemories(options.vaultRoot, userId);
+        if (hasPlanTransitionTarget(existingEntries, createText, now().toISOString())) {
+          return {
+            ok: false,
+            status: 409,
+            code: "MEMORY_CLAIM_TARGET_REQUIRED",
+            error:
+              "Open Memory and edit the existing plan, or dismiss this proposal and ask for an update.",
+          };
+        }
+        const createId = randomUUID();
+        if (!automatic) {
+          const startedRow = options.db
+            .select()
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.userId, userId),
+                eq(auditEvents.action, "memory.proposal_auto_approval_started"),
+              ),
+            )
+            .all()
+            .find((auditRow) => {
+              try {
+                return (
+                  (JSON.parse(auditRow.metadataJson) as { proposalId?: unknown }).proposalId ===
+                  args.proposalId
+                );
+              } catch {
+                return false;
+              }
+            });
+          if (startedRow) {
+            const existing = existingEntries.find((item) => item.id === startedRow.targetId);
+            if (existing && existing.text !== createText) {
+              return {
+                ok: false,
+                status: 409,
+                code: "MEMORY_PROPOSAL_CONFLICT",
+                error:
+                  "This memory already exists with different contents. Review it before continuing.",
+              };
+            }
+            if (existing) {
+              recoveredEntry = existing;
+              startedAuditId = startedRow.id;
+            }
+          }
+        }
+        if (automatic) {
+          startedAuditId = insertMemoryAuditEvent(
+            options,
+            now,
+            userId,
+            "memory.proposal_auto_approval_started",
+            createId,
+            "memory",
+            JSON.stringify({
+              proposalId: row.id,
+              action,
+              conversationId: args.autoContext?.conversationId,
+              messageId: args.autoContext?.messageId,
+            }),
+          );
+        }
+        entry =
+          recoveredEntry ??
+          (
+            await persistMemory(
+              options,
+              userId,
+              createText,
+              {
+                sourceConversationId: row.conversationId,
+                sourceMessageId: row.sourceMessageId,
+              },
+              createId,
+            )
+          ).entry;
+      } else if (action === "merge") {
+        if (!row.targetMemoryId || !row.secondaryMemoryId) {
+          return { ok: false, status: 404, error: "Memory not found" };
+        }
+        const entries = await readMemories(options.vaultRoot, userId);
+        const primary = entries.find((item) => item.id === row.targetMemoryId);
+        const secondary = entries.find((item) => item.id === row.secondaryMemoryId);
+        if (!primary || !secondary || primary.id === secondary.id) {
+          return { ok: false, status: 404, error: "Memory not found" };
+        }
+        if (primary.status !== "active" || secondary.status !== "active") {
+          return {
+            ok: false,
+            status: 409,
+            code: "MEMORY_NOT_ACTIVE",
+            error: "Restore this memory before merging",
+          };
+        }
+        const primaryChanged = row.previousText !== null && primary.text !== row.previousText;
+        const secondaryChanged = Date.parse(secondary.updatedAt) > row.createdAt.getTime();
+        if (primaryChanged || secondaryChanged) {
+          return {
+            ok: false,
+            status: 409,
+            code: "MEMORY_PROPOSAL_STALE",
+            error:
+              "This memory changed after the proposal was created. Review it again before confirming.",
+          };
+        }
+        const text = input.text ?? row.text;
+        const at = now().toISOString();
+        const kept = memoryEntrySchema.parse({
+          ...primary,
+          text,
+          claim: claimForText(text, at, primary),
+          updatedAt: at,
+        });
+        const removed = memoryEntrySchema.parse({
+          ...secondary,
+          status: "superseded",
+          updatedAt: at,
+        });
+        if (text !== primary.text) {
+          await appendMemoryHistory(options.vaultRoot, userId, {
+            action: "edited",
+            at,
+            snapshot: primary,
+          });
+        }
+        await appendMemoryHistory(options.vaultRoot, userId, {
+          action: "deleted",
+          at,
+          snapshot: secondary,
+        });
+        const nextEntries = entries.map((item) => {
+          if (item.id === kept.id) return kept;
+          if (item.id === removed.id) return removed;
+          return item;
+        });
+        await writeVaultFile(
+          options.vaultRoot,
+          userId,
+          MEMORY_FILE_PATH,
+          serializeMemoryFile(nextEntries),
+        );
+        syncMemoryIndex(options.db, userId, nextEntries);
+        insertMemoryAuditEvent(options, now, userId, "memory.merged", kept.id);
+        entry = kept;
+      } else {
+        if (!row.targetMemoryId) {
+          return { ok: false, status: 404, error: "Memory not found" };
+        }
+        const entries = await readMemories(options.vaultRoot, userId);
+        const current = entries.find((item) => item.id === row.targetMemoryId);
+        if (!current) return { ok: false, status: 404, error: "Memory not found" };
+        if (row.previousText !== null && current.text !== row.previousText) {
+          return {
+            ok: false,
+            status: 409,
+            code: "MEMORY_PROPOSAL_STALE",
+            error:
+              "This memory changed after the proposal was created. Review it again before confirming.",
+          };
+        }
+        const at = now().toISOString();
+        if (action === "delete") {
+          if (current.status === "superseded") {
+            entry = current;
+          } else {
+            entry = memoryEntrySchema.parse({
+              ...current,
+              status: "superseded",
+              updatedAt: at,
+            });
+            await appendMemoryHistory(options.vaultRoot, userId, {
+              action: "deleted",
+              at,
+              snapshot: current,
+            });
+            const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
+            await writeVaultFile(
+              options.vaultRoot,
+              userId,
+              MEMORY_FILE_PATH,
+              serializeMemoryFile(nextEntries),
+            );
+            syncMemoryIndex(options.db, userId, nextEntries);
+            insertMemoryAuditEvent(options, now, userId, "memory.deleted", current.id);
+          }
+        } else {
+          if (current.status !== "active") {
+            return {
+              ok: false,
+              status: 409,
+              code: "MEMORY_NOT_ACTIVE",
+              error: "Restore this memory before editing",
+            };
+          }
+          const text = input.text ?? row.text;
+          if (automatic && startedAuditId === null) {
+            startedAuditId = insertMemoryAuditEvent(
+              options,
+              now,
+              userId,
+              "memory.proposal_auto_approval_started",
+              current.id,
+              "memory",
+              JSON.stringify({
+                proposalId: row.id,
+                action,
+                conversationId: args.autoContext?.conversationId,
+                messageId: args.autoContext?.messageId,
+              }),
+            );
+          }
+          if (text === current.text) {
+            entry = current;
+          } else {
+            entry = memoryEntrySchema.parse({
+              ...current,
+              text,
+              claim: claimForText(text, at, current),
+              updatedAt: at,
+            });
+            await appendMemoryHistory(options.vaultRoot, userId, {
+              action: "edited",
+              at,
+              snapshot: current,
+            });
+            const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
+            await writeVaultFile(
+              options.vaultRoot,
+              userId,
+              MEMORY_FILE_PATH,
+              serializeMemoryFile(nextEntries),
+            );
+            syncMemoryIndex(options.db, userId, nextEntries);
+            insertMemoryAuditEvent(options, now, userId, "memory.edited", current.id);
+          }
+        }
+      }
+      const timestamp = now();
+      options.db.transaction((tx) => {
+        tx.update(memoryProposals)
+          .set({
+            status: "accepted",
+            text: action === "delete" ? row.text : entry.text,
+            updatedAt: timestamp,
+          })
+          .where(eq(memoryProposals.id, row.id))
+          .run();
+        if (automatic) {
+          if (startedAuditId !== null) {
+            tx.update(auditEvents)
+              .set({ action: "memory.proposal_auto_accepted" })
+              .where(eq(auditEvents.id, startedAuditId))
+              .run();
+          }
+        } else {
+          tx.insert(auditEvents)
+            .values({
+              id: randomUUID(),
+              userId,
+              action: "memory.proposal_accepted",
+              targetType: "memory_proposal",
+              targetId: row.id,
+              metadataJson: "{}",
+              createdAt: now(),
+            })
+            .run();
+          if (startedAuditId !== null) {
+            tx.update(auditEvents)
+              .set({ action: "memory.proposal_auto_accepted" })
+              .where(eq(auditEvents.id, startedAuditId))
+              .run();
+          }
+        }
+      });
+      const updated = findMemoryProposal(options.db, row.id);
+      if (!updated) return { ok: false, status: 404, error: "Memory proposal not found" };
+      return { ok: true, proposal: toStoredProposal(updated), memory: entry };
+    } catch (error) {
+      return memoryAcceptFailure(error);
+    }
+  });
+}
+
 export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): void {
   const now = options.now ?? (() => new Date());
   const withUserLock = memoryUserLock;
@@ -797,25 +1287,8 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     }
   }
 
-  type ProposalRow = typeof memoryProposals.$inferSelect;
-
-  function toStoredProposal(row: ProposalRow) {
-    return {
-      id: row.id,
-      action: proposalActionSchema.parse(row.action),
-      text: row.text,
-      ...(row.previousText ? { previousText: row.previousText } : {}),
-      ...(row.targetMemoryId ? { targetMemoryId: row.targetMemoryId } : {}),
-      ...(row.secondaryMemoryId ? { secondaryMemoryId: row.secondaryMemoryId } : {}),
-      ...(row.reason ? { reason: row.reason } : {}),
-      ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
-      status: memoryProposalStatusSchema.parse(row.status),
-      createdAt: row.createdAt.toISOString(),
-    };
-  }
-
   function findProposal(id: string): ProposalRow | undefined {
-    return options.db.select().from(memoryProposals).where(eq(memoryProposals.id, id)).get();
+    return findMemoryProposal(options.db, id);
   }
 
   function proposalOwnershipError(
@@ -957,50 +1430,6 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
     }
   });
 
-  async function persistMemory(
-    userId: string,
-    text: string,
-    source: { sourceConversationId: string | null; sourceMessageId: string | null },
-  ): Promise<{ entry: MemoryEntry; created: boolean }> {
-    const entries = await readMemories(options.vaultRoot, userId);
-    const duplicate = entries.find(
-      (entry) =>
-        entry.status === "active" &&
-        entry.text === text &&
-        entry.sourceMessageId === source.sourceMessageId,
-    );
-    if (duplicate) return { entry: memoryEntrySchema.parse(duplicate), created: false };
-
-    const timestamp = now();
-    const entry = memoryEntrySchema.parse({
-      id: randomUUID(),
-      scope: "private",
-      text,
-      sourceConversationId: source.sourceConversationId,
-      sourceMessageId: source.sourceMessageId,
-      status: "active",
-      confidence: 1,
-      reviewBy: new Date(timestamp.getTime() + MEMORY_REVIEW_DAYS * DAY_MS).toISOString(),
-      privacy: "private",
-      epistemic: null,
-      filePath: MEMORY_FILE_PATH,
-      createdAt: timestamp.toISOString(),
-      updatedAt: timestamp.toISOString(),
-      ...(parseMemoryClaim(text, timestamp.toISOString())
-        ? { claim: parseMemoryClaim(text, timestamp.toISOString()) }
-        : {}),
-    });
-    const nextEntries = [...entries, entry];
-    await writeVaultFile(
-      options.vaultRoot,
-      userId,
-      MEMORY_FILE_PATH,
-      serializeMemoryFile(nextEntries),
-    );
-    syncMemoryIndex(options.db, userId, nextEntries);
-    return { entry, created: true };
-  }
-
   app.post("/api/memory-proposals/:id/accept", async (c) => {
     const originError = rejectUntrustedOrigin(c);
     if (originError) return originError;
@@ -1027,207 +1456,25 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
       );
     }
 
-    return withUserLock(userId, async () => {
-      const row = findProposal(proposalId);
-      const ownership = proposalOwnershipError(c, userId, row);
-      if (ownership) return ownership;
-      if (!row) return c.json({ error: "Memory proposal not found" }, 404);
-      if (row.status !== "pending") {
-        return c.json(
-          { error: "Memory proposal already resolved", code: "MEMORY_PROPOSAL_RESOLVED" },
-          409,
-        );
-      }
-
-      try {
-        const action = proposalActionSchema.parse(row.action);
-        let entry: MemoryEntry;
-        if (action === "create") {
-          const createText = parsed.data.text ?? row.text;
-          const existingEntries = await readMemories(options.vaultRoot, userId);
-          if (hasPlanTransitionTarget(existingEntries, createText, now().toISOString())) {
-            return c.json(
-              {
-                error:
-                  "Open Memory and edit the existing plan, or dismiss this proposal and ask for an update.",
-                code: "MEMORY_CLAIM_TARGET_REQUIRED",
-              },
-              409,
-            );
-          }
-          entry = (
-            await persistMemory(userId, createText, {
-              sourceConversationId: row.conversationId,
-              sourceMessageId: row.sourceMessageId,
-            })
-          ).entry;
-        } else if (action === "merge") {
-          if (!row.targetMemoryId || !row.secondaryMemoryId) {
-            return c.json({ error: "Memory not found" }, 404);
-          }
-          const entries = await readMemories(options.vaultRoot, userId);
-          const primary = entries.find((item) => item.id === row.targetMemoryId);
-          const secondary = entries.find((item) => item.id === row.secondaryMemoryId);
-          if (!primary || !secondary || primary.id === secondary.id) {
-            return c.json({ error: "Memory not found" }, 404);
-          }
-          if (primary.status !== "active" || secondary.status !== "active") {
-            return c.json(
-              { error: "Restore this memory before merging", code: "MEMORY_NOT_ACTIVE" },
-              409,
-            );
-          }
-          const primaryChanged = row.previousText !== null && primary.text !== row.previousText;
-          const secondaryChanged = Date.parse(secondary.updatedAt) > row.createdAt.getTime();
-          if (primaryChanged || secondaryChanged) {
-            return c.json(
-              {
-                error:
-                  "This memory changed after the proposal was created. Review it again before confirming.",
-                code: "MEMORY_PROPOSAL_STALE",
-              },
-              409,
-            );
-          }
-          const text = parsed.data.text ?? row.text;
-          const at = now().toISOString();
-          const kept = memoryEntrySchema.parse({
-            ...primary,
-            text,
-            claim: claimForText(text, at, primary),
-            updatedAt: at,
-          });
-          const removed = memoryEntrySchema.parse({
-            ...secondary,
-            status: "superseded",
-            updatedAt: at,
-          });
-          if (text !== primary.text) {
-            await appendMemoryHistory(options.vaultRoot, userId, {
-              action: "edited",
-              at,
-              snapshot: primary,
-            });
-          }
-          await appendMemoryHistory(options.vaultRoot, userId, {
-            action: "deleted",
-            at,
-            snapshot: secondary,
-          });
-          const nextEntries = entries.map((item) => {
-            if (item.id === kept.id) return kept;
-            if (item.id === removed.id) return removed;
-            return item;
-          });
-          await writeVaultFile(
-            options.vaultRoot,
-            userId,
-            MEMORY_FILE_PATH,
-            serializeMemoryFile(nextEntries),
-          );
-          syncMemoryIndex(options.db, userId, nextEntries);
-          writeAuditEvent(userId, "memory.merged", kept.id);
-          entry = kept;
-        } else {
-          if (!row.targetMemoryId) {
-            return c.json({ error: "Memory not found" }, 404);
-          }
-          const entries = await readMemories(options.vaultRoot, userId);
-          const current = entries.find((item) => item.id === row.targetMemoryId);
-          if (!current) return c.json({ error: "Memory not found" }, 404);
-          if (row.previousText !== null && current.text !== row.previousText) {
-            return c.json(
-              {
-                error:
-                  "This memory changed after the proposal was created. Review it again before confirming.",
-                code: "MEMORY_PROPOSAL_STALE",
-              },
-              409,
-            );
-          }
-          const at = now().toISOString();
-          if (action === "delete") {
-            if (current.status === "superseded") {
-              entry = current;
-            } else {
-              entry = memoryEntrySchema.parse({
-                ...current,
-                status: "superseded",
-                updatedAt: at,
-              });
-              await appendMemoryHistory(options.vaultRoot, userId, {
-                action: "deleted",
-                at,
-                snapshot: current,
-              });
-              const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
-              await writeVaultFile(
-                options.vaultRoot,
-                userId,
-                MEMORY_FILE_PATH,
-                serializeMemoryFile(nextEntries),
-              );
-              syncMemoryIndex(options.db, userId, nextEntries);
-              writeAuditEvent(userId, "memory.deleted", current.id);
-            }
-          } else {
-            if (current.status !== "active") {
-              return c.json(
-                { error: "Restore this memory before editing", code: "MEMORY_NOT_ACTIVE" },
-                409,
-              );
-            }
-            const text = parsed.data.text ?? row.text;
-            if (text === current.text) {
-              entry = current;
-            } else {
-              entry = memoryEntrySchema.parse({
-                ...current,
-                text,
-                claim: claimForText(text, at, current),
-                updatedAt: at,
-              });
-              await appendMemoryHistory(options.vaultRoot, userId, {
-                action: "edited",
-                at,
-                snapshot: current,
-              });
-              const nextEntries = entries.map((item) => (item.id === current.id ? entry : item));
-              await writeVaultFile(
-                options.vaultRoot,
-                userId,
-                MEMORY_FILE_PATH,
-                serializeMemoryFile(nextEntries),
-              );
-              syncMemoryIndex(options.db, userId, nextEntries);
-              writeAuditEvent(userId, "memory.edited", current.id);
-            }
-          }
-        }
-        const timestamp = now();
-        options.db
-          .update(memoryProposals)
-          .set({
-            status: "accepted",
-            text: action === "delete" ? row.text : entry.text,
-            updatedAt: timestamp,
-          })
-          .where(eq(memoryProposals.id, row.id))
-          .run();
-        writeAuditEvent(userId, "memory.proposal_accepted", row.id, "memory_proposal");
-        const updated = findProposal(row.id);
-        if (!updated) return c.json({ error: "Memory proposal not found" }, 404);
-        return c.json(
-          memoryProposalAcceptResponseSchema.parse({
-            proposal: toStoredProposal(updated),
-            memory: entry,
-          }),
-          200,
-        );
-      } catch (error) {
-        return errorResponse(c, error);
-      }
+    const result = await acceptStoredMemoryProposal(options, {
+      userId,
+      proposalId,
+      input: parsed.data,
+      mode: "manual",
     });
+    if (!result.ok) {
+      return c.json(
+        { error: result.error, ...(result.code ? { code: result.code } : {}) },
+        result.status as 403 | 404 | 409 | 500,
+      );
+    }
+    return c.json(
+      memoryProposalAcceptResponseSchema.parse({
+        proposal: result.proposal,
+        memory: result.memory,
+      }),
+      200,
+    );
   });
 
   app.post("/api/memory-proposals/:id/dismiss", async (c) => {
@@ -1335,7 +1582,7 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
             409,
           );
         }
-        const { entry, created } = await persistMemory(userId, parsed.data.text, source);
+        const { entry, created } = await persistMemory(options, userId, parsed.data.text, source);
         return c.json(entry, created ? 201 : 200);
       } catch (error) {
         return errorResponse(c, error);
@@ -1381,15 +1628,20 @@ export function registerMemoryRoutes(app: Hono, options: MemoryRoutesOptions): v
             409,
           );
         }
-        if (current.text === parsed.data.text) {
+        const textChanged = parsed.data.text !== undefined && parsed.data.text !== current.text;
+        const reviewByChanged =
+          parsed.data.reviewBy !== undefined && parsed.data.reviewBy !== current.reviewBy;
+        if (!textChanged && !reviewByChanged) {
           return c.json(current, 200);
         }
 
         const at = now().toISOString();
         const updated = memoryEntrySchema.parse({
           ...current,
-          text: parsed.data.text,
-          claim: claimForText(parsed.data.text, at, current),
+          ...(textChanged
+            ? { text: parsed.data.text, claim: claimForText(parsed.data.text ?? "", at, current) }
+            : {}),
+          ...(reviewByChanged ? { reviewBy: parsed.data.reviewBy } : {}),
           updatedAt: at,
         });
         await appendMemoryHistory(options.vaultRoot, userId, {

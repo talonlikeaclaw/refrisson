@@ -23,13 +23,21 @@ import {
 import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  auditEvents,
   conversations,
   messageSources,
   messages,
   noteProposals,
   notes as notesTable,
 } from "./db/schema.js";
-import { NoteFileError, parseNoteFile, rebuildNoteIndex, serializeNoteFile } from "./notes.js";
+import {
+  acceptStoredNoteProposal,
+  NoteFileError,
+  parseNoteFile,
+  rebuildNoteIndex,
+  serializeNoteFile,
+  writeNoteFile,
+} from "./notes.js";
 import { SafeFetchError } from "./safe-fetch.js";
 import { closeMockProviders, startMockProvider, streamText } from "./test/fake-provider.js";
 import {
@@ -2283,5 +2291,259 @@ describe("notes API", () => {
     expect(savedFile).toContain("- **[4]** [Four]");
     const reread = await readNoteRequest(fixture, owner, directNote.id);
     expect(noteSchema.parse(await reread.json()).body).toBe(directNote.body);
+  });
+
+  it("resolves note links, backlinks, related suggestions, and broken-link reviews", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const targetResponse = await createNote(fixture, owner, {
+      title: "RC4 release",
+      body: "Release body.",
+      tags: ["release"],
+    });
+    expect(targetResponse.status).toBe(201);
+    const target = noteSchema.parse(await targetResponse.json());
+    const sourceResponse = await createNote(fixture, owner, {
+      title: "RC4 roadmap",
+      body: "Ship per [[RC4 release]] and [[Missing target]].",
+      tags: ["release"],
+    });
+    expect(sourceResponse.status).toBe(201);
+    const source = noteSchema.parse(await sourceResponse.json());
+
+    const backlinksResponse = await requestAs(
+      fixture.harness.app,
+      owner,
+      `/api/notes/${target.id}/backlinks`,
+    );
+    expect(backlinksResponse.status).toBe(200);
+    expect(await backlinksResponse.json()).toEqual({
+      backlinks: [{ id: source.id, title: "RC4 roadmap" }],
+    });
+    const foreignBacklinks = await requestAs(
+      fixture.harness.app,
+      fixture.other,
+      `/api/notes/${target.id}/backlinks`,
+    );
+    expect(foreignBacklinks.status).toBe(403);
+
+    const relatedResponse = await requestAs(fixture.harness.app, owner, "/api/notes/related", {
+      method: "POST",
+      body: {
+        title: "Release notes draft",
+        tags: ["release"],
+        body: "Draft about the RC4 release.",
+      },
+    });
+    expect(relatedResponse.status).toBe(200);
+    const related = (await relatedResponse.json()) as {
+      related: Array<{ id: string; linkable: boolean }>;
+      links: Array<{ title: string; issue: string | null }>;
+    };
+    expect(related.related.map((entry) => entry.id)).toContain(target.id);
+    expect(related.related.find((entry) => entry.id === target.id)?.linkable).toBe(true);
+
+    const reviewsResponse = await listNoteReviews(fixture, owner);
+    expect(reviewsResponse.status).toBe(200);
+    const reviews = noteReviewResponseSchema.parse(await reviewsResponse.json());
+    expect(reviews.counts.brokenLink).toBe(1);
+    const broken = reviews.reviews.find((review) => review.kind === "broken-link");
+    expect(broken?.id).toBe(`broken-link:${source.id}`);
+    expect(broken?.linkIssues).toEqual([{ title: "Missing target", issue: "missing" }]);
+
+    // Fixing the target title in the source removes the broken-link review.
+    const fixed = await updateNote(fixture, owner, source.id, {
+      body: "Ship per [[RC4 release]].",
+    });
+    expect(fixed.status).toBe(200);
+    const afterFix = noteReviewResponseSchema.parse(
+      await (await listNoteReviews(fixture, owner)).json(),
+    );
+    expect(afterFix.counts.brokenLink).toBe(0);
+  });
+
+  it("recovers an interrupted automatic note create on manual accept without duplicating", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const conversationResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: {},
+    });
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const proposalId = randomUUID();
+    const recoveredNoteId = randomUUID();
+    const startedAuditId = randomUUID();
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const recoveredNote = noteFixture({
+      id: recoveredNoteId,
+      title: "Recovered note",
+      body: "Recovered body.",
+      tags: ["garden"],
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, owner.id, recoveredNote);
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values({
+        id: proposalId,
+        userId: owner.id,
+        conversationId: conversation.id,
+        sourceMessageId: null,
+        title: recoveredNote.title,
+        body: recoveredNote.body,
+        tagsJson: JSON.stringify(recoveredNote.tags),
+        reason: null,
+        status: "pending",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    fixture.harness.db.db
+      .insert(auditEvents)
+      .values({
+        id: startedAuditId,
+        userId: owner.id,
+        action: "note.proposal_auto_approval_started",
+        targetType: "note",
+        targetId: recoveredNoteId,
+        metadataJson: JSON.stringify({
+          proposalId,
+          action: "create",
+          conversationId: conversation.id,
+          messageId: randomUUID(),
+        }),
+        createdAt: timestamp,
+      })
+      .run();
+    const options = {
+      auth: fixture.harness.auth,
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      usageConfig: fixture.harness.usageConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      trustedOrigins: fixture.harness.config.trustedOrigins,
+      now: () => fixture.harness.clock.now,
+    };
+    const result = await acceptStoredNoteProposal(options, {
+      userId: owner.id,
+      proposalId,
+      input: {},
+      mode: "manual",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("Expected recovered accept");
+    expect(result.note?.id).toBe(recoveredNoteId);
+    expect(result.proposal).toMatchObject({ id: proposalId, status: "accepted" });
+    const notes = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
+    expect(notes.notes.map((note) => note.id)).toEqual([recoveredNoteId]);
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, owner.id))
+      .all();
+    expect(audits.find((audit) => audit.id === startedAuditId)?.action).toBe(
+      "note.proposal_auto_accepted",
+    );
+    expect(
+      audits.filter(
+        (audit) => audit.action === "note.proposal_accepted" && audit.targetId === proposalId,
+      ),
+    ).toHaveLength(1);
+
+    const again = await acceptStoredNoteProposal(options, {
+      userId: owner.id,
+      proposalId,
+      input: {},
+      mode: "manual",
+    });
+    expect(again).toMatchObject({ ok: false, status: 409, code: "NOTE_PROPOSAL_RESOLVED" });
+  });
+
+  it("returns a conflict when an interrupted note create left different contents", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const conversationResponse = await requestAs(fixture.harness.app, owner, "/api/conversations", {
+      method: "POST",
+      body: {},
+    });
+    const conversation = conversationSchema.parse(await conversationResponse.json());
+    const proposalId = randomUUID();
+    const existingNoteId = randomUUID();
+    const startedAuditId = randomUUID();
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const existingNote = noteFixture({
+      id: existingNoteId,
+      title: "Recovered note",
+      body: "Existing different body.",
+      tags: ["garden"],
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, owner.id, existingNote);
+    fixture.harness.db.db
+      .insert(noteProposals)
+      .values({
+        id: proposalId,
+        userId: owner.id,
+        conversationId: conversation.id,
+        sourceMessageId: null,
+        title: "Recovered note",
+        body: "Proposed body.",
+        tagsJson: JSON.stringify(["garden"]),
+        reason: null,
+        status: "pending",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    fixture.harness.db.db
+      .insert(auditEvents)
+      .values({
+        id: startedAuditId,
+        userId: owner.id,
+        action: "note.proposal_auto_approval_started",
+        targetType: "note",
+        targetId: existingNoteId,
+        metadataJson: JSON.stringify({
+          proposalId,
+          action: "create",
+          conversationId: conversation.id,
+          messageId: randomUUID(),
+        }),
+        createdAt: timestamp,
+      })
+      .run();
+    const options = {
+      auth: fixture.harness.auth,
+      db: fixture.harness.db.db,
+      credentialConfig: fixture.harness.credentialConfig,
+      usageConfig: fixture.harness.usageConfig,
+      vaultRoot: fixture.harness.vaultRoot,
+      trustedOrigins: fixture.harness.config.trustedOrigins,
+      now: () => fixture.harness.clock.now,
+    };
+    const result = await acceptStoredNoteProposal(options, {
+      userId: owner.id,
+      proposalId,
+      input: {},
+      mode: "manual",
+    });
+    expect(result).toEqual({
+      ok: false,
+      status: 409,
+      code: "NOTE_PROPOSAL_CONFLICT",
+      error: "This note already exists with different contents. Review it before continuing.",
+    });
+    const row = fixture.harness.db.db
+      .select({ status: noteProposals.status })
+      .from(noteProposals)
+      .where(eq(noteProposals.id, proposalId))
+      .get();
+    expect(row?.status).toBe("pending");
+    const notes = noteListResponseSchema.parse(await (await listNotes(fixture, owner)).json());
+    expect(notes.notes.map((note) => note.id)).toEqual([existingNoteId]);
+    const started = fixture.harness.db.db
+      .select({ action: auditEvents.action })
+      .from(auditEvents)
+      .where(eq(auditEvents.id, startedAuditId))
+      .get();
+    expect(started?.action).toBe("note.proposal_auto_approval_started");
   });
 });

@@ -17,6 +17,7 @@ export interface ProposalClaimGateOptions {
   incognito: boolean;
   verifyPending: (kind: "memory" | "note", id: string) => ProposalProofEntry | null;
   pendingCount: () => number;
+  holdClaims?: boolean;
 }
 
 const TRIGGER_PATTERNS: RegExp[] = [
@@ -215,14 +216,31 @@ function kindFilter(clause: string): "memory" | "note" | null {
 
 function serverEntryText(entry: ProposalProofEntry): string {
   const label = entry.kind === "memory" ? "Memory" : "Note";
-  return `${label} proposal (${entry.action}, pending): ${entry.id}. [Review on Proposals](${entry.reviewPath})`;
+  if (entry.action === "delete") {
+    return `${label} deletion proposal ready. [Open in Proposals](${entry.reviewPath})`;
+  }
+  if (entry.action === "merge") {
+    return `${label} merge proposal ready. [Open in Proposals](${entry.reviewPath})`;
+  }
+  return `${label} proposal ready. [Open in Proposals](${entry.reviewPath})`;
 }
 
 function serverListText(entries: readonly ProposalProofEntry[]): string {
   if (entries.length === 1 && entries[0]) return serverEntryText(entries[0]);
   return [
     `Pending proposals (${entries.length}):`,
-    ...entries.map((entry) => `- ${serverEntryText(entry)}`),
+    ...entries.map((entry) => {
+      const label = entry.kind === "memory" ? "Memory" : "Note";
+      const action =
+        entry.action === "delete"
+          ? "delete"
+          : entry.action === "merge"
+            ? "merge"
+            : entry.action === "update"
+              ? "update"
+              : "create";
+      return `- ${label} ${action}: [Open in Proposals](${entry.reviewPath})`;
+    }),
   ].join("\n");
 }
 
@@ -299,6 +317,8 @@ export class ProposalClaimGate {
   private resurfaceEmpty = false;
   private resurfacePositive = false;
   private readonly trustedChatLinks = new Set<string>();
+  private readonly autoAccepted: Array<{ kind: "memory" | "note"; id: string }> = [];
+  private claimsReleased = false;
   private rawChunks: string[] = [];
   private buffer = "";
   private emitted = "";
@@ -336,6 +356,18 @@ export class ProposalClaimGate {
         ),
       };
     }
+  }
+
+  markAutoAccepted(kind: "memory" | "note", id: string): void {
+    this.removeProof(kind, id);
+    if (!this.autoAccepted.some((entry) => entry.kind === kind && entry.id === id)) {
+      this.autoAccepted.push({ kind, id });
+    }
+  }
+
+  releaseHeldClaims(): string[] {
+    this.claimsReleased = true;
+    return this.processBuffer(false);
   }
 
   observeToolOutcome(outcome: ToolOutcome): void {
@@ -474,6 +506,17 @@ export class ProposalClaimGate {
         outputs.push(block);
       }
     }
+    if (this.autoAccepted.length > 0) {
+      const receipts = this.autoAccepted
+        .map((entry) =>
+          entry.kind === "note" ? "Automatically saved a note." : "Automatically saved a memory.",
+        )
+        .join(" ");
+      const block = `${this.emitted.trim().length > 0 ? "\n\n" : ""}${receipts}`;
+      this.emitted += block;
+      outputs.push(block);
+      this.autoAccepted.length = 0;
+    }
     return outputs;
   }
 
@@ -511,6 +554,21 @@ export class ProposalClaimGate {
     while (this.buffer.length > 0) {
       const triggerInfo = this.findTriggerInfo(this.buffer);
       const trigger = triggerInfo?.start ?? -1;
+      if (!final && !this.claimsReleased && trigger !== -1 && this.options.holdClaims === true) {
+        const holdStart = spanStart(this.buffer, trigger);
+        const clauseEndAt = clauseEnd(this.buffer, Math.max(trigger, 0));
+        const span = this.buffer.slice(holdStart, clauseEndAt === -1 ? undefined : clauseEndAt);
+        const maskedSpan = maskIgnoredSegments(span);
+        const claimLike =
+          [...maskedSpan.matchAll(MARKER_PATTERN)].length > 0 || isProposalClaim(maskedSpan);
+        if (this.proof.size > 0 || this.autoAccepted.length > 0 || claimLike) {
+          if (holdStart > 0) {
+            outputs.push(...this.emit(this.buffer.slice(0, holdStart)));
+            this.buffer = this.buffer.slice(holdStart);
+          }
+          break;
+        }
+      }
       if (trigger === -1) {
         if (final) {
           outputs.push(...this.emit(this.buffer));
@@ -646,6 +704,13 @@ export class ProposalClaimGate {
     if (markers.length === 0 && !hasClaimTerms) return clause;
     if (markers.length === 0 && isNegativeOrNonClaim(masked)) return clause;
     if (markers.length > 0) {
+      if (
+        markers.every((marker) =>
+          this.autoAccepted.some((entry) => entry.kind === marker[1] && entry.id === marker[2]),
+        )
+      ) {
+        return "";
+      }
       const verified = this.verifyMarkerEntries(masked);
       if (verified && verified.length > 0) {
         return `${serverListText(verified)}${clause.trimEnd().endsWith(".") ? "" : ""}`;
@@ -656,6 +721,10 @@ export class ProposalClaimGate {
     if (isGenericDescription(masked)) return clause;
     const verified = this.eligibleProof(masked);
     if (verified.length > 0) return serverListText(verified);
+    if (this.autoAccepted.length > 0) {
+      const filter = kindFilter(masked);
+      if (this.autoAccepted.some((entry) => !filter || entry.kind === filter)) return "";
+    }
     return this.suppressionText();
   }
 }

@@ -203,6 +203,25 @@ function cursorCondition(
   return kind > cursor.kind ? sql`${createdAt} <= ${cursorSec}` : sql`${createdAt} < ${cursorSec}`;
 }
 
+export function findPendingProposalEntry(
+  db: AppDatabase,
+  userId: string,
+  kind: PendingProposalKind,
+  id: string,
+): PendingProposalQueueEntry | null {
+  const row =
+    kind === "memory"
+      ? db.select().from(memoryProposals).where(eq(memoryProposals.id, id)).get()
+      : db.select().from(noteProposals).where(eq(noteProposals.id, id)).get();
+  if (row && row.userId !== userId) {
+    throw new ProposalQueueError("FORBIDDEN", "Forbidden");
+  }
+  if (!row || row.userId !== userId || row.status !== "pending") return null;
+  return kind === "memory"
+    ? memoryEntry(row as MemoryProposalRow)
+    : noteEntry(row as NoteProposalRow);
+}
+
 export function pendingProposalQueue(
   db: AppDatabase,
   userId: string,
@@ -293,19 +312,7 @@ export function pendingProposalQueue(
     nextCursor,
   };
   if (options.kind !== undefined && options.id !== undefined) {
-    const row =
-      options.kind === "memory"
-        ? db.select().from(memoryProposals).where(eq(memoryProposals.id, options.id)).get()
-        : db.select().from(noteProposals).where(eq(noteProposals.id, options.id)).get();
-    if (row && row.userId !== userId) {
-      throw new ProposalQueueError("FORBIDDEN", "Forbidden");
-    }
-    result.requestedEntry =
-      row && row.userId === userId && row.status === "pending"
-        ? options.kind === "memory"
-          ? memoryEntry(row as MemoryProposalRow)
-          : noteEntry(row as NoteProposalRow)
-        : null;
+    result.requestedEntry = findPendingProposalEntry(db, userId, options.kind, options.id);
   }
   return result;
 }

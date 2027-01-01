@@ -16,6 +16,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditEvents, conversations, memoryIndex, memoryProposals, messages } from "./db/schema.js";
 import {
+  acceptStoredMemoryProposal,
   MEMORY_HISTORY_FORMAT,
   MEMORY_REVIEW_DAYS,
   MemoryFileError,
@@ -1128,6 +1129,38 @@ describe("memory API", () => {
     expect(await otherList.json()).toEqual({ memories: [] });
   });
 
+  it("updates only the review date by PATCH and leaves text and claim unchanged", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
+    const created = memoryEntrySchema.parse(
+      await (
+        await postMemory(fixture, owner, { text: "The boiler was serviced in March." })
+      ).json(),
+    );
+    expect((await patchMemory(fixture, owner, created.id, {})).status).toBe(400);
+    expect(
+      (
+        await patchMemory(fixture, fixture.other, created.id, {
+          reviewBy: "2027-01-15T00:00:00.000Z",
+        })
+      ).status,
+    ).toBe(403);
+    const response = await patchMemory(fixture, owner, created.id, {
+      reviewBy: "2027-01-15T00:00:00.000Z",
+    });
+    expect(response.status).toBe(200);
+    const updated = memoryEntrySchema.parse(await response.json());
+    expect(updated.text).toBe(created.text);
+    expect(updated.claim).toEqual(created.claim);
+    expect(updated.reviewBy).toBe("2027-01-15T00:00:00.000Z");
+    const cleared = memoryEntrySchema.parse(
+      await (await patchMemory(fixture, owner, created.id, { reviewBy: null })).json(),
+    );
+    expect(cleared.reviewBy).toBeNull();
+    expect(cleared.text).toBe(created.text);
+  });
+
   it("forgets a memory permanently, scrubs history, records audit, and is idempotent", async () => {
     const fixture = await createTwoAccountFixture();
     const owner = fixture.owner;
@@ -1511,5 +1544,83 @@ describe("memory API", () => {
       sourceConversationId: null,
       sourceMessageId: null,
     });
+  });
+
+  it("finalizes an automatic memory create with one started-to-accepted audit row", async () => {
+    const fixture = await createTwoAccountFixture();
+    const owner = fixture.owner;
+    const source = await createSourceMessage(fixture, owner);
+    const proposalId = randomUUID();
+    const timestamp = new Date("2026-12-19T12:00:00.000Z");
+    const text = "Automatic memory approval works.";
+    fixture.harness.db.db
+      .insert(memoryProposals)
+      .values({
+        id: proposalId,
+        userId: owner.id,
+        conversationId: source.conversationId,
+        sourceMessageId: source.messageId,
+        text,
+        reason: "User stated the fact",
+        status: "pending",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .run();
+    const enableAccount = await requestAs(fixture.harness.app, owner, "/api/settings", {
+      method: "PATCH",
+      body: { autoApproveProposals: true },
+    });
+    expect(enableAccount.status).toBe(200);
+    const options = {
+      auth: fixture.harness.auth,
+      db: fixture.harness.db.db,
+      vaultRoot: fixture.harness.vaultRoot,
+      trustedOrigins: fixture.harness.config.trustedOrigins,
+      now: () => fixture.harness.clock.now,
+    };
+    const result = await acceptStoredMemoryProposal(options, {
+      userId: owner.id,
+      proposalId,
+      input: {},
+      mode: "automatic",
+      autoContext: { conversationId: source.conversationId, messageId: source.messageId },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("Expected automatic accept");
+    expect(result.memory).toMatchObject({
+      text,
+      sourceConversationId: source.conversationId,
+      sourceMessageId: source.messageId,
+    });
+    expect(result.proposal).toMatchObject({ id: proposalId, status: "accepted" });
+    const audits = fixture.harness.db.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.userId, owner.id))
+      .all()
+      .filter((audit) =>
+        [
+          "memory.proposal_auto_approval_started",
+          "memory.proposal_auto_accepted",
+          "memory.proposal_accepted",
+        ].includes(audit.action),
+      );
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      action: "memory.proposal_auto_accepted",
+      targetType: "memory",
+      targetId: result.memory.id,
+    });
+    expect(JSON.parse(audits[0]?.metadataJson ?? "{}")).toEqual({
+      proposalId,
+      action: "create",
+      conversationId: source.conversationId,
+      messageId: source.messageId,
+    });
+    const list = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, owner, "/api/memories")).json(),
+    );
+    expect(list.memories.map((entry) => entry.id)).toEqual([result.memory.id]);
   });
 });

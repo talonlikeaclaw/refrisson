@@ -9,6 +9,7 @@ import {
 } from "./conversation-data.js";
 import type { AppDatabase } from "./db/index.js";
 import { auditEvents, conversations, messages } from "./db/schema.js";
+import { parseSearchDate } from "./retrieval.js";
 
 export const RENAME_CHAT_TOOL_NAME = "rename_chat";
 export const CONVERSATION_SEARCH_TOOL_NAME = "conversation_search";
@@ -43,56 +44,6 @@ function toolResult(text: string, isError = false, details: Record<string, unkno
     details,
     isError,
   };
-}
-
-function parseSearchDate(value: string | undefined): number | null | "invalid" {
-  if (value === undefined) return null;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return "invalid";
-  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
-  if (dateOnly) {
-    const year = Number(dateOnly[1]);
-    const month = Number(dateOnly[2]);
-    const day = Number(dateOnly[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31) return "invalid";
-    const date = new Date(Date.UTC(year, month - 1, day));
-    if (
-      date.getUTCFullYear() !== year ||
-      date.getUTCMonth() !== month - 1 ||
-      date.getUTCDate() !== day
-    ) {
-      return "invalid";
-    }
-    return date.getTime();
-  }
-  const dateTime = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?Z$/.exec(
-    trimmed,
-  );
-  if (!dateTime) return "invalid";
-  const year = Number(dateTime[1]);
-  const month = Number(dateTime[2]);
-  const day = Number(dateTime[3]);
-  const hour = Number(dateTime[4]);
-  const minute = Number(dateTime[5]);
-  const second = Number(dateTime[6]);
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
-    return "invalid";
-  }
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    return "invalid";
-  }
-  return (
-    date.getTime() +
-    hour * 3_600_000 +
-    minute * 60_000 +
-    second * 1000 +
-    Number((dateTime[7] ?? "0").padEnd(3, "0"))
-  );
 }
 
 function previewExcerpt(content: string): string {

@@ -38,6 +38,9 @@ export const userSettings = sqliteTable("user_settings", {
   notifyReplies: integer("notify_replies", { mode: "boolean" }).notNull().default(true),
   notifyMemoryReview: integer("notify_memory_review", { mode: "boolean" }).notNull().default(true),
   notifyWeeklyDigest: integer("notify_weekly_digest", { mode: "boolean" }).notNull().default(true),
+  autoApproveProposals: integer("auto_approve_proposals", { mode: "boolean" })
+    .notNull()
+    .default(false),
   ...timestamps,
 });
 
@@ -69,6 +72,7 @@ export const conversations = sqliteTable(
     spaceId: text("space_id"),
     title: text("title"),
     incognito: integer("incognito", { mode: "boolean" }).notNull().default(false),
+    autoApproveProposals: integer("auto_approve_proposals", { mode: "boolean" }),
     provider: text("provider"),
     model: text("model"),
     thinkingLevel: text("thinking_level"),

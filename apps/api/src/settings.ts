@@ -54,6 +54,7 @@ function settingsFromRow(
     defaultProvider: hasSavedModel ? row?.defaultProvider : config.defaultProvider,
     defaultModel: hasSavedModel ? row?.defaultModel : config.defaultModel,
     thinkingLevel: storedThinkingLevel(row?.thinkingLevel),
+    autoApproveProposals: row?.autoApproveProposals ?? false,
   });
 }
 
@@ -168,6 +169,8 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         memoryReview: data.notifications?.memoryReview ?? currentNotifications.memoryReview,
         weeklyDigest: data.notifications?.weeklyDigest ?? currentNotifications.weeklyDigest,
       };
+      const autoApproveProposals =
+        data.autoApproveProposals ?? existing?.autoApproveProposals ?? false;
 
       if (data.name !== undefined) {
         tx.update(users).set({ name, updatedAt }).where(eq(users.id, userId)).run();
@@ -178,7 +181,8 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         data.notifications !== undefined ||
         data.defaultProvider !== undefined ||
         data.defaultModel !== undefined ||
-        data.thinkingLevel !== undefined
+        data.thinkingLevel !== undefined ||
+        data.autoApproveProposals !== undefined
       ) {
         const values = {
           timezone,
@@ -189,6 +193,7 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
           notifyReplies: notifications.replies,
           notifyMemoryReview: notifications.memoryReview,
           notifyWeeklyDigest: notifications.weeklyDigest,
+          autoApproveProposals,
           updatedAt,
         };
         if (existing) {
@@ -209,6 +214,7 @@ export function registerSettingsRoutes(app: Hono, options: SettingsRoutesOptions
         defaultProvider: hasSavedModel ? defaultProvider : options.credentialConfig.defaultProvider,
         defaultModel: hasSavedModel ? defaultModel : options.credentialConfig.defaultModel,
         thinkingLevel,
+        autoApproveProposals,
       });
     });
 

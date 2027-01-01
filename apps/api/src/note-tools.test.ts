@@ -175,7 +175,7 @@ describe("note tools", () => {
         index: 1,
         kind: "note",
         title: "Installing Node.js on Ubuntu 22.04",
-        meta: "Note · Updated 2026-12-19 · Tags: nodejs, ubuntu",
+        meta: "Note · Updated 2026-12-19 · Evidence: none · Status: active · Review by: none · Tags: nodejs, ubuntu",
         snippet: "Install Node with the NodeSource setup script, then verify with node --version.",
       },
     ]);
@@ -195,7 +195,7 @@ describe("note tools", () => {
       index: 2,
       kind: "note",
       title: "Garden fence repaint",
-      meta: "Note · Updated 2026-12-19",
+      meta: "Note · Updated 2026-12-19 · Evidence: none · Status: active · Review by: none · Tags: none",
     });
     expect(emitted).toHaveLength(2);
 
@@ -931,5 +931,132 @@ describe("note tools", () => {
       { tag: "garden", count: 1 },
       { tag: "home", count: 1 },
     ]);
+  });
+
+  it("exposes note metadata and filters by evidence and review due date", async () => {
+    const fixture = await createTwoAccountFixture();
+    const base = {
+      tags: ["garden"],
+      sourceUrl: null,
+      sourceMessageId: null,
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    };
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "due-verified",
+      title: "Due verified note",
+      body: "Verified body.",
+      epistemic: "verified",
+      status: "active",
+      reviewBy: "2026-01-01T00:00:00.000Z",
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "future-assumption",
+      title: "Future assumption note",
+      body: "Assumption body.",
+      epistemic: "assumption",
+      status: "active",
+      reviewBy: "2027-01-01T00:00:00.000Z",
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "unlabeled",
+      title: "Unlabeled note",
+      body: "Unlabeled body.",
+      epistemic: null,
+      status: "active",
+      reviewBy: null,
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "archived-due",
+      title: "Archived due note",
+      body: "Archived body.",
+      epistemic: "verified",
+      status: "archived",
+      reviewBy: "2026-01-01T00:00:00.000Z",
+    });
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const read = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: "due-verified" });
+    expect(read.isError).toBe(false);
+    expect(resultText(read)).toContain("Evidence: verified");
+    expect(resultText(read)).toContain("Review by: 2026-01-01T00:00:00.000Z");
+    expect(read.details).toMatchObject({
+      id: "due-verified",
+      epistemic: "verified",
+      reviewBy: "2026-01-01T00:00:00.000Z",
+      tags: ["garden"],
+      status: "active",
+    });
+    expect((read.details as { contentHash: string }).contentHash).toMatch(/^[0-9a-f]{64}$/);
+    const listIds = async (args: Record<string, unknown>) => {
+      const result = await invokeTool(run, NOTE_LIST_TOOL_NAME, args);
+      expect(result.isError).toBe(false);
+      const details = result.details as { notes: Array<{ id: string }> };
+      return details.notes.map((note) => note.id);
+    };
+    expect(await listIds({ epistemic: "verified" })).toEqual(["due-verified"]);
+    expect(await listIds({ epistemic: "none" })).toEqual(["unlabeled"]);
+    expect(await listIds({ reviewDueBefore: "2026-06-01" })).toEqual(["due-verified"]);
+    expect(await listIds({ epistemic: "verified", reviewDueBefore: "2025-01-01" })).toEqual([]);
+    const verifiedList = await invokeTool(run, NOTE_LIST_TOOL_NAME, { epistemic: "verified" });
+    expect(verifiedList.details).toMatchObject({
+      notes: [{ id: "due-verified", epistemic: "verified", reviewBy: "2026-01-01T00:00:00.000Z" }],
+    });
+    const invalid = await invokeTool(run, NOTE_LIST_TOOL_NAME, { reviewDueBefore: "2027-02-30" });
+    expect(invalid.isError).toBe(true);
+    expect(resultText(invalid)).toContain("Note list filter is invalid");
+  });
+
+  it("walks note links by depth without revisiting cycle targets", async () => {
+    const fixture = await createTwoAccountFixture();
+    const base = {
+      tags: [],
+      sourceUrl: null,
+      sourceMessageId: null,
+      epistemic: null,
+      status: "active" as const,
+      reviewBy: null,
+      createdAt: "2026-12-19T12:00:00.000Z",
+      updatedAt: "2026-12-19T12:00:00.000Z",
+    };
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "link-a",
+      title: "Link A",
+      body: "Go to [[Link B]].",
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "link-b",
+      title: "Link B",
+      body: "Go to [[Link C]].",
+    });
+    await writeNoteFile(fixture.harness.vaultRoot, fixture.owner.id, {
+      ...base,
+      id: "link-c",
+      title: "Link C",
+      body: "Back to [[Link A]].",
+    });
+    const run = createNoteTools({
+      vaultRoot: fixture.harness.vaultRoot,
+      userId: fixture.owner.id,
+    });
+    const depth0 = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: "link-a", linkDepth: 0 });
+    expect(depth0.details).toMatchObject({ links: [] });
+    const depth2 = await invokeTool(run, NOTE_READ_TOOL_NAME, { id: "link-a", linkDepth: 2 });
+    expect(depth2.details).toMatchObject({
+      links: [
+        { fromNoteId: "link-a", id: "link-b", title: "Link B", depth: 1 },
+        { fromNoteId: "link-b", id: "link-c", title: "Link C", depth: 2 },
+      ],
+    });
+    expect(resultText(depth2)).toContain("Linked notes:");
+    expect(resultText(depth2)).not.toContain("link-a`");
   });
 });

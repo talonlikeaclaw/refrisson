@@ -395,7 +395,7 @@ describe("RC2 conflict tools", () => {
     const fixture = await createTwoAccountFixture();
     fixture.harness.clock.now = new Date("2026-01-01T12:00:00.000Z");
     const owner = fixture.owner;
-    await postMemory(fixture, owner, "The boiler service is due in March.");
+    const boiler = await postMemory(fixture, owner, "The boiler service is due in March.");
     fixture.harness.clock.now = new Date("2026-12-19T12:00:00.000Z");
     await postMemory(fixture, owner, "R Score 34.8");
     await postMemory(fixture, owner, "R Score 34.35");
@@ -414,6 +414,23 @@ describe("RC2 conflict tools", () => {
     expect(text).toContain("Bins go out on Tuesday.");
     expect(text).toContain("Conflicting pairs:");
     expect(text).toContain("Different numeric value");
+    expect(text).toContain("Memories due for review: 1");
+    const stale = (
+      summary.details as {
+        stale: {
+          total: number;
+          overflow: number;
+          items: Array<{ id: string; text: string; reviewBy: string | null }>;
+        };
+      }
+    ).stale;
+    expect(stale.total).toBe(1);
+    expect(stale.overflow).toBe(0);
+    expect(stale.items[0]).toMatchObject({
+      id: boiler.id,
+      text: "The boiler service is due in March.",
+    });
+    expect(stale.items[0]?.reviewBy).not.toBeNull();
 
     const otherConversation = await createConversation(fixture, fixture.other);
     const otherRun = otherMemoryRun(fixture, otherConversation.id, () => fixture.harness.clock.now);
@@ -1872,6 +1889,48 @@ describe("RC3 proposal lifecycle and queue", () => {
       cursor: "not-a-cursor",
     });
     expect(badCursor.isError).toBe(true);
+    // Exact lookup by ID returns the full proposed note body beyond page 1.
+    const lookup = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      proposalId: longProposalId,
+    });
+    expect(lookup.isError).toBe(false);
+    const lookupDetails = lookup.details as {
+      items: Array<{ id: string; kind: string; body?: string; tags?: string[] }>;
+    };
+    expect(lookupDetails.items).toHaveLength(1);
+    expect(lookupDetails.items[0]?.kind).toBe("note");
+    expect(lookupDetails.items[0]?.body).toContain("END");
+    expect(resultText(lookup)).toContain(longBody);
+    const wrongKind = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      proposalId: longProposalId,
+      kind: "memory",
+    });
+    expect(wrongKind.isError).toBe(true);
+    expect(resultText(wrongKind)).toContain("Proposal not found");
+    const missing = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      proposalId: "no-such-proposal",
+    });
+    expect(missing.isError).toBe(true);
+    expect(resultText(missing)).toContain("Proposal not found");
+    const mixedLookup = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, {
+      proposalId: longProposalId,
+      limit: 1,
+    });
+    expect(mixedLookup.isError).toBe(true);
+    expect(resultText(mixedLookup)).toContain("Invalid pending proposal lookup");
+    const kindAlone = await invokeTool(run, MEMORY_PENDING_PROPOSALS_TOOL_NAME, { kind: "note" });
+    expect(kindAlone.isError).toBe(true);
+    expect(resultText(kindAlone)).toContain("Invalid pending proposal lookup");
+    // memory_propose rejects mixing top-level fields with items before any write.
+    const mixedPropose = await invokeTool(run, MEMORY_PROPOSE_TOOL_NAME, {
+      action: "create",
+      text: "Mixed top level text",
+      items: [{ action: "create", text: "Mixed item text" }],
+    });
+    expect(mixedPropose.isError).toBe(true);
+    expect(resultText(mixedPropose)).toContain(
+      "Use either top-level proposal fields or items, not both.",
+    );
   });
 });
 

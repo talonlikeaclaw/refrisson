@@ -136,7 +136,7 @@ describe("ProposalClaimGate checkpoint partitions", () => {
     for (const ch of " notes waiting for review.") outputs.push(...gate.pushDelta(ch));
     outputs.push(...gate.finish());
     expect(outputs.join("")).toBe(
-      "Note proposal (create, pending): note-1. [Review on Proposals](/proposals?kind=note&id=note-1)",
+      "Note proposal ready. [Open in Proposals](/proposals?kind=note&id=note-1)",
     );
   });
 
@@ -217,5 +217,82 @@ describe("ProposalClaimGate checkpoint partitions", () => {
     expect(feedTiny(makeGate(), "There are two pending notes waiting for review")).toBe(
       "There are no pending proposals.",
     );
+  });
+});
+
+describe("ProposalClaimGate auto-approval hold", () => {
+  function makeHoldGate() {
+    return new ProposalClaimGate({
+      incognito: false,
+      holdClaims: true,
+      verifyPending: (kind, id) => ({
+        kind,
+        id,
+        action: "create",
+        reviewPath: `/proposals?kind=${kind}&id=${id}`,
+      }),
+      pendingCount: () => 1,
+    });
+  }
+
+  it("withholds claim text until classification and replaces it with a receipt", () => {
+    const gate = makeHoldGate();
+    gate.addProof({
+      kind: "memory",
+      id: "m1",
+      action: "create",
+      reviewPath: "/proposals?kind=memory&id=m1",
+    });
+    const streamed = gate
+      .pushDelta("Done. I saved that memory as a pending proposal for review.")
+      .join("");
+    expect(streamed).not.toContain("/proposals?kind=memory&id=m1");
+    expect(streamed).not.toContain("saved that memory as a pending proposal");
+    gate.markAutoAccepted("memory", "m1");
+    const released = [...gate.releaseHeldClaims(), ...gate.finish()].join("");
+    expect(released).not.toContain("/proposals?kind=memory&id=m1");
+    expect(gate.emittedText()).toContain("Done. ");
+    expect(gate.emittedText()).toContain("Automatically saved a memory.");
+    expect(gate.emittedText()).not.toContain("Pending memory proposal");
+  });
+
+  it("releases the normal pending claim text when nothing was auto-accepted", () => {
+    const gate = makeHoldGate();
+    gate.addProof({
+      kind: "memory",
+      id: "m1",
+      action: "create",
+      reviewPath: "/proposals?kind=memory&id=m1",
+    });
+    gate.pushDelta("I saved that memory as a pending proposal for review.");
+    gate.releaseHeldClaims();
+    gate.finish();
+    expect(gate.emittedText()).toContain("/proposals?kind=memory&id=m1");
+    expect(gate.emittedText()).not.toContain("Automatically saved");
+  });
+
+  it("holds a claim emitted before the proof exists", () => {
+    const gate = makeHoldGate();
+    const streamed = gate
+      .pushDelta("I saved that memory as a pending proposal for review.")
+      .join("");
+    expect(streamed).not.toContain("saved that memory");
+    gate.addProof({
+      kind: "memory",
+      id: "m1",
+      action: "create",
+      reviewPath: "/proposals?kind=memory&id=m1",
+    });
+    gate.markAutoAccepted("memory", "m1");
+    gate.releaseHeldClaims();
+    gate.finish();
+    expect(gate.emittedText()).toContain("Automatically saved a memory.");
+    expect(gate.emittedText()).not.toContain("/proposals?kind=memory&id=m1");
+  });
+
+  it("streams non-claim prose mentioning notes before any proof", () => {
+    const gate = makeHoldGate();
+    const streamed = gate.pushDelta("Here are your notes on the fence.").join("");
+    expect(streamed).toContain("Here are your notes on the fence.");
   });
 });

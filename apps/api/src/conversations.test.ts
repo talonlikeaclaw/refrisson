@@ -2011,6 +2011,314 @@ describe("conversation API", () => {
     expect(memoryListResponseSchema.parse(await memories.json()).memories).toHaveLength(0);
   });
 
+  it("auto-approves a grounded journal memory proposal only when the chat opted in", async () => {
+    const { fixture } = await createFixture((request, response) => {
+      const bodyText = JSON.stringify(request.body);
+      if (bodyText.includes("Write the conversation title now.")) {
+        streamText(response, ["Morning walks"]);
+        return;
+      }
+      if (bodyText.includes("classify proposed note and memory saves")) {
+        const at = bodyText.indexOf("candidates");
+        const candidateId =
+          at >= 0 ? (/\\"id\\":\\"([^\\"]+)\\"/.exec(bodyText.slice(at))?.[1] ?? "") : "";
+        streamText(response, [`{"eligibleProposalIds":["${candidateId}"]}`]);
+        return;
+      }
+      const toolMessages =
+        request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+      if (toolMessages === 0) {
+        streamToolCall(response, {
+          id: "call-auto-memory",
+          name: "memory_propose",
+          arguments: {
+            action: "create",
+            text: "I prefer morning walks.",
+            reason: "User stated the preference",
+          },
+        });
+      } else {
+        streamText(response, ["I saved that memory as a pending proposal for review."]);
+      }
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const conversation = await createConversation(fixture, fixture.owner);
+    const patch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(patch.status).toBe(200);
+    expect(conversationSchema.parse(await patch.json()).autoApproveProposals).toBe(true);
+
+    const sent = await sendMessage(
+      fixture,
+      fixture.owner,
+      conversation.id,
+      "Please remember that I prefer morning walks.",
+    );
+    expect(sent.status).toBe(200);
+    const events = parseSseEvents(await sent.text());
+    const closed = events.filter((event) => event.type === "proposal.closed");
+    expect(closed).toHaveLength(1);
+    expect(closed[0]).toMatchObject({ kind: "memory", status: "accepted" });
+    expect(eventText(events)).toContain("Automatically saved a memory.");
+
+    const memories = await requestAs(fixture.harness.app, fixture.owner, "/api/memories");
+    const listed = memoryListResponseSchema.parse(await memories.json());
+    expect(listed.memories).toHaveLength(1);
+    expect(listed.memories[0]?.text).toBe("I prefer morning walks.");
+    const proposals = await requestAs(fixture.harness.app, fixture.owner, "/api/memory-proposals");
+    expect(memoryProposalListResponseSchema.parse(await proposals.json()).proposals).toHaveLength(
+      0,
+    );
+    expect(eventText(events)).not.toContain("/proposals?kind=memory&id=");
+    expect(eventText(events)).not.toContain("Pending memory proposal");
+  });
+
+  it("inherits account auto-approval and lets per-chat overrides win", async () => {
+    let proposalCount = 0;
+    const proposalTexts = [
+      "I prefer morning walks.",
+      "I prefer evening walks.",
+      "I prefer afternoon walks.",
+      "I prefer sunrise walks.",
+      "I prefer sunset walks.",
+    ];
+    const { fixture } = await createFixture((request, response) => {
+      const bodyText = JSON.stringify(request.body);
+      if (bodyText.includes("Write the conversation title now.")) {
+        streamText(response, ["Morning walks"]);
+        return;
+      }
+      if (bodyText.includes("classify proposed note and memory saves")) {
+        const at = bodyText.indexOf("candidates");
+        const candidateId =
+          at >= 0 ? (/\\"id\\":\\"([^\\"]+)\\"/.exec(bodyText.slice(at))?.[1] ?? "") : "";
+        streamText(response, [`{"eligibleProposalIds":["${candidateId}"]}`]);
+        return;
+      }
+      const toolMessages =
+        request.body?.messages?.filter((message) => message.role === "tool").length ?? 0;
+      if (toolMessages === 0) {
+        const text = proposalTexts[proposalCount] ?? `I prefer walk number ${proposalCount}.`;
+        proposalCount += 1;
+        streamToolCall(response, {
+          id: "call-auto-memory",
+          name: "memory_propose",
+          arguments: {
+            action: "create",
+            text,
+            reason: "User stated the preference",
+          },
+        });
+      } else {
+        streamText(response, ["I saved that memory as a pending proposal for review."]);
+      }
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const enableAccount = await requestAs(fixture.harness.app, fixture.owner, "/api/settings", {
+      method: "PATCH",
+      body: { autoApproveProposals: true },
+    });
+    expect(enableAccount.status).toBe(200);
+
+    const inherited = await createConversation(fixture, fixture.owner);
+    expect(inherited.autoApproveProposals).toBeNull();
+    const inheritedSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      inherited.id,
+      "Remember that I prefer morning walks.",
+    );
+    expect(inheritedSend.status).toBe(200);
+    expect(
+      parseSseEvents(await inheritedSend.text())
+        .filter((event) => event.type === "proposal.closed")
+        .map((event) => (event.type === "proposal.closed" ? event.status : null)),
+    ).toEqual(["accepted"]);
+
+    const overriddenOff = await createConversation(fixture, fixture.owner);
+    const offPatch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overriddenOff.id}`,
+      { method: "PATCH", body: { autoApproveProposals: false } },
+    );
+    expect(offPatch.status).toBe(200);
+    expect(conversationSchema.parse(await offPatch.json()).autoApproveProposals).toBe(false);
+    const offSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      overriddenOff.id,
+      "Remember that I prefer morning walks.",
+    );
+    expect(offSend.status).toBe(200);
+    expect(parseSseEvents(await offSend.text()).some((e) => e.type === "proposal.closed")).toBe(
+      false,
+    );
+    const resetPatch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overriddenOff.id}`,
+      { method: "PATCH", body: { autoApproveProposals: null } },
+    );
+    expect(resetPatch.status).toBe(200);
+    expect(conversationSchema.parse(await resetPatch.json()).autoApproveProposals).toBeNull();
+    const resetSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      overriddenOff.id,
+      "Remember that I prefer morning walks.",
+    );
+    expect(resetSend.status).toBe(200);
+    expect(
+      parseSseEvents(await resetSend.text()).some((event) => event.type === "proposal.closed"),
+    ).toBe(true);
+
+    const disableAccount = await requestAs(fixture.harness.app, fixture.owner, "/api/settings", {
+      method: "PATCH",
+      body: { autoApproveProposals: false },
+    });
+    expect(disableAccount.status).toBe(200);
+    const overriddenOn = await createConversation(fixture, fixture.owner);
+    expect(overriddenOn.autoApproveProposals).toBeNull();
+    const onPatch = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overriddenOn.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(onPatch.status).toBe(200);
+    expect(conversationSchema.parse(await onPatch.json()).autoApproveProposals).toBe(true);
+    const onSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      overriddenOn.id,
+      "Remember that I prefer morning walks.",
+    );
+    expect(onSend.status).toBe(200);
+    expect(
+      parseSseEvents(await onSend.text()).some(
+        (event) => event.type === "proposal.closed" && event.status === "accepted",
+      ),
+    ).toBe(true);
+    const cleared = await requestAs(
+      fixture.harness.app,
+      fixture.owner,
+      `/api/conversations/${overriddenOn.id}`,
+      { method: "PATCH", body: { autoApproveProposals: null } },
+    );
+    expect(cleared.status).toBe(200);
+    expect(conversationSchema.parse(await cleared.json()).autoApproveProposals).toBeNull();
+    const clearedSend = await sendMessage(
+      fixture,
+      fixture.owner,
+      overriddenOn.id,
+      "Remember that I prefer morning walks.",
+    );
+    expect(clearedSend.status).toBe(200);
+    expect(
+      parseSseEvents(await clearedSend.text()).some((event) => event.type === "proposal.closed"),
+    ).toBe(false);
+
+    const memories = memoryListResponseSchema.parse(
+      await (await requestAs(fixture.harness.app, fixture.owner, "/api/memories")).json(),
+    );
+    expect(memories.memories).toHaveLength(3);
+  });
+
+  it("rejects incognito auto-approval overrides and busy-turn enabling", async () => {
+    const { fixture } = await createFixture((_request, response) => {
+      streamText(response, ["Late"]);
+    });
+    await storeCredential(fixture, fixture.owner, ownerSecret);
+    const incognito = await createConversation(fixture, fixture.owner, { incognito: true });
+    for (const value of [true, false, null]) {
+      const response = await requestAs(
+        fixture.harness.app,
+        fixture.owner,
+        `/api/conversations/${incognito.id}`,
+        { method: "PATCH", body: { autoApproveProposals: value } },
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: "AUTO_APPROVAL_UNAVAILABLE" });
+    }
+
+    const started = deferred();
+    const release = deferred();
+    const busyFixture = await createFixture(async (_request, response) => {
+      started.resolve();
+      await release.promise;
+      streamText(response, ["Late"]);
+    });
+    await storeCredential(busyFixture.fixture, busyFixture.fixture.owner, ownerSecret);
+    const conversation = await createConversation(busyFixture.fixture, busyFixture.fixture.owner);
+    expect(conversation.autoApproveProposals).toBeNull();
+    const pendingSend = sendMessage(
+      busyFixture.fixture,
+      busyFixture.fixture.owner,
+      conversation.id,
+      "Slow",
+    );
+    await started.promise;
+
+    const enable = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(enable.status).toBe(409);
+    expect(await enable.json()).toMatchObject({ code: "CONVERSATION_BUSY" });
+
+    const disable = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: false } },
+    );
+    expect(disable.status).toBe(200);
+    expect(conversationSchema.parse(await disable.json()).autoApproveProposals).toBe(false);
+
+    const reset = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: null } },
+    );
+    expect(reset.status).toBe(200);
+    expect(conversationSchema.parse(await reset.json()).autoApproveProposals).toBeNull();
+
+    const enableAccount = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      "/api/settings",
+      { method: "PATCH", body: { autoApproveProposals: true } },
+    );
+    expect(enableAccount.status).toBe(200);
+    const resetToEnabled = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: null } },
+    );
+    expect(resetToEnabled.status).toBe(409);
+    expect(await resetToEnabled.json()).toMatchObject({ code: "CONVERSATION_BUSY" });
+    const disableAgain = await requestAs(
+      busyFixture.fixture.harness.app,
+      busyFixture.fixture.owner,
+      `/api/conversations/${conversation.id}`,
+      { method: "PATCH", body: { autoApproveProposals: false } },
+    );
+    expect(disableAgain.status).toBe(200);
+
+    release.resolve();
+    expect((await pendingSend).status).toBe(200);
+    expect(await (await pendingSend).text()).toContain("Late");
+  });
+
   it("stores a pending proposal from note_write without writing a note", async () => {
     const { fixture } = await createFixture((request, response) => {
       if (JSON.stringify(request.body).includes("Write the conversation title now.")) {
@@ -2060,7 +2368,7 @@ describe("conversation API", () => {
       sourceMessageId: assistantMessageId,
     });
     expect(eventText(events)).toMatch(
-      /^Note proposal \(create, pending\): [0-9a-f-]+\. \[Review on Proposals\]\(\/proposals\?kind=note&id=[0-9a-f-]+\)$/,
+      /^Note proposal ready\. \[Open in Proposals\]\(\/proposals\?kind=note&id=[0-9a-f-]+\)$/,
     );
 
     const listResponse = await requestAs(fixture.harness.app, fixture.owner, "/api/note-proposals");
@@ -3340,7 +3648,7 @@ describe("conversation API", () => {
       index: 1,
       kind: "note" as const,
       title: "Installing Node.js on Ubuntu 22.04",
-      meta: "Note · Updated 2026-12-19 · Tags: nodejs, ubuntu",
+      meta: "Note · Updated 2026-12-19 · Evidence: none · Status: active · Review by: none · Tags: nodejs, ubuntu",
       snippet: "Install Node with the NodeSource setup script, then verify with node --version.",
     };
     expect(citationEvents).toEqual([expectedCitation]);
@@ -3367,7 +3675,7 @@ describe("conversation API", () => {
       kind: "note",
       refId: `note-${note.id}`,
       title: "Installing Node.js on Ubuntu 22.04",
-      meta: "Note · Updated 2026-12-19 · Tags: nodejs, ubuntu",
+      meta: "Note · Updated 2026-12-19 · Evidence: none · Status: active · Review by: none · Tags: nodejs, ubuntu",
     });
   });
 
@@ -5265,7 +5573,8 @@ describe("conversation API", () => {
     expect(batch.status).toBe(200);
     const batchEvents = parseSseEvents(await batch.text());
     const batchText = eventText(batchEvents);
-    expect(batchText).toContain("Memory proposal (create, pending):");
+    expect(batchText).toContain("Pending proposals (2):");
+    expect(batchText).toContain("- Memory create: [Open in Proposals](");
     expect(batchText).toContain("/proposals?kind=memory&id=");
     const proposals = memoryProposalListResponseSchema.parse(
       await (await requestAs(fixture.harness.app, fixture.owner, "/api/memory-proposals")).json(),

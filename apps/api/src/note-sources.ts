@@ -3,7 +3,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 
-interface MdNode {
+export interface MdNode {
   type: string;
   value?: string;
   children?: MdNode[];
@@ -30,7 +30,7 @@ const SKIPPED_ANCESTORS: Record<string, true> = {
   definition: true,
 };
 
-function parseMarkdown(markdown: string): MdNode {
+export function parseMarkdown(markdown: string): MdNode {
   return fromMarkdown(markdown, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],

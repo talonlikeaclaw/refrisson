@@ -8,9 +8,11 @@ import {
   type Note,
   type NoteInboxItem,
   type NoteIngestInput,
+  type NoteProposalAcceptInput,
   type NoteProposalChanges,
   type NoteProposalSnapshot,
   type NoteSummary,
+  noteBacklinksResponseSchema,
   noteContradictionListResponseSchema,
   noteContradictionResolveInputSchema,
   noteContradictionResolveResponseSchema,
@@ -36,15 +38,20 @@ import {
   noteProposalDismissResponseSchema,
   noteProposalListResponseSchema,
   noteProposalStatusSchema,
+  noteRelatedInputSchema,
+  noteRelatedResponseSchema,
+  noteReviewResponseSchema,
   noteSchema,
   noteSourceUrlSchema,
   noteSummaryFrom,
   noteUpdateInputSchema,
   proposalActionSchema,
+  type StoredNoteProposal,
 } from "@refrisson/shared";
 import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { AppAuth } from "./auth.js";
+import { resolveAutoApprove } from "./auto-approval.js";
 import type { CredentialConfig, UsageConfig } from "./config.js";
 import { loadCitationsForMessages } from "./conversation-data.js";
 import type { AppDatabase } from "./db/index.js";
@@ -64,6 +71,13 @@ import {
   type NoteCurationContext,
   noteTitleFromText,
 } from "./note-curation.js";
+import {
+  brokenLinkIssues,
+  buildNoteTitleIndex,
+  extractNoteLinks,
+  findNoteBacklinks,
+  findRelatedNotes,
+} from "./note-links.js";
 import { renderNoteSources } from "./note-sources.js";
 import { type ExtractedPageContent, extractPageContent } from "./page-extract.js";
 import type { ProviderCatalog } from "./provider-catalog.js";
@@ -551,6 +565,539 @@ function errorResponse(c: Context, error: unknown): Response {
 
 export const noteUserLock = createKeyedMutex<string>();
 
+type NoteProposalRow = typeof noteProposals.$inferSelect;
+
+function rowTags(row: NoteProposalRow): string[] {
+  try {
+    const parsed: unknown = JSON.parse(row.tagsJson);
+    return Array.isArray(parsed)
+      ? parsed.filter((tag): tag is string => typeof tag === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseProposalChanges(changesJson: string | null) {
+  if (changesJson === null) return null;
+  try {
+    const parsed = noteProposalChangesSchema.safeParse(JSON.parse(changesJson));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+function toStoredNoteProposal(row: NoteProposalRow) {
+  const changes = parseProposalChanges(row.changesJson);
+  return {
+    id: row.id,
+    action: proposalActionSchema.parse(row.action),
+    ...(row.targetNoteId ? { targetNoteId: row.targetNoteId } : {}),
+    ...(row.targetTitle ? { targetTitle: row.targetTitle } : {}),
+    title: row.title,
+    body: row.body,
+    tags: rowTags(row),
+    ...(changes?.changedFields !== undefined ? { changedFields: changes.changedFields } : {}),
+    ...(changes?.noteStatus !== undefined ? { noteStatus: changes.noteStatus } : {}),
+    ...(changes?.epistemic !== undefined ? { epistemic: changes.epistemic } : {}),
+    ...(changes?.reviewBy !== undefined ? { reviewBy: changes.reviewBy } : {}),
+    ...(row.reason ? { reason: row.reason } : {}),
+    ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
+    status: noteProposalStatusSchema.parse(row.status),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export type { StoredNoteProposal };
+
+function findNoteProposal(db: AppDatabase, id: string): NoteProposalRow | undefined {
+  return db.select().from(noteProposals).where(eq(noteProposals.id, id)).get();
+}
+
+function proposalStale(
+  current: Note,
+  row: NoteProposalRow,
+  action: "create" | "update" | "delete" | "merge",
+  changedContent: ReadonlySet<"title" | "body" | "tags">,
+  changes: NoteProposalChanges | null,
+): boolean {
+  if (action === "create") return false;
+  if (changes?.snapshot) {
+    const snapshot: NoteProposalSnapshot = changes.snapshot;
+    const tagsChanged =
+      current.tags.length !== snapshot.tags.length ||
+      current.tags.some((tag, index) => tag !== snapshot.tags[index]);
+    if (action === "delete") {
+      return (
+        current.title !== snapshot.title ||
+        current.body !== snapshot.body ||
+        tagsChanged ||
+        current.status !== snapshot.status ||
+        current.epistemic !== snapshot.epistemic ||
+        current.reviewBy !== snapshot.reviewBy
+      );
+    }
+    if (action !== "update") return false;
+    if (changedContent.has("title") && current.title !== snapshot.title) return true;
+    if (changedContent.has("body") && current.body !== snapshot.body) return true;
+    if (changedContent.has("tags") && tagsChanged) return true;
+    if (changes.noteStatus !== undefined && current.status !== snapshot.status) return true;
+    if (changes.epistemic !== undefined && current.epistemic !== snapshot.epistemic) return true;
+    if (changes.reviewBy !== undefined && current.reviewBy !== snapshot.reviewBy) return true;
+    return false;
+  }
+  return row.targetTitle !== null && current.title !== row.targetTitle;
+}
+
+function insertNoteAuditEvent(
+  options: NoteRoutesOptions,
+  now: () => Date,
+  userId: string,
+  action: string,
+  targetType: string,
+  targetId: string,
+  metadataJson = "{}",
+): string {
+  const id = randomUUID();
+  options.db
+    .insert(auditEvents)
+    .values({
+      id,
+      userId,
+      action,
+      targetType,
+      targetId,
+      metadataJson,
+      createdAt: now(),
+    })
+    .run();
+  return id;
+}
+
+function findStartedNoteApprovalAudits(
+  options: NoteRoutesOptions,
+  userId: string,
+  proposalId: string,
+) {
+  const rows = options.db
+    .select()
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.userId, userId),
+        eq(auditEvents.action, "note.proposal_auto_approval_started"),
+      ),
+    )
+    .orderBy(desc(auditEvents.createdAt))
+    .all();
+  return rows.filter((row) => {
+    try {
+      const metadata: unknown = JSON.parse(row.metadataJson);
+      return (
+        typeof metadata === "object" &&
+        metadata !== null &&
+        "proposalId" in metadata &&
+        metadata.proposalId === proposalId
+      );
+    } catch {
+      return false;
+    }
+  });
+}
+
+export type AcceptStoredNoteResult =
+  | { ok: true; proposal: StoredNoteProposal; note: Note | null }
+  | { ok: false; status: number; code?: string; error: string };
+
+function noteAcceptFailure(error: unknown): AcceptStoredNoteResult {
+  if (error instanceof NoteFileError) {
+    return { ok: false, status: 500, code: "NOTE_FILE_INVALID", error: error.message };
+  }
+  return { ok: false, status: 500, error: "Note request failed" };
+}
+
+export async function acceptStoredNoteProposal(
+  options: NoteRoutesOptions,
+  args: {
+    userId: string;
+    proposalId: string;
+    input: NoteProposalAcceptInput;
+    mode: "manual" | "automatic";
+    autoContext?: { conversationId: string; messageId: string };
+  },
+): Promise<AcceptStoredNoteResult> {
+  const now = options.now ?? (() => new Date());
+  const userId = args.userId;
+  return noteUserLock(userId, async (): Promise<AcceptStoredNoteResult> => {
+    const row = findNoteProposal(options.db, args.proposalId);
+    if (!row) return { ok: false, status: 404, error: "Note proposal not found" };
+    if (row.userId !== userId) return { ok: false, status: 403, error: "Forbidden" };
+    if (row.status !== "pending") {
+      return {
+        ok: false,
+        status: 409,
+        code: "NOTE_PROPOSAL_RESOLVED",
+        error: "Note proposal already resolved",
+      };
+    }
+
+    const automatic = args.mode === "automatic";
+    const input = automatic ? {} : args.input;
+    const action = proposalActionSchema.parse(row.action);
+    const changes = parseProposalChanges(row.changesJson);
+    if (automatic) {
+      if (action !== "create" && action !== "update") {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (action === "update" && changes === null) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (!args.autoContext) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      if (
+        row.conversationId !== args.autoContext.conversationId ||
+        row.sourceMessageId !== args.autoContext.messageId
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+      const conversationRow = options.db
+        .select({
+          userId: conversations.userId,
+          archivedAt: conversations.archivedAt,
+          autoApproveProposals: conversations.autoApproveProposals,
+        })
+        .from(conversations)
+        .where(eq(conversations.id, args.autoContext.conversationId))
+        .get();
+      if (
+        !conversationRow ||
+        conversationRow.userId !== userId ||
+        conversationRow.archivedAt !== null ||
+        !resolveAutoApprove(options.db, userId, conversationRow.autoApproveProposals)
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          code: "AUTO_APPROVAL_INELIGIBLE",
+          error: "This proposal cannot be approved automatically.",
+        };
+      }
+    }
+
+    try {
+      const existing = await readNotes(options.vaultRoot, userId);
+      const timestamp = now().toISOString();
+      const legacy = changes === null;
+      const changedContent = new Set<"title" | "body" | "tags">(
+        legacy ? (["title", "body", "tags"] as const) : (changes.changedFields ?? []),
+      );
+      let note: Note | null = null;
+      let startedAuditId: string | null = null;
+      let recoveredStartedAuditId: string | null = null;
+      if (action === "create") {
+        const sourceMessage = row.sourceMessageId
+          ? findOwnedNonIncognitoMessage(options.db, userId, row.sourceMessageId)
+          : null;
+        let effectiveSourceId = automatic
+          ? (row.sourceMessageId ?? null)
+          : sourceMessage
+            ? sourceMessage.id
+            : null;
+        let proposalBody = input.body ?? row.body;
+        if (!automatic) {
+          if (sourceMessage?.role === "assistant" && sourceMessage.status === "streaming") {
+            return {
+              ok: false,
+              status: 409,
+              code: "NOTE_SOURCE_STREAMING",
+              error: "Wait for the reply to finish before saving the note.",
+            };
+          }
+          if (sourceMessage === null || sourceMessage.role === "assistant") {
+            let citations =
+              sourceMessage?.role === "assistant"
+                ? (loadCitationsForMessages(options.db, userId, [sourceMessage.id]).get(
+                    sourceMessage.id,
+                  ) ?? [])
+                : [];
+            let originalReply: string | undefined;
+            if (citations.length === 0) {
+              const fallback = findLatestCitedAssistantMessage(
+                options.db,
+                userId,
+                row.conversationId,
+                row.createdAt,
+                sourceMessage?.id ?? null,
+                sourceMessage?.sequence ?? null,
+              );
+              if (fallback) {
+                citations = fallback.citations;
+                originalReply = fallback.content;
+                effectiveSourceId = fallback.id;
+              }
+            }
+            if (citations.length > 0) {
+              proposalBody = renderNoteSources(proposalBody, citations, originalReply);
+              if (proposalBody.length > NOTE_BODY_MAX_CHARS) {
+                return {
+                  ok: false,
+                  status: 400,
+                  code: "NOTE_BODY_TOO_LONG",
+                  error: "Shorten the note to leave room for its sources.",
+                };
+              }
+            }
+          }
+        }
+        const proposedEpistemic = changes?.epistemic;
+        const proposedReviewBy = changes?.reviewBy;
+        const effectiveTitle = input.title ?? row.title;
+        const effectiveTags = input.tags ?? rowTags(row);
+        const effectiveStatus = input.status ?? changes?.noteStatus ?? "active";
+        const effectiveEpistemic =
+          input.epistemic !== undefined
+            ? input.epistemic
+            : proposedEpistemic !== undefined
+              ? proposedEpistemic
+              : "assumption";
+        const effectiveReviewBy =
+          input.reviewBy !== undefined
+            ? input.reviewBy
+            : proposedReviewBy !== undefined
+              ? proposedReviewBy
+              : new Date(Date.parse(timestamp) + NOTE_REVIEW_DAYS * DAY_MS).toISOString();
+        if (!automatic) {
+          const statusDeterminable =
+            input.status !== undefined || changes?.noteStatus !== undefined;
+          const epistemicDeterminable =
+            input.epistemic !== undefined || changes?.epistemic !== undefined;
+          const reviewDeterminable =
+            input.reviewBy !== undefined || changes?.reviewBy !== undefined;
+          for (const event of findStartedNoteApprovalAudits(options, userId, row.id)) {
+            const recovered = existing.find((item) => item.id === event.targetId);
+            if (!recovered) continue;
+            const tagsMatch =
+              recovered.tags.length === effectiveTags.length &&
+              recovered.tags.every((tag, index) => tag === effectiveTags[index]);
+            const matches =
+              recovered.title === effectiveTitle &&
+              recovered.body === proposalBody &&
+              tagsMatch &&
+              (!statusDeterminable || recovered.status === effectiveStatus) &&
+              (!epistemicDeterminable || recovered.epistemic === effectiveEpistemic) &&
+              (!reviewDeterminable || recovered.reviewBy === effectiveReviewBy);
+            if (!matches) {
+              return {
+                ok: false,
+                status: 409,
+                code: "NOTE_PROPOSAL_CONFLICT",
+                error:
+                  "This note already exists with different contents. Review it before continuing.",
+              };
+            }
+            note = recovered;
+            recoveredStartedAuditId = event.id;
+            break;
+          }
+        }
+        if (!note) {
+          const noteId = randomUUID();
+          const built = noteSchema.parse({
+            id: noteId,
+            title: effectiveTitle,
+            body: proposalBody,
+            tags: effectiveTags,
+            sourceMessageId: effectiveSourceId,
+            status: effectiveStatus,
+            epistemic: effectiveEpistemic,
+            reviewBy: effectiveReviewBy,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          });
+          if (automatic) {
+            startedAuditId = insertNoteAuditEvent(
+              options,
+              now,
+              userId,
+              "note.proposal_auto_approval_started",
+              "note",
+              noteId,
+              JSON.stringify({
+                proposalId: row.id,
+                action,
+                conversationId: args.autoContext?.conversationId,
+                messageId: args.autoContext?.messageId,
+              }),
+            );
+          }
+          await writeNoteFile(options.vaultRoot, userId, built);
+          const nextNotes = [...existing, built];
+          syncNoteIndex(options.db, userId, nextNotes);
+          syncNoteContradictions(options.db, userId, nextNotes, now());
+          note = built;
+        }
+      } else {
+        if (!row.targetNoteId) return { ok: false, status: 404, error: "Note not found" };
+        const current = existing.find((item) => item.id === row.targetNoteId);
+        if (!current) return { ok: false, status: 404, error: "Note not found" };
+        if (proposalStale(current, row, action, changedContent, changes)) {
+          return {
+            ok: false,
+            status: 409,
+            code: "NOTE_PROPOSAL_STALE",
+            error:
+              "This note changed after the proposal was created. Review it again before confirming.",
+          };
+        }
+        if (action === "delete") {
+          await removeNoteFile(options.vaultRoot, userId, current.id);
+          const nextNotes = existing.filter((item) => item.id !== current.id);
+          syncNoteIndex(options.db, userId, nextNotes);
+          syncNoteContradictions(options.db, userId, nextNotes, now());
+        } else {
+          const proposedNoteStatus = changes?.noteStatus;
+          const proposedEpistemic = changes?.epistemic;
+          const proposedReviewBy = changes?.reviewBy;
+          const updatedNote = noteSchema.parse({
+            ...current,
+            title:
+              input.title !== undefined
+                ? input.title
+                : changedContent.has("title")
+                  ? row.title
+                  : current.title,
+            body:
+              input.body !== undefined
+                ? input.body
+                : changedContent.has("body")
+                  ? row.body
+                  : current.body,
+            tags:
+              input.tags !== undefined
+                ? input.tags
+                : changedContent.has("tags")
+                  ? rowTags(row)
+                  : current.tags,
+            status:
+              input.status !== undefined
+                ? input.status
+                : proposedNoteStatus !== undefined
+                  ? proposedNoteStatus
+                  : current.status,
+            epistemic:
+              input.epistemic !== undefined
+                ? input.epistemic
+                : proposedEpistemic !== undefined
+                  ? proposedEpistemic
+                  : current.epistemic,
+            reviewBy:
+              input.reviewBy !== undefined
+                ? input.reviewBy
+                : proposedReviewBy !== undefined
+                  ? proposedReviewBy
+                  : current.reviewBy,
+            updatedAt: timestamp,
+          });
+          if (automatic) {
+            startedAuditId = insertNoteAuditEvent(
+              options,
+              now,
+              userId,
+              "note.proposal_auto_approval_started",
+              "note",
+              current.id,
+              JSON.stringify({
+                proposalId: row.id,
+                action,
+                conversationId: args.autoContext?.conversationId,
+                messageId: args.autoContext?.messageId,
+              }),
+            );
+          }
+          note = updatedNote;
+          await writeNoteFile(options.vaultRoot, userId, updatedNote);
+          const nextNotes = existing.map((item) => (item.id === current.id ? updatedNote : item));
+          syncNoteIndex(options.db, userId, nextNotes);
+          syncNoteContradictions(options.db, userId, nextNotes, now());
+        }
+      }
+      options.db.transaction((tx) => {
+        tx.update(noteProposals)
+          .set({
+            status: "accepted",
+            ...(note
+              ? {
+                  title: note.title,
+                  ...(action === "create" || changedContent.has("body") || input.body !== undefined
+                    ? { body: note.body }
+                    : {}),
+                  ...(action === "create" || changedContent.has("tags") || input.tags !== undefined
+                    ? { tagsJson: JSON.stringify(note.tags) }
+                    : {}),
+                }
+              : {}),
+            updatedAt: now(),
+          })
+          .where(eq(noteProposals.id, row.id))
+          .run();
+        if (automatic) {
+          if (startedAuditId !== null) {
+            tx.update(auditEvents)
+              .set({ action: "note.proposal_auto_accepted" })
+              .where(eq(auditEvents.id, startedAuditId))
+              .run();
+          }
+        } else {
+          tx.insert(auditEvents)
+            .values({
+              id: randomUUID(),
+              userId,
+              action: "note.proposal_accepted",
+              targetType: "note_proposal",
+              targetId: row.id,
+              metadataJson: "{}",
+              createdAt: now(),
+            })
+            .run();
+          if (recoveredStartedAuditId !== null) {
+            tx.update(auditEvents)
+              .set({ action: "note.proposal_auto_accepted" })
+              .where(eq(auditEvents.id, recoveredStartedAuditId))
+              .run();
+          }
+        }
+      });
+      const updated = findNoteProposal(options.db, row.id);
+      if (!updated) return { ok: false, status: 404, error: "Note proposal not found" };
+      return { ok: true, proposal: toStoredNoteProposal(updated), note };
+    } catch (error) {
+      return noteAcceptFailure(error);
+    }
+  });
+}
+
 export class NoteCaptureError extends Error {
   readonly code: string;
   readonly status: number;
@@ -693,54 +1240,6 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     return null;
   }
 
-  type NoteProposalRow = typeof noteProposals.$inferSelect;
-
-  function rowTags(row: NoteProposalRow): string[] {
-    try {
-      const parsed: unknown = JSON.parse(row.tagsJson);
-      return Array.isArray(parsed)
-        ? parsed.filter((tag): tag is string => typeof tag === "string")
-        : [];
-    } catch {
-      return [];
-    }
-  }
-
-  function parseProposalChanges(changesJson: string | null) {
-    if (changesJson === null) return null;
-    try {
-      const parsed = noteProposalChangesSchema.safeParse(JSON.parse(changesJson));
-      return parsed.success ? parsed.data : null;
-    } catch {
-      return null;
-    }
-  }
-
-  function toStoredNoteProposal(row: NoteProposalRow) {
-    const changes = parseProposalChanges(row.changesJson);
-    return {
-      id: row.id,
-      action: proposalActionSchema.parse(row.action),
-      ...(row.targetNoteId ? { targetNoteId: row.targetNoteId } : {}),
-      ...(row.targetTitle ? { targetTitle: row.targetTitle } : {}),
-      title: row.title,
-      body: row.body,
-      tags: rowTags(row),
-      ...(changes?.changedFields !== undefined ? { changedFields: changes.changedFields } : {}),
-      ...(changes?.noteStatus !== undefined ? { noteStatus: changes.noteStatus } : {}),
-      ...(changes?.epistemic !== undefined ? { epistemic: changes.epistemic } : {}),
-      ...(changes?.reviewBy !== undefined ? { reviewBy: changes.reviewBy } : {}),
-      ...(row.reason ? { reason: row.reason } : {}),
-      ...(row.sourceMessageId ? { sourceMessageId: row.sourceMessageId } : {}),
-      status: noteProposalStatusSchema.parse(row.status),
-      createdAt: row.createdAt.toISOString(),
-    };
-  }
-
-  function findNoteProposal(id: string): NoteProposalRow | undefined {
-    return options.db.select().from(noteProposals).where(eq(noteProposals.id, id)).get();
-  }
-
   function proposalOwnershipError(
     c: Context,
     userId: string,
@@ -749,41 +1248,6 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     if (!row) return c.json({ error: "Note proposal not found" }, 404);
     if (row.userId !== userId) return c.json({ error: "Forbidden" }, 403);
     return null;
-  }
-
-  function proposalStale(
-    current: Note,
-    row: NoteProposalRow,
-    action: "create" | "update" | "delete" | "merge",
-    changedContent: ReadonlySet<"title" | "body" | "tags">,
-    changes: NoteProposalChanges | null,
-  ): boolean {
-    if (action === "create") return false;
-    if (changes?.snapshot) {
-      const snapshot: NoteProposalSnapshot = changes.snapshot;
-      const tagsChanged =
-        current.tags.length !== snapshot.tags.length ||
-        current.tags.some((tag, index) => tag !== snapshot.tags[index]);
-      if (action === "delete") {
-        return (
-          current.title !== snapshot.title ||
-          current.body !== snapshot.body ||
-          tagsChanged ||
-          current.status !== snapshot.status ||
-          current.epistemic !== snapshot.epistemic ||
-          current.reviewBy !== snapshot.reviewBy
-        );
-      }
-      if (action !== "update") return false;
-      if (changedContent.has("title") && current.title !== snapshot.title) return true;
-      if (changedContent.has("body") && current.body !== snapshot.body) return true;
-      if (changedContent.has("tags") && tagsChanged) return true;
-      if (changes.noteStatus !== undefined && current.status !== snapshot.status) return true;
-      if (changes.epistemic !== undefined && current.epistemic !== snapshot.epistemic) return true;
-      if (changes.reviewBy !== undefined && current.reviewBy !== snapshot.reviewBy) return true;
-      return false;
-    }
-    return row.targetTitle !== null && current.title !== row.targetTitle;
   }
 
   function writeProposalAudit(userId: string, action: string, proposalId: string): void {
@@ -796,18 +1260,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     targetType: string,
     targetId: string,
   ): void {
-    options.db
-      .insert(auditEvents)
-      .values({
-        id: randomUUID(),
-        userId,
-        action,
-        targetType,
-        targetId,
-        metadataJson: "{}",
-        createdAt: now(),
-      })
-      .run();
+    insertNoteAuditEvent(options, now, userId, action, targetType, targetId);
   }
 
   function noteSummaries(notes: readonly Note[]): Map<string, NoteSummary> {
@@ -891,6 +1344,78 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     }
   });
 
+  app.get("/api/notes/:id/backlinks", async (c) => {
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+    const noteId = noteIdFrom(c);
+    if (!noteId) return c.json({ error: "Note not found" }, 404);
+    const ownership = ownershipError(c, userId, noteId);
+    if (ownership) return ownership;
+
+    try {
+      const note = await readNote(options.vaultRoot, userId, noteId);
+      if (!note) return c.json({ error: "Note not found" }, 404);
+      const notes = await readNotes(options.vaultRoot, userId);
+      return c.json(
+        noteBacklinksResponseSchema.parse({ backlinks: findNoteBacklinks(notes, noteId) }),
+        200,
+      );
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
+  app.post("/api/notes/related", async (c) => {
+    const originError = rejectUntrustedOrigin(c);
+    if (originError) return originError;
+    const userId = await requireUserId(c);
+    if (!userId) return c.json({ error: "Unauthorized" }, 401);
+
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body" }, 400);
+    }
+    const parsed = noteRelatedInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid request",
+          issues: parsed.error.issues.map((issue) => issue.message),
+        },
+        400,
+      );
+    }
+    if (parsed.data.noteId) {
+      const ownership = ownershipError(c, userId, parsed.data.noteId);
+      if (ownership) return ownership;
+    }
+
+    try {
+      const notes = await readNotes(options.vaultRoot, userId);
+      if (parsed.data.noteId && !notes.some((note) => note.id === parsed.data.noteId)) {
+        return c.json({ error: "Note not found" }, 404);
+      }
+      const index = buildNoteTitleIndex(notes);
+      return c.json(
+        noteRelatedResponseSchema.parse({
+          links: extractNoteLinks(parsed.data.body, index),
+          related: findRelatedNotes({
+            notes,
+            noteId: parsed.data.noteId,
+            title: parsed.data.title,
+            tags: parsed.data.tags,
+            body: parsed.data.body,
+          }),
+        }),
+        200,
+      );
+    } catch (error) {
+      return errorResponse(c, error);
+    }
+  });
+
   app.get("/api/note-reviews", async (c) => {
     const userId = await requireUserId(c);
     if (!userId) return c.json({ error: "Unauthorized" }, 401);
@@ -909,7 +1434,48 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       const resolvedPairs = new Set(
         resolvedRows.map((row) => `${row.leftNoteId}:${row.rightNoteId}`),
       );
-      return c.json(buildNoteReviewResponse(notes, timestamp, resolvedPairs), 200);
+      const base = buildNoteReviewResponse(notes, timestamp, resolvedPairs);
+      const titleIndex = buildNoteTitleIndex(notes);
+      const summaries = noteSummaries(notes);
+      const brokenLinkReviews = notes.flatMap((note) => {
+        if (note.status === "archived") return [];
+        const issues = brokenLinkIssues(note.body, titleIndex);
+        const summary = summaries.get(note.id);
+        if (issues.length === 0 || !summary) return [];
+        return [
+          {
+            id: `broken-link:${note.id}`,
+            kind: "broken-link" as const,
+            notes: [summary],
+            summary: "This note has links that need attention.",
+            linkIssues: issues.slice(0, 50),
+          },
+        ];
+      });
+      const kindOrder: Record<string, number> = {
+        conflict: 0,
+        "broken-link": 1,
+        duplicate: 2,
+        stale: 3,
+      };
+      const reviews = [...base.reviews, ...brokenLinkReviews].sort(
+        (left, right) =>
+          (kindOrder[left.kind] ?? 99) - (kindOrder[right.kind] ?? 99) ||
+          left.id.localeCompare(right.id),
+      );
+      return c.json(
+        noteReviewResponseSchema.parse({
+          generatedAt: base.generatedAt,
+          weekOf: base.weekOf,
+          counts: {
+            ...base.counts,
+            brokenLink: brokenLinkReviews.length,
+            total: base.counts.total + brokenLinkReviews.length,
+          },
+          reviews,
+        }),
+        200,
+      );
     } catch (error) {
       return errorResponse(c, error);
     }
@@ -1323,214 +1889,25 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
       );
     }
 
-    return withUserLock(userId, async () => {
-      const row = findNoteProposal(proposalId);
-      const ownership = proposalOwnershipError(c, userId, row);
-      if (ownership) return ownership;
-      if (!row) return c.json({ error: "Note proposal not found" }, 404);
-      if (row.status !== "pending") {
-        return c.json(
-          { error: "Note proposal already resolved", code: "NOTE_PROPOSAL_RESOLVED" },
-          409,
-        );
-      }
-
-      try {
-        const action = proposalActionSchema.parse(row.action);
-        const existing = await readNotes(options.vaultRoot, userId);
-        const timestamp = now().toISOString();
-        const changes = parseProposalChanges(row.changesJson);
-        const legacy = changes === null;
-        const changedContent = new Set(
-          legacy ? (["title", "body", "tags"] as const) : (changes.changedFields ?? []),
-        );
-        let note: Note | null = null;
-        if (action === "create") {
-          const sourceMessage = row.sourceMessageId
-            ? findOwnedNonIncognitoMessage(options.db, userId, row.sourceMessageId)
-            : null;
-          let effectiveSourceId = sourceMessage ? sourceMessage.id : null;
-          let proposalBody = parsed.data.body ?? row.body;
-          if (sourceMessage?.role === "assistant" && sourceMessage.status === "streaming") {
-            return c.json(
-              {
-                error: "Wait for the reply to finish before saving the note.",
-                code: "NOTE_SOURCE_STREAMING",
-              },
-              409,
-            );
-          }
-          if (sourceMessage === null || sourceMessage.role === "assistant") {
-            let citations =
-              sourceMessage?.role === "assistant"
-                ? (loadCitationsForMessages(options.db, userId, [sourceMessage.id]).get(
-                    sourceMessage.id,
-                  ) ?? [])
-                : [];
-            let originalReply: string | undefined;
-            if (citations.length === 0) {
-              const fallback = findLatestCitedAssistantMessage(
-                options.db,
-                userId,
-                row.conversationId,
-                row.createdAt,
-                sourceMessage?.id ?? null,
-                sourceMessage?.sequence ?? null,
-              );
-              if (fallback) {
-                citations = fallback.citations;
-                originalReply = fallback.content;
-                effectiveSourceId = fallback.id;
-              }
-            }
-            if (citations.length > 0) {
-              proposalBody = renderNoteSources(proposalBody, citations, originalReply);
-              if (proposalBody.length > NOTE_BODY_MAX_CHARS) {
-                return c.json(
-                  {
-                    error: "Shorten the note to leave room for its sources.",
-                    code: "NOTE_BODY_TOO_LONG",
-                  },
-                  400,
-                );
-              }
-            }
-          }
-          const proposedEpistemic = changes?.epistemic;
-          const proposedReviewBy = changes?.reviewBy;
-          note = noteSchema.parse({
-            id: randomUUID(),
-            title: parsed.data.title ?? row.title,
-            body: proposalBody,
-            tags: parsed.data.tags ?? rowTags(row),
-            sourceMessageId: effectiveSourceId,
-            status: parsed.data.status ?? changes?.noteStatus ?? "active",
-            epistemic:
-              parsed.data.epistemic !== undefined
-                ? parsed.data.epistemic
-                : proposedEpistemic !== undefined
-                  ? proposedEpistemic
-                  : "assumption",
-            reviewBy:
-              parsed.data.reviewBy !== undefined
-                ? parsed.data.reviewBy
-                : proposedReviewBy !== undefined
-                  ? proposedReviewBy
-                  : new Date(Date.parse(timestamp) + NOTE_REVIEW_DAYS * DAY_MS).toISOString(),
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          });
-          await writeNoteFile(options.vaultRoot, userId, note);
-          const nextNotes = [...existing, note];
-          syncNoteIndex(options.db, userId, nextNotes);
-          syncNoteContradictions(options.db, userId, nextNotes, now());
-        } else {
-          if (!row.targetNoteId) return c.json({ error: "Note not found" }, 404);
-          const current = existing.find((item) => item.id === row.targetNoteId);
-          if (!current) return c.json({ error: "Note not found" }, 404);
-          if (proposalStale(current, row, action, changedContent, changes)) {
-            return c.json(
-              {
-                error:
-                  "This note changed after the proposal was created. Review it again before confirming.",
-                code: "NOTE_PROPOSAL_STALE",
-              },
-              409,
-            );
-          }
-          if (action === "delete") {
-            await removeNoteFile(options.vaultRoot, userId, current.id);
-            const nextNotes = existing.filter((item) => item.id !== current.id);
-            syncNoteIndex(options.db, userId, nextNotes);
-            syncNoteContradictions(options.db, userId, nextNotes, now());
-          } else {
-            const proposedNoteStatus = changes?.noteStatus;
-            const proposedEpistemic = changes?.epistemic;
-            const proposedReviewBy = changes?.reviewBy;
-            const updatedNote = noteSchema.parse({
-              ...current,
-              title:
-                parsed.data.title !== undefined
-                  ? parsed.data.title
-                  : changedContent.has("title")
-                    ? row.title
-                    : current.title,
-              body:
-                parsed.data.body !== undefined
-                  ? parsed.data.body
-                  : changedContent.has("body")
-                    ? row.body
-                    : current.body,
-              tags:
-                parsed.data.tags !== undefined
-                  ? parsed.data.tags
-                  : changedContent.has("tags")
-                    ? rowTags(row)
-                    : current.tags,
-              status:
-                parsed.data.status !== undefined
-                  ? parsed.data.status
-                  : proposedNoteStatus !== undefined
-                    ? proposedNoteStatus
-                    : current.status,
-              epistemic:
-                parsed.data.epistemic !== undefined
-                  ? parsed.data.epistemic
-                  : proposedEpistemic !== undefined
-                    ? proposedEpistemic
-                    : current.epistemic,
-              reviewBy:
-                parsed.data.reviewBy !== undefined
-                  ? parsed.data.reviewBy
-                  : proposedReviewBy !== undefined
-                    ? proposedReviewBy
-                    : current.reviewBy,
-              updatedAt: timestamp,
-            });
-            note = updatedNote;
-            await writeNoteFile(options.vaultRoot, userId, updatedNote);
-            const nextNotes = existing.map((item) => (item.id === current.id ? updatedNote : item));
-            syncNoteIndex(options.db, userId, nextNotes);
-            syncNoteContradictions(options.db, userId, nextNotes, now());
-          }
-        }
-        options.db
-          .update(noteProposals)
-          .set({
-            status: "accepted",
-            ...(note
-              ? {
-                  title: note.title,
-                  ...(action === "create" ||
-                  changedContent.has("body") ||
-                  parsed.data.body !== undefined
-                    ? { body: note.body }
-                    : {}),
-                  ...(action === "create" ||
-                  changedContent.has("tags") ||
-                  parsed.data.tags !== undefined
-                    ? { tagsJson: JSON.stringify(note.tags) }
-                    : {}),
-                }
-              : {}),
-            updatedAt: now(),
-          })
-          .where(eq(noteProposals.id, row.id))
-          .run();
-        writeProposalAudit(userId, "note.proposal_accepted", row.id);
-        const updated = findNoteProposal(row.id);
-        if (!updated) return c.json({ error: "Note proposal not found" }, 404);
-        return c.json(
-          noteProposalAcceptResponseSchema.parse({
-            proposal: toStoredNoteProposal(updated),
-            note,
-          }),
-          200,
-        );
-      } catch (error) {
-        return errorResponse(c, error);
-      }
+    const result = await acceptStoredNoteProposal(options, {
+      userId,
+      proposalId,
+      input: parsed.data,
+      mode: "manual",
     });
+    if (!result.ok) {
+      return c.json(
+        { error: result.error, ...(result.code ? { code: result.code } : {}) },
+        result.status as 400 | 403 | 404 | 409 | 500,
+      );
+    }
+    return c.json(
+      noteProposalAcceptResponseSchema.parse({
+        proposal: result.proposal,
+        note: result.note,
+      }),
+      200,
+    );
   });
 
   app.post("/api/note-proposals/:id/dismiss", async (c) => {
@@ -1542,7 +1919,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
     if (!proposalId) return c.json({ error: "Note proposal not found" }, 404);
 
     return withUserLock(userId, async () => {
-      const row = findNoteProposal(proposalId);
+      const row = findNoteProposal(options.db, proposalId);
       const ownership = proposalOwnershipError(c, userId, row);
       if (ownership) return ownership;
       if (!row) return c.json({ error: "Note proposal not found" }, 404);
@@ -1558,7 +1935,7 @@ export function registerNoteRoutes(app: Hono, options: NoteRoutesOptions): void 
         .where(eq(noteProposals.id, row.id))
         .run();
       writeProposalAudit(userId, "note.proposal_dismissed", row.id);
-      const updated = findNoteProposal(row.id);
+      const updated = findNoteProposal(options.db, row.id);
       if (!updated) return c.json({ error: "Note proposal not found" }, 404);
       return c.json(
         noteProposalDismissResponseSchema.parse({ proposal: toStoredNoteProposal(updated) }),

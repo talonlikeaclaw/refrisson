@@ -44,6 +44,7 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      autoApproveProposals: false,
     });
   });
 
@@ -76,6 +77,7 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      autoApproveProposals: false,
     });
 
     const session = await authRequest(harness.app, "/get-session", { cookie: account.cookie });
@@ -100,6 +102,7 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      autoApproveProposals: false,
     });
 
     const timezoneOnly = await requestAs(harness.app, account, "/api/settings", {
@@ -126,6 +129,25 @@ describe("settings API", () => {
     expect(
       accountSettingsResponseSchema.parse(await thinkingCleared.json()).settings,
     ).toMatchObject({ thinkingLevel: null });
+
+    const autoApproved = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { autoApproveProposals: true },
+    });
+    expect(autoApproved.status).toBe(200);
+    expect(accountSettingsResponseSchema.parse(await autoApproved.json()).settings).toMatchObject({
+      autoApproveProposals: true,
+    });
+
+    const autoApprovedPreserved = await requestAs(harness.app, account, "/api/settings", {
+      method: "PATCH",
+      body: { name: "Sammy" },
+    });
+    expect(autoApprovedPreserved.status).toBe(200);
+    expect(
+      accountSettingsResponseSchema.parse(await autoApprovedPreserved.json()).settings,
+    ).toMatchObject({ name: "Sammy", autoApproveProposals: true });
+    expect(await readSettings(harness, account)).toMatchObject({ autoApproveProposals: true });
   });
 
   it("rejects invalid settings, malformed JSON, and untrusted origins", async () => {
@@ -169,6 +191,7 @@ describe("settings API", () => {
       { timezone: "+02:00" },
       { notifications: { enabled: "yes" } },
       { thinkingLevel: "extreme" },
+      { autoApproveProposals: "yes" },
     ]) {
       const response = await requestAs(harness.app, account, "/api/settings", {
         method: "PATCH",
@@ -220,6 +243,7 @@ describe("settings API", () => {
       defaultProvider: harness.credentialConfig.defaultProvider,
       defaultModel: harness.credentialConfig.defaultModel,
       thinkingLevel: null,
+      autoApproveProposals: false,
     });
 
     const rows = harness.db.db.select().from(userSettings).all();

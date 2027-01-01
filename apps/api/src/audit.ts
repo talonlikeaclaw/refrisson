@@ -1,5 +1,5 @@
 import { auditListQuerySchema, auditListResponseSchema } from "@refrisson/shared";
-import { and, desc, eq, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray } from "drizzle-orm";
 import type { Hono } from "hono";
 import type { AppAuth } from "./auth.js";
 import type { AppDatabase } from "./db/index.js";
@@ -60,10 +60,21 @@ export function registerAuditRoutes(app: Hono, options: AuditRoutesOptions): voi
     }
 
     pruneAuditEvents(options.db, session.user.id);
+    const conditions = [eq(auditEvents.userId, session.user.id)];
+    if (parsed.data.group === "automatic-proposals") {
+      conditions.push(
+        inArray(auditEvents.action, [
+          "memory.proposal_auto_approval_started",
+          "memory.proposal_auto_accepted",
+          "note.proposal_auto_approval_started",
+          "note.proposal_auto_accepted",
+        ]),
+      );
+    }
     const rows = options.db
       .select()
       .from(auditEvents)
-      .where(eq(auditEvents.userId, session.user.id))
+      .where(and(...conditions))
       .orderBy(desc(auditEvents.createdAt))
       .limit(parsed.data.limit)
       .all();
