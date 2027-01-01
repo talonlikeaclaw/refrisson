@@ -76,6 +76,8 @@ export function MemoryPage() {
   const [appliedQuery, setAppliedQuery] = useState(() => searchParams.get("q") ?? "");
   const location = useLocation();
   const targetedReview = location.hash === "#memory-review-title";
+  const targetedDue = location.hash === "#memory-review-due";
+  const targetedConflicts = location.hash === "#memory-review-conflicts";
   const fromReview = (location.state as { returnTo?: unknown } | null)?.returnTo === "/review";
   const [debouncedQuery, setDebouncedQuery] = useState(() => searchParams.get("q") ?? "");
   const [searchResetKey, setSearchResetKey] = useState(0);
@@ -92,6 +94,7 @@ export function MemoryPage() {
   const [editingEntry, setEditingEntry] = useState<MemoryEntry | null>(null);
   const editingId = editingEntry?.id ?? null;
   const [editText, setEditText] = useState("");
+  const [editReviewBy, setEditReviewBy] = useState<string | null>(null);
   const editInputRef = useRef<HTMLTextAreaElement>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [pendingEdit, setPendingEdit] = useState<{
@@ -114,12 +117,18 @@ export function MemoryPage() {
   const [reviewsError, setReviewsError] = useState<string | null>(null);
   const [reviewsReloadKey, setReviewsReloadKey] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(
-    () => readMemoryReviewOpen() || location.hash === "#memory-review-title",
+    () =>
+      readMemoryReviewOpen() ||
+      location.hash === "#memory-review-title" ||
+      location.hash === "#memory-review-due" ||
+      location.hash === "#memory-review-conflicts",
   );
 
   const editingVisible =
     editingEntry !== null && memories.some((entry) => entry.id === editingEntry.id);
-  const editDirty = editingEntry !== null && editText !== editingEntry.text;
+  const editDirty =
+    editingEntry !== null &&
+    (editText !== editingEntry.text || editReviewBy !== editingEntry.reviewBy);
   const unsavedGuard = useUnsavedChanges(editDirty);
 
   useEffect(() => {
@@ -274,6 +283,7 @@ export function MemoryPage() {
     if (reveal && !memories.some((item) => item.id === entry.id)) revealFilteredEntry(entry);
     setEditingEntry(entry);
     setEditText(entry.text);
+    setEditReviewBy(entry.reviewBy);
     setEditError(null);
     setConfirmDeleteId(null);
     setConfirmForgetId(null);
@@ -303,6 +313,7 @@ export function MemoryPage() {
   function cancelEdit() {
     setEditingEntry(null);
     setEditText("");
+    setEditReviewBy(null);
     setEditError(null);
     setConfirmDiscardEdit(false);
     setSavingId(null);
@@ -325,11 +336,15 @@ export function MemoryPage() {
     setSavingId(entry.id);
     setEditError(null);
     try {
-      const updated = await updateMemory(entry.id, { text });
+      const input: Parameters<typeof updateMemory>[1] = {};
+      if (text !== entry.text) input.text = text;
+      if (editReviewBy !== entry.reviewBy) input.reviewBy = editReviewBy;
+      const updated = await updateMemory(entry.id, input);
       setMemories((current) => current.map((item) => (item.id === entry.id ? updated : item)));
       clearHistoryCache(entry.id);
       setEditingEntry(null);
       setEditText("");
+      setEditReviewBy(null);
       setConfirmDiscardEdit(false);
       toast.success("Memory updated.", { id: "memory-status" });
       refreshReviews();
@@ -565,6 +580,81 @@ export function MemoryPage() {
     heading?.focus();
   }, [targetedReview, reviewData]);
 
+  useEffect(() => {
+    const targetId = targetedDue
+      ? "memory-review-due"
+      : targetedConflicts
+        ? "memory-review-conflicts"
+        : null;
+    if (!targetId || !reviewData) return;
+    if (!reviewOpen) {
+      setReviewOpen(true);
+      return;
+    }
+    const heading = document.getElementById(targetId);
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus();
+  }, [reviewOpen, targetedConflicts, targetedDue, reviewData]);
+  const staleReviews = (reviewData?.reviews ?? []).filter((review) => review.kind === "stale");
+  const otherReviews = (reviewData?.reviews ?? []).filter((review) => review.kind !== "stale");
+  function renderReviewItem(review: NonNullable<typeof reviewData>["reviews"][number]) {
+    const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
+    return (
+      <li key={review.id} className={`memory-review-item memory-review-item--${review.kind}`}>
+        <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
+        <p className="memory-review-item__summary">{review.summary}</p>
+        {review.reason ? (
+          <p className="memory-review-item__reason">Why it was flagged: {review.reason}</p>
+        ) : null}
+        {staleMemory?.reviewBy ? (
+          <p className="memory-review-item__reason">
+            Due{" "}
+            <time dateTime={staleMemory.reviewBy}>{formatReviewDate(staleMemory.reviewBy)}</time>
+          </p>
+        ) : null}
+        <div className="memory-review-item__memories">
+          {review.memories.map((memory) => (
+            <div key={memory.id} className="memory-review-item__memories">
+              <p className="memory-review-item__text">{memory.text}</p>
+              <div className="memory-actions">
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  aria-label={`Open memory: ${memorySnippet(memory.text)}`}
+                  onClick={() => requestStartEdit(memory, true)}
+                >
+                  Open memory
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        {staleMemory ? (
+          <div className="memory-actions">
+            <button
+              type="button"
+              className="button button--primary button--compact"
+              aria-label={`Mark memory reviewed: ${memorySnippet(staleMemory.text)}`}
+              onClick={() =>
+                void handleReview(staleMemory, { type: "review", reviewId: review.id })
+              }
+              disabled={workingId === staleMemory.id}
+            >
+              <CheckIcon />
+              <span>{workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}</span>
+            </button>
+          </div>
+        ) : null}
+        {reviewError?.id === review.id ? (
+          <p className="memory-feedback memory-feedback--error" role="alert">
+            <AlertIcon />
+            <span>{reviewError.message}</span>
+          </p>
+        ) : null}
+      </li>
+    );
+  }
+
   const memoryFilterParams = new URLSearchParams();
   if (appliedQuery.trim()) memoryFilterParams.set("q", appliedQuery.trim());
   if (statusFilter !== "active") memoryFilterParams.set("status", statusFilter);
@@ -634,7 +724,11 @@ export function MemoryPage() {
             </Link>
           </section>
 
-          {targetedReview || reviewsError || (reviewData && reviewData.reviews.length > 0) ? (
+          {targetedReview ||
+          targetedDue ||
+          targetedConflicts ||
+          reviewsError ||
+          (reviewData && reviewData.reviews.length > 0) ? (
             <ReviewDisclosure
               bodyId="memory-review-body"
               titleId="memory-review-title"
@@ -647,72 +741,30 @@ export function MemoryPage() {
               error={reviewsError}
               onRetry={refreshReviews}
             >
-              {reviewData && reviewData.reviews.length === 0 ? (
+              {reviewData &&
+              reviewData.reviews.length === 0 &&
+              !targetedDue &&
+              !targetedConflicts ? (
                 <p className="memory-review__empty">No memories to review.</p>
               ) : reviewData ? (
-                <ul className="memory-review-list">
-                  {reviewData.reviews.map((review) => {
-                    const staleMemory = review.kind === "stale" ? review.memories[0] : undefined;
-                    return (
-                      <li
-                        key={review.id}
-                        className={`memory-review-item memory-review-item--${review.kind}`}
-                      >
-                        <span className="memory-review-kind">{reviewKindLabel(review.kind)}</span>
-                        <p className="memory-review-item__summary">{review.summary}</p>
-                        {review.reason ? (
-                          <p className="memory-review-item__reason">
-                            Why it was flagged: {review.reason}
-                          </p>
-                        ) : null}
-                        <div className="memory-review-item__memories">
-                          {review.memories.map((memory) => (
-                            <div key={memory.id} className="memory-review-item__memories">
-                              <p className="memory-review-item__text">{memory.text}</p>
-                              <div className="memory-actions">
-                                <button
-                                  type="button"
-                                  className="button button--quiet button--compact"
-                                  aria-label={`Open memory: ${memorySnippet(memory.text)}`}
-                                  onClick={() => requestStartEdit(memory, true)}
-                                >
-                                  Open memory
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                        {staleMemory ? (
-                          <div className="memory-actions">
-                            <button
-                              type="button"
-                              className="button button--primary button--compact"
-                              aria-label={`Mark memory reviewed: ${memorySnippet(staleMemory.text)}`}
-                              onClick={() =>
-                                void handleReview(staleMemory, {
-                                  type: "review",
-                                  reviewId: review.id,
-                                })
-                              }
-                              disabled={workingId === staleMemory.id}
-                            >
-                              <CheckIcon />
-                              <span>
-                                {workingId === staleMemory.id ? "Saving…" : "Mark reviewed"}
-                              </span>
-                            </button>
-                          </div>
-                        ) : null}
-                        {reviewError?.id === review.id ? (
-                          <p className="memory-feedback memory-feedback--error" role="alert">
-                            <AlertIcon />
-                            <span>{reviewError.message}</span>
-                          </p>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
+                <>
+                  <h3 id="memory-review-due" tabIndex={-1}>
+                    Review due
+                  </h3>
+                  {staleReviews.length > 0 ? (
+                    <ul className="memory-review-list">{staleReviews.map(renderReviewItem)}</ul>
+                  ) : (
+                    <p className="memory-review__empty">No memories are due for review.</p>
+                  )}
+                  <h3 id="memory-review-conflicts" tabIndex={-1}>
+                    Conflicts and duplicates
+                  </h3>
+                  {otherReviews.length > 0 ? (
+                    <ul className="memory-review-list">{otherReviews.map(renderReviewItem)}</ul>
+                  ) : (
+                    <p className="memory-review__empty">No conflicts or duplicates.</p>
+                  )}
+                </>
               ) : null}
             </ReviewDisclosure>
           ) : null}
@@ -837,6 +889,8 @@ export function MemoryPage() {
                     editing={editingId === entry.id}
                     editText={editText}
                     onEditTextChange={setEditText}
+                    editReviewBy={editReviewBy}
+                    onEditReviewByChange={setEditReviewBy}
                     editInputRef={editInputRef}
                     editError={editError}
                     savingId={savingId}

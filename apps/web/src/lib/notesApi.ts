@@ -1,5 +1,6 @@
 import {
   type Note,
+  type NoteBacklinksResponse,
   type NoteContradictionListResponse,
   type NoteContradictionResolveInput,
   type NoteContradictionResolveResponse,
@@ -15,9 +16,12 @@ import {
   type NoteProposalAcceptResponse,
   type NoteProposalDismissResponse,
   type NoteProposalListResponse,
+  type NoteRelatedInput,
+  type NoteRelatedResponse,
   type NoteReviewResponse,
   type NoteStatus,
   type NoteUpdateInput,
+  noteBacklinksResponseSchema,
   noteContradictionListResponseSchema,
   noteContradictionResolveInputSchema,
   noteContradictionResolveResponseSchema,
@@ -36,6 +40,8 @@ import {
   noteProposalAcceptResponseSchema,
   noteProposalDismissResponseSchema,
   noteProposalListResponseSchema,
+  noteRelatedInputSchema,
+  noteRelatedResponseSchema,
   noteReviewResponseSchema,
   noteSchema,
   noteUpdateInputSchema,
@@ -113,6 +119,28 @@ export async function updateNote(id: string, input: NoteUpdateInput): Promise<No
 export async function deleteNote(id: string): Promise<void> {
   const json = await fetchJson(notePath(id), { method: "DELETE" });
   noteDeleteResponseSchema.parse(json);
+}
+
+export async function getNoteBacklinks(
+  id: string,
+  signal?: AbortSignal,
+): Promise<NoteBacklinksResponse> {
+  const json = await fetchJson(`${notePath(id)}/backlinks`, { signal });
+  return noteBacklinksResponseSchema.parse(json);
+}
+
+export async function getRelatedNotes(
+  input: NoteRelatedInput,
+  signal?: AbortSignal,
+): Promise<NoteRelatedResponse> {
+  const body = parseRequest(noteRelatedInputSchema, input, "Enter a note draft.");
+  const json = await fetchJson("/api/notes/related", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  return noteRelatedResponseSchema.parse(json);
 }
 
 export async function listPendingNoteProposals(

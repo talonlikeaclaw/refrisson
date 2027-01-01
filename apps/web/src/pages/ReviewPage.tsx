@@ -181,10 +181,23 @@ export function ReviewPage() {
           </PanelHeading>
           <ul className="memory-review-list">
             <ReviewRow
-              description="Old or uncertain memories that need a check."
-              title="Memories to review"
-              to="/memory#memory-review-title"
-              count={memoryReviews.status === "ready" ? memoryReviews.value.counts.total : null}
+              description="Memories whose review date has passed."
+              title="Memories due for review"
+              to="/memory#memory-review-due"
+              count={memoryReviews.status === "ready" ? memoryReviews.value.counts.stale : null}
+              loading={memoryReviews.status === "loading"}
+              unavailable={memoryReviews.status === "unavailable"}
+              onRetry={() => retry("memoryReviews")}
+            />
+            <ReviewRow
+              description="Memories that contradict each other or are saved twice."
+              title="Memory conflicts and duplicates"
+              to="/memory#memory-review-conflicts"
+              count={
+                memoryReviews.status === "ready"
+                  ? memoryReviews.value.counts.duplicate + memoryReviews.value.counts.conflict
+                  : null
+              }
               loading={memoryReviews.status === "loading"}
               unavailable={memoryReviews.status === "unavailable"}
               onRetry={() => retry("memoryReviews")}

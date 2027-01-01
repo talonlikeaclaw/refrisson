@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import { Link } from "react-router-dom";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import {
@@ -23,6 +24,8 @@ export interface MarkdownContentProps {
   mode: "answer" | "note" | "prompt";
   components?: Pick<Components, "a" | "pre">;
 }
+
+const NOTE_PANE_PATH = /^\/notes\?pane=note&id=[A-Za-z0-9._-]{1,128}$/;
 
 function remarkCitations() {
   return (tree: unknown) => {
@@ -143,6 +146,9 @@ export const MarkdownContent = memo(function MarkdownContent({
           </a>
         );
       }
+      if (mode === "note" && href && NOTE_PANE_PATH.test(href)) {
+        return <Link to={href}>{children}</Link>;
+      }
       if (callerLink) {
         const CallerLink = callerLink as ComponentType<ComponentPropsWithoutRef<"a"> & ExtraProps>;
         return (
@@ -190,9 +196,10 @@ export const MarkdownContent = memo(function MarkdownContent({
           if (url.startsWith(prefix) && url.length > prefix.length) return url;
         }
       }
+      if (mode === "note" && key === "href" && NOTE_PANE_PATH.test(url.trim())) return url.trim();
       return safeMarkdownUrl(url);
     },
-    [clobberPrefix],
+    [clobberPrefix, mode],
   );
 
   const remarkPlugins = [

@@ -5,6 +5,9 @@ import type {
   NoteEpistemicFilter,
   NoteInboxItem,
   NoteInboxSummary,
+  NoteLinkOccurrence,
+  NoteLinkTarget,
+  NoteRelatedSuggestion,
   NoteReviewResponse,
   NoteStatus,
   NoteSummary,
@@ -59,7 +62,9 @@ import {
   deleteNote,
   discardNoteInboxItem,
   getNote,
+  getNoteBacklinks,
   getNoteInboxItem,
+  getRelatedNotes,
   ingestNote,
   listNoteContradictions,
   listNoteInbox,
@@ -209,6 +214,13 @@ export function NotesPage() {
   const [reviewDate, setReviewDate] = useState("");
   const [body, setBody] = useState("");
   const [bodyOpen, setBodyOpen] = useState(false);
+  const [relatedNotes, setRelatedNotes] = useState<NoteRelatedSuggestion[]>([]);
+  const [relatedLinks, setRelatedLinks] = useState<NoteLinkOccurrence[]>([]);
+  const [relatedLinksBody, setRelatedLinksBody] = useState("");
+  const [relatedError, setRelatedError] = useState<string | null>(null);
+  const [backlinks, setBacklinks] = useState<NoteLinkTarget[]>([]);
+  const relatedControllerRef = useRef<AbortController | null>(null);
+  const relatedRequestRef = useRef(0);
   const [noteLoading, setNoteLoading] = useState(false);
   const [noteError, setNoteError] = useState<string | null>(null);
   const [noteReloadKey, setNoteReloadKey] = useState(0);
@@ -228,6 +240,87 @@ export function NotesPage() {
   const prevEditorOpenRef = useRef<boolean | null>(null);
   const panePushedRef = useRef(false);
   const editorPaneRef = useRef<HTMLElement>(null);
+  const relatedReady =
+    (pane?.kind === "note" || pane?.kind === "new") && !noteLoading && !noteError;
+  async function refreshRelated(overrides?: { title?: string; tagsInput?: string; body?: string }) {
+    if (!relatedReady && overrides === undefined) return;
+    relatedControllerRef.current?.abort();
+    const controller = new AbortController();
+    relatedControllerRef.current = controller;
+    const requestId = ++relatedRequestRef.current;
+    setRelatedError(null);
+    try {
+      const input = {
+        ...(activeNote ? { noteId: activeNote.id } : {}),
+        title: overrides?.title ?? title,
+        tags: parseNoteTags(overrides?.tagsInput ?? tagsInput),
+        body: overrides?.body ?? body,
+      };
+      const relatedResult = await getRelatedNotes(input, controller.signal);
+      if (requestId !== relatedRequestRef.current) return;
+      setRelatedNotes(relatedResult.related);
+      setRelatedLinks(relatedResult.links);
+      setRelatedLinksBody(input.body);
+    } catch (cause) {
+      if (controller.signal.aborted || requestId !== relatedRequestRef.current) return;
+      setRelatedError(cause instanceof Error ? cause.message : "Could not load related notes.");
+    }
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refreshRelated reads the latest draft state; the listed draft fields are its triggers.
+  useEffect(() => {
+    if (!relatedReady) return undefined;
+    const timer = window.setTimeout(() => void refreshRelated(), 400);
+    return () => window.clearTimeout(timer);
+  }, [relatedReady, title, tagsInput, activeNote?.id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch backlinks when the opened note identity changes.
+  useEffect(() => {
+    const controller = new AbortController();
+    if (pane?.kind === "note" && activeNote && !noteLoading) {
+      void getNoteBacklinks(activeNote.id, controller.signal)
+        .then((result) => setBacklinks(result.backlinks))
+        .catch(() => {
+          if (!controller.signal.aborted) setBacklinks([]);
+        });
+    }
+    return () => controller.abort();
+  }, [pane?.kind, activeNote?.id, noteLoading]);
+  useEffect(
+    () => () => {
+      relatedControllerRef.current?.abort();
+    },
+    [],
+  );
+  function escapeLinkTitle(value: string): string {
+    return value.replace(/([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, "\\$1");
+  }
+  function insertRelatedLink(suggestion: NoteRelatedSuggestion) {
+    const marker = `[[${escapeLinkTitle(suggestion.title)}]]`;
+    const nextBody =
+      body.trim().length > 0 ? `${body.replace(/\s*$/, "")}\n\n${marker}\n` : `${marker}\n`;
+    setBody(nextBody);
+    setBodyOpen(true);
+    void refreshRelated({ body: nextBody });
+    window.requestAnimationFrame(() => {
+      document.getElementById("note-body-input")?.focus();
+    });
+  }
+  function openLinkedNote(ref: NoteLinkTarget) {
+    const summary =
+      notes.find((note) => note.id === ref.id) ??
+      ({
+        id: ref.id,
+        title: ref.title,
+        tags: [],
+        excerpt: "",
+        sourceMessageId: null,
+        epistemic: null,
+        status: "active",
+        reviewBy: null,
+        createdAt: "",
+        updatedAt: "",
+      } satisfies NoteSummary);
+    requestOpenNote(summary);
+  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: navigationKey identifies each route entry; pane derives from it.
   useLayoutEffect(() => {
@@ -257,6 +350,10 @@ export function NotesPage() {
     setStatus("active");
     setReviewDate("");
     setBody("");
+    setRelatedNotes([]);
+    setRelatedLinks([]);
+    setRelatedError(null);
+    setBacklinks([]);
     setBodyOpen(pane?.kind === "new");
     setNoteLoading(pane?.kind === "note" && !hydratedMatches);
     setNoteError(null);
@@ -1051,6 +1148,9 @@ export function NotesPage() {
       <span>
         <GlassCounter value={reviewData.counts.duplicate} /> duplicates
       </span>
+      <span>
+        <GlassCounter value={reviewData.counts.brokenLink} /> broken links
+      </span>
     </p>
   ) : null;
   const filtered =
@@ -1332,6 +1432,14 @@ export function NotesPage() {
                 reviewDate={reviewDate}
                 setReviewDate={setReviewDate}
                 noteActionError={noteActionError}
+                relatedNotes={relatedNotes}
+                relatedLinks={relatedLinksBody === body ? relatedLinks : []}
+                relatedError={relatedError}
+                backlinks={backlinks}
+                onRetryRelated={() => void refreshRelated()}
+                onInsertRelatedLink={insertRelatedLink}
+                onOpenLinkedNote={openLinkedNote}
+                onBodyEditorDone={() => void refreshRelated()}
               />
             ) : null}
           </div>

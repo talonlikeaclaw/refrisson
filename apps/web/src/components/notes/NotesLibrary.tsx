@@ -38,6 +38,7 @@ const reviewKindLabels = {
   stale: "Review due",
   duplicate: "Duplicate",
   conflict: "Conflict",
+  "broken-link": "Broken link",
 } as const;
 
 export interface NotesLibraryProps {
@@ -307,6 +308,18 @@ export function NotesLibrary(props: NotesLibraryProps) {
                       <p className="memory-review-item__reason">
                         Why it was flagged: {review.reason}
                       </p>
+                    ) : null}
+                    {review.linkIssues && review.linkIssues.length > 0 ? (
+                      <ul className="memory-review-item__reason" aria-label="Broken links">
+                        {review.linkIssues.map((issue) => (
+                          <li key={`${issue.issue}-${issue.title}`}>
+                            [[{issue.title}]] —{" "}
+                            {issue.issue === "ambiguous"
+                              ? "Title matches more than one note."
+                              : "No note has this title."}
+                          </li>
+                        ))}
+                      </ul>
                     ) : null}
                     <div className="memory-review-item__memories">
                       {review.notes.map((note) => (

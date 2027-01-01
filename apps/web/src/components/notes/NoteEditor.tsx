@@ -1,4 +1,11 @@
-import type { Note, NoteEpistemic, NoteStatus } from "@refrisson/shared";
+import type {
+  Note,
+  NoteEpistemic,
+  NoteLinkOccurrence,
+  NoteLinkTarget,
+  NoteRelatedSuggestion,
+  NoteStatus,
+} from "@refrisson/shared";
 import { NOTE_BODY_MAX_CHARS } from "@refrisson/shared";
 import type { Dispatch, FormEvent, RefObject, SetStateAction } from "react";
 import { formatMemoryDate } from "../../lib/chat";
@@ -41,6 +48,14 @@ export interface NoteEditorProps {
   reviewDate: string;
   setReviewDate: Dispatch<SetStateAction<string>>;
   noteActionError: string | null;
+  relatedNotes: readonly NoteRelatedSuggestion[];
+  relatedLinks: readonly NoteLinkOccurrence[];
+  relatedError: string | null;
+  backlinks: readonly NoteLinkTarget[];
+  onRetryRelated: () => void;
+  onInsertRelatedLink: (suggestion: NoteRelatedSuggestion) => void;
+  onOpenLinkedNote: (ref: NoteLinkTarget) => void;
+  onBodyEditorDone: () => void;
 }
 
 export function NoteEditor(props: NoteEditorProps) {
@@ -70,6 +85,14 @@ export function NoteEditor(props: NoteEditorProps) {
     reviewDate,
     setReviewDate,
     noteActionError,
+    relatedNotes,
+    relatedLinks,
+    relatedError,
+    backlinks,
+    onRetryRelated,
+    onInsertRelatedLink,
+    onOpenLinkedNote,
+    onBodyEditorDone,
   } = props;
   return (
     <section
@@ -169,14 +192,35 @@ export function NoteEditor(props: NoteEditorProps) {
           {body.trim().length > 0 ? (
             <section className="note-field" aria-label="Note preview">
               <span className="note-field__label">Preview</span>
-              <NotePreview content={body} />
+              <NotePreview content={body} links={relatedLinks} />
+              {relatedLinks.some((link) => link.issue !== null) ? (
+                <ul className="note-field__hint" aria-label="Links that need attention">
+                  {[
+                    ...new Map(
+                      relatedLinks
+                        .filter((link) => link.issue !== null)
+                        .map((link) => [`${link.issue}:${link.title.toLowerCase()}`, link]),
+                    ).values(),
+                  ].map((link) => (
+                    <li key={`${link.issue}-${link.title}`}>
+                      [[{link.title}]] —{" "}
+                      {link.issue === "ambiguous"
+                        ? "Title matches more than one note."
+                        : "No note has this title."}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </section>
           ) : null}
           <div className="note-field">
             <details
               className="note-disclosure note-body-disclosure"
               open={bodyOpen}
-              onToggle={(event) => setBodyOpen(event.currentTarget.open)}
+              onToggle={(event) => {
+                setBodyOpen(event.currentTarget.open);
+                if (!event.currentTarget.open) onBodyEditorDone();
+              }}
             >
               <summary className="note-disclosure__summary">
                 <span className="note-field__label">Note body</span>
@@ -191,6 +235,7 @@ export function NoteEditor(props: NoteEditorProps) {
                   className="note-field__textarea"
                   value={body}
                   onChange={(event) => setBody(event.target.value)}
+                  onBlur={() => onBodyEditorDone()}
                   placeholder="Write Markdown..."
                   maxLength={NOTE_BODY_MAX_CHARS}
                   rows={12}
@@ -199,6 +244,83 @@ export function NoteEditor(props: NoteEditorProps) {
               </div>
             </details>
           </div>
+          <section className="note-field" aria-label="Related notes">
+            <span className="note-field__label">Related notes</span>
+            {relatedError ? (
+              <p className="note-feedback note-feedback--error" role="alert">
+                <AlertIcon />
+                <span>{relatedError}</span>{" "}
+                <button
+                  type="button"
+                  className="button button--quiet button--compact"
+                  onClick={onRetryRelated}
+                >
+                  Retry
+                </button>
+              </p>
+            ) : relatedNotes.length === 0 ? (
+              <p className="note-field__hint">No related notes.</p>
+            ) : (
+              <ul className="related-notes-list">
+                {relatedNotes.map((suggestion) => (
+                  <li key={suggestion.id}>
+                    <span>
+                      <strong>{suggestion.title}</strong> ·{" "}
+                      {suggestion.reason === "shared-tags" ? "Shares tags" : "Similar content"}
+                      {suggestion.tags.length > 0 ? ` (${suggestion.tags.join(", ")})` : ""}
+                    </span>
+                    <span className="memory-actions">
+                      <button
+                        type="button"
+                        className="button button--quiet button--compact"
+                        disabled={saving || deleting}
+                        onClick={() =>
+                          onOpenLinkedNote({ id: suggestion.id, title: suggestion.title })
+                        }
+                      >
+                        Open note
+                      </button>
+                      <button
+                        type="button"
+                        className="button button--quiet button--compact"
+                        disabled={saving || deleting || !suggestion.linkable}
+                        title={
+                          suggestion.linkable
+                            ? undefined
+                            : "Ambiguous title. Open the note to link it."
+                        }
+                        onClick={() => onInsertRelatedLink(suggestion)}
+                      >
+                        Insert link
+                      </button>
+                    </span>
+                    {!suggestion.linkable ? (
+                      <span className="note-field__hint">Ambiguous title. Link it manually.</span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          {activeNote && backlinks.length > 0 ? (
+            <section className="note-field" aria-label="Linked from">
+              <span className="note-field__label">Linked from</span>
+              <ul className="related-notes-list">
+                {backlinks.map((backlink) => (
+                  <li key={backlink.id}>
+                    <button
+                      type="button"
+                      className="button button--quiet button--compact"
+                      disabled={saving || deleting}
+                      onClick={() => onOpenLinkedNote(backlink)}
+                    >
+                      {backlink.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           <GlassSelect
             className="w-full"
             tempo="quick"
