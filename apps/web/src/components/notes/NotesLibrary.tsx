@@ -63,6 +63,7 @@ export interface NotesLibraryProps {
   targetedMaintenance: boolean;
   targetedContradictions: boolean;
   reviewsError: string | null;
+  reviewsPending: boolean;
   reviewData: NoteReviewResponse | null;
   reviewOpen: boolean;
   toggleReviewOpen: () => void;
@@ -120,6 +121,7 @@ export function NotesLibrary(props: NotesLibraryProps) {
     targetedMaintenance,
     targetedContradictions,
     reviewsError,
+    reviewsPending,
     reviewData,
     reviewOpen,
     toggleReviewOpen,
@@ -487,7 +489,7 @@ export function NotesLibrary(props: NotesLibraryProps) {
             </button>
           </div>
         </section>
-      ) : loading && notes.length === 0 ? (
+      ) : reviewsPending || (loading && notes.length === 0) ? (
         <section className="panel" role="status" aria-label="Loading notes">
           <span className="skeleton skeleton--short" />
           <span className="skeleton skeleton--bubble" />

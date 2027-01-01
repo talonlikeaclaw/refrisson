@@ -83,7 +83,6 @@ import {
   notesPaneKey,
   notesPanePath,
 } from "../lib/notesNavigation";
-import { readNoteReviewOpen, saveNoteReviewOpen } from "../lib/preferences";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import {
   formatReviewDate,
@@ -167,9 +166,8 @@ export function NotesPage() {
   );
   const lastFilterSerialRef = useRef(listFilterSerial(searchParams));
   const [reviewData, setReviewData] = useState<NoteReviewResponse | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(
-    () => readNoteReviewOpen() || location.hash === "#note-review-title",
-  );
+  const [reviewsLoaded, setReviewsLoaded] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(() => location.hash === "#note-review-title");
   const [contradictionsOpen, setContradictionsOpen] = useState(
     () => location.hash === "#note-contradictions-title",
   );
@@ -522,6 +520,9 @@ export function NotesPage() {
         if (controller.signal.aborted) return;
         if (redirectIfUnauthorized(cause)) return;
         setReviewsError(cause instanceof Error ? cause.message : "Could not load note reviews.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setReviewsLoaded(true);
       });
     return () => controller.abort();
   }, [reviewsReloadKey, refreshSignal]);
@@ -891,11 +892,7 @@ export function NotesPage() {
   }
 
   function toggleReviewOpen() {
-    setReviewOpen((current) => {
-      const next = !current;
-      saveNoteReviewOpen(next);
-      return next;
-    });
+    setReviewOpen((current) => !current);
   }
 
   async function handleReview(note: NoteSummary, reviewId: string) {
@@ -1213,6 +1210,7 @@ export function NotesPage() {
               targetedMaintenance={targetedMaintenance}
               targetedContradictions={targetedContradictions}
               reviewsError={reviewsError}
+              reviewsPending={!reviewsLoaded}
               reviewData={reviewData}
               reviewOpen={reviewOpen}
               toggleReviewOpen={toggleReviewOpen}

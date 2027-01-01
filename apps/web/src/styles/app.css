@@ -4201,6 +4201,19 @@ html[data-standalone="true"] .app-frame {
   margin-top: 12px;
 }
 
+@media (max-width: 599px) {
+  .memory-review .memory-actions {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+  }
+
+  .memory-review .memory-actions > .button,
+  .memory-review__error .button {
+    width: 100%;
+  }
+}
+
 .panel p.memory-review-item__reason {
   margin: 0;
   color: var(--color-muted);
