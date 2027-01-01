@@ -135,6 +135,7 @@ describe("shared contracts", () => {
       id: "conversation-1",
       title: "Kitchen",
       incognito: false,
+      autoApproveProposals: null,
       pinnedAt: null,
       archivedAt: null,
       provider: "opencode-go",
@@ -161,6 +162,15 @@ describe("shared contracts", () => {
     ).toBe(true);
     expect(() => conversationUpdateInputSchema.parse({})).toThrow();
     expect(conversationUpdateInputSchema.parse({ pinned: true })).toEqual({ pinned: true });
+    expect(conversationUpdateInputSchema.parse({ autoApproveProposals: true })).toEqual({
+      autoApproveProposals: true,
+    });
+    expect(conversationUpdateInputSchema.parse({ autoApproveProposals: false })).toEqual({
+      autoApproveProposals: false,
+    });
+    expect(conversationUpdateInputSchema.parse({ autoApproveProposals: null })).toEqual({
+      autoApproveProposals: null,
+    });
     expect(
       conversationUpdateInputSchema.parse({
         provider: "opencode-go",
@@ -354,6 +364,7 @@ describe("shared contracts", () => {
           defaultProvider: "opencode-go",
           defaultModel: "deepseek-v4-pro",
           thinkingLevel: "medium",
+          autoApproveProposals: false,
         },
       }).settings,
     ).toEqual({
@@ -364,8 +375,12 @@ describe("shared contracts", () => {
       defaultProvider: "opencode-go",
       defaultModel: "deepseek-v4-pro",
       thinkingLevel: "medium",
+      autoApproveProposals: false,
     });
     expect(accountSettingsUpdateInputSchema.parse({ name: "Sam" })).toEqual({ name: "Sam" });
+    expect(accountSettingsUpdateInputSchema.parse({ autoApproveProposals: true })).toEqual({
+      autoApproveProposals: true,
+    });
     expect(
       accountSettingsUpdateInputSchema.parse({ notifications: { weeklyDigest: false } }),
     ).toEqual({ notifications: { weeklyDigest: false } });
@@ -391,6 +406,7 @@ describe("shared contracts", () => {
           notifications: DEFAULT_NOTIFICATION_PREFERENCES,
           defaultProvider: "opencode-go",
           defaultModel: "deepseek-v4-pro",
+          autoApproveProposals: false,
         },
       }).settings.thinkingLevel,
     ).toBeNull();
@@ -851,6 +867,7 @@ describe("shared contracts", () => {
       stale: 2,
       duplicate: 1,
       conflict: 1,
+      brokenLink: 0,
       total: 4,
     });
     const resolved = buildNoteReviewResponse(

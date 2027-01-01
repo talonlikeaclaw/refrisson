@@ -230,6 +230,7 @@ export const accountSettingsSchema = z.object({
   defaultProvider: providerNameSchema,
   defaultModel: modelNameSchema,
   thinkingLevel: thinkingLevelSchema.nullable().default(null),
+  autoApproveProposals: z.boolean(),
 });
 export type AccountSettings = z.infer<typeof accountSettingsSchema>;
 
@@ -252,6 +253,7 @@ export const accountSettingsUpdateInputSchema = z
     defaultProvider: providerNameSchema.optional(),
     defaultModel: modelNameSchema.optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
+    autoApproveProposals: z.boolean().optional(),
   })
   .refine(
     (value) =>
@@ -260,7 +262,8 @@ export const accountSettingsUpdateInputSchema = z
       value.notifications !== undefined ||
       value.defaultProvider !== undefined ||
       value.defaultModel !== undefined ||
-      value.thinkingLevel !== undefined,
+      value.thinkingLevel !== undefined ||
+      value.autoApproveProposals !== undefined,
     { message: "At least one setting is required" },
   )
   .refine((value) => (value.defaultProvider === undefined) === (value.defaultModel === undefined), {
@@ -421,9 +424,14 @@ export const memoryListResponseSchema = z.object({
 });
 export type MemoryListResponse = z.infer<typeof memoryListResponseSchema>;
 
-export const memoryUpdateInputSchema = z.object({
-  text: memoryTextSchema,
-});
+export const memoryUpdateInputSchema = z
+  .object({
+    text: memoryTextSchema.optional(),
+    reviewBy: z.iso.datetime().nullable().optional(),
+  })
+  .refine((value) => value.text !== undefined || value.reviewBy !== undefined, {
+    message: "Provide text or reviewBy",
+  });
 export type MemoryUpdateInput = z.infer<typeof memoryUpdateInputSchema>;
 
 export const memoryRestoreInputSchema = z.object({
@@ -1443,6 +1451,7 @@ export type AuditEvent = z.infer<typeof auditEventSchema>;
 
 export const auditListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  group: z.enum(["automatic-proposals"]).optional(),
 });
 export type AuditListQuery = z.infer<typeof auditListQuerySchema>;
 
@@ -1519,6 +1528,57 @@ export const noteSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 export type Note = z.infer<typeof noteSchema>;
+
+export const noteLinkTargetSchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+});
+export type NoteLinkTarget = z.infer<typeof noteLinkTargetSchema>;
+
+export const noteLinkOccurrenceSchema = z
+  .object({
+    start: z.number().int().min(0),
+    end: z.number().int().min(0),
+    title: z.string().min(1).max(200),
+    target: noteLinkTargetSchema.nullable(),
+    issue: z.enum(["missing", "ambiguous"]).nullable(),
+  })
+  .refine((value) => (value.target !== null) === (value.issue === null), {
+    message: "A link occurrence has either a target or an issue",
+  });
+export type NoteLinkOccurrence = z.infer<typeof noteLinkOccurrenceSchema>;
+
+export const noteBacklinksResponseSchema = z.object({
+  backlinks: z.array(noteLinkTargetSchema),
+});
+export type NoteBacklinksResponse = z.infer<typeof noteBacklinksResponseSchema>;
+
+export const noteRelatedInputSchema = z.object({
+  noteId: noteIdSchema.optional(),
+  title: z.string().max(200).default(""),
+  tags: z
+    .array(z.string().trim().min(1).max(32))
+    .max(20)
+    .default([])
+    .transform((tags) => [...new Set(tags.map((tag) => tag.toLowerCase()))]),
+  body: z.string().max(NOTE_BODY_MAX_CHARS).default(""),
+});
+export type NoteRelatedInput = z.infer<typeof noteRelatedInputSchema>;
+
+export const noteRelatedSuggestionSchema = z.object({
+  id: noteIdSchema,
+  title: noteTitleSchema,
+  reason: z.enum(["shared-tags", "content-overlap"]),
+  tags: z.array(z.string()),
+  linkable: z.boolean(),
+});
+export type NoteRelatedSuggestion = z.infer<typeof noteRelatedSuggestionSchema>;
+
+export const noteRelatedResponseSchema = z.object({
+  links: z.array(noteLinkOccurrenceSchema),
+  related: z.array(noteRelatedSuggestionSchema),
+});
+export type NoteRelatedResponse = z.infer<typeof noteRelatedResponseSchema>;
 
 export const noteSummarySchema = z.object({
   id: noteIdSchema,
@@ -1605,7 +1665,7 @@ export const noteDeleteResponseSchema = z.object({
 });
 export type NoteDeleteResponse = z.infer<typeof noteDeleteResponseSchema>;
 
-export const noteReviewKindSchema = z.enum(["stale", "duplicate", "conflict"]);
+export const noteReviewKindSchema = z.enum(["stale", "duplicate", "conflict", "broken-link"]);
 export type NoteReviewKind = z.infer<typeof noteReviewKindSchema>;
 
 export const noteReviewSchema = z.object({
@@ -1614,6 +1674,15 @@ export const noteReviewSchema = z.object({
   notes: z.array(noteSummarySchema).min(1).max(2),
   summary: z.string().trim().min(1).max(300),
   reason: z.string().trim().min(1).max(300).optional(),
+  linkIssues: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(200),
+        issue: z.enum(["missing", "ambiguous"]),
+      }),
+    )
+    .max(50)
+    .optional(),
 });
 export type NoteReview = z.infer<typeof noteReviewSchema>;
 
@@ -1622,13 +1691,17 @@ export const noteReviewCountsSchema = z
     stale: z.number().int().min(0),
     duplicate: z.number().int().min(0),
     conflict: z.number().int().min(0),
+    brokenLink: z.number().int().min(0).default(0),
     total: z.number().int().min(0),
   })
-  .refine((counts) => counts.total === counts.stale + counts.duplicate + counts.conflict, {
-    message: "Total must match review counts",
-    path: ["total"],
-  });
-export type NoteReviewCounts = z.infer<typeof noteReviewCountsSchema>;
+  .refine(
+    (counts) =>
+      counts.total === counts.stale + counts.duplicate + counts.conflict + counts.brokenLink,
+    {
+      message: "Total must match review counts",
+      path: ["total"],
+    },
+  );
 
 export const noteReviewResponseSchema = z.object({
   generatedAt: z.iso.datetime(),
@@ -1640,8 +1713,9 @@ export type NoteReviewResponse = z.infer<typeof noteReviewResponseSchema>;
 
 const NOTE_REVIEW_KIND_ORDER: Record<NoteReviewKind, number> = {
   conflict: 0,
-  duplicate: 1,
-  stale: 2,
+  "broken-link": 1,
+  duplicate: 2,
+  stale: 3,
 };
 
 export function noteSummaryFrom(note: Note): NoteSummary {
@@ -1742,9 +1816,10 @@ export function buildNoteReviewResponse(
       NOTE_REVIEW_KIND_ORDER[left.kind] - NOTE_REVIEW_KIND_ORDER[right.kind] ||
       left.id.localeCompare(right.id),
   );
-  const counts = { stale: 0, duplicate: 0, conflict: 0, total: reviews.length };
+  const counts = { stale: 0, duplicate: 0, conflict: 0, brokenLink: 0, total: reviews.length };
   for (const review of reviews) {
-    counts[review.kind] += 1;
+    if (review.kind === "broken-link") counts.brokenLink += 1;
+    else counts[review.kind] += 1;
   }
   return noteReviewResponseSchema.parse({
     generatedAt: now.toISOString(),
@@ -2211,7 +2286,7 @@ export const chatStreamEventSchema = z.discriminatedUnion("type", [
     type: z.literal("proposal.closed"),
     kind: pendingProposalKindSchema,
     proposalId: z.string().min(1),
-    status: z.enum(["withdrawn", "superseded"]),
+    status: z.enum(["withdrawn", "superseded", "accepted"]),
     replacementId: z.string().min(1).optional(),
   }),
   z.object({
@@ -2238,6 +2313,7 @@ export const conversationSchema = z.object({
   id: z.string().min(1),
   title: z.string().nullable(),
   incognito: z.boolean(),
+  autoApproveProposals: z.boolean().nullable(),
   pinnedAt: z.iso.datetime().nullable(),
   archivedAt: z.iso.datetime().nullable(),
   provider: providerNameSchema.nullable(),
@@ -2283,6 +2359,7 @@ export const conversationUpdateInputSchema = z
     provider: providerNameSchema.nullable().optional(),
     model: modelNameSchema.nullable().optional(),
     thinkingLevel: thinkingLevelSchema.nullable().optional(),
+    autoApproveProposals: z.boolean().nullable().optional(),
   })
   .refine(
     (value) =>
@@ -2291,7 +2368,8 @@ export const conversationUpdateInputSchema = z
       value.archived !== undefined ||
       value.provider !== undefined ||
       value.model !== undefined ||
-      value.thinkingLevel !== undefined,
+      value.thinkingLevel !== undefined ||
+      value.autoApproveProposals !== undefined,
     { message: "At least one field is required" },
   )
   .refine(hasValidModelPair, { message: "Provider and model must be provided together" });
