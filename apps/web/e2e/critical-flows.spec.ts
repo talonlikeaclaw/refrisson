@@ -3846,6 +3846,56 @@ test.describe("critical flows", () => {
     await expect(page.locator("#chat-message")).toHaveValue("draft kept while editing");
   });
 
+  test("shows update readiness as a dismissible popover without shifting chat", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      const registration = {
+        waiting: {},
+        addEventListener() {},
+        update: async () => {},
+      };
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          controller: {},
+          register: async () => registration,
+        },
+      });
+    });
+    const state = createMockApiState();
+    const chat = addMockConversation(state, "RC4 update chat");
+    await installMockApi(page, state);
+    await page.goto(`/?conversation=${chat.id}`);
+    const popover = page.locator(".update-popover");
+    await expect(popover).toBeVisible();
+    await expect(popover.getByText("Update ready", { exact: true })).toBeVisible();
+    const geometry = await page.evaluate(() => {
+      const topbar = document.querySelector(".topbar")?.getBoundingClientRect();
+      const body = document.querySelector(".app-body")?.getBoundingClientRect();
+      const pop = document.querySelector(".update-popover")?.getBoundingClientRect();
+      if (!topbar || !body || !pop) return null;
+      return {
+        topbarBottom: topbar.bottom,
+        bodyTop: body.top,
+        popTop: pop.top,
+        popRight: pop.right,
+      };
+    });
+    expect(geometry).not.toBeNull();
+    expect(Math.abs((geometry?.bodyTop ?? 0) - (geometry?.topbarBottom ?? 0))).toBeLessThanOrEqual(
+      1,
+    );
+    expect(geometry?.popTop ?? 0).toBeGreaterThan(geometry?.topbarBottom ?? 0);
+    expect(geometry?.popRight ?? 999).toBeLessThanOrEqual(390);
+    const toolbarBefore = await page.locator(".chat-toolbar").boundingBox();
+    await popover.getByRole("button", { name: "Dismiss update notice" }).click();
+    await expect(popover).toHaveCount(0);
+    const toolbarAfter = await page.locator(".chat-toolbar").boundingBox();
+    expect(toolbarAfter?.y ?? 0).toBeCloseTo(toolbarBefore?.y ?? -1, 1);
+  });
+
   test("RC4 auto-approve follows the account default and chat override", async ({ page }) => {
     const state = createMockApiState();
     state.settings.autoApproveProposals = true;
@@ -3857,6 +3907,26 @@ test.describe("critical flows", () => {
     const toggle = page.getByRole("button", { name: "Auto-approve proposals" });
     await expect(chip).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    const toggleInsets = await page.evaluate(() => {
+      const group = document.querySelector(".chat-toolbar .liquid-button-group");
+      const auto = document.querySelector(".chat-toolbar__toggle");
+      if (!group || !auto) return null;
+      const active = getComputedStyle(auto, "::before");
+      return {
+        top: active.top,
+        bottom: active.bottom,
+        height: active.height,
+        background: active.backgroundColor,
+        groupHeight: group.getBoundingClientRect().height,
+        toggleHeight: auto.getBoundingClientRect().height,
+      };
+    });
+    expect(toggleInsets?.top).toBe("4px");
+    expect(toggleInsets?.bottom).toBe("4px");
+    expect(Number.parseFloat(toggleInsets?.height ?? "0")).toBeCloseTo(36, 1);
+    expect(toggleInsets?.background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(toggleInsets?.groupHeight).toBeCloseTo(44, 1);
+    expect(toggleInsets?.toggleHeight).toBeCloseTo(44, 1);
     await toggle.click();
     await expect.poll(() => record()?.autoApproveProposals).toBe(false);
     await expect(chip).toHaveCount(0);

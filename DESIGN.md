@@ -126,6 +126,7 @@ Rules:
 - The Fixed-Figure Rule. Dates, citation numbers, and review windows use tabular figures so an updating row never reflows.
 - The One-Hand Rule. Primary actions — composer, send, stop, citation open, memory confirm — sit within thumb reach on phones.
 - The Crisp Rim Rule. Every glass surface carries a 1px rim or border so structure survives without blur, high contrast, or motion.
+- The Squircle Corner Rule. Rounded rectangles use Apple-like continuous corners (`corner-shape: superellipse(1.585)`, superellipse exponent 3, gauge 0.794; Apple's flat-sided icon shape measures gauge 0.809) where supported, falling back to circular arcs in older browsers. Capsules and circular controls stay round, matching Apple's controls.
 Don't:
 - Don't put long body prose, textareas, or dense form rows on unbacked blur; use tinted glass panel backing.
 - Don't edit vendored `components/liquid-glass/` files. Update the API CSP style hashes whenever the vendored source changes.

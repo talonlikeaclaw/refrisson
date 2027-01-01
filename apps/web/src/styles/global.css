@@ -83,6 +83,75 @@ textarea {
   scrollbar-color: color-mix(in srgb, var(--color-ink) 28%, transparent) transparent;
 }
 
+/* Apple-like continuous corners: superellipse exponent 3 (K = log2(3) ≈ 1.585).
+   Capsules and circles stay round, matching Apple's controls. */
+@supports (corner-shape: superellipse(1.585)) {
+  *,
+  *::before,
+  *::after {
+    corner-shape: var(--corner-shape);
+  }
+
+  :where(
+    .model-chip,
+    .thinking-chip,
+    .context-chip__meter,
+    .latest-jump,
+    .tool-steps .tool-steps__count,
+    .tool-activity__pulse,
+    .typing-indicator span,
+    .citation-bead,
+    .citation-bead__number,
+    .shelf-count,
+    .source-index,
+    .composer__active-mode,
+    .search-toggle,
+    .nav-badge,
+    .model-favorite-toggle,
+    .memory-status,
+    .memory-review-kind,
+    .memory-review-badge,
+    .memory-review__toggle,
+    .notes-tag-filter,
+    .note-tag,
+    .note-epistemic,
+    .note-status,
+    .note-unsaved-bar__dot,
+    .choice,
+    .profile-avatar,
+    .settings-item__secret,
+    .settings-badge,
+    .auth-progress__dot,
+    .button,
+    .liquid-solid-icon-button,
+    .icon-button,
+    .liquid-tabs--solid,
+    .liquid-tab-option,
+    .liquid-switch-solid__track,
+    .liquid-switch-solid__thumb,
+    .liquid-input__clear,
+    .memory-search,
+    .history-search,
+    .settings-field > select,
+    .note-field__input,
+    .side-toggle,
+    .side-link,
+    [data-slot="switch"],
+    [data-slot="slider-track"],
+    [data-slot="slider-thumb"],
+    .message-action,
+    .history-action,
+    .auth-submit,
+    .auth-card .choice,
+    .rounded-full,
+    .bottom-dock,
+    .dock-link,
+    .dock-slider
+  ) {
+    --corner-shape: round;
+  }
+}
+
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;

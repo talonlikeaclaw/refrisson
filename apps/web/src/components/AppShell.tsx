@@ -40,7 +40,11 @@ export function AppShell() {
   const online = useOnlineStatus();
   const standalone = isStandaloneDisplay();
   const waitingForUpdate = useWaitingForUpdate();
+  const [updateNoticeDismissed, setUpdateNoticeDismissed] = useState(false);
   const { canGoBack, goBack } = useAppBack();
+  useEffect(() => {
+    if (!waitingForUpdate) setUpdateNoticeDismissed(false);
+  }, [waitingForUpdate]);
   const [chatMeta, setChatMeta] = useState<ChatMeta>({
     title: "New chat",
     ready: false,
@@ -93,7 +97,7 @@ export function AppShell() {
       return;
     }
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("a,button,input,textarea,select,[role='button']")) return;
+    if (target?.closest("a,button,input,textarea,select,[role='button'],.update-popover")) return;
     zenGestureRef.current = {
       id: event.pointerId,
       x: event.clientX,
@@ -283,17 +287,28 @@ export function AppShell() {
                 </fieldset>
               </div>
             ) : null}
+            {waitingForUpdate && !updateNoticeDismissed ? (
+              <aside className="update-popover" aria-label="Update ready">
+                <div className="update-popover__copy" role="status">
+                  <strong>Update ready</strong>
+                  <span>Close all Refrisson windows, then reopen to update.</span>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button update-popover__close"
+                  aria-label="Dismiss update notice"
+                  title="Dismiss update notice"
+                  onClick={() => setUpdateNoticeDismissed(true)}
+                >
+                  <CloseIcon />
+                </button>
+              </aside>
+            ) : null}
           </header>
 
           {!online ? (
             <div className="offline-banner" role="status">
               <span>Offline. Drafts work; saved data needs a connection.</span>
-            </div>
-          ) : null}
-
-          {waitingForUpdate ? (
-            <div className="offline-banner update-banner" role="status">
-              <span>Update ready. Close all Refrisson windows, then reopen to update.</span>
             </div>
           ) : null}
 
