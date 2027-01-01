@@ -1,5 +1,6 @@
 import type { AuditEvent } from "@refrisson/shared";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { formatDateTime } from "../lib/chat";
 import { redirectIfUnauthorized } from "../lib/requestValidation";
 import { listAuditEvents } from "../lib/settingsApi";
@@ -19,6 +20,8 @@ const actionLabels: Record<string, string> = {
   "memory.proposal_dismissed": "Dismissed a memory proposal",
   "memory.proposal_superseded": "Replaced a memory proposal",
   "memory.proposal_withdrawn": "Withdrew a memory proposal",
+  "memory.proposal_auto_accepted": "Automatically saved a memory",
+  "memory.proposal_auto_approval_started": "Automatic save needs checking",
   "memory.conflict_dismissed": "Dismissed a memory conflict",
   "memory.merged": "Merged memories",
   "memory.reviewed": "Reviewed a memory",
@@ -33,6 +36,8 @@ const actionLabels: Record<string, string> = {
   "note.proposal_dismissed": "Dismissed a note proposal",
   "note.proposal_superseded": "Replaced a note proposal",
   "note.proposal_withdrawn": "Withdrew a note proposal",
+  "note.proposal_auto_accepted": "Automatically saved a note",
+  "note.proposal_auto_approval_started": "Automatic save needs checking",
   "note.capture_promoted": "Promoted a capture to a note",
   "note.capture_discarded": "Discarded a capture",
   "note.reviewed": "Reviewed a note",
@@ -55,6 +60,7 @@ export function SettingsAuditPanel({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [open, setOpen] = useState(false);
+  const [automaticOnly, setAutomaticOnly] = useState(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: open, reloadKey, and refreshSignal trigger the request.
   useEffect(() => {
@@ -62,7 +68,7 @@ export function SettingsAuditPanel({
     const controller = new AbortController();
     setLoading(true);
     setLoadError(null);
-    listAuditEvents(50, controller.signal)
+    listAuditEvents(50, controller.signal, automaticOnly ? "automatic-proposals" : undefined)
       .then((response) => {
         if (controller.signal.aborted) return;
         setEvents(response.events);
@@ -76,7 +82,7 @@ export function SettingsAuditPanel({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [active, open, reloadKey, refreshSignal]);
+  }, [active, automaticOnly, open, reloadKey, refreshSignal]);
 
   return (
     <section className="panel" id="audit-log" aria-labelledby="audit-log-title">
@@ -99,6 +105,16 @@ export function SettingsAuditPanel({
       {open ? (
         <div id="audit-log-body" className="audit-log__body">
           <p>Recent account activity. The log does not store memory text or credential secrets.</p>
+          <div className="memory-actions">
+            <button
+              type="button"
+              className="button button--quiet button--compact"
+              aria-pressed={automaticOnly}
+              onClick={() => setAutomaticOnly((current) => !current)}
+            >
+              Automatic saves only
+            </button>
+          </div>
 
           {loading ? (
             <div className="settings-loading" role="status" aria-label="Loading account activity">
@@ -125,6 +141,10 @@ export function SettingsAuditPanel({
             <ul className="settings-list audit-log__scroll" aria-label="Account activity events">
               {events.map((event) => {
                 const provider = event.metadata.provider;
+                const conversationId =
+                  typeof event.metadata.conversationId === "string"
+                    ? event.metadata.conversationId
+                    : null;
                 return (
                   <li key={event.id} className="settings-item">
                     <div className="settings-item__head">
@@ -138,6 +158,13 @@ export function SettingsAuditPanel({
                     {typeof provider === "string" && provider.length > 0 ? (
                       <p className="settings-item__meta">
                         <span>{provider}</span>
+                      </p>
+                    ) : null}
+                    {conversationId ? (
+                      <p className="settings-item__meta">
+                        <Link to={`/?conversation=${encodeURIComponent(conversationId)}`}>
+                          Open source chat
+                        </Link>
                       </p>
                     ) : null}
                   </li>

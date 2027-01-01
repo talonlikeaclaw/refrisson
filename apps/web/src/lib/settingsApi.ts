@@ -33,7 +33,7 @@ import {
   type UsageSummaryResponse,
   usageSummaryResponseSchema,
 } from "@refrisson/shared";
-import { fetchJson as requestJson, jsonHeaders } from "./apiClient";
+import { jsonHeaders, fetchJson as requestJson } from "./apiClient";
 import { parseRequest } from "./requestValidation";
 
 export async function getSetupStatus(signal?: AbortSignal): Promise<SetupStatusResponse> {
@@ -61,8 +61,10 @@ export async function listProviderCredentials(
 export async function listAuditEvents(
   limit = 25,
   signal?: AbortSignal,
+  group?: "automatic-proposals",
 ): Promise<AuditListResponse> {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (group) params.set("group", group);
   const json = await requestJson(`/api/audit-events?${params.toString()}`, { signal });
   return auditListResponseSchema.parse(json);
 }

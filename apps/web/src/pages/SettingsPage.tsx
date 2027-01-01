@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { AccountIcon, AlertIcon, InfoIcon, LockIcon } from "../components/Icons";
 import { LiquidButton, LiquidTabs } from "../components/LiquidControls";
 import { SettingsAppearancePanel } from "../components/SettingsAppearancePanel";
+import { SettingsChatPanel } from "../components/SettingsChatPanel";
 import { SettingsInstallGuide } from "../components/SettingsInstallGuide";
 import { SettingsAuditPanel } from "../components/SettingsAuditPanel";
 import { SettingsDeleteAccountPanel } from "../components/SettingsDeleteAccountPanel";
@@ -18,7 +19,6 @@ import { useAppRefreshSignal } from "../lib/appRefresh";
 import { authClient } from "../lib/authClient";
 import { clearClientCaches } from "../lib/cache";
 import { userErrorMessage } from "../lib/userError";
-
 
 type SettingsSection = "general" | "access" | "providers" | "data";
 
@@ -53,6 +53,7 @@ const settingsSections: readonly {
 const sectionByPanelId: Record<string, SettingsSection> = {
   profile: "general",
   appearance: "general",
+  "chat-defaults": "general",
   "install-guide": "general",
   privacy: "general",
   about: "general",
@@ -257,9 +258,11 @@ export function SettingsPage() {
                     }}
                   />
                   <SettingsAppearancePanel />
+                  <SettingsChatPanel
+                    active={isActive}
+                    refreshSignal={isActive ? refreshSignal : 0}
+                  />
                   <SettingsInstallGuide />
-
-
 
                   <section className="panel" id="privacy" aria-labelledby="privacy-title">
                     <div className="panel__head">
